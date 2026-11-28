@@ -237,6 +237,18 @@ extension Kraken
     }
   }
 
+  /// the bake progress when one runs, watching its own model so a tick doesn't lay out the whole workspace
+  @MainActor
+  struct BakeLine: View
+  {
+    @State var watch: Kraken.Layout.BakeWatch
+
+    var body: some View
+    {
+      if let bake = watch.bake { BakeProgress(bake: bake) }
+    }
+  }
+
   /// a dock tab with an icon over its name, a menu tab lays a clear menu button over itself
   @MainActor
   struct DockTab<Icon: View>: View
@@ -508,7 +520,7 @@ extension Kraken.Workspace
           .font(.system(size: title.size, weight: .semibold))
           .foregroundColor(Properties.text)
           .lineLimit(1)
-        if let bake = layout.probeBake { Kraken.BakeProgress(bake: bake) }
+        Kraken.BakeLine(watch: layout.bakeWatch)
       }
       .frame(minWidth: 0.0, maxWidth: .infinity)
       TouchButton("arrow.uturn.backward") { layout.undo() }

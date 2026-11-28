@@ -118,7 +118,9 @@ extension Kraken
     @Published var selectMode: SelectMode = .vertex
     @Published var selection: [String] = []
     /// the light probe bake the viewport is waiting on, for the status bar and the touch top bar
-    @Published private(set) var probeBake: Akari.RenderEngine.ProbeBake?
+    var probeBake: Akari.RenderEngine.ProbeBake? { bakeWatch.bake }
+    /// its own model, so a progress tick only redraws the progress and not every panel
+    let bakeWatch = BakeWatch()
 
     /// the add panel views library assets in a studio instead of adding them, kept between launches
     @Published var viewsAssets = UserDefaults.standard.bool(forKey: Layout.viewsAssetsKey)
@@ -271,7 +273,13 @@ extension Kraken
     private func followBake()
     {
       let bake = engine.probeBake
-      if bake != probeBake { probeBake = bake }
+      if bake != bakeWatch.bake { bakeWatch.bake = bake }
+    }
+
+    /// the light probe bake progress.
+    final class BakeWatch: ObservableObject
+    {
+      @Published var bake: Akari.RenderEngine.ProbeBake?
     }
 
     /// one meter in the stage's units

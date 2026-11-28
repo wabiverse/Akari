@@ -106,6 +106,7 @@ extension Kraken
             TextField("Search", text: Binding(get: { shelf.search }, set: { shelf.search = $0 }))
               .font(Properties.font)
               .frame(width: compact ? 120 : 140)
+              .onSubmit { Kraken.AssetBrowserView.endSearch() }
           #endif
           #if os(macOS)
             HeaderButton(title: "Add Folder…") { Self.chooseFolder() }
@@ -191,6 +192,8 @@ extension Kraken
       private var lift: Timer?
       /// the drop a lifted tile makes once it's over the viewport
       private var carried: AssetDrop?
+      /// drives the tiles scrolling.
+      private let scroller = TileScroller()
     #endif
 
     private static let touch = FormFactor.isTouch
@@ -219,6 +222,16 @@ extension Kraken
 
       // tiles scrolled past the top would otherwise draw over the header above the canvas
       clipsToBounds = true
+
+      #if !os(macOS)
+        // the scroller draws nothing and takes no touches, its pan works the canvas and its offset moves the tiles
+        scroller.isUserInteractionEnabled = false
+        scroller.alwaysBounceVertical = true
+        scroller.catalogWidth = catalogWidth
+        scroller.delegate = self
+        addSubview(scroller)
+        addGestureRecognizer(scroller.panGestureRecognizer)
+      #endif
       let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
         MainActor.assumeIsolated { self?.tick() }
       }
@@ -240,8 +253,39 @@ extension Kraken
       drawn = library.revision
       if filter != drawnFilter { tileOffset = 0 }
       drawnFilter = filter
+      #if !os(macOS)
+        syncScroller()
+      #endif
       invalidate()
     }
+
+    #if !os(macOS)
+      override func layoutSubviews()
+      {
+        super.layoutSubviews()
+        syncScroller()
+      }
+
+      /// sizes the scroller to the tiles and brings it to their offset when something other than a finger moved them
+      private func syncScroller()
+      {
+        scroller.frame = bounds
+        let tileRows = (shelf.shown.count + columns - 1) / columns
+        let content = Self.gap + CGFloat(tileRows) * (Self.tileHeight + Self.gap)
+        let size = CGSize(width: bounds.width, height: max(content, bounds.height))
+        if scroller.contentSize != size { scroller.contentSize = size }
+        if !scroller.isTracking, !scroller.isDecelerating, scroller.contentOffset.y != tileOffset
+        {
+          scroller.contentOffset = CGPoint(x: 0, y: tileOffset)
+        }
+      }
+
+      /// puts the search keyboard away
+      static func endSearch()
+      {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+      }
+    #endif
 
     // MARK: layout
 
@@ -333,6 +377,9 @@ extension Kraken
     override func pointerDown(at point: CGPoint)
     {
       press = (point, tile(at: point), row(at: point), point.x < catalogWidth ? catalogOffset : tileOffset, false, false)
+      #if !os(macOS)
+        Self.endSearch()
+      #endif
 
       #if !os(macOS)
         lift?.invalidate()
@@ -391,6 +438,7 @@ extension Kraken
         guard var press, !press.scrolling, !press.dragging, let i = press.tile, i < shelf.shown.count else { return }
         press.dragging = true
         self.press = press
+        scroller.panGestureRecognizer.isEnabled = false
         selected = shelf.shown[i].id
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         invalidate()
@@ -435,7 +483,15 @@ extension Kraken
                           _ point: CGPoint)
     {
       if press.point.x < catalogWidth { catalogOffset = press.offset - (point.y - press.point.y) }
-      else { tileOffset = press.offset - (point.y - press.point.y) }
+      else
+      {
+        // on touch the scroller moves the tiles
+        #if os(macOS)
+          tileOffset = press.offset - (point.y - press.point.y)
+        #else
+          return
+        #endif
+      }
       clampOffsets()
       invalidate()
     }
@@ -445,6 +501,7 @@ extension Kraken
       defer { press = nil }
 
       #if !os(macOS)
+        scroller.panGestureRecognizer.isEnabled = true
         lift?.invalidate()
         if let drop = carried
         {
@@ -534,6 +591,7 @@ extension Kraken
     {
       press = nil
       #if !os(macOS)
+        scroller.panGestureRecognizer.isEnabled = true
         lift?.invalidate()
         putBack(layout.viewport)
       #endif
@@ -709,6 +767,30 @@ extension Kraken
     func dismantle()
     {
       stop()
+    }
+  }
+
+  extension Kraken.AssetBrowserView: UIScrollViewDelegate
+  {
+    func scrollViewDidScroll(_ scrollView: UIScrollView)
+    {
+      tileOffset = scrollView.contentOffset.y
+      invalidate()
+    }
+  }
+
+  extension Kraken
+  {
+    /// the asset browser's scroller.
+    final class TileScroller: UIScrollView
+    {
+      var catalogWidth: CGFloat = 0
+
+      override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool
+      {
+        guard recognizer === panGestureRecognizer, let host = recognizer.view else { return super.gestureRecognizerShouldBegin(recognizer) }
+        return recognizer.location(in: host).x >= catalogWidth && super.gestureRecognizerShouldBegin(recognizer)
+      }
     }
   }
 #endif

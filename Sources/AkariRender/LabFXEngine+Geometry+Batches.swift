@@ -128,8 +128,9 @@ extension Akari.LabFXEngine
 
     if recordsStatic || recordsInstanced { Akari.Geom.GeometryCache.shared.beginRecord() }
 
-    // shadows and probes draw refined meshes as their limit surface cages, a fraction of the triangles.
-    let castsCoarse = castsCoarseShadows && inputs.expands && regularMeshes.contains(where: \.hasCoarse)
+    // only a heavy scene gets coarser shadows, otherwise this can cause strange shadowing.
+    let castsCoarse = castsCoarseShadows && inputs.expands && recordedTriangles > unweldedShadowTriangles
+      && regularMeshes.contains(where: \.hasCoarse)
     let staticShadowShared = !castsCoarse && recordedTriangles > unweldedShadowTriangles
     let shadow = recordsStatic && castsCoarse
       ? buildBatch(regularMeshes.map { $0.coarse ?? $0 }, recorder: inputs.shadowRecorder, ptexFaces: nil)

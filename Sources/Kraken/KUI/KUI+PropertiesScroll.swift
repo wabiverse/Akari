@@ -50,29 +50,27 @@ extension Kraken
   /// posted once a scene has opened and its panels are refreshed
   static let sceneOpened = Notification.Name("KrakenSceneOpened")
 
-  /// a vertical scroll view that keeps its place from the top when its content grows or shrinks
-  @MainActor
-  struct PropertiesScroll<Content: View>: View
-  {
-    let content: Content
-
-    init(@ViewBuilder content: () -> Content)
+  #if os(macOS)
+    /// a vertical scroll view that keeps its place from the top when its content grows or shrinks
+    @MainActor
+    struct PropertiesScroll<Content: View>: View
     {
-      self.content = content()
-    }
+      let content: Content
 
-    var body: some View
-    {
-      ScrollView
+      init(@ViewBuilder content: () -> Content)
       {
-        #if os(macOS)
-          content.background(ScrollTopAnchor())
-        #else
-          content
-        #endif
+        self.content = content()
+      }
+
+      var body: some View
+      {
+        ScrollView { content.background(ScrollTopAnchor()) }
       }
     }
-  }
+  #else
+    /// touch scroll views already hold their place from the top, and the main thread's small stack can't spare another layer
+    typealias PropertiesScroll<Content: View> = ScrollView<Content>
+  #endif
 }
 
 #if os(macOS)
