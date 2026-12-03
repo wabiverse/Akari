@@ -42,6 +42,7 @@ import AkariCore
 import Foundation
 import HdAkari
 import LabGL
+import OpenUSDKit
 
 public extension Akari
 {
@@ -58,6 +59,8 @@ public extension Akari
     private var storageSize: [GLuint: SIMD2<Int>] = [:]
     /// untextured materials constants, `HdAkariConstantTexels()` RGBA32F texels a row.
     private var constantsTexture: GLuint = 0
+    /// counts the uploads of new texels or constant rows, which change how materials look
+    public private(set) var uploads: UInt64 = 0
     private var constantsRows = 0
     /// small stand ins until a textured material bakes a cell, so everything binding the atlas has a texture
     private var placeholders = Set<GLuint>()
@@ -104,6 +107,7 @@ public extension Akari
 
           // only what was taken lives on the cpu, and only until it's on the gpu.
           atlas.ReleaseUploaded()
+          uploads &+= 1
         }
       }
 
@@ -173,6 +177,7 @@ public extension Akari
       }
 
       guard range.count > 0 else { return constantsTexture }
+      uploads &+= 1
 
       // upload full rows if any part changed, pad any extra space with zeros.
       let first = Int(range.first)

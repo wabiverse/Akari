@@ -207,8 +207,9 @@ public extension Akari
       verts.reserveCapacity(verts.count + ptCount * 8)
       indices.reserveCapacity(indices.count + triCount * 3)
 
-      let (smooth, faceNormals, faceValid) = Self.normals(pointsFlat, triIndices: triIndices, pointCount: ptCount)
+      let (smooth, faceNormals, faceValid, faceAreas) = Self.normals(pointsFlat, triIndices: triIndices, pointCount: ptCount)
       let authored = !subdivided && normals.count == triCount * 9
+      let autoSmooth = !subdivided && !faceted && !authored
       let vertexIsSmooth: [Bool] = if subdivided
       {
         [Bool](repeating: true, count: ptCount)
@@ -231,6 +232,21 @@ public extension Akari
         return SIMD3(normals[o], normals[o + 1], normals[o + 2])
       }
 
+      /// a corner at a creased point averages the faces around it within the crease angle of its own face
+      func creaseNormal(_ p: Int, _ idx: Int) -> SIMD3<Float>
+      {
+        let own = faceNormals[idx]
+        var sum = SIMD3<Float>(repeating: 0)
+        for a in Int(topology.vertexFaceStart[p]) ..< Int(topology.vertexFaceStart[p + 1])
+        {
+          let f = Int(topology.vertexFaces[a])
+          if faceValid[f], dot(faceNormals[f], own) > Self.creaseCos { sum += faceNormals[f] * faceAreas[f] }
+        }
+
+        let length = simd_length(sum)
+        return length > 1e-8 ? sum / length : own
+      }
+
       // corners sharing a point, uv and normal weld into one vertex
       let base = Int32(verts.count / 8)
       var head = [Int32](repeating: -1, count: ptCount)
@@ -245,8 +261,20 @@ public extension Akari
         let uo = triUvs.count == 2 ? 0 : (idx * 3 + c) * 2
         let uv = SIMD2<Float>(triUvs[uo], triUvs[uo + 1])
 
-        // authored normals weld wherever the corners of a point agree on them
-        let given = authored ? authoredNormal(idx, c) : nil
+        // authored and creased normals weld wherever the corners of a point agree on them
+        let given: SIMD3<Float>? = if authored
+        {
+          authoredNormal(idx, c)
+        }
+        else if autoSmooth, !vertexIsSmooth[p]
+        {
+          creaseNormal(p, idx)
+        }
+        else
+        {
+          nil
+        }
+
         let face = vertexIsSmooth[p] || given != nil ? -1 : Int32(idx)
 
         // a face owned corner is the only one of its face at this point
@@ -293,9 +321,9 @@ public extension Akari
       }
     }
 
-    /// the unit normal of each triangle and the area weighted smooth normal of each point
+    /// the unit normal and area of each triangle and the area weighted smooth normal of each point
     private static func normals(_ pointsFlat: [Float], triIndices: [Int32], pointCount ptCount: Int)
-      -> (smooth: [SIMD3<Float>], faces: [SIMD3<Float>], valid: [Bool])
+      -> (smooth: [SIMD3<Float>], faces: [SIMD3<Float>], valid: [Bool], areas: [Float])
     {
       let triCount = triIndices.count / 3
 
@@ -308,6 +336,7 @@ public extension Akari
       var smooth = [SIMD3<Float>](repeating: .zero, count: ptCount)
       var faceNormals = [SIMD3<Float>](repeating: .zero, count: triCount)
       var faceValid = [Bool](repeating: false, count: triCount)
+      var faceAreas = [Float](repeating: 0, count: triCount)
 
       for idx in 0 ..< triCount
       {
@@ -324,6 +353,7 @@ public extension Akari
         guard fnLen > 1e-8 else { continue }
 
         faceNormals[idx] = fn / fnLen
+        faceAreas[idx] = fnLen * 0.5
         faceValid[idx] = true
         smooth[Int(i0)] += fn
         smooth[Int(i1)] += fn
@@ -338,14 +368,16 @@ public extension Akari
           : SIMD3<Float>(0, 1, 0)
       }
 
-      return (smooth, faceNormals, faceValid)
+      return (smooth, faceNormals, faceValid, faceAreas)
     }
+
+    /// faces meeting within 30 degrees shade smooth across their edge, sharper edges stay crisp
+    static let creaseCos: Float = 0.8660254
 
     /// the points whose faces all meet within the crease angle and so share one smooth normal
     private static func smoothVertices(_ topology: Topology, pointCount ptCount: Int, smooth: [SIMD3<Float>],
                                        faceNormals: [SIMD3<Float>], faceValid: [Bool]) -> [Bool]
     {
-      let hardEdgeCos: Float = 0.8660254 // cos of 30 degrees
       let faceStart = topology.vertexFaceStart
       let vertexFaces = topology.vertexFaces
       var vertexIsSmooth = [Bool](repeating: true, count: ptCount)
@@ -372,7 +404,7 @@ public extension Akari
         {
           for b in (a + 1) ..< faces.upperBound where faceValid[Int(vertexFaces[b])]
           {
-            if dot(faceNormals[Int(vertexFaces[a])], faceNormals[Int(vertexFaces[b])]) <= hardEdgeCos
+            if dot(faceNormals[Int(vertexFaces[a])], faceNormals[Int(vertexFaces[b])]) <= creaseCos
             {
               vertexIsSmooth[v] = false
               break outer

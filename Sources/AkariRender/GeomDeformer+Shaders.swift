@@ -204,6 +204,19 @@ extension Akari.Geom.Deformer
       {
         n = pn.xyz;
       }
+      else if (pn.w <= 0.5 && fn.w > 0.0)
+      {
+        // a corner at a creased point averages the faces around it within 30 degrees of its own
+        int fs = face_start[p], fe = face_start[p + 1];
+        VEC3 sum = VEC3(0.0);
+        for (int i = fs; i < fe; ++i)
+        {
+          VEC4 f = face_normals[face_list[i]];
+          if (f.w > 0.0 && dot(f.xyz, fn.xyz) > 0.8660254) sum += f.xyz * f.w;
+        }
+        float sl = length(sum);
+        n = sl > 1e-8 ? sum / sl : fn.xyz;
+      }
       int o = int(gid) * 14;
       VEC3 wp = VEC3(xf[base + 0] * lp.x + xf[base + 4] * lp.y + xf[base + 8] * lp.z + xf[base + 12],
                      xf[base + 1] * lp.x + xf[base + 5] * lp.y + xf[base + 9] * lp.z + xf[base + 13],
@@ -395,6 +408,8 @@ extension Akari.Geom.Deformer
     layout(std430, binding = 7) buffer OutVerts { float out_verts[]; };
     layout(std430, binding = 8) buffer CornerNormals { vec4 corner_normals[]; };
     layout(std430, binding = 9) buffer RestNormals { vec4 rest_normals[]; };
+    layout(std430, binding = 10) buffer FaceStart { int face_start[]; };
+    layout(std430, binding = 11) buffer FaceList { int face_list[]; };
     void main()
     {
       uint gid = gl_GlobalInvocationID.x;
@@ -440,6 +455,8 @@ extension Akari.Geom.Deformer
                              device float* out_verts [[buffer(8)]],
                              device const float4* corner_normals [[buffer(9)]],
                              device const float4* rest_normals [[buffer(10)]],
+                             device const int* face_start [[buffer(11)]],
+                             device const int* face_list [[buffer(12)]],
                              uint gid [[thread_position_in_grid]])
     {
       \(emitBody)

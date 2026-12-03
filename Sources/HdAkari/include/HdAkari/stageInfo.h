@@ -142,6 +142,7 @@ struct HdAkariCameraLens
   double focalLength = 50;
   double horizontalAperture = 36;
   double bloom = 0.04;
+  bool hasBloom = false;
   double streak = 0;
   double flare = 0;
 };

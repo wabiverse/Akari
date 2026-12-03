@@ -41,6 +41,7 @@
 import AkariCore
 import Foundation
 import HdAkari
+import OpenUSDKit
 
 public extension Akari.Geom
 {

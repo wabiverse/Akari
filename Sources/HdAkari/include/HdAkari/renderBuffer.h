@@ -117,6 +117,9 @@ class SWIFT_UNSAFE_REFERENCE HdAkariRenderBuffer final : public HdRenderBuffer
   /// whether the aov texture already wraps `rawResource`
   bool Wraps(uint64_t rawResource) const { return _wrappedResource == rawResource; }
 
+  /// the hgi shared with hydra, null until the first sync
+  Hgi *GetHgi() const { return _hgi; }
+
   /// maps an `HdFormat` to an `HgiFormat` for the aovs akari produces
   HDAKARI_API
   static HgiFormat ToHgiFormat(HdFormat format);

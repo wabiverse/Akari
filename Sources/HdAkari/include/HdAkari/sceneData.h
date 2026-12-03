@@ -128,8 +128,8 @@ struct HdAkariMeshData
 
   /// whether the material can cut holes in the shadow
   bool shadowCutout = true;
-  bool smooth = false;      // a subdivision surface, shaded without hard edges
-  bool faceted = false;     // a polygon mesh without authored normals, shaded flat per face
+  bool smooth = false;      // a refined subdivision surface, shaded without hard edges
+  bool faceted = false;     // shaded flat per face
 
   /// a polygon mesh's authored normals, one per `triangleIndices` corner, empty when it authors none
   VtVec3fArray normals;

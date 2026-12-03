@@ -71,6 +71,7 @@ extension Akari.RenderGraph
       Uniforms.prevViewProj
       Uniforms.currViewProj
       Uniforms.view
+      Uniforms.proj
       Uniforms.sunDirection
       Uniforms.sunOverride
       Uniforms.iblEnabled
@@ -173,6 +174,7 @@ extension Akari.RenderGraph
     var fragmentMSL: String
     {
       #"""
+      \#(ShaderLibrary.cameraMSL)
       \#(ShaderLibrary.styleMSL)
 
       //@main
@@ -208,7 +210,7 @@ extension Akari.RenderGraph
         );
 
         float3 Ne = normalize(var.normalEye);
-        float3 Ve = normalize(-var.posEye);
+        float3 Ve = towardEye(var.posEye, u_proj);
         bool back = dot(Ne, Ve) < 0.0;
         if (back) Ne = -Ne;
         float3 N = invView * Ne;
@@ -289,9 +291,9 @@ extension Akari.RenderGraph
           float normalization = (roughness / widened) * (roughness / widened);
           float along = widened / (widened + length(tube.w > 0.0 ? tube.xyz : float3(0.0)) / sqrt(distSq));
           normalization *= 1.0 + lineEnergy * along * along;
-          float aw2 = widened * widened;
-          float dw = NoHs * NoHs * (aw2 - 1.0) + 1.0;
-          float D = aw2 / (3.14159265 * dw * dw) * normalization;
+          // the lobe keeps the surface roughness, the light's size only changes the normalization
+          float dw = NoHs * NoHs * (a2 - 1.0) + 1.0;
+          float D = a2 / (3.14159265 * dw * dw) * normalization;
 
           reflection += colorRadius.rgb * posIntensity.w * specular * window * window
                       * F * D * 0.25 / max(NoV * NoLs, 0.05) * 3.14159265 * sinSigmaSqr * NoLs * facing;
@@ -307,7 +309,7 @@ extension Akari.RenderGraph
         // the far side is only seen bent through the near side, so it adds just the light it absorbs and no surface of its own
         float3 transmit = (1.0 - alpha) * (back ? 1.0 : 1.0 - F) * mix(float3(1.0), albedo, saturate(1.0 - alpha));
         float3 refracted = refract(-Ve, Ne, 1.0 / u_transparency.y);
-        float2 offset = (refracted.xy + Ve.xy) * (1.0 - alpha) * 2.0 * u_transparency.w / max(-var.posEye.z, 1e-4);
+        float2 offset = (refracted.xy + Ve.xy) * (1.0 - alpha) * 2.0 * u_transparency.w / depthDivide(-var.posEye.z, u_proj, 1e-4);
         float wo = (1.0 - alpha) * w + 1e-3;
 
         \#(layer == .all ? Self.allOutputs : Self.behindOutputs)

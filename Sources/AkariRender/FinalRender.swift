@@ -42,7 +42,6 @@ import AkariCore
 import Foundation
 import HdAkari
 import HydraKit
-@_exported import SwiftCrossUI
 #if canImport(Metal)
   import Metal
 #endif
@@ -138,6 +137,20 @@ public extension Akari
       guard let hydra else { return }
       stageInfo = Pixar.HdAkariInspectStage(hydra.stage)
       hasAuthoredTimeCodeRange = hydra.stage.HasAuthoredTimeCodeRange()
+    }
+
+    /// the width over the height of a camera's aperture, nil when there is no camera at the path
+    public func apertureAspect(of path: String) -> Double?
+    {
+      guard let hydra else { return nil }
+
+      let camera = UsdGeom.Camera(hydra.stage.getPrim(at: path))
+      guard camera.GetPrim().isValid else { return nil }
+
+      let lens = camera.GetCamera(Usd.TimeCode(hydra.currentTimeCode))
+      guard lens.horizontalAperture > 0, lens.verticalAperture > 0 else { return nil }
+
+      return Double(lens.horizontalAperture) / Double(lens.verticalAperture)
     }
 
     public var isRunning: Bool
@@ -394,7 +407,7 @@ public extension Akari
 
         let fogSim = akari.labfx.fogSim
         let fps = stageInfo.timeCodesPerSecond > 0 ? stageInfo.timeCodesPerSecond : 24
-        akari.labfx.waterTime = timeCode / fps
+        akari.labfx.waterTime = timeCode / fps * Self.waterTimeScale(hydra.stage, timeCode)
         akari.labfx.fogSimRequest = { [hydra] in
           Self.advanceFogSim(fogSim, stage: hydra.stage, to: timeCode, zUp: isZUp, framesPerSecond: fps)
         }
@@ -542,6 +555,17 @@ public extension Akari
 
     #endif
 
+    /// how fast the stage's water moves, from akari:water:timeScale on the default prim, 1 when unset
+    public static func waterTimeScale(_ stage: UsdStage, _ timeCode: Double) -> Double
+    {
+      let prim = stage.GetDefaultPrim()
+      var scale: Float = 1
+      guard prim.IsValid(), let attribute = prim.attribute(named: "akari:water:timeScale"),
+            attribute.Get(&scale, Pixar.UsdTimeCode(timeCode)), scale > 0 else { return 1 }
+
+      return Double(scale)
+    }
+
     /// the stage fog disturbers at `timeCode`, eight floats each, with velocity over the `window` frames before
     public static func fogDisturbers(_ stage: UsdStage, _ timeCode: Double, window: Double = 1) -> [Float]
     {
@@ -643,6 +667,9 @@ public extension Akari
       lens.verticalAperture = camera.verticalAperture
       view.gfCamera = lens
 
+      // a scene camera projects the way it is authored, never with the orbit view's own framing
+      view.orthographicFraming = nil
+
       let clipping = camera.clippingRange
       view.nearClipOverride = Double(clipping.GetMin())
       view.farClipOverride = Double(clipping.GetMax())
@@ -655,6 +682,7 @@ public extension Akari
       let focus: Pixar.GfVec3d
       let distance: Double
       let lens: Gf.Camera
+      let framing: Double?
       let near: Double?
       let far: Double?
       let timeCode: Double
@@ -665,6 +693,7 @@ public extension Akari
         focus = camera.focus
         distance = camera.distance
         lens = camera.gfCamera
+        framing = camera.orthographicFraming
         near = camera.nearClipOverride
         far = camera.farClipOverride
         self.timeCode = timeCode
@@ -677,6 +706,7 @@ public extension Akari
         camera.focus = focus
         camera.distance = distance
         camera.gfCamera = lens
+        camera.orthographicFraming = framing
         camera.nearClipOverride = near
         camera.farClipOverride = far
         if time { hydra.currentTimeCode = timeCode }

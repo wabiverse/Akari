@@ -90,7 +90,7 @@ extension Kraken.LayoutView
     if let ball = navigationBalls().reversed().first(where: { hypot($0.point.x - p.x, $0.point.y - p.y) < Self.reach + 3 })
     {
       let views: [Hydra.RenderEngine.StandardView] = ball.sign > 0 ? [.right, .back, .top] : [.left, .front, .bottom]
-      layout.hydra.setStandardView(views[ball.index])
+      layout.view(along: views[ball.index])
     }
 
     return true

@@ -61,6 +61,7 @@ extension Akari.RenderGraph
     }
 
     let fragmentGLSL = #"""
+      \#(ShaderLibrary.cameraGLSL)
       float gridLine(vec2 g, vec2 w, float spacing)
       {
         vec2 line = abs(fract(g / spacing - 0.5) - 0.5) / (w / spacing);
@@ -72,17 +73,18 @@ extension Akari.RenderGraph
         if (u_viewGrid.x < 0.5) discard;
 
         mat3 invView = transpose(mat3(u_view));
-        vec4 e = u_gridInvProj * vec4(var.texCoord * 2.0 - 1.0, -1.0, 1.0);
-        vec3 dirEye = normalize(e.xyz / e.w);
-        vec3 dir = invView * dirEye;
+        vec2 ndc = var.texCoord * 2.0 - 1.0;
+        vec3 dir = invView * eyeRay(ndc, u_gridInvProj);
         vec3 eye = invView * -u_view[3].xyz;
         vec3 up = u_zUp > 0.5 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);
 
+        // the ray starts on the camera plane under the pixel, which is the eye itself for perspective
+        vec3 start = invView * eyeAtDepth(ndc, 0.0, u_gridInvProj) + eye;
         float facing = dot(dir, up);
-        float t = abs(facing) > 1e-6 ? -dot(eye, up) / facing : -1.0;
+        float t = abs(facing) > 1e-6 ? -dot(start, up) / facing : -1.0;
         if (t <= 0.0) discard;
 
-        vec3 p = eye + dir * t;
+        vec3 p = start + dir * t;
         vec2 plane = u_zUp > 0.5 ? p.xy : vec2(p.x, -p.z);
         vec2 w = max(fwidth(plane), vec2(1e-6));
 
@@ -103,7 +105,7 @@ extension Akari.RenderGraph
         if (tSurface.y > 0.0)
         {
           float depth = 1.0 / max(tSurface.x, 1e-20);
-          vec3 surface = invView * (dirEye * (depth / max(-dirEye.z, 1e-6))) + eye;
+          vec3 surface = invView * eyeAtDepth(ndc, depth, u_gridInvProj) + eye;
           if (dot(surface, up) * side > margin) through = max(1.0 - tSurface.y, 0.0);
         }
 
@@ -129,22 +131,24 @@ extension Akari.RenderGraph
       """#
 
     let fragmentMSL = #"""
+      \#(ShaderLibrary.cameraMSL)
       //@main
       {
         if (u_viewGrid.x < 0.5) discard_fragment();
 
         float3x3 invView = transpose(float3x3(u_view[0].xyz, u_view[1].xyz, u_view[2].xyz));
-        float4 e = u_gridInvProj * float4(var.texCoord * 2.0 - 1.0, -1.0, 1.0);
-        float3 dirEye = normalize(e.xyz / e.w);
-        float3 dir = invView * dirEye;
+        float2 ndc = var.texCoord * 2.0 - 1.0;
+        float3 dir = invView * eyeRay(ndc, u_gridInvProj);
         float3 eye = invView * -u_view[3].xyz;
         float3 up = u_zUp > 0.5 ? float3(0.0, 0.0, 1.0) : float3(0.0, 1.0, 0.0);
 
+        // the ray starts on the camera plane under the pixel, which is the eye itself for perspective
+        float3 start = invView * eyeAtDepth(ndc, 0.0, u_gridInvProj) + eye;
         float facing = dot(dir, up);
-        float t = abs(facing) > 1e-6 ? -dot(eye, up) / facing : -1.0;
+        float t = abs(facing) > 1e-6 ? -dot(start, up) / facing : -1.0;
         if (t <= 0.0) discard_fragment();
 
-        float3 p = eye + dir * t;
+        float3 p = start + dir * t;
         float2 plane = u_zUp > 0.5 ? p.xy : float2(p.x, -p.z);
         float2 w = max(fwidth(plane), float2(1e-6));
 
@@ -165,7 +169,7 @@ extension Akari.RenderGraph
         if (tSurface.y > 0.0)
         {
           float depth = 1.0 / max(tSurface.x, 1e-20);
-          float3 surface = invView * (dirEye * (depth / max(-dirEye.z, 1e-6))) + eye;
+          float3 surface = invView * eyeAtDepth(ndc, depth, u_gridInvProj) + eye;
           if (dot(surface, up) * side > margin) through = max(1.0 - tSurface.y, 0.0);
         }
 

@@ -70,6 +70,7 @@ extension Akari.RenderGraph
     let fragmentGLSL = ShaderLibrary.metalOnly
 
     let fragmentMSL = #"""
+      \#(ShaderLibrary.cameraMSL)
       \#(ShaderLibrary.fogMSL)
 
       /// the froxel fog's scattered light at `posEye` per unit of density, smooth so the simulated detail rides on it
@@ -100,17 +101,20 @@ extension Akari.RenderGraph
       {
         if (u_fogSimMin.w < 0.5) discard_fragment();
 
-        float4 e = u_invProj * float4(var.texCoord * 2.0 - 1.0, -1.0, 1.0);
         float3x3 invView = float3x3(
           float3(u_view[0][0], u_view[1][0], u_view[2][0]),
           float3(u_view[0][1], u_view[1][1], u_view[2][1]),
           float3(u_view[0][2], u_view[1][2], u_view[2][2])
         );
-        float3 eye = invView * -float3(u_view[3][0], u_view[3][1], u_view[3][2]);
-        float3 dir = normalize(invView * (e.xyz / e.w));
+
+        // each ray starts on the camera plane under its pixel, which is the eye itself for perspective
+        float2 ndc = var.texCoord * 2.0 - 1.0;
+        float3 startEye = eyeAtDepth(ndc, 0.0, u_invProj);
+        float3 eye = invView * (startEye - float3(u_view[3][0], u_view[3][1], u_view[3][2]));
+        float3 dir = invView * eyeRay(ndc, u_invProj);
 
         uint2 px = min(uint2(gl_FragCoord.xy) * 2, uint2(u_position_texture.get_width(), u_position_texture.get_height()) - 1);
-        float tMax = u_normal_texture.read(px).a >= 0.5 ? length(u_position_texture.read(px).xyz) : 1e30;
+        float tMax = u_normal_texture.read(px).a >= 0.5 ? length(u_position_texture.read(px).xyz - startEye) : 1e30;
 
         float3 lo = u_fogSimMin.xyz, hi = u_fogSimMax.xyz;
         float3 inv = 1.0 / select(dir, float3(1e-9), abs(dir) < 1e-9);

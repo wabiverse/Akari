@@ -1,4 +1,4 @@
-.PHONY: install bundle run signer all dmg testflight
+.PHONY: install bundle plugin plugin-zip run signer all dmg testflight universe
 
 # Default target
 all: bundle
@@ -23,6 +23,15 @@ SKIP_BUILD ?=0
 
 IS_SKIP_TRUE = $(filter-out 0,$(SKIP_BUILD))
 
+# make universe picks where each dependency comes from, cloned into ../AkariUniverse, saved in universe.json
+UNIVERSE = swift run -c release --quiet --package-path Tools/Universe universe
+SOURCE_ENV = SWIFT_COLLECTIVE_DYNAMIC_LIBRARIES=1 SWIFTUSD_BUILD_FROM_SOURCE=1
+# swiftpm opens every openusd package at once, more files than the 256 a mac shell allows by default
+OPEN_FILES = ulimit -Sn 10240 2>/dev/null || true;
+# runs swift package update, with the folders universe.json names in place of their packages
+UPDATE_WITH = $(OPEN_FILES) $(if $(wildcard universe.json .build/universe/links.json),$(1) $(UNIVERSE) prepare && )$(1) swift package update$(if $(wildcard universe.json), && $(1) $(UNIVERSE) link)
+UPDATE = $(call UPDATE_WITH,$(SOURCE_ENV))
+
 install:
 	@if ! command -v swift-bundler >/dev/null 2>&1; then \
 		echo "🍺 Installing mint via Homebrew..."; \
@@ -35,19 +44,45 @@ install:
 		echo "✅ swift-bundler is already available. Skipping installation."; \
 	fi
 
+# builds the akari hydra plugin into PLUGIN_DIR for the openusd install at USD_ROOT
+USD_ROOT ?= $(wildcard $(HOME)/wabi/OpenUSDBuild)
+PLUGIN_DIR ?= .build/plugin/Akari
+PLUGIN_ENV = SWIFT_COLLECTIVE_DYNAMIC_LIBRARIES=1 SWIFTUSD_BUILD_FROM_SOURCE=0
+
+plugin: install
+	@echo "📦 Building Akari Hydra Plugin with apple/SwiftUsd..."
+	$(call UPDATE_WITH,$(PLUGIN_ENV))
+	$(OPEN_FILES) $(PLUGIN_ENV) swift build -c $(BUILD_CONFIG) --product Akari -Xlinker -dead_strip_dylibs -Xlinker -headerpad_max_install_names
+	$(OPEN_FILES) Tools/Distribute/usd-plugin.sh "$$($(PLUGIN_ENV) swift build -c $(BUILD_CONFIG) --show-bin-path)" $(PLUGIN_DIR) $(USD_ROOT)
+
+# zips the plugin for a github release, NOTARIZE=1 also notarizes it with apple
+PLUGIN_ZIP ?= $(DIST_DIR)/Akari-HydraPlugin-macOS-arm64.zip
+NOTARIZE ?= 0
+
+plugin-zip: plugin
+	@mkdir -p $(dir $(PLUGIN_ZIP))
+	rm -f $(PLUGIN_ZIP)
+	ditto -c -k --sequesterRsrc --keepParent $(PLUGIN_DIR) $(PLUGIN_ZIP)
+	@if [ "$(NOTARIZE)" = "1" ]; then \
+		xcrun notarytool submit $(PLUGIN_ZIP) --keychain-profile $(NOTARY_PROFILE) --wait; \
+	else \
+		echo "not notarized, a downloaded copy only loads after the user clears quarantine, NOTARIZE=1 to notarize"; \
+	fi
+	@shasum -a 256 $(PLUGIN_ZIP)
+
 bundle: install
 	@echo "📦 Bundling $(APP_NAME)..."
-	SWIFT_COLLECTIVE_DYNAMIC_LIBRARIES=1 SWIFTUSD_BUILD_FROM_SOURCE=1 swift package update
-	SWIFT_COLLECTIVE_DYNAMIC_LIBRARIES=1 SWIFTUSD_BUILD_FROM_SOURCE=1 swift-bundler bundle -c $(BUILD_CONFIG) $(if $(PLATFORM),-p $(PLATFORM)) $(if $(DEVICE_ID),--device $(DEVICE_ID)) $(if $(CODESIGN_IDENTITY),--identity $(CODESIGN_IDENTITY) --codesign) $(DEVICE_SIGNING) $(APP_NAME)
+	$(UPDATE)
+	$(OPEN_FILES) $(SOURCE_ENV) swift-bundler bundle -c $(BUILD_CONFIG) $(if $(PLATFORM),-p $(PLATFORM)) $(if $(DEVICE_ID),--device $(DEVICE_ID)) $(if $(CODESIGN_IDENTITY),--identity $(CODESIGN_IDENTITY) --codesign) $(DEVICE_SIGNING) $(APP_NAME)
 
 run: install
 	@echo "▶️  Running $(APP_NAME)..."
 	@if [ "$(PLATFORM)" = "iOS" ]; then \
-		SWIFT_COLLECTIVE_DYNAMIC_LIBRARIES=1 SWIFTUSD_BUILD_FROM_SOURCE=1 swift package update; \
-		SWIFT_COLLECTIVE_DYNAMIC_LIBRARIES=1 SWIFTUSD_BUILD_FROM_SOURCE=1 swift-bundler run $(if $(IS_SKIP_TRUE),--skip-build) -c $(BUILD_CONFIG) $(if $(PLATFORM),-p $(PLATFORM)) $(if $(DEVICE_ID),--device $(DEVICE_ID)) $(if $(CODESIGN_IDENTITY),--identity $(CODESIGN_IDENTITY) --codesign) $(DEVICE_SIGNING) $(APP_NAME); \
+		$(UPDATE); \
+		$(OPEN_FILES) $(SOURCE_ENV) swift-bundler run $(if $(IS_SKIP_TRUE),--skip-build) -c $(BUILD_CONFIG) $(if $(PLATFORM),-p $(PLATFORM)) $(if $(DEVICE_ID),--device $(DEVICE_ID)) $(if $(CODESIGN_IDENTITY),--identity $(CODESIGN_IDENTITY) --codesign) $(DEVICE_SIGNING) $(APP_NAME); \
 	else \
-		SWIFT_COLLECTIVE_DYNAMIC_LIBRARIES=1 SWIFTUSD_BUILD_FROM_SOURCE=1 swift package update; \
-		SWIFT_COLLECTIVE_DYNAMIC_LIBRARIES=1 SWIFTUSD_BUILD_FROM_SOURCE=1 swift-bundler run $(if $(IS_SKIP_TRUE),--skip-build) -c $(BUILD_CONFIG) $(APP_NAME) $(if $(USD_SCENE),-- --usd $(USD_SCENE)); \
+		$(UPDATE); \
+		$(OPEN_FILES) $(SOURCE_ENV) swift-bundler run $(if $(IS_SKIP_TRUE),--skip-build) -c $(BUILD_CONFIG) $(APP_NAME) $(if $(USD_SCENE),-- --usd $(USD_SCENE)); \
 	fi
 
 # Distribution builds, the one time certificate and account setup is at the top of each script.
@@ -61,14 +96,17 @@ IOS_PROFILE ?=
 BUILD_NUMBER ?= $(shell date +%Y%m%d%H%M)
 
 dmg: install
-	SWIFT_COLLECTIVE_DYNAMIC_LIBRARIES=1 SWIFTUSD_BUILD_FROM_SOURCE=1 swift package update
-	SWIFT_COLLECTIVE_DYNAMIC_LIBRARIES=1 SWIFTUSD_BUILD_FROM_SOURCE=1 swift-bundler bundle -c $(BUILD_CONFIG) $(APP_NAME)
+	$(UPDATE)
+	$(OPEN_FILES) $(SOURCE_ENV) swift-bundler bundle -c $(BUILD_CONFIG) $(APP_NAME)
 	Tools/Distribute/macos-dmg.sh .build/bundler/apps/$(APP_NAME)/$(APP_NAME).app $(DIST_DIR) "$(MAC_IDENTITY)" $(NOTARY_PROFILE)
 
 testflight: install
 	@if [ -z "$(IOS_PROFILE)" ]; then echo "set IOS_PROFILE to the App Store provisioning profile, see Tools/Distribute/ios-testflight.sh"; exit 1; fi
-	SWIFT_COLLECTIVE_DYNAMIC_LIBRARIES=1 SWIFTUSD_BUILD_FROM_SOURCE=1 swift package update
+	$(UPDATE)
 	APP_NAME=$(APP_NAME) BUILD_CONFIG=$(BUILD_CONFIG) Tools/Distribute/ios-testflight.sh $(IOS_PROFILE) $(DIST_DIR) "$(IOS_IDENTITY)" $(BUILD_NUMBER)
+
+universe:
+	@$(UNIVERSE)
 
 # The shader signer for hot reload, Tools/ShaderSign/.build/release/akari-sign once built
 signer:

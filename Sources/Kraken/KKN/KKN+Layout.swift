@@ -46,6 +46,7 @@ import HdAkari
 import HydraKit
 import simd
 import protocol SwiftCrossUI.ObservableObject
+import struct SwiftCrossUI.ViewSize
 #if os(macOS)
   import AppKit
   import UniformTypeIdentifiers
@@ -201,6 +202,12 @@ extension Kraken
 
     /// toggles in and out of the render camera's view, what numpad 0 does
     var toggleCamera: (@MainActor () -> Void)?
+
+    /// whether the orbit view projects parallel rays
+    @Published var orthographic = false
+
+    /// whether the orthographic view came from an axis snap, orbiting away then turns it back to perspective
+    var axisOrthographic = false
 
     /// bumped whenever the scene's prims change, for views listing them
     var sceneRevision = 0

@@ -62,6 +62,7 @@ extension Akari.RenderGraph
       Samplers.ptexHash
       Uniforms.ptexParams
       Uniforms.prevViewProj
+      Uniforms.proj
       Uniforms.currViewProj
       Uniforms.eyeToWorld
       Uniforms.frameIndex
@@ -205,6 +206,7 @@ extension Akari.RenderGraph
     var fragmentMSL: String
     {
       #"""
+      \#(ShaderLibrary.cameraMSL)
       \#(ShaderLibrary.styleMSL)
 
       /// atlas slot of the streamed tile keyed by a and b, all ones when it is not resident
@@ -372,7 +374,7 @@ extension Akari.RenderGraph
           float edge = min(e3.x, min(e3.y, e3.z));
           float wire = 1.0 - smoothstep(0.5, 1.2, edge) + exp(-edge * 0.9) * 0.2;
           if (styleTexel(u_primStyle, var.primId, 4).x > 0.0) {
-            wire += 0.35 * pow(1.0 - saturate(abs(dot(normalize(var.normalEye), normalize(var.posEye)))), 8.0);
+            wire += 0.35 * pow(1.0 - saturate(abs(dot(normalize(var.normalEye), towardEye(var.posEye, u_proj)))), 8.0);
           }
           if (wire < 0.02 && dither >= max(shadingModel, collapsed)) discard_fragment();
 

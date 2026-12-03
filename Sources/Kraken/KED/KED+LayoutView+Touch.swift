@@ -159,7 +159,7 @@ import HydraKit
         case .orbit:
           let d = gesture.translation(in: self)
           gesture.setTranslation(.zero, in: self)
-          layout.hydra.orbit(deltaYaw: Double(d.x) * 0.4, deltaPitch: Double(d.y) * 0.4)
+          layout.orbit(yaw: Double(d.x) * 0.4, pitch: Double(d.y) * 0.4)
         case .press:
           _ = pressMoved(to: p)
         case .pie:

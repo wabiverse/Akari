@@ -372,6 +372,8 @@ extension Kraken.SceneEdit
   /// `file` as an asset path from the layer `from`, relative when they share a folder above them
   nonisolated static func assetPath(_ file: String, from layer: SdfLayerHandle) -> String
   {
+    // the app folder changes with every install, so the bundled library goes through the search path
+    if let portable = Kraken.StageManager.libraryPath(file) { return portable }
     guard !layer.pointee.IsAnonymous() else { return file }
     let home = URL(fileURLWithPath: Kraken.Authoring.identifier(layer)).deletingLastPathComponent().standardizedFileURL.pathComponents
     let target = URL(fileURLWithPath: file).standardizedFileURL.pathComponents

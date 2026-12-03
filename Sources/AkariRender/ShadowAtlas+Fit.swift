@@ -130,9 +130,7 @@ extension Akari.ShadowAtlas
 
   static func resolveTechnique(camera: Akari.Camera) -> ShadowSettings.Technique
   {
-    let a = camera.projection[2, 2]
-    let isPerspective = abs(a - 1) > 1e-6 && abs(a + 1) > 1e-6
-    return isPerspective ? .clipmap : .cascaded
+    camera.isPerspective ? .clipmap : .cascaded
   }
 
   static func fitCascades(camera: Akari.Camera,
@@ -140,12 +138,9 @@ extension Akari.ShadowAtlas
                           sceneCorners: [SIMD3<Float>],
                           settings: ShadowSettings) -> DirectionalFit
   {
-    let projection = camera.projection
-    let a = projection[2, 2]
-    let b = projection[3, 2]
-    let isPerspective = abs(a - 1) > 1e-6 && abs(a + 1) > 1e-6
-    let clipNear: Float = isPerspective ? abs(b / (a - 1)) : 1e-3
-    let clipFar: Float = min(isPerspective ? abs(b / (a + 1)) : 100, camera.world(meters: settings.maxDistance))
+    let clip = camera.clipRange(within: nil)
+    let clipNear = max(clip.near, 1e-3)
+    let clipFar = max(min(clip.far, camera.world(meters: settings.maxDistance)), clipNear)
 
     let inverseView = camera.view.inverse()
     let cameraWorldPos = inverseView.transform(.zero)
@@ -166,13 +161,10 @@ extension Akari.ShadowAtlas
     else { return DirectionalFit(cascades: [], rotation: rotation, isClipmap: false) }
     let minDepthTilemapSize = 2 * (depthRangeInShadowSpace / maxTilemapPerShadows)
 
-    let px = projection[0, 0], py = projection[1, 1]
-    let halfWidthNear = abs(px) > 1e-6 ? clipNear / px : clipNear
-    let halfHeightNear = abs(py) > 1e-6 ? clipNear / py : clipNear
-    let divisor: Float = isPerspective ? clipNear : 1
-    var minDiagonalTilemapSize = 2 * (halfWidthNear * halfWidthNear
-      + halfHeightNear * halfHeightNear).squareRoot() / max(divisor, 1e-6)
-    if isPerspective { minDiagonalTilemapSize *= clipFar / clipNear }
+    // the view diagonal per unit depth over the clip range, or the constant diagonal of an orthographic view
+    var minDiagonalTilemapSize = camera.isPerspective
+      ? 2 * simd_length(camera.halfSize(at: 1)) * clipFar / clipNear
+      : 2 * simd_length(camera.halfSize(at: clipFar))
     minDiagonalTilemapSize = max(minDiagonalTilemapSize, 0.5)
 
     let level = Int((log2(max(minDepthTilemapSize, minDiagonalTilemapSize)) + 0.5).rounded(.up))
@@ -292,8 +284,8 @@ extension Akari.ShadowAtlas
     }
 
     let clip = camera.clipRange(within: (boundsMin, boundsMax))
-    let nearClip = camera.isPerspective ? clip.near : 1e-3
-    let farClip = camera.isPerspective ? clip.far : 100
+    let nearClip = max(clip.near, 1e-3)
+    let farClip = max(clip.far, nearClip)
 
     let frustum = viewFrustumSphere(camera, nearClip: nearClip, farClip: farClip)
     let frustumCenterWorld = inverseView.transform(frustum.center)
@@ -357,20 +349,17 @@ extension Akari.ShadowAtlas
   private static func viewFrustumSphere(_ camera: Akari.Camera, nearClip: Float, farClip: Float)
     -> (center: SIMD3<Float>, radius: Float)
   {
-    let px = camera.projection[0, 0]
-    let py = camera.projection[1, 1]
-    let halfWidthNear = abs(px) > 1e-6 ? nearClip / px : nearClip
-    let halfHeightNear = abs(py) > 1e-6 ? nearClip / py : nearClip
-    let farScale = nearClip > 1e-6 ? farClip / nearClip : 1
+    let near = camera.halfSize(at: nearClip)
+    let far = camera.halfSize(at: farClip)
     let corners = [
-      SIMD3<Float>(-halfWidthNear, -halfHeightNear, -nearClip),
-      SIMD3<Float>(halfWidthNear, -halfHeightNear, -nearClip),
-      SIMD3<Float>(halfWidthNear, halfHeightNear, -nearClip),
-      SIMD3<Float>(-halfWidthNear, halfHeightNear, -nearClip),
-      SIMD3<Float>(-halfWidthNear * farScale, -halfHeightNear * farScale, -farClip),
-      SIMD3<Float>(halfWidthNear * farScale, -halfHeightNear * farScale, -farClip),
-      SIMD3<Float>(halfWidthNear * farScale, halfHeightNear * farScale, -farClip),
-      SIMD3<Float>(-halfWidthNear * farScale, halfHeightNear * farScale, -farClip),
+      SIMD3<Float>(-near.x, -near.y, -nearClip),
+      SIMD3<Float>(near.x, -near.y, -nearClip),
+      SIMD3<Float>(near.x, near.y, -nearClip),
+      SIMD3<Float>(-near.x, near.y, -nearClip),
+      SIMD3<Float>(-far.x, -far.y, -farClip),
+      SIMD3<Float>(far.x, -far.y, -farClip),
+      SIMD3<Float>(far.x, far.y, -farClip),
+      SIMD3<Float>(-far.x, far.y, -farClip),
     ]
     var frustumCenter = SIMD3<Float>(repeating: 0)
     for c in corners

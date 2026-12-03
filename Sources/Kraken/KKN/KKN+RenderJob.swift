@@ -42,6 +42,7 @@ import AkariCore
 import AkariRender
 import HdAkari
 import ImageFormats
+import OpenUSDKit
 import protocol SwiftCrossUI.ObservableObject
 import class SwiftCrossUI.Published
 
@@ -146,6 +147,13 @@ extension Kraken
     @Published var customFrameRate: Bool
 
     @Published var camera: CameraChoice?
+    {
+      didSet { fitResolution() }
+    }
+
+    /// whether the render takes on the camera's shape instead of the size the stage or command line gave
+    private var resolutionFollowsCamera = true
+
     @Published var path: String
     @Published var format: OutputFormat?
     @Published var colorMode: ColorMode?
@@ -236,6 +244,8 @@ extension Kraken
       }
 
       if !arguments.background { installKeyMonitor() }
+      resolutionFollowsCamera = arguments.resolution == nil && !authored
+      fitResolution()
       syncAspect()
       syncPlayback()
 
@@ -269,7 +279,8 @@ extension Kraken
       soundtrack = track.isEmpty ? nil : track
 
       let defaults = OutputSettings()
-      if info.renderWidth > 0, info.renderHeight > 0
+      resolutionFollowsCamera = info.renderWidth <= 0 || info.renderHeight <= 0
+      if !resolutionFollowsCamera
       {
         resolutionX = Int(info.renderWidth)
         resolutionY = Int(info.renderHeight)
@@ -385,6 +396,19 @@ extension Kraken
     {
       playback.range = Double(frameStart) ... Double(max(frameEnd, frameStart))
       playback.frameRate = output.frameRate
+    }
+
+    /// shapes the render like the camera's aperture, keeping its longer side
+    private func fitResolution()
+    {
+      guard resolutionFollowsCamera, let path = camera?.path, let aspect = renderer.apertureAspect(of: path) else { return }
+
+      // movie encoders want even sizes
+      let long = max(resolutionX, resolutionY)
+      let short = max(2 * Int((Double(long) / max(aspect, 1 / aspect) / 2).rounded()), 2)
+      let (x, y) = aspect >= 1 ? (long, short) : (short, long)
+      if x != resolutionX { resolutionX = x }
+      if y != resolutionY { resolutionY = y }
     }
 
     private func syncAspect()

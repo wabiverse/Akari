@@ -81,6 +81,11 @@ extension Akari.LabFXEngine
 
     let (changed, removed) = drainMeshChanges(scene)
     lastGeometryRevision = scene.Revision()
+
+    // lights, the dome, the sky, volumes and styles count their own changes, meshes are drained instead
+    let revisions = [scene.LightRevision(), scene.DomeRevision(), scene.AtmosphereRevision(), scene.VolumeRevision(), scene.StyleRevision()]
+    if !changed.isEmpty || !removed.isEmpty || geometry.record.restyled || revisions != lastSceneRevisions { sceneEdits &+= 1 }
+    lastSceneRevisions = revisions
     if !changed.isEmpty || !removed.isEmpty || geometry.record.count == 0 || geometry.record.restyled || geometry.view.reframe
       || geometry.view.reframing != nil
     {
@@ -120,14 +125,18 @@ extension Akari.LabFXEngine
   {
     guard let atlas = renderParam.GetTextureAtlas() else { return }
 
+    let textureUploads = materialAtlas.uploads
     let (materialTex, colorTex, normalTex, emissiveTex) = materialAtlas.uploadIfNeeded(atlas)
+    if materialAtlas.uploads != textureUploads { sceneEdits &+= 1 }
     setSampler(.materialAtlas, materialTex)
     setSampler(.colorAtlas, colorTex)
     setSampler(.normalAtlas, normalTex)
     setSampler(.emissiveAtlas, emissiveTex)
 
+    let uploads = materialAtlas.uploads
     let constantsTex = materialAtlas.uploadConstants(atlas)
     setSampler(.materialConstants, constantsTex)
+    if materialAtlas.uploads != uploads { sceneEdits &+= 1 }
 
     probes.materials = (materialTex, colorTex, emissiveTex, constantsTex)
   }
@@ -440,13 +449,13 @@ extension Akari.LabFXEngine
   private func updateReframe(view: Akari.Matrix4, projection: Akari.Matrix4, eye: SIMD3<Float>)
   {
     let forward = simd_normalize(view.inverse().transform(SIMD3(0, 0, -1)) - eye)
-    let pixelScale = abs(projection.simd.columns.1.y) * Float(max(sizes.target.height, 1)) / 2
-    if eye != geometry.view.lastEye || forward != geometry.view.lastForward || pixelScale != geometry.view.lastPixelScale
+    let pixelSize = Akari.Camera(view: view, projection: projection).pixelSize(at: 1, viewportHeight: sizes.target.height)
+    if eye != geometry.view.lastEye || forward != geometry.view.lastForward || pixelSize != geometry.view.lastPixelSize
     {
       geometry.view.lastEye = eye
       geometry.view.lastForward = forward
-      if pixelScale != geometry.view.lastPixelScale { geometry.view.resized = Date() }
-      geometry.view.lastPixelScale = pixelScale
+      if pixelSize != geometry.view.lastPixelSize { geometry.view.resized = Date() }
+      geometry.view.lastPixelSize = pixelSize
       geometry.view.eyeMoved = Date()
     }
 
@@ -454,7 +463,7 @@ extension Akari.LabFXEngine
     if loadsInBackground, let recorded = geometry.view.camera, let bounds = sceneBounds,
        simd_distance(eye, recorded.eye) > simd_length(bounds.max - bounds.min) * 0.03
        || simd_dot(forward, recorded.forward) < cos(RecordCamera.margin)
-       || abs(log2(pixelScale / max(recorded.pixelScale, 1e-6))) > 0.25,
+       || abs(log2(pixelSize / max(recorded.pixelSize, 1e-9))) > 0.25,
        Date().timeIntervalSince(geometry.view.eyeMoved) > 0.5
     {
       geometry.view.reframe = true

@@ -18,6 +18,9 @@
 
 set -euo pipefail
 
+# swiftpm opens every openusd package at once, more files than the 256 a mac shell allows by default
+ulimit -Sn 10240 2>/dev/null || true
+
 profile="${1:?usage: ios-testflight.sh <profile.mobileprovision> <out dir> [identity] [build number]}"
 out="${2:?usage: ios-testflight.sh <profile.mobileprovision> <out dir> [identity] [build number]}"
 search="${3:-Apple Distribution}"

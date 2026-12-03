@@ -188,7 +188,7 @@ public extension Akari
       isZUp = zUp
 
       let fps = Pixar.HdAkariTimeCodesPerSecond(hydra.stage)
-      akari.labfx.waterTime = time / (fps > 0 ? fps : 24)
+      akari.labfx.waterTime = time / (fps > 0 ? fps : 24) * FinalRender.waterTimeScale(hydra.stage, time)
       akari.labfx.sceneFrameRate = fps > 0 ? fps : 24
       akari.labfx.fogSimRequest = { [hydra] in
         FinalRender.advanceFogSim(fogSim, stage: hydra.stage, to: time, zUp: zUp, framesPerSecond: fps, preview: true)
@@ -306,6 +306,7 @@ public extension Akari
                                  eye[2] + ahead[2] / length * distance)
       view.distance = distance
       view.gfCamera = saved.lens
+      view.orthographicFraming = saved.framing
       view.nearClipOverride = saved.near
       view.farClipOverride = saved.far
     }

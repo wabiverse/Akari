@@ -81,6 +81,16 @@ public extension Akari
     /// this frame's projection jitter, in g-buffer pixels.
     public var taaJitter = SIMD2<Float>(repeating: 0)
 
+    /// where on a glass light this final render sample traces from, nil in the viewport
+    public var causticLightSample: (point: SIMD2<Float>, spread: Float)?
+
+    /// how many points of each glass light the viewport traces from, 0 only uses the center
+    public var viewportCausticSamples = 0
+
+    /// counts every change to a frame besides the camera, so a still view starts over after an edit
+    public var sceneEdits: UInt64 = 0
+    var lastSceneRevisions: [UInt64] = []
+
     // buffers at the g-buffer's size, and at half of it.
 
     // the back layer sits beside the gbuffer and the reflection trace that reads it runs at the gbuffer's size
@@ -88,7 +98,7 @@ public extension Akari
                                                   .sunShadowRaw, .sunShadowAccum, .sunShadowHistory,
                                                   .sunShadowBlur, .sunShadowSoft,
                                                   .glassFront, .glassBack, .glassBehindFront, .glassBehindBack,
-                                                  .transparentBehind, .transparentBehindResolved]
+                                                  .transparentBehind]
 
     // the caustics are splatted over the frame and read back through a wide disc, so finer than half size is lost in the blur anyway
     private static let halfRenderBuffers: [Buffer] = [.glassSunCaustic, .glassLocalCaustic, .glassCausticAccum, .glassCausticHistory,

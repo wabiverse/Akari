@@ -39,6 +39,7 @@
  * ----------------------------------------------------------------- */
 
 import AkariCore
+import OpenUSDKit
 
 extension Akari.RenderGraph
 {
@@ -83,6 +84,7 @@ extension Akari.RenderGraph
       #"""
       const float PI = 3.14159265358979;
 
+      \#(ShaderLibrary.cameraGLSL)
       \#(ShaderLibrary.hizAtlasGLSL)
 
       vec3 finiteColor(vec3 c)
@@ -183,7 +185,7 @@ extension Akari.RenderGraph
         float noiseB = fract(float(seed >> 8) * 5.9604645e-8 + 0.61803398875 * float(frameIndex % 1024));
 
         vec3 N = normalize(n.xyz);
-        vec3 V = normalize(-P);
+        vec3 V = towardEye(P, u_proj);
         vec3 R = reflect(-V, sampleGGXVisible(N, V, roughness * roughness, vec2(noise, noiseB)));
         if (dot(R, N) <= 0.0) R = reflect(-V, N);
 
@@ -339,7 +341,7 @@ extension Akari.RenderGraph
 
         // the reflection is an image mirrored behind the surface, its step mirrored the same way, and its history waits where that image was
         mat3 invRot = transpose(mat3(u_view));
-        vec3 image = P + normalize(P) * length(hitEye - P);
+        vec3 image = P - towardEye(P, u_proj) * length(hitEye - P);
         vec3 imagePrev = image - (travel - 2.0 * dot(travel, N) * N);
         vec4 ip = u_prevViewProj * vec4(invRot * (imagePrev - u_view[3].xyz), 1.0);
         vec4 ic = u_proj * vec4(image, 1.0);
@@ -362,6 +364,7 @@ extension Akari.RenderGraph
       #"""
       constexpr constant float PI = 3.14159265358979;
 
+      \#(ShaderLibrary.cameraMSL)
       \#(ShaderLibrary.probeVolumeMSL)
 
       \#(ShaderLibrary.hizAtlasMSL)
@@ -449,7 +452,7 @@ extension Akari.RenderGraph
         float noiseB = fract(float(seed >> 8) * 5.9604645e-8 + 0.61803398875 * float(u.frameIndex % 1024));
 
         float3 N = normalize(n.xyz);
-        float3 V = normalize(-P);
+        float3 V = towardEye(P, u.u_proj);
         float3 R = reflect(-V, sampleGGXVisible(N, V, roughness * roughness, float2(noise, noiseB)));
         if (dot(R, N) <= 0.0) R = reflect(-V, N);
 
@@ -621,7 +624,7 @@ extension Akari.RenderGraph
         float3 travel = hitEye - was.xyz / was.w;
 
         // the reflection is an image mirrored behind the surface, its step mirrored the same way, and its history waits where that image was
-        float3 image = P + normalize(P) * length(hitEye - P);
+        float3 image = P - towardEye(P, u.u_proj) * length(hitEye - P);
         float3 imagePrev = image - (travel - 2.0 * dot(travel, N) * N);
         float4 ip = u.u_prevViewProj * float4(invRot * (imagePrev - u.u_view[3].xyz), 1.0);
         float4 ic = u.u_proj * float4(image, 1.0);

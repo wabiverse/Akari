@@ -192,7 +192,7 @@ extension Kraken.Modifiers
       { prim, _ in
         for parameter in kind.parameters where parameter.absolute
         {
-          write(prim, Tf.Token(parameter.key), parameter, parameter.defaults)
+          write(prim, Tf.Token(parameter.key), parameter, parameter.key == "subdivisionScheme" ? [schemeIndex(prim)] : parameter.defaults)
         }
 
         return true
@@ -286,6 +286,15 @@ extension Kraken.Modifiers
 
       return attribute.set(on)
     }
+  }
+
+  /// loop for a mesh of only triangles and catmull clark for everything else
+  nonisolated static func schemeIndex(_ prim: UsdPrim) -> Double
+  {
+    let counts = Kraken.SceneEdit.ints(Pixar.UsdGeomMesh(prim).GetFaceVertexCountsAttr(), Pixar.UsdTimeCode.Default())
+    let triangles = !counts.isEmpty && counts.allSatisfy { $0 == 3 }
+    let wanted = Tf.Token(triangles ? "loop" : "catmullClark")
+    return Double(schemes.firstIndex { $0.token == wanted } ?? 0)
   }
 
   /// writes values into the attribute named name on prim, creating it in the current edit target

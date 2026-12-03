@@ -54,20 +54,29 @@ public extension Bundle
    * nesting inside app bundles. */
   static func akariBundle(_ name: String) -> Bundle?
   {
-    let akariRoot = Bundle.main.resourcePath ?? ""
-    let base = ["\(akariRoot)/\(name).bundle", "\(akariRoot)/\(name).resources"]
+    let roots = [Bundle.main.resourcePath, akariImageDirectory?.path].compactMap(\.self)
+    let base = roots.flatMap { ["\($0)/\(name).bundle", "\($0)/\(name).resources"] }
       .first { FileManager.default.fileExists(atPath: $0) }
     guard let base else { return nil }
 
     return Bundle(path: "\(base)/Contents/Resources") ?? Bundle(path: base)
   }
 
+  /// the folder of the binary akari is linked into, where a hydra plugin keeps its resource bundles beside libAkari
+  static let akariImageDirectory: URL? = {
+    var info = Dl_info()
+    guard dladdr(#dsohandle, &info) != 0, let name = info.dli_fname else { return nil }
+
+    return URL(fileURLWithPath: String(cString: name)).resolvingSymlinksInPath().deletingLastPathComponent()
+  }()
+
   /**
    * Finds a resource a target copies into its resource bundle,
    * whichever layout the build left it in. */
   static func akariResource(_ resource: String, in name: String) -> URL?
   {
-    let roots = [Bundle.main.resourceURL, Bundle.main.bundleURL, Bundle.main.executableURL?.deletingLastPathComponent()]
+    let roots = [Bundle.main.resourceURL, Bundle.main.bundleURL, Bundle.main.executableURL?.deletingLastPathComponent(),
+                 akariImageDirectory]
       .compactMap(\.self)
     let containers = ["", "\(name).bundle", "\(name).resources"]
     let nests = ["", "Contents/Resources"]

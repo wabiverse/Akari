@@ -96,6 +96,10 @@ extension Akari.LabFXEngine
     case froxelHistory = "u_froxelHistory"
     case gamma
     case glass = "u_glass"
+    case causticSoft = "u_causticSoft"
+    case glassOccluderCount = "u_glassOccluderCount"
+    case glassOccluders = "u_glassOccluders"
+    case glassStill = "u_glassStill"
     case glassLights = "u_glassLights"
     case gridInvProj = "u_gridInvProj"
     case halfScale = "u_halfScale"
@@ -243,9 +247,12 @@ extension Akari.LabFXEngine
     case geometryInstancedBack = "geometry instanced back"
     case glassBackView = "glass back view"
     case glassBehindBackView = "glass behind back view"
+    case glassBehindFar = "glass behind far"
     case glassBehindFrontView = "glass behind front view"
+    case glassBehindNear = "glass behind near"
     case glassFar = "glass far"
     case glassFrontView = "glass front view"
+    case glassUpscaleDepth = "glass upscale depth"
     case glassLocalCaustics = "glass local caustics"
     case glassCausticTemporal = "glass caustic temporal"
     case glassCausticHistory = "glass caustic history"
@@ -253,6 +260,9 @@ extension Akari.LabFXEngine
     case glassNear = "glass near"
     case glassSunCaustics = "glass sun caustics"
     case glassSunTrace = "glass sun trace"
+    case glassStill = "glass still"
+    case glassStillApply = "glass still apply"
+    case glassStillHistory = "glass still history"
     case glassTransmit = "glass transmit"
     case gridOverlay = "grid overlay"
     case hiz
@@ -302,7 +312,6 @@ extension Akari.LabFXEngine
     case transparent
     case transparentApply = "transparent apply"
     case transparentBehind = "transparent behind"
-    case transparentBehindComposite = "transparent behind composite"
     case transparentClear = "transparent clear"
     case transparentComposite = "transparent composite"
     case upscale
@@ -335,6 +344,8 @@ extension Akari.LabFXEngine
     case glassCausticHistory
     case glassLocalCaustic
     case glassSunCaustic
+    case glassStill
+    case glassStillHistory
     case motionNeighbors
     case motionTiles
     case motionTiles8
@@ -361,7 +372,6 @@ extension Akari.LabFXEngine
     case tonemap
     case transparentAccum
     case transparentBehind
-    case transparentBehindResolved
     case transparentResolved
     case upscaleInput
     case volumeIntegrated
@@ -401,6 +411,8 @@ extension Akari.LabFXEngine
     case drawDynamicGeometryBack = "draw-dynamic-geometry-back"
     case drawStaticGeometryBack = "draw-static-geometry-back"
     case drawStaticInstancedGeometryBack = "draw-static-instanced-geometry-back"
+    case drawGlassBehindFar = "draw-glass-behind-far"
+    case drawGlassBehindNear = "draw-glass-behind-near"
     case drawGlassFar = "draw-glass-far"
     case drawGlassNear = "draw-glass-near"
     case drawGlassTransmit = "draw-glass-transmit"

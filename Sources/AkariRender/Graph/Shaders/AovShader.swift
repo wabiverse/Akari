@@ -51,6 +51,8 @@ extension Akari.RenderGraph
     {
       Sampler(GBuffer.position)
       Sampler(GBuffer.normal)
+      Sampler(GlassFrontBuffer.glassFront)
+      Uniforms.glass
       Uniforms.aovProjection
       Uniforms.renderScale
     }
@@ -74,6 +76,14 @@ extension Akari.RenderGraph
         uint2 pixel = uint2(gl_FragCoord.xy * u_renderScale.xy);
         float4 p = u_position_texture.read(pixel);
         bool hit = u_normal_texture.read(pixel).a >= 0.5;
+
+        // the nearest glass in front picks as itself, its view keeps the prim id one past in w
+        float4 glass = u_glass.z > 0.5 ? u_glassFront_texture.read(pixel) : float4(0.0);
+        if (glass.w > 0.5 && (!hit || glass.z > p.z)) {
+          p = float4(glass.xyz, glass.w - 1.0);
+          hit = true;
+        }
+
         float ndc = (u_aovProjection.x * p.z + u_aovProjection.y) / max(-p.z, 1e-6);
         o_aovPrimId_texture = int4(hit ? int(round(p.w)) : -1);
         o_aovInstanceId_texture = int4(-1);

@@ -355,7 +355,7 @@ extension Kraken
         case "stats":
           // what the fps counter shows, averaged over the last second
           guard let stats = layout.driver?.snapshot() else { throw Failure("no viewport is drawing") }
-          return ["fps": stats.framesPerSecond, "ms": stats.frameMilliseconds]
+          return ["fps": stats.framesPerSecond, "ms": stats.frameMilliseconds, "scale": stats.renderScale]
         case "camera":
           // the script aims the view itself from here on
           follow = false
@@ -386,6 +386,20 @@ extension Kraken
           let on = args["on"] as? Bool ?? true
           settings.edit { $0.light.showsSky = on }
           return on
+        case "upscaler":
+          // which upscaler the viewport uses, answers with the one in use
+          guard let settings = layout.settings else { throw Failure("no render settings to change") }
+          if let name = args["name"] as? String
+          {
+            guard let upscaler = Upscaler(rawValue: name) else
+            {
+              throw Failure("upscaler is one of \(Upscaler.allCases.map(\.rawValue).joined(separator: ", "))")
+            }
+
+            settings.edit { $0.upscaler = upscaler }
+          }
+
+          return settings.current.upscaler.rawValue
         case "renderer":
           // names a hydra renderer to draw the viewport with, either way answers with the one in use and the choices
           guard let settings = layout.settings else { throw Failure("no render settings to change") }
@@ -1172,16 +1186,17 @@ extension Kraken
     {
       switch name
       {
-        case "front": layout.hydra.setStandardView(.front)
-        case "back": layout.hydra.setStandardView(.back)
-        case "top": layout.hydra.setStandardView(.top)
-        case "bottom": layout.hydra.setStandardView(.bottom)
-        case "right": layout.hydra.setStandardView(.right)
-        case "left": layout.hydra.setStandardView(.left)
+        case "front": layout.view(along: .front)
+        case "back": layout.view(along: .back)
+        case "top": layout.view(along: .top)
+        case "bottom": layout.view(along: .bottom)
+        case "right": layout.view(along: .right)
+        case "left": layout.view(along: .left)
         case "all": layout.frameAll()
         case "selected": layout.frameSelected()
         case "camera": layout.toggleCamera?()
-        default: throw Failure("view is front, back, top, bottom, right, left, all, selected or camera")
+        case "orthographic": layout.toggleOrthographic()
+        default: throw Failure("view is front, back, top, bottom, right, left, all, selected, camera or orthographic")
       }
     }
   }

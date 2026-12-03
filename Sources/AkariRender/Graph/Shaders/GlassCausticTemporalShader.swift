@@ -57,6 +57,8 @@ extension Akari.RenderGraph
       Sampler(GBuffer.normal)
       Sampler(GBuffer.velocity)
       Uniforms.taa
+      Uniforms.glass
+      Uniforms.causticSoft
       Uniforms.invProj
       Uniforms.frameIndex
     }
@@ -98,7 +100,8 @@ extension Akari.RenderGraph
         bool fresh = !surface || u_taa.x < 0.5 || u_taa.y > 0.5 || offscreen || uncovered;
 
         // caustics keep ten frames or more since they stay on surfaces the reprojection follows
-        float alpha = clamp(u_taa.z, 0.05, 0.1);
+        // a still view averages its samples evenly and then holds the result
+        float alpha = u_glass.w != 0.0 ? max(u_glass.w, 0.0) : clamp(u_taa.z, 0.05, 0.1);
         o_glassSunCausticAccum_texture = vec4(causticHistory(u_glassSunCaustic_texture, u_glassSunCausticHistory_texture,
                                                              pixel, size, prevUV, fresh, alpha), depth);
         o_glassLocalCausticAccum_texture = vec4(causticHistory(u_glassLocalCaustic_texture, u_glassLocalCausticHistory_texture,
@@ -110,7 +113,7 @@ extension Akari.RenderGraph
       // the sun and local light caustics at pixel, softened through one shared disc of taps
       void softCaustics(texture2d<float> sunCaustic, texture2d<float> localCaustic, bool wantSun, bool wantLocal,
                         texture2d<float> positions, texture2d<float> normals, uint2 pixel, float3 posEye, float3 normalEye,
-                        float4x4 invProj, float noise, thread float3& sun, thread float3& local)
+                        float4x4 invProj, float noise, float soften, thread float3& sun, thread float3& local)
       {
         sun = float3(0.0);
         local = float3(0.0);
@@ -122,7 +125,7 @@ extension Akari.RenderGraph
         float2 perCausticPixel = gbufferSize / max(size, float2(1.0));
         float2 here = (float2(pixel) + 0.5) / perCausticPixel;
         float pixelSize = 2.0 * abs(posEye.z) * abs(invProj[1][1]) / size.y;
-        float radius = clamp(0.05 / max(pixelSize, 1e-6), 1.0, 32.0);
+        float radius = clamp(soften / max(pixelSize, 1e-6), 1.0, 32.0);
         float turn = 6.2831853 * noise;
 
         // most of the frame has no caustic nearby, so the disc is probed first and a pixel with nothing in reach is done
@@ -191,7 +194,7 @@ extension Akari.RenderGraph
         float3 sun = float3(0.0), local = float3(0.0);
         if (surface) {
           softCaustics(u_glassSunCaustic_texture, u_glassLocalCaustic_texture, true, true, u_position_texture, u_normal_texture,
-                       g, posEye, normalize(normal.xyz), u_invProj, noise, sun, local);
+                       g, posEye, normalize(normal.xyz), u_invProj, noise, u_causticSoft.x, sun, local);
         }
 
         bool shutter = u_taa.w > 0.5;
@@ -202,7 +205,8 @@ extension Akari.RenderGraph
         bool fresh = !surface || u_taa.x < 0.5 || u_taa.y > 0.5 || offscreen || uncovered;
 
         // caustics keep ten frames or more since they stay on surfaces the reprojection follows
-        float alpha = clamp(u_taa.z, 0.05, 0.1);
+        // a still view averages its samples evenly and then holds the result
+        float alpha = u_glass.w != 0.0 ? max(u_glass.w, 0.0) : clamp(u_taa.z, 0.05, 0.1);
         o_glassSunCausticAccum_texture = float4(causticHistory(sun, u_glassSunCausticHistory_texture,
                                                                u_glassSunCausticHistory_texture_smp, prevUV, fresh, alpha), depth);
         o_glassLocalCausticAccum_texture = float4(causticHistory(local, u_glassLocalCausticHistory_texture,

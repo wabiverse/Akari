@@ -4,3 +4,12 @@ DerivedData/
 *.xcodeproj
 *.xcworkspace
 .DS_Store
+universe.json
+/Packages/
+xcuserdata/
+*.xcuserstate
+__pycache__/
+*.pyc
+*.swp
+.vscode/
+.idea/

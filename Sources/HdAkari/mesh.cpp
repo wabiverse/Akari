@@ -614,7 +614,7 @@ HdAkariMesh::Sync(HdSceneDelegate *sceneDelegate,
 
     if (_subdivision) {
       VtValue refined;
-      pointsVal = _subdivision->RefineVertex(pointsVal, false, &refined) ? refined : VtValue();
+      pointsVal = _subdivision->RefinePoints(pointsVal, &refined) ? refined : VtValue();
     }
 
     if (pointsVal.IsHolding<VtVec3fArray>() &&
@@ -634,8 +634,6 @@ HdAkariMesh::Sync(HdSceneDelegate *sceneDelegate,
   data.doubleSided = sceneDelegate->GetDoubleSided(id);
 
   HdMeshTopology topology = GetMeshTopology(sceneDelegate);
-  data.smooth = topology.GetScheme() == PxOsdOpenSubdivTokens->catmullClark ||
-                topology.GetScheme() == PxOsdOpenSubdivTokens->loop;
   _baseTopologyHash = topology.ComputeHash();
   _materialId = sceneDelegate->GetMaterialId(id);
 
@@ -686,7 +684,7 @@ HdAkariMesh::Sync(HdSceneDelegate *sceneDelegate,
     tagged.SetSubdivTags(sceneDelegate->GetSubdivTags(id));
     _subdivision = HdAkariSubdivision::Create(tagged, level, FaceVaryingChannels(sceneDelegate, id, topology));
     VtValue refinedPoints;
-    if (_subdivision && _subdivision->RefineVertex(VtValue(data.points), false, &refinedPoints)) {
+    if (_subdivision && _subdivision->RefinePoints(VtValue(data.points), &refinedPoints)) {
       topology = _subdivision->GetTopology();
       data.points = refinedPoints.UncheckedGet<VtVec3fArray>();
       _refinedFaces = topology.GetNumFaces();
@@ -737,12 +735,13 @@ HdAkariMesh::Sync(HdSceneDelegate *sceneDelegate,
   // a glowing mesh can light only diffuse or only specular, as a cross polarized studio does
   if (data.emitter) HdAkariPrimLightLobes(id, &data.lightDiffuse, &data.lightSpecular);
 
-  // a polygon mesh shades with the normals it authors and flat without them, a subdivision surface makes its own
+  // a polygon mesh shades with the normals it authors
   if (!_subdivision && cage.GetScheme() == PxOsdOpenSubdivTokens->none) {
     data.normals = CornerNormals(sceneDelegate, id, meshUtil, data.triangleIndices, primitiveParams);
   }
 
-  data.faceted = !data.smooth && data.normals.empty();
+  // only a refined surface is smooth everywhere, a cage keeps edges sharper than 30 degrees
+  data.smooth = _subdivision != nullptr;
   _authoredNormals = !data.normals.empty();
   data.contentKey = HdAkariMeshContentKey(data);
 

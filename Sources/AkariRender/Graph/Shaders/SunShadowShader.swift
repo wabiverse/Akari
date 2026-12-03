@@ -71,6 +71,7 @@ extension Akari.RenderGraph
     }
 
     let fragmentGLSL = #"""
+      \#(ShaderLibrary.cameraGLSL)
       \#(ShaderLibrary.sunShadowGLSL)
 
       // screen space contact shadow toward the sun, 0 when something on screen blocks it.
@@ -127,13 +128,14 @@ extension Akari.RenderGraph
         }
 
         // soft edge width on screen from the blocker distance and the sun's apparent size.
-        float spread = blocker > 0.0 ? tan(u_sunDirection.w) * blocker * u_proj[1][1]
-                                       * float(textureSize(u_position_texture, 0).y) / (2.0 * abs(posEye.z)) : 0.0;
+        float pixel = pixelSizeAt(abs(posEye.z), u_proj, float(textureSize(u_position_texture, 0).y));
+        float spread = blocker > 0.0 ? tan(u_sunDirection.w) * blocker / pixel : 0.0;
         o_sunShadowRaw_texture = vec4(visibility, min(spread, 48.0), 0.0, 0.0);
       }
       """#
 
     let fragmentMSL = #"""
+      \#(ShaderLibrary.cameraMSL)
       \#(ShaderLibrary.sunShadowMSL)
 
       // screen space contact shadow toward the sun, 0 when something on screen blocks it.
@@ -202,8 +204,8 @@ extension Akari.RenderGraph
             if (glass < 1.0 && blocker <= 0.0) blocker = behind;
 
             // soft edge width on screen from the blocker distance and the sun's apparent size.
-            float spread = blocker > 0.0 ? tan(u_sunDirection.w) * blocker * u_proj[1][1]
-                                           * float(u_position_texture.get_height()) / (2.0 * abs(posEye.z)) : 0.0;
+            float pixel = pixelSizeAt(abs(posEye.z), u_proj, float(u_position_texture.get_height()));
+            float spread = blocker > 0.0 ? tan(u_sunDirection.w) * blocker / pixel : 0.0;
             o_sunShadowRaw_texture = float4(visibility, min(spread, 48.0), 0.0, 0.0);
           }
         }

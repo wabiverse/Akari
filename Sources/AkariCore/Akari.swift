@@ -41,7 +41,7 @@
 public enum Akari
 {
   /// semantic version of akari.
-  public static let version = "0.0.8"
+  public static let version = "0.0.9"
 
   /// for renderer registration display names.
   public static let tagline = "A real-time PBR render engine for Hydra."

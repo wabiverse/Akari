@@ -64,6 +64,7 @@ extension Akari.RenderGraph
     }
 
     let fragmentGLSL = #"""
+      \#(ShaderLibrary.cameraGLSL)
       \#(ShaderLibrary.atmosphereGLSL)
       void main()
       {
@@ -71,8 +72,8 @@ extension Akari.RenderGraph
         ivec2 px = ivec2(gl_FragCoord.xy);
         int slice = (px.y / 32) * 8 + px.x / 32;
         vec2 local = (vec2(px % 32) + 0.5) / 32.0;
-        vec4 e = u_invProj * vec4(local * 2.0 - 1.0, -1.0, 1.0);
-        vec3 d = normalize(transpose(mat3(u_view)) * (e.xyz / e.w));
+        vec3 rayEye = eyeRay(local * 2.0 - 1.0, u_invProj);
+        vec3 d = transpose(mat3(u_view)) * rayEye;
         float f = (float(slice) + 0.5) / 32.0;
         float h = max(u_atmosCamera.w, 1e-3);
         AtmosphereScatter sc = atmosphereIntegrate(a, normalize(u_atmosCamera.xyz) * (a.bottom + h), d, normalize(u_sunDirection.xyz),
@@ -83,6 +84,7 @@ extension Akari.RenderGraph
       """#
 
     let fragmentMSL = #"""
+      \#(ShaderLibrary.cameraMSL)
       \#(ShaderLibrary.atmosphereMSL)
 
       //@main
@@ -91,13 +93,13 @@ extension Akari.RenderGraph
         int2 px = int2(gl_FragCoord.xy);
         int slice = (px.y / 32) * 8 + px.x / 32;
         float2 local = (float2(px % 32) + 0.5) / 32.0;
-        float4 e = u_invProj * float4(local * 2.0 - 1.0, -1.0, 1.0);
+        float3 rayEye = eyeRay(local * 2.0 - 1.0, u_invProj);
         float3x3 invView = float3x3(
           float3(u_view[0][0], u_view[1][0], u_view[2][0]),
           float3(u_view[0][1], u_view[1][1], u_view[2][1]),
           float3(u_view[0][2], u_view[1][2], u_view[2][2])
         );
-        float3 d = normalize(invView * (e.xyz / e.w));
+        float3 d = invView * rayEye;
         float f = (float(slice) + 0.5) / 32.0;
         float h = max(u_atmosCamera.w, 1e-3);
         AtmosphereScatter sc = atmosphereIntegrate(a, normalize(u_atmosCamera.xyz) * (a.bottom + h), d, normalize(u_sunDirection.xyz),

@@ -48,7 +48,16 @@ extension Akari.LabFXEngine
   {
     enum Map: String, CaseIterable
     {
-      case near, far, transmit
+      case near, far, transmit, behindNear, behindFar
+
+      /// keeps the farthest glass instead of the nearest
+      var keepsFarthest: Bool { self == .far || self == .behindFar }
+
+      /// reads another map of the same tile to tell one glass from another
+      var readsLayer: Bool { self != .near }
+
+      /// reads the glass behind the nearest too
+      var readsBehind: Bool { self == .transmit }
     }
 
     private var shaders: [Map: GLuint] = [:]
@@ -121,11 +130,13 @@ extension Akari.LabFXEngine
 
     /// replays `capture` once per run of lights into the current pass's glass atlas
     func draw(_ map: Map, frames: [GlassFrame], capture: LabGLCaptureBuffer,
-              materials: (material: GLuint, color: GLuint, constants: GLuint), styles: GLuint, ior: Float)
+              materials: (material: GLuint, color: GLuint, constants: GLuint), styles: GLuint,
+              layer: GLuint, behindLayer: GLuint, ior: Float)
     {
       guard
         !frames.isEmpty, prepare(), let shader = shaders[map],
-        materials.material != 0, materials.color != 0, materials.constants != 0, styles != 0
+        materials.material != 0, materials.color != 0, materials.constants != 0, styles != 0,
+        !map.readsLayer || layer != 0, !map.readsBehind || behindLayer != 0
       else { return }
 
       gl.useShader(shader)
@@ -140,6 +151,8 @@ extension Akari.LabFXEngine
       gl.setShaderImageArgument(shader, bufferIndex: 6, texture: materials.color)
       gl.setShaderImageArgument(shader, bufferIndex: 7, texture: materials.constants)
       gl.setShaderImageArgument(shader, bufferIndex: 8, texture: styles)
+      if map.readsLayer { gl.setShaderImageArgument(shader, bufferIndex: 9, texture: layer) }
+      if map.readsBehind { gl.setShaderImageArgument(shader, bufferIndex: 10, texture: behindLayer) }
       gl.setShaderVertexBuffer(shader, index: 7, buffer: lightBuffers[ring])
 
       let tile = Int32(Akari.RenderGraph.GlassAtlas.tile)
@@ -244,7 +257,7 @@ extension Akari.LabFXEngine
                                    : float4(0.0);
         out.light = light;
         out.position = toMap * world;
-        \#(map == .far ? "// flipping reversed depth keeps the farthest glass\n  out.position.z = out.position.w - out.position.z;" : "")
+        \#(map.keepsFarthest ? "// flipping reversed depth keeps the farthest glass\n  out.position.z = out.position.w - out.position.z;" : "")
         return out;
       }
 
@@ -298,20 +311,46 @@ extension Akari.LabFXEngine
       {
         case .near:
           output = "struct Out { float4 surface [[color(0)]]; float4 normal [[color(1)]]; };"
-          body = "return { float4(in.posWorld, glassDistance(in)), float4(normalize(in.normalWorld), 1.0) };"
-        case .far:
+
+          // which glass this is in the normal's w, small enough for a half float to hold exactly
+          body = "return { float4(in.posWorld, glassDistance(in)), float4(normalize(in.normalWorld), float(id % 2047 + 1)) };"
+        case .far, .behindFar:
           output = "struct Out { float distance [[color(0)]]; float4 normal [[color(1)]]; };"
-          body = "return { glassDistance(in), float4(normalize(in.normalWorld), 1.0) };"
+          body = #"""
+            // only the far side of the glass this layer holds
+            if (abs(layer.image.read(uint2(in.position.xy)).w - float(id % 2047 + 1)) > 0.5) discard_fragment();
+
+            return { glassDistance(in), float4(normalize(in.normalWorld), float(id % 2047 + 1)) };
+            """#
+        case .behindNear:
+          output = "struct Out { float4 surface [[color(0)]]; float4 normal [[color(1)]]; };"
+          body = #"""
+            // the nearest glass behind the one nearest the light
+            float nearest = layer.image.read(uint2(in.position.xy)).w;
+            if (nearest < 0.5 || abs(nearest - float(id % 2047 + 1)) < 0.5) discard_fragment();
+
+            return { float4(in.posWorld, glassDistance(in)), float4(normalize(in.normalWorld), float(id % 2047 + 1)) };
+            """#
         case .transmit:
-          output = "struct Out { float4 transmit [[color(0)]]; };"
+          output = "struct Out { float4 transmit [[color(0)]]; float4 behind [[color(1)]]; };"
           body = #"""
             float alpha = surface.a;
 
             // what each surface's tint and opacity let through, the trace removes what reflects at the angles its rays cross
             float3 transmit = (1.0 - alpha) * mix(float3(1.0), surface.rgb, 1.0 - alpha);
-            return { float4(-log(max(transmit, float3(1e-4))), 1.0) };
+            float3 depth = -log(max(transmit, float3(1e-4)));
+
+            // kept apart for the nearest glass and the one behind it, so light only takes the tint it passed through
+            float self = float(id % 2047 + 1);
+            bool nearest = abs(layer.image.read(uint2(in.position.xy)).w - self) < 0.5;
+            bool behind = abs(behindLayer.image.read(uint2(in.position.xy)).w - self) < 0.5;
+            return { float4(nearest ? depth : float3(0.0), 1.0), float4(behind ? depth : float3(0.0), 1.0) };
             """#
       }
+
+      var layers = ""
+      if map.readsLayer { layers += ",\n                               constant Image& layer [[buffer(9)]]" }
+      if map.readsBehind { layers += ",\n                               constant Image& behindLayer [[buffer(10)]]" }
 
       return #"""
         \#(output)
@@ -327,7 +366,7 @@ extension Akari.LabFXEngine
                                constant Image& materials [[buffer(5)]],
                                constant Image& colors [[buffer(6)]],
                                constant Image& constants [[buffer(7)]],
-                               constant Image& styles [[buffer(8)]])
+                               constant Image& styles [[buffer(8)]]\#(layers))
         {
           // only prims marked transparent in texel 4 of the style texture are glass, a glowing shell counts as light
           int id = int(in.primId + 0.5);
@@ -355,10 +394,19 @@ extension Akari.LabFXEngine
       geometry.deformer.hasGlass, !geometry.dynamicBatch.isEmpty, let capture = geometry.dynamicCapture
     else { return }
 
+    // the later maps tell glasses apart by the ids in the maps drawn before them
+    let textures = transparency.glassTextures
+    let layer: GLuint = switch map
+    {
+      case .far, .behindNear, .transmit: textures.near.normal
+      case .behindFar: textures.behindNear.normal
+      case .near: 0
+    }
+
     let materials = probes.materials
     glassMaps.draw(map, frames: transparency.glass, capture: capture,
                    materials: (materials.material, materials.color, materials.constants), styles: styles.texture,
-                   ior: Self.transparencyIOR)
+                   layer: layer, behindLayer: map == .transmit ? textures.behindNear.normal : 0, ior: Self.transparencyIOR)
   }
 
   func attachGlassMaps()
@@ -367,6 +415,8 @@ extension Akari.LabFXEngine
     runtime.setPassCallback(.drawGlassNear, callback: akariDrawGlassNear, userdata: userdata)
     runtime.setPassCallback(.drawGlassFar, callback: akariDrawGlassFar, userdata: userdata)
     runtime.setPassCallback(.drawGlassTransmit, callback: akariDrawGlassTransmit, userdata: userdata)
+    runtime.setPassCallback(.drawGlassBehindNear, callback: akariDrawGlassBehindNear, userdata: userdata)
+    runtime.setPassCallback(.drawGlassBehindFar, callback: akariDrawGlassBehindFar, userdata: userdata)
   }
 }
 
@@ -389,4 +439,14 @@ private func akariDrawGlassFar(_ userdata: UnsafeMutableRawPointer?, _: Int32, _
 private func akariDrawGlassTransmit(_ userdata: UnsafeMutableRawPointer?, _: Int32, _: Int32)
 {
   engine(userdata)?.drawGlass(.transmit)
+}
+
+private func akariDrawGlassBehindNear(_ userdata: UnsafeMutableRawPointer?, _: Int32, _: Int32)
+{
+  engine(userdata)?.drawGlass(.behindNear)
+}
+
+private func akariDrawGlassBehindFar(_ userdata: UnsafeMutableRawPointer?, _: Int32, _: Int32)
+{
+  engine(userdata)?.drawGlass(.behindFar)
 }

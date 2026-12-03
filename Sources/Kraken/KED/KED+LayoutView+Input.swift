@@ -305,7 +305,7 @@ import SwiftCrossUI
       }
       else
       {
-        hydra.orbit(deltaYaw: dx * 0.4, deltaPitch: dy * 0.4)
+        layout.orbit(yaw: dx * 0.4, pitch: dy * 0.4)
       }
     }
 
@@ -358,6 +358,14 @@ import SwiftCrossUI
         case (65, _), (_, "."):
           guard !shift else { fallthrough }
           layout.frameSelected()
+        case (83, _):
+          layout.view(along: ctrl ? .back : .front)
+        case (85, _):
+          layout.view(along: ctrl ? .left : .right)
+        case (89, _):
+          layout.view(along: ctrl ? .bottom : .top)
+        case (87, _):
+          layout.toggleOrthographic()
         case (82, _), (29, _):
           guard !edit || ctrl else { fallthrough }
           if ctrl, alt

@@ -62,6 +62,7 @@ extension Akari.RenderGraph
     }
 
     let fragmentGLSL = #"""
+      \#(ShaderLibrary.cameraGLSL)
       const float PI = 3.14159265358979;
 
       ivec2 ssgiPyramidOffset(int lod, ivec2 full)
@@ -108,14 +109,14 @@ extension Akari.RenderGraph
         vec3 P = viewPosition(uv, zc);
         vec4 normalRoughness = texelFetch(u_ssgiNormal_texture, hp, 0);
         vec3 N = normalRoughness.xyz;
-        vec3 V = normalize(-P);
+        vec3 V = towardEye(P, u_proj);
         float alpha = clamp(normalRoughness.w, 0.045, 1.0);
         alpha *= alpha;
         vec3 Rd = normalize(mix(reflect(-V, N), N, alpha * alpha));
 
         vec2 noisePixel = gl_FragCoord.xy + 5.588238 * float(frameIndex % 64);
         float noise = fract(52.9829189 * fract(dot(noisePixel, vec2(0.06711056, 0.00583715))));
-        vec2 scale = vec2(u_proj[0][0], u_proj[1][1]) * 0.5 * u_ssgi.x / max(-P.z, 1e-3);
+        vec2 scale = vec2(u_proj[0][0], u_proj[1][1]) * 0.5 * u_ssgi.x / depthDivide(-P.z, u_proj, 1e-3);
         scale *= min(1.0, 0.25 / max(length(scale), 1e-6));
 
         vec3 lighting = vec3(0.0);
@@ -195,6 +196,7 @@ extension Akari.RenderGraph
       """#
 
     let fragmentMSL = #"""
+      \#(ShaderLibrary.cameraMSL)
       constexpr constant float PI = 3.14159265358979;
 
       int2 ssgiPyramidOffset(int lod, int2 full)
@@ -239,14 +241,14 @@ extension Akari.RenderGraph
           float3 P = viewPosition(uv, zc, u_proj);
           float4 normalRoughness = u_ssgiNormal_texture.read(uint2(hp));
           float3 N = normalRoughness.xyz;
-          float3 V = normalize(-P);
+          float3 V = towardEye(P, u_proj);
           float alpha = clamp(normalRoughness.w, 0.045, 1.0);
           alpha *= alpha;
           float3 Rd = normalize(mix(reflect(-V, N), N, alpha * alpha));
 
           float2 noisePixel = gl_FragCoord.xy + 5.588238 * float(frameIndex % 64);
           float noise = fract(52.9829189 * fract(dot(noisePixel, float2(0.06711056, 0.00583715))));
-          float2 scale = float2(u_proj[0][0], u_proj[1][1]) * 0.5 * u_ssgi.x / max(-P.z, 1e-3);
+          float2 scale = float2(u_proj[0][0], u_proj[1][1]) * 0.5 * u_ssgi.x / depthDivide(-P.z, u_proj, 1e-3);
           scale *= min(1.0, 0.25 / max(length(scale), 1e-6));
 
           float3 lighting = float3(0.0);

@@ -72,6 +72,12 @@ extension Akari.ShadowAtlas
     kernels[.dilateUsageDirectional].dispatch(Self.maxDirectionalTilemaps)
   }
 
+  /// how wide a pixel is at unit depth for a target height, and whether depth changes it
+  private static func film(_ camera: Akari.Camera, height: Int) -> SIMD4<Float>
+  {
+    SIMD4(camera.pixelSize(at: 1, viewportHeight: height), camera.isOrthographic ? 1 : 0, 0, 0)
+  }
+
   func dispatchTagUsagePunctual(gbufferPosition: GLuint,
                                 invView: Akari.Matrix4,
                                 screenWidth: Int,
@@ -84,10 +90,8 @@ extension Akari.ShadowAtlas
     let kernel = kernels[.tagUsagePunctual]
     kernel.set(.invView, invView)
     setLightPositions(kernel, lights: lights, lightCount: lightCount)
-    let filmPixelRadius: Float = camera.projection[1, 1] > 1e-6
-      ? 2 / (camera.projection[1, 1] * Float(footprintHeight))
-      : 0
-    kernel.set(.params, SIMD4<Float>(filmPixelRadius, Float(screenWidth), Float(screenHeight), Float(lightCount)))
+    kernel.set(.params, SIMD4<Float>(Float(screenWidth), Float(screenHeight), Float(lightCount), 0))
+    kernel.set(.film, Self.film(camera, height: footprintHeight))
 
     kernel.sample(gbufferPosition, at: 0)
     kernel.bind(buffers[.tiles])
@@ -120,10 +124,8 @@ extension Akari.ShadowAtlas
     kernel.set(.directionalRefOffset, SIMD4<Float>(sun.refOffset.x, sun.refOffset.y, sun.refOffset.z, sun.lodBias))
     setLightPositions(kernel, lights: lights, lightCount: lightCount)
     kernel.set(.volume, SIMD4<Float>(volume.near, volume.far, Float(volume.gridWidth), Float(volume.gridHeight)))
-    let froxelPixelRadius: Float = camera.projection[1, 1] > 1e-6
-      ? 2 / (camera.projection[1, 1] * Float(volume.gridHeight))
-      : 0
-    kernel.set(.params, SIMD4<Float>(froxelPixelRadius, Float(lightCount), Float(directionalHistory.slots.count), sun.isClipmap ? 1 : 0))
+    kernel.set(.params, SIMD4<Float>(Float(lightCount), Float(directionalHistory.slots.count), sun.isClipmap ? 1 : 0, 0))
+    kernel.set(.film, Self.film(camera, height: volume.gridHeight))
     kernel.set(.lodRange, SIMD4<Float>(Float(sun.lodMin), Float(sun.lodMax), Float(max(volume.sunLevelBias, 0)), 0))
 
     kernel.sample(volume.depthTexture, at: 0)

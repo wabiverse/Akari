@@ -50,8 +50,8 @@
 # include <PxOsd/refinerFactory.h>
 # include <PxOsd/tokens.h>
 # include <Vt/array.h>
-# include <OpenSubdiv/OSDAdaptivePrimvarRefiner.h>
-# include <OpenSubdiv/OSDAdaptiveStencilTableFactory.h>
+# include <opensubdiv/far/primvarRefiner.h>
+# include <opensubdiv/far/stencilTableFactory.h>
 #else
 # include <pxr/pxr.h>
 # include <pxr/base/gf/vec2f.h>
@@ -170,6 +170,35 @@ bool RefineFaceVaryingArray(Far::TopologyRefiner const &far, int channel, VtArra
   return true;
 }
 
+/// a refined point as weights on the cage points, so the limit can be taken of stencils too
+struct Weights {
+  std::vector<std::pair<int, float>> terms;
+
+  void Clear(void * = nullptr) { terms.clear(); }
+
+  void AddWithWeight(Weights const &src, float weight)
+  {
+    for (auto const &[index, value] : src.terms) terms.emplace_back(index, value * weight);
+  }
+
+  // folds repeated cage points into one term each
+  void Merge()
+  {
+    std::sort(terms.begin(), terms.end());
+
+    size_t kept = 0;
+    for (size_t i = 0; i < terms.size(); ++i) {
+      if (kept > 0 && terms[kept - 1].first == terms[i].first) {
+        terms[kept - 1].second += terms[i].second;
+      } else {
+        terms[kept++] = terms[i];
+      }
+    }
+
+    terms.resize(kept);
+  }
+};
+
 }  // namespace
 
 struct HdAkariSubdivision::Refiner {
@@ -255,6 +284,25 @@ bool HdAkariSubdivision::RefineVertex(VtValue const &value, bool varying, VtValu
   });
 }
 
+bool HdAkariSubdivision::RefinePoints(VtValue const &points, VtValue *out) const
+{
+  if (!points.IsHolding<VtVec3fArray>()) return false;
+
+  Far::TopologyRefiner const &far = *_refiner->far;
+  Levels<GfVec3f> levels;
+  if (!RefineLevels(far, points.UncheckedGet<VtVec3fArray>(), false, &levels)) return false;
+
+  // the last level still sits inside the smooth surface, so it moves onto the limit
+  std::vector<Blended<GfVec3f>> limit(size_t(far.GetLevel(far.GetMaxLevel()).GetNumVertices()));
+  Far::PrimvarRefiner(far).Limit(levels.LastLevel(), limit);
+
+  VtVec3fArray refined(limit.size());
+  for (size_t i = 0; i < limit.size(); ++i) refined[i] = limit[i].value;
+
+  *out = VtValue(std::move(refined));
+  return true;
+}
+
 bool HdAkariSubdivision::RefineFaceVarying(TfToken const &name, VtValue const &values, VtValue *out) const
 {
   const auto it = std::find(_channels.begin(), _channels.end(), name);
@@ -284,13 +332,37 @@ bool HdAkariSubdivision::GetStencils(HdAkariStencils *out) const
 
   std::vector<int> const &offsets = table->GetOffsets();
   std::vector<int> const &sizes = table->GetSizes();
+  std::vector<int> const &controls = table->GetControlIndices();
+  std::vector<float> const &factors = table->GetWeights();
+
+  // each last level point as weights on the cage
+  std::vector<Weights> last(static_cast<size_t>(count));
+  for (int i = 0; i < count; ++i) {
+    for (int k = 0; k < sizes[size_t(i)]; ++k) {
+      const size_t at = size_t(offsets[size_t(i)] + k);
+      last[size_t(i)].terms.emplace_back(controls[at], factors[at]);
+    }
+  }
+
+  // the same limit the cpu takes, so a moving cage matches a still one
+  std::vector<Weights> limit(static_cast<size_t>(count));
+  Far::PrimvarRefiner(far).Limit(last, limit);
 
   out->offsets.resize(size_t(count) + 1);
-  for (int i = 0; i < count; ++i) out->offsets[size_t(i)] = offsets[size_t(i)];
-  out->offsets[size_t(count)] = offsets.empty() ? 0 : offsets.back() + sizes.back();
+  out->indices.clear();
+  out->weights.clear();
+  for (int i = 0; i < count; ++i) {
+    Weights &stencil = limit[size_t(i)];
+    stencil.Merge();
 
-  out->indices.assign(table->GetControlIndices().begin(), table->GetControlIndices().end());
-  out->weights.assign(table->GetWeights().begin(), table->GetWeights().end());
+    out->offsets[size_t(i)] = int(out->indices.size());
+    for (auto const &[index, value] : stencil.terms) {
+      out->indices.push_back(index);
+      out->weights.push_back(value);
+    }
+  }
+
+  out->offsets[size_t(count)] = int(out->indices.size());
   return true;
 }
 

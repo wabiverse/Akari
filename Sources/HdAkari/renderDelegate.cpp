@@ -145,6 +145,7 @@ void
 HdAkariRenderDelegate::_Initialize()
 {
   // the swift render engine and render delegate, handed over before the renderer is selected
+  AkariHydraEnsureRenderer();
   _renderEngine = AkariHydraGetRenderEngine();
   _swiftDelegate = AkariHydraGetRenderDelegate();
 

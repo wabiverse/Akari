@@ -98,6 +98,68 @@ extension Kraken
       #endif
     }
 
+    /// the folder holding the bundled asset library
+    nonisolated static let libraryHome = Bundle.akariResource("AssetLibrary", in: "Akari_Kraken")?.deletingLastPathComponent()
+
+    /// a bundled library file as a path usd finds through its search path, nil outside the library
+    nonisolated static func libraryPath(_ file: String) -> String?
+    {
+      guard let range = file.range(of: "/AssetLibrary/"), file.contains("Akari_Kraken") else { return nil }
+      return "AssetLibrary/" + file[range.upperBound...]
+    }
+
+    /// adds the bundled library to the usd search path
+    static func searchLibrary()
+    {
+      guard let home = libraryHome?.path else { return }
+
+      let others = ProcessInfo.processInfo.environment["PXR_AR_DEFAULT_SEARCH_PATH"].map { $0 + ":" } ?? ""
+      setenv("PXR_AR_DEFAULT_SEARCH_PATH", others + home, 1)
+    }
+
+    /// opens a stage with its library paths pointed at this install
+    nonisolated static func openStage(_ path: String) -> UsdStage
+    {
+      withExtendedLifetime(repairLibraryPaths(path)) { UsdStage.open(path) }
+    }
+
+    /// points library paths saved by an older install at this one, keep the layers alive until the stage opens
+    private nonisolated static func repairLibraryPaths(_ path: String) -> [Pixar.SdfLayerRefPtr]
+    {
+      var held: [Pixar.SdfLayerRefPtr] = []
+      var seen = Set<String>()
+      let stem = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent + "_"
+
+      func repair(_ file: String)
+      {
+        guard seen.insert(file).inserted, FileManager.default.fileExists(atPath: file) else { return }
+
+        let opened = Pixar.SdfLayer.FindOrOpen(std.string(file), Pixar.SdfLayer.FileFormatArguments())
+        guard Pixar.HdAkariIsLayer(opened) else { return }
+
+        held.append(opened)
+        let layer = opened.pointee
+        let folder = URL(fileURLWithPath: file).deletingLastPathComponent()
+
+        for dependency in Array(layer.GetCompositionAssetDependencies())
+        {
+          let asset = String(dependency)
+          if let portable = libraryPath(asset), portable != asset
+          {
+            _ = layer.UpdateCompositionAssetDependency(dependency, std.string(portable))
+          }
+          else if URL(fileURLWithPath: asset).lastPathComponent.hasPrefix(stem)
+          {
+            // department layers can reference the library too
+            repair(URL(fileURLWithPath: asset, relativeTo: folder).standardizedFileURL.path)
+          }
+        }
+      }
+
+      repair(path)
+      return held
+    }
+
     static func registerAkariPlugin()
     {
       guard let url = Bundle.hdAkari.url(forResource: "plugInfo", withExtension: "json")
@@ -154,7 +216,7 @@ extension Kraken
       guard let path = Kraken.parseArgs().scene else { return buildStage() }
       guard let problem = KrakenArgs.usdProblem(path) else
       {
-        let stage = UsdStage.open(path)
+        let stage = openStage(path)
         SceneEdit.adoptLegacyBindings(stage)
         return (stage: stage, fileURL: URL(filePath: path))
       }

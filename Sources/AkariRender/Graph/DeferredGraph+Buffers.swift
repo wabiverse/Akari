@@ -332,10 +332,34 @@ extension Akari.RenderGraph
     var scale: Double? { nil }
   }
 
-  /// the optical depth of all the glass between each texel and its light, in color.
+  /// the next glass behind the one nearest each glass light, laid out like the nearest
+  enum GlassBehindNearBuffer: String, RenderBuffer
+  {
+    case glassBehindNear, glassBehindNearNormal
+
+    static let name = "glassBehindNear"
+    static var options: BufferOptions { .init(depth: true, size: [GlassAtlas.width, GlassAtlas.height]) }
+
+    var format: Format { self == .glassBehindNear ? .f32x4 : .f16x4 }
+    var scale: Double? { nil }
+  }
+
+  /// the far side of that next glass
+  enum GlassBehindFarBuffer: String, RenderBuffer
+  {
+    case glassBehindFar, glassBehindFarNormal
+
+    static let name = "glassBehindFar"
+    static var options: BufferOptions { .init(depth: true, size: [GlassAtlas.width, GlassAtlas.height]) }
+
+    var format: Format { self == .glassBehindFar ? .f32x1 : .f16x4 }
+    var scale: Double? { nil }
+  }
+
+  /// the optical depth of the glass nearest each glass light and of the glass behind it, each in color
   enum GlassTransmitBuffer: String, RenderBuffer
   {
-    case glassTransmit
+    case glassTransmit, glassTransmitBehind
 
     static let name = "glassTransmit"
     static var options: BufferOptions { .init(depth: true, size: [GlassAtlas.width, GlassAtlas.height]) }
@@ -762,19 +786,28 @@ extension Akari.RenderGraph
     static var options: BufferOptions { .init(depth: true) }
   }
 
-  /// everything behind the nearest glass already composited, which the nearest glass then bends
-  enum TransparentBehindResolvedBuffer: String, RenderBuffer
-  {
-    case tBehind
-
-    static let name = "transparentBehindResolved"
-  }
-
   enum TransparentResolvedBuffer: String, RenderBuffer
   {
     case tResolved, tSurface
 
     static let name = "transparentResolved"
+  }
+
+  /// the upscaled frame with a still view's glass averaged over frames
+  enum GlassStillBuffer: String, RenderBuffer
+  {
+    case glassStill
+
+    static let name = "glassStill"
+  }
+
+  /// the averaged frame from last frame
+  enum GlassStillHistoryBuffer: String, RenderBuffer
+  {
+    case glassStillHistory
+
+    static let name = "glassStillHistory"
+    static var options: BufferOptions { .init(latency: .ring(2)) }
   }
 
   enum AtmosTransmittanceBuffer: String, RenderBuffer

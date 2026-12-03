@@ -85,6 +85,7 @@ struct Kraken: App
     StageManager.raiseOpenFileLimit()
     StageManager.enterWorkingFolder()
 
+    StageManager.searchLibrary()
     Pixar.Bundler.shared.setup(.resources)
 
     StageManager.registerAkariPlugin()

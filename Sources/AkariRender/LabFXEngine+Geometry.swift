@@ -98,7 +98,7 @@ extension Akari.LabFXEngine
     var camera: RecordCamera?
     var lastEye = SIMD3<Float>(repeating: .nan)
     var lastForward = SIMD3<Float>(repeating: .nan)
-    var lastPixelScale: Float = .nan
+    var lastPixelSize: Float = .nan
     var eyeMoved = Date.distantPast
     var resized = Date.distantPast
     var reframe = false
@@ -189,7 +189,9 @@ extension Akari.LabFXEngine
   {
     var planes: [SIMD4<Float>]
     var eye: SIMD3<Float>
-    var pixelScale: Float
+    /// how wide a pixel is at unit distance, or at any distance when the view is orthographic
+    var pixelSize: Float
+    var orthographic: Bool
     /// the viewport's view, its half angle widened by `margin`.
     var forward: SIMD3<Float>
     var cone: Float
@@ -208,11 +210,22 @@ extension Akari.LabFXEngine
         $0 / max(simd_length(SIMD3($0.x, $0.y, $0.z)), 1e-12)
       }
 
+      let camera = Akari.Camera(view: view, projection: projection)
+      pixelSize = max(camera.pixelSize(at: 1, viewportHeight: height), 1e-9)
+      orthographic = camera.isOrthographic
+
       eye = view.inverse().transform(.zero)
-      pixelScale = abs(projection.simd.columns.1.y) * Float(max(height, 1)) / 2
       forward = simd_normalize(view.inverse().transform(SIMD3(0, 0, -1)) - eye)
-      let tanX = 1 / max(abs(projection.simd.columns.0.x), 1e-6), tanY = 1 / max(abs(projection.simd.columns.1.y), 1e-6)
-      cone = frustum ? .pi : min(atan((tanX * tanX + tanY * tanY).squareRoot()) + Self.margin, .pi)
+
+      // a parallel view sees everything in front of its plane, so only a perspective view culls by cone
+      let half = camera.halfSize(at: 1)
+      cone = frustum || orthographic ? .pi : min(atan(simd_length(half)) + Self.margin, .pi)
+    }
+
+    /// the pixels a radius covers at a distance, which an orthographic view ignores
+    func pixelRadius(_ radius: Float, at distance: Float) -> Float
+    {
+      radius / (orthographic ? pixelSize : pixelSize * distance)
     }
 
     /// the radius in pixels a sphere covers, zero when it's out of view or under half a pixel.
@@ -224,7 +237,7 @@ extension Akari.LabFXEngine
       }
 
       let distance = max(simd_distance(center, eye), 1e-4)
-      var px = radius * pixelScale / distance
+      var px = pixelRadius(radius, at: distance)
       if cone < .pi, acos(min(max(simd_dot(center - eye, forward) / distance, -1), 1)) - asin(min(radius / distance, 1)) > cone
       {
         px /= 3

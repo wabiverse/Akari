@@ -1,5 +1,15 @@
 // swift-tools-version: 6.1
+import Foundation
 import PackageDescription
+
+// onetbb's library name, libtbb.12.dylib on apple platforms, tbb12.dll on windows, libtbb.so elsewhere
+#if os(Windows)
+  let tbbLibrary = "tbb12"
+#elseif os(Linux) || os(Android) || os(OpenBSD)
+  let tbbLibrary = "tbb"
+#else
+  let tbbLibrary = "tbb.12"
+#endif
 
 let package = Package(
   name: "Akari",
@@ -10,23 +20,27 @@ let package = Package(
     .tvOS(.v18)
   ],
   products: [
-    .library(name: "Akari", targets: ["AkariCore", "AkariRender", "AkariHydra", "HdAkari"]),
+    .library(
+      name: "Akari",
+      type: .dynamic,
+      targets: ["AkariCore", "AkariRender", "AkariHydra", "HdAkari"]
+    ),
     .library(name: "AkariCore", targets: ["AkariCore"]),
     .executable(name: "Kraken", targets: ["Kraken"])
   ],
   dependencies: [
-    .package(url: "https://github.com/wabiverse/swift-usd.git", from: "26.11.3"),
+    .package(url: "https://github.com/wabiverse/swift-usd.git", from: "26.11.5"),
     .package(url: "https://github.com/moreSwift/swift-cross-ui.git", from: "0.11.0"),
-    .package(url: "https://github.com/wabiverse/MetaOneTBB.git", from: "1.0.0"),
-    .package(url: "https://github.com/wabiverse/MetaOpenVDB.git", from: "1.0.0"),
+    .package(url: "https://github.com/wabiverse/MetaOneTBB.git", from: "2.0.1"),
+    .package(url: "https://github.com/wabiverse/MetaOpenVDB.git", from: "1.1.0"),
     .package(url: "https://github.com/wabiverse/MetaPtex.git", from: "1.0.0"),
-    .package(url: "https://github.com/wabiverse/MetaOpenSubdiv.git", from: "1.0.0"),
+    .package(url: "https://github.com/wabiverse/MetaOpenSubdiv.git", from: "2.0.3"),
     .package(url: "https://github.com/wabiverse/MetaOpenColorIO.git", from: "1.0.0"),
     .package(url: "https://github.com/wabiverse/Lattice.git", from: "1.0.2"),
-    .package(url: "https://codeberg.org/furbytm/LabCamera.git", from: "1.0.0"),
+    .package(url: "https://codeberg.org/furbytm/LabCamera.git", from: "1.0.1"),
     .package(url: "https://github.com/furbytm/SwiftLabGL.git", from: "0.3.3"),
     .package(url: "https://github.com/furbytm/Nanocolor.git", from: "1.0.0"),
-    .package(url: "https://github.com/wabiverse/MetaOpenImageIO.git", from: "1.0.1"),
+    .package(url: "https://github.com/wabiverse/MetaOpenImageIO.git", from: "1.1.0"),
     .package(url: "https://github.com/wabiverse/MetaTIFF.git", from: "1.0.1"),
     .package(url: "https://github.com/wabiverse/SwiftLabGeomVoxSplat.git", from: "0.0.1"),
   ],
@@ -117,7 +131,7 @@ let package = Package(
         // TODO: support externally provided openusd builds.
         // .target(name: "OpenUSD"),
         .product(name: "HydraKit", package: "swift-usd"),
-        .product(name: "OneTBB", package: "MetaOneTBB"),
+        .product(name: tbbLibrary, package: "MetaOneTBB"),
         .product(name: "OpenVDB", package: "MetaOpenVDB"),
         .product(name: "Ptex", package: "MetaPtex"),
         .product(name: "OpenSubdiv", package: "MetaOpenSubdiv"),
@@ -133,7 +147,8 @@ let package = Package(
         .define("MFB_PACKAGE_NAME", to: "HdAkari"),
         .define("MFB_ALT_PACKAGE_NAME", to: "HdAkari"),
         .define("MFB_PACKAGE_MODULE", to: "HdAkari")
-      ]
+      ] + prebuiltOpenUSDCxxSettings,
+      linkerSettings: prebuiltOpenUSDLinkerSettings
     ),
 
     .executableTarget(
@@ -151,6 +166,8 @@ let package = Package(
         // TODO: support externally provided openusd builds.
         // .target(name: "OpenUSD"),
         .product(name: "HydraKit", package: "swift-usd"),
+        .product(name: "HydraKitUI", package: "swift-usd"),
+        .product(name: "SwiftCrossUI", package: "swift-cross-ui"),
         .product(name: "VoxSplat", package: "SwiftLabGeomVoxSplat"),
       ],
       resources: [
@@ -196,3 +213,36 @@ let package = Package(
   ],
   cxxLanguageStandard: .gnucxx17
 )
+
+// the plugin weakly links the openusd frameworks akari calls, HydraKit does not pass them on
+var usesPrebuiltOpenUSD: Bool
+{
+  #if os(macOS)
+    let env = ProcessInfo.processInfo.environment
+    return env["SWIFTUSD_ANDROID_SUPPORT_ENABLED"] != "1" && env["SWIFTUSD_BUILD_FROM_SOURCE"] != "1"
+  #else
+    return false
+  #endif
+}
+
+// apple/SwiftUsd's openusd is vanilla, it has no HgiMetal::CreateExternalTexture to wrap labgl's aovs with
+var prebuiltOpenUSDCxxSettings: [CXXSetting]
+{
+  usesPrebuiltOpenUSD ? [.define("AKARI_VANILLA_OPENUSD", to: "1")] : []
+}
+
+var prebuiltOpenUSDLinkerSettings: [LinkerSetting]
+{
+  guard usesPrebuiltOpenUSD else { return [] }
+
+  let frameworks = [
+    "Usd_Arch", "Usd_Tf", "Usd_Gf", "Usd_Vt", "Usd_Work", "Usd_Ar", "Usd_Sdf", "Usd_Usd",
+    "Usd_UsdGeom", "Usd_UsdMedia", "Usd_UsdRender", "Usd_GeomUtil", "Usd_PxOsd",
+    "Usd_Hf", "Usd_Hd", "Usd_Hgi", "Usd_HgiMetal", "Usd_Hio",
+    "TBB", "OpenVDB", "OsdCPU",
+  ]
+  let weak = frameworks.flatMap { ["-Xlinker", "-weak_framework", "-Xlinker", $0] }
+
+  // the Ptex product builds but never reaches the plugin's link line
+  return [.unsafeFlags(weak), .linkedLibrary("Ptex")]
+}

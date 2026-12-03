@@ -1,6 +1,7 @@
 module HdAkari {
   header "HdAkari/akariBridge.h"
   header "HdAkari/renderBufferBridge.h"
+  header "HdAkari/hgiMetalWrapper.h"
   header "HdAkari/sceneData.h"
   header "HdAkari/meshUtils.h"
   header "HdAkari/scene.h"

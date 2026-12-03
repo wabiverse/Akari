@@ -74,6 +74,7 @@ extension Akari.RenderGraph
       Uniforms.sunOverride
       Uniforms.viewShading
       Uniforms.viewGrid
+      Uniforms.proj
       Uniforms.invProj
       Uniforms.sunHeight
       Uniforms.zUp
@@ -86,8 +87,10 @@ extension Akari.RenderGraph
       Uniforms.shadowLodRange
       Uniforms.punctualShadowEnabled
       Uniforms.pointLightCount
+      Uniforms.glassOccluderCount
       Uniforms.shadowedPointLightCount
       Samplers.pointLightData
+      Samplers.glassOccluders
       Samplers.ltcMatrix
       Samplers.ltcAmplitude
       Uniforms.pointLightPosIntensity0
@@ -118,6 +121,10 @@ extension Akari.RenderGraph
       Sampler(GlassCausticAccumBuffer.glassSunCausticAccum)
       Sampler(GlassCausticAccumBuffer.glassLocalCausticAccum)
       Uniforms.glass
+      Uniforms.water
+      Uniforms.waterBounds
+      Uniforms.waterColor
+      Uniforms.waterWaves
       Uniforms.ssr
       Uniforms.halfScale
       Uniforms.horizonScan
@@ -154,6 +161,7 @@ extension Akari.RenderGraph
     }
 
     let fragmentGLSL = #"""
+      \#(ShaderLibrary.cameraGLSL)
       const float PI = 3.14159265358979;
       const float LIGHT_INTENSITY = 3.0;
       const float MOON_INTENSITY = 0.12;
@@ -384,8 +392,8 @@ extension Akari.RenderGraph
 
         if (normalSample.a < 0.5) {
           if (u_iblEnabled > 0.5) {
-            vec4 e = u_invProj * vec4(var.texCoord * 2.0 - 1.0, -1.0, 1.0);
-            vec3 worldDir = normalize(invView * (e.xyz / e.w));
+            vec3 rayEye = eyeRay(var.texCoord * 2.0 - 1.0, u_invProj);
+            vec3 worldDir = invView * rayEye;
             vec3 sky = texture(u_envCube_texture, toSkySpace(worldDir)).rgb * u_iblTint.rgb;
             if (u_viewShading.x > 0.5) sky = textureLod(u_prefiltered_texture, toSkySpace(worldDir), 3.0).rgb * u_iblTint.rgb;
             else if (u_domeEnabled > 0.0) {
@@ -403,7 +411,7 @@ extension Akari.RenderGraph
         }
 
         vec3 N = normalize(invView * normalEye);
-        vec3 V = normalize(invView * (-posEye));
+        vec3 V = invView * towardEye(posEye, u_proj);
         float NoV = max(dot(N, V), 1e-4);
 
         float perceptualRoughness = clamp(materialSample.r, 0.045, 1.0);
@@ -501,6 +509,8 @@ extension Akari.RenderGraph
       """#
 
     let fragmentMSL = #"""
+      \#(ShaderLibrary.cameraMSL)
+      \#(ShaderLibrary.waterMSL)
       \#(ShaderLibrary.atmosphereMSL)
       \#(ShaderLibrary.styleMSL)
       constexpr constant float PI = 3.14159265358979;
@@ -556,6 +566,32 @@ extension Akari.RenderGraph
         float y = clamp(-x * (cosTheta / sinTheta), -1.0, 1.0);
         float sinThetaSqrtY = sinTheta * sqrt(1.0 - y * y);
         return max((cosTheta * acos(y) - x * sinThetaSqrtY) * sinSigmaSqr + atan(sinThetaSqrtY / x), 0.0);
+      }
+
+      // the share of the sky light reaching a point past the glass, each glass counts as a tinted sphere
+      float3 glassSkyLight(float3 pos, float3 nor, texture2d<float> occluders, float count)
+      {
+        float3 lit = float3(1.0);
+        for (int i = 0; i < int(min(count, 32.0)); ++i) {
+          float4 sphere = occluders.read(uint2(0, i));
+          float3 through = occluders.read(uint2(1, i)).rgb;
+          float3 toward = sphere.xyz - pos;
+          float l = length(toward);
+          if (l <= sphere.w) continue;
+
+          // the cosine weighted share of the hemisphere the sphere covers above the horizon
+          float nl = dot(nor, toward / l);
+          float h2 = (l / sphere.w) * (l / sphere.w);
+          float k2 = 1.0 - h2 * nl * nl;
+          float covered = max(nl, 0.0) / h2;
+          if (k2 > 0.0) {
+            covered = nl * acos(-nl * sqrt((h2 - 1.0) / max(1.0 - nl * nl, 1e-6))) - sqrt(k2 * (h2 - 1.0));
+            covered = (covered / h2 + atan(sqrt(k2 / (h2 - 1.0)))) / PI;
+          }
+
+          lit *= 1.0 - saturate(covered) * (1.0 - through);
+        }
+        return lit;
       }
 
       // interreflection returns some of the light occlusion removed, more so on bright surfaces.
@@ -728,8 +764,24 @@ extension Akari.RenderGraph
         }
       }
 
+      // how much light reaches p through the water above it, gathered into caustics by the waves, 1 above the water
+      float underWater(float3 p, float3 travel, float shortest, constant Uniforms& u)
+      {
+        if (u.u_water.y < 0.5) return 1.0;
+
+        bool zUp = u.u_zUp > 0.5;
+        float mpu = u.u_waterColor.w;
+        float2 across = zUp ? p.xy : p.xz;
+        float depth = (u.u_water.x - (zUp ? p.z : p.y)) * mpu;
+        bool inside = all(across >= u.u_waterBounds.xy) && all(across <= u.u_waterBounds.zw);
+        float3 down = zUp ? travel : float3(travel.x, travel.z, travel.y);
+        if (!inside || depth <= 0.0 || down.z >= 0.0) return 1.0;
+
+        return waterLight(across * mpu, depth, down, u.u_water.z, u.u_waterWaves.x, shortest, u.u_waterWaves.z > 0.5);
+      }
+
       float3 pointLightRadiance(float3 worldPos, float3 N, float3 V, float NoV,
-                                float roughness, float3 f0, float3 diffuseColor,
+                                float roughness, float3 f0, float3 diffuseColor, float waterShortest,
                                 float4x4 shadows, texture2d<float> lightData,
                                 texture2d<float> ltcMatrix, sampler ltcMatrixSmp,
                                 texture2d<float> ltcAmplitude, sampler ltcAmplitudeSmp, constant Uniforms& u)
@@ -861,7 +913,16 @@ extension Akari.RenderGraph
           // a rect or glowing mesh highlights with the exact ggx integral over its polygon, the rest with the closest point
           if (areaSpecular.x >= 0.0) Fr = areaSpecular;
 
-          color += (Fd * lobes.x + Fr * lobes.y) * colorRadius.xyz * posIntensity.w * window * (i < int(u.u_shadowedPointLightCount) ? shadows[i >> 2][i & 3] : 1.0);
+          float shade = i < int(u.u_shadowedPointLightCount) ? shadows[i >> 2][i & 3] : 1.0;
+
+          // a light under the water or adding nothing here skips the caustic search
+          bool aboveWater = (u.u_zUp > 0.5 ? posIntensity.z : posIntensity.y) > u.u_water.x;
+          float water = 1.0;
+          if (aboveWater && posIntensity.w * window * shade > 0.0) {
+            water = underWater(worldPos, normalize(worldPos - posIntensity.xyz), waterShortest, u);
+          }
+
+          color += (Fd * lobes.x + Fr * lobes.y) * colorRadius.xyz * posIntensity.w * window * water * shade;
         }
         return color;
       }
@@ -885,8 +946,8 @@ extension Akari.RenderGraph
 
         if (normalSample.a < 0.5) {
           if (u_iblEnabled > 0.5) {
-            float4 e = u_invProj * float4(var.texCoord * 2.0 - 1.0, -1.0, 1.0);
-            float3 worldDir = normalize(invView * (e.xyz / e.w));
+            float3 rayEye = eyeRay(var.texCoord * 2.0 - 1.0, u_invProj);
+            float3 worldDir = invView * rayEye;
             float3 sky = texture(u_envCube_texture, toSkySpace(worldDir, u_zUp)).rgb * u_iblTint.rgb;
             if (u_viewShading.x > 0.5) sky = textureLod(u_prefiltered_texture, toSkySpace(worldDir, u_zUp), 3.0).rgb * u_iblTint.rgb;
             else if (u_domeEnabled > 0.0) {
@@ -904,7 +965,7 @@ extension Akari.RenderGraph
           }
         } else {
           float3 N = normalize(invView * normalEye);
-          float3 V = normalize(invView * (-posEye));
+          float3 V = invView * towardEye(posEye, u_proj);
           float NoV = max(dot(N, V), 1e-4);
 
           float perceptualRoughness = saturate(max(materialSample.r, 0.045));
@@ -927,6 +988,10 @@ extension Akari.RenderGraph
           float3 color = float3(0.0);
           float3 sunLight = float3(0.0);
           float3 sunShadow = float3(1.0);
+
+          // waves shorter than four pixels fade out of the caustics
+          float waterShortest = 4.0 * pixelSizeAt(-posEye.z, u_proj, float(u_position_texture.get_height())) * u_waterColor.w;
+
           float cosTheta = dot(N, L);
           float sinSigma = sin(u_sunDirection.w);
           float sinSigmaSqr = max(sinSigma * sinSigma, 1e-7);
@@ -999,13 +1064,19 @@ extension Akari.RenderGraph
             }
 
             // the shadow already holds what glass between here and the sun takes away, and the caustics bring some back.
-            float3 lit = float3(shadow) + sunCaustic;
+            float3 lit = float3(shadow);
+
+            // the sun reaches points under the water through the waves, the search is skipped in full shadow
+            if (shadow > 0.0) lit *= underWater(worldPos, -L, waterShortest, _u);
+
+            // the glass caustics already include the water the light came through
+            lit += sunCaustic;
             color += (Fd + Fr) * sunColor * lit;
             sunLight = sunColor;
             sunShadow = lit;
           }
 
-          float3 pointLit = pointLightRadiance(worldPos, N, V, NoV, roughness, f0, diffuseColor,
+          float3 pointLit = pointLightRadiance(worldPos, N, V, NoV, roughness, f0, diffuseColor, waterShortest,
                                                pointShadowUpsample(gbufferPixel, posEye, normalEye, u_pointShadow0_texture,
                                                                    u_pointShadow1_texture, u_pointShadow2_texture,
                                                                    u_pointShadow3_texture, u_pointShadowGuide_texture, _u),
@@ -1041,6 +1112,7 @@ extension Akari.RenderGraph
           float3 bentN = dot(bentEye, bentEye) > 0.25 ? normalize(invView * bentEye) : N;
           float3 irradiance = texture(u_irradiance_texture, toSkySpace(bentN, u_zUp)).rgb * u_iblTint.rgb * u_iblEnabled;
           irradiance = probeVolumeIrradiance(worldPos, bentN, irradiance, u_probe_volume, _u);
+          irradiance *= glassSkyLight(worldPos, N, u_glassOccluders, u_glassOccluderCount);
           float3 Fd = diffuseColor * irradiance * multiBounce(gi.a, diffuseColor) * (1.0 - E);
 
           float4 reflection = ssrUpsample(gbufferPixel, posEye, normalEye, perceptualRoughness,

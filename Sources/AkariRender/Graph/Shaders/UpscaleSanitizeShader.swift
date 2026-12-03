@@ -60,14 +60,14 @@ extension Akari.RenderGraph
     }
 
     let fragmentGLSL = #"""
+      \#(ShaderLibrary.cameraGLSL)
       void main()
       {
         ivec2 p = ivec2(gl_FragCoord.xy);
         o_upscaleColor_texture = texelFetch(u_final_texture, p, 0);
         vec2 motion = texelFetch(u_velocity_texture, p, 0).xy;
         if (texelFetch(u_normal_texture, p, 0).a < 0.5) {
-          vec4 e = u_invProj * vec4(gl_FragCoord.xy / vec2(textureSize(u_final_texture, 0)) * 2.0 - 1.0, -1.0, 1.0);
-          vec3 posEye = normalize(e.xyz / e.w) * 1e7;
+          vec3 posEye = eyeRay(gl_FragCoord.xy / vec2(textureSize(u_final_texture, 0)) * 2.0 - 1.0, u_invProj) * 1e7;
           vec4 world = inverse(u_view) * vec4(posEye, 1.0);
           vec4 prevClip = u_prevViewProj * world;
           vec4 currClip = u_currViewProj * world;
@@ -79,6 +79,7 @@ extension Akari.RenderGraph
       """#
 
     let fragmentMSL = #"""
+      \#(ShaderLibrary.cameraMSL)
       //@main
       {
         // metalfx's neural pass fails on nan or inf, so it only ever sees finite bounded color
@@ -90,8 +91,7 @@ extension Akari.RenderGraph
         float2 motion = u_velocity_texture.read(p).xy;
         if (u_normal_texture.read(p).a < 0.5) {
           float2 size = float2(u_final_texture.get_width(), u_final_texture.get_height());
-          float4 e = u_invProj * float4(gl_FragCoord.xy / size * 2.0 - 1.0, -1.0, 1.0);
-          float3 posEye = normalize(e.xyz / e.w) * 1e7;
+          float3 posEye = eyeRay(gl_FragCoord.xy / size * 2.0 - 1.0, u_invProj) * 1e7;
           float3x3 invView = float3x3(
             float3(u_view[0][0], u_view[1][0], u_view[2][0]),
             float3(u_view[0][1], u_view[1][1], u_view[2][1]),

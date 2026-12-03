@@ -230,7 +230,7 @@ extension Akari.LabFXEngine
           guard camera.pixels(center: center, radius: r) > 0 else { continue }
           guard !cells.isEmpty else { fixed += top; continue }
           let d = simd_distance(center, camera.eye)
-          pixels.append(d > r ? camera.pixelScale * r / d : .infinity)
+          pixels.append(camera.orthographic || d > r ? camera.pixelRadius(r, at: d) : .infinity)
           refs.append(Int32(first + c))
         }
       }

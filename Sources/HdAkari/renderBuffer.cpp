@@ -39,10 +39,12 @@
  * ----------------------------------------------------------------- */
 #if __has_include(<pxr/pxrns.h>)
 # include <pxr/pxrns.h>
+# include <Hd/aov.h>
 # include <Hgi/hgiImpl.h>
 # include <Hgi/texture.h>
 #else
 # include <pxr/pxr.h>
+# include <pxr/imaging/hd/aov.h>
 # include <pxr/imaging/hgi/hgi.h>
 # include <pxr/imaging/hgi/texture.h>
 #endif
@@ -108,6 +110,11 @@ HdAkariRenderBuffer::Allocate(GfVec3i const &dimensions, HdFormat format,
   desc.mipLevels = 1;
   desc.sampleCount = HgiSampleCount1;
   desc.usage = HgiTextureUsageBitsColorTarget | HgiTextureUsageBitsShaderRead;
+
+  // hydra's own tasks bind the depth aov as a depth attachment, so it has to be a depth texture
+  if (HdAovHasDepthSemantic(GetId().GetNameToken())) {
+    desc.usage = HgiTextureUsageBitsDepthTarget | HgiTextureUsageBitsShaderRead;
+  }
 
   _texture = _hgi->CreateTexture(desc);
   return bool(_texture);

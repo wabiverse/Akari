@@ -52,6 +52,7 @@ extension Akari.Geom.Deformer
                                                        casterBounds: [Float], casterKeys: [UInt64])
   {
     glassBounds = []
+    glassTints = []
     guard
       cornerCount > 0,
       !buffers.points.isEmpty
@@ -221,7 +222,11 @@ extension Akari.Geom.Deformer
       }
 
       // read from this frame's mesh since a material edit can make it glass, a glowing shell is light and casts no tinted light
-      if meshes[i].transparent, !meshes[i].emitter { glassBounds.append((wlo, whi)) }
+      if meshes[i].transparent, !meshes[i].emitter
+      {
+        glassBounds.append((wlo, whi))
+        glassTints.append(SIMD4(meshes[i].color, meshes[i].opacity))
+      }
       lo = pointwiseMin(lo, wlo)
       hi = pointwiseMax(hi, whi)
 
@@ -334,7 +339,7 @@ extension Akari.Geom.Deformer
     settled = false
     kernels[.emit].bind(buffers.corners, buffers.uvs, buffers.points[cursor], buffers.pointNormals, buffers.faceNormals,
                         buffers.pointMesh, buffers.transforms[cursor], buffers.vertices, buffers.cornerNormals,
-                        buffers.restNormals)
+                        buffers.restNormals, buffers.faceStart, buffers.faceList)
     kernels[.emit].dispatch((cornerCount + 63) / 64)
 
     guard buffers.shadowVertices != 0 else { return }

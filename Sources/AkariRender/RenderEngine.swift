@@ -178,6 +178,20 @@ public extension Akari
         }
       }
 
+      // a usd camera that authors akari:bloom turns bloom on or off over the settings
+      if let lens = labfx.usdCameraLens, lens.hasBloom
+      {
+        if lens.bloom > 0
+        {
+          settings.features.insert(.bloom)
+        }
+        else
+        {
+          settings.features.remove(.bloom)
+        }
+      }
+
+      if pending { labfx.sceneEdits &+= 1 }
       if pending || settings.features != graphFeatures
       {
         pipeline.settings = settings
@@ -276,6 +290,18 @@ public extension Akari
       labfx.configureUpscale(settings: settings, width: width, height: height)
       labfx.taaJitter = .zero
 
+      let renderSamples = max(settings.renderSamples, 1)
+
+      // each final render sample traces caustics from its own point of every glass light, so they add up to its shape
+      labfx.causticLightSample = finalSample.map
+      { sample in
+        let index = UInt64(sample % renderSamples) + 1
+        return (SIMD2(Self.halton(index, 5), Self.halton(index, 7)), 1 / Float(renderSamples).squareRoot())
+      }
+
+      // the viewport traces from the same points as a final render, or from the center without the temporal blend
+      labfx.viewportCausticSamples = finalSample == nil && settings.features.contains(.temporalAA) ? renderSamples : 0
+
       if settings.features.contains(.temporalAA)
       {
         // the jitter walks the whole sample sequence instead of wrapping early
@@ -330,7 +356,8 @@ public extension Akari
       }
     }
 
-    private static func halton(_ index: UInt64, _ base: UInt64) -> Float
+    /// the radical inverse of index in base, which spreads samples evenly from 0 to 1
+    static func halton(_ index: UInt64, _ base: UInt64) -> Float
     {
       var result: Float = 0
       var fraction: Float = 1

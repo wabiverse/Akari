@@ -102,6 +102,7 @@ extension Akari.RenderGraph
     }
 
     let fragmentGLSL = #"""
+      \#(ShaderLibrary.cameraGLSL)
       const float PI = 3.14159265358979;
       const float LIGHT_INTENSITY = 3.0;
       const float MOON_INTENSITY = 0.12;
@@ -208,9 +209,7 @@ extension Akari.RenderGraph
 
       vec3 froxelEye(vec2 uv, float t)
       {
-        vec4 e = u_invProj * vec4(uv * 2.0 - 1.0, -1.0, 1.0);
-        vec3 dirEye = e.xyz / e.w;
-        return dirEye * (mix(u_volumeRange.x, u_volumeRange.y, t * t) / max(-dirEye.z, 1e-6));
+        return eyeAtDepth(uv * 2.0 - 1.0, mix(u_volumeRange.x, u_volumeRange.y, t * t), u_invProj);
       }
 
       vec4 volumeHistory(vec3 worldPos, ivec2 grid)
@@ -256,7 +255,7 @@ extension Akari.RenderGraph
         mat3 invRot = transpose(mat3(u_view));
         vec3 worldPos = invRot * (posEye - u_view[3].xyz);
         vec3 rayDir = normalize(invRot * posEye);
-        float froxelFootprint = 2.0 / max(u_proj[1][1] * float(grid.y), 1e-6) * depth;
+        float froxelFootprint = pixelSizeAt(depth, u_proj, float(grid.y));
 
         vec3 L = normalize(u_sunDirection.xyz);
         float nightFade = smoothstep(-0.3, 0.05, sunHeight);
@@ -300,6 +299,7 @@ extension Akari.RenderGraph
       """#
 
     let fragmentMSL = #"""
+      \#(ShaderLibrary.cameraMSL)
       constexpr constant float PI = 3.14159265358979;
       constexpr constant float LIGHT_INTENSITY = 3.0;
       constexpr constant float MOON_INTENSITY = 0.12;
@@ -396,9 +396,7 @@ extension Akari.RenderGraph
 
       float3 froxelEye(float2 uv, float t, constant Uniforms& u)
       {
-        float4 e = u.u_invProj * float4(uv * 2.0 - 1.0, -1.0, 1.0);
-        float3 dirEye = e.xyz / e.w;
-        return dirEye * (mix(u.u_volumeRange.x, u.u_volumeRange.y, t * t) / max(-dirEye.z, 1e-6));
+        return eyeAtDepth(uv * 2.0 - 1.0, mix(u.u_volumeRange.x, u.u_volumeRange.y, t * t), u.u_invProj);
       }
 
       float4 volumeHistory(float3 worldPos, int2 grid, texture2d<float> scatterTex, constant Uniforms& u)
@@ -447,7 +445,7 @@ extension Akari.RenderGraph
           );
           float3 worldPos = invView * (posEye - float3(u_view[3][0], u_view[3][1], u_view[3][2]));
           float3 rayDir = normalize(invView * posEye);
-          float froxelFootprint = 2.0 / max(u_proj[1][1] * float(grid.y), 1e-6) * depth;
+          float froxelFootprint = pixelSizeAt(depth, u_proj, float(grid.y));
 
           float3 L = normalize(u_sunDirection.xyz);
           float nightFade = smoothstep(-0.3, 0.05, sunHeight);

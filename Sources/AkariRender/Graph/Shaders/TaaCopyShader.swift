@@ -48,7 +48,7 @@ extension Akari.RenderGraph
     /// what gets copied, which also names the shader.
     enum Source: String, Sendable
     {
-      case taa, transparent, blurred, dof
+      case taa, transparent, blurred, dof, glassStill
 
       var texture: TextureRef
       {
@@ -58,6 +58,7 @@ extension Akari.RenderGraph
           case .transparent: TransparentResolvedBuffer.tResolved.ref
           case .blurred: MotionBlurBuffer.motionBlurred.ref
           case .dof: DofBuffer.dofColor.ref
+          case .glassStill: GlassStillBuffer.glassStill.ref
         }
       }
     }

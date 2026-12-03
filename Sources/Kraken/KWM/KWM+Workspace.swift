@@ -42,6 +42,7 @@ import AkariCore
 import AkariRender
 import Foundation
 import HydraKit
+import HydraKitUI
 import SwiftCrossUI
 #if os(macOS)
   import AppKit
@@ -608,6 +609,10 @@ extension Kraken
             MenuEntry(title: "Camera", shortcut: "Numpad 0", checked: renderJob.lookingThrough)
             {
               renderJob.toggleCameraView()
+            },
+            MenuEntry(title: "Orthographic", shortcut: "Numpad 5", checked: layout.orthographic)
+            {
+              layout.toggleOrthographic()
             },
             MenuEntry.separator,
             MenuEntry(title: "Properties", checked: showsProperties) { showsProperties.toggle() },

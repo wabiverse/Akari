@@ -42,6 +42,7 @@ import AkariCore
 import AkariRender
 import HdAkari
 import HydraKit
+import SwiftCrossUI
 import protocol SwiftCrossUI.ObservableObject
 import class SwiftCrossUI.Published
 

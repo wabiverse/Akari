@@ -45,6 +45,7 @@ import CxxStdlib
 import Foundation
 import HdAkari
 import HydraKit
+import HydraKitUI
 import simd
 import SwiftCrossUI
 import protocol SwiftCrossUI.ObservableObject

@@ -208,7 +208,8 @@ extension Kraken.SceneEdit
 
     func visit(_ prim: UsdPrim)
     {
-      if !prim.hasAPI(.materialBindingAPI), names.contains(where: { prim.HasRelationship($0) }) { found.append(prim) }
+      let binds = !prim.IsPseudoRoot() && names.contains { prim.HasRelationship($0) }
+      if binds, !prim.hasAPI(.materialBindingAPI) { found.append(prim) }
 
       // an instance's prims are shared, its prototype can't take an opinion from here
       guard !prim.isInstance else { return }

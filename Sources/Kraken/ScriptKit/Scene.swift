@@ -52,10 +52,10 @@ public struct AddOptions: Sendable
   }
 }
 
-/// numpad views
+/// numpad views, orthographic switches between perspective and orthographic like numpad 5
 public enum View: String, Sendable
 {
-  case front, back, top, bottom, right, left, all, selected, camera
+  case front, back, top, bottom, right, left, all, selected, camera, orthographic
 }
 
 public enum Shading: String, Sendable

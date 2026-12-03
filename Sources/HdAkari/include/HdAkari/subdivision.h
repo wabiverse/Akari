@@ -93,6 +93,9 @@ public:
   /// refines a vertex or varying primvar onto the refined points
   bool RefineVertex(VtValue const &value, bool varying, VtValue *out) const;
 
+  /// refines the cage points and moves them onto the limit surface, the smooth surface the subdivision converges to
+  bool RefinePoints(VtValue const &points, VtValue *out) const;
+
   /// refines a face varying primvar to one value per refined face corner
   bool RefineFaceVarying(TfToken const &name, VtValue const &values, VtValue *out) const;
 

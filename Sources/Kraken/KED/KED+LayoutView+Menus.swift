@@ -169,6 +169,8 @@ extension Kraken.LayoutView
       case .view:
         var toolbar = Entry("Toolbar", "t") { [weak self] in self?.layout.showsToolbar.toggle() }
         toolbar.checked = layout.showsToolbar
+        var orthographic = Entry("Orthographic") { l.toggleOrthographic() }
+        orthographic.checked = layout.orthographic
 
         items += [toolbar, Entry.separator,
                   Entry("Frame Selected") { l.frameSelected() },
@@ -177,9 +179,11 @@ extension Kraken.LayoutView
                   Entry("Camera") { [weak self] in self?.toggleCamera() },
                   Entry("Align Active Camera to View") { l.alignCameraToView() },
                   Entry.separator,
-                  Entry("Top") { l.hydra.setStandardView(.top) },
-                  Entry("Front") { l.hydra.setStandardView(.front) },
-                  Entry("Right") { l.hydra.setStandardView(.right) }]
+                  Entry("Top") { l.view(along: .top) },
+                  Entry("Front") { l.view(along: .front) },
+                  Entry("Right") { l.view(along: .right) },
+                  Entry.separator,
+                  orthographic]
       case .select:
         items += [Entry("All", "a") { l.selectAll() },
                   Entry("None", "a", .option) { l.deselectAll() },

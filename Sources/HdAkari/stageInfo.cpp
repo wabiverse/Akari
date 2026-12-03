@@ -228,6 +228,7 @@ HdAkariCameraLensAt(UsdStage *stage, std::string const &path, double timeCode)
   };
 
   custom(_tokens->bloom, lens.bloom);
+  lens.hasBloom = bool(camera.GetPrim().GetAttribute(_tokens->bloom));
   custom(_tokens->streak, lens.streak);
   custom(_tokens->flare, lens.flare);
 

@@ -87,6 +87,9 @@ void AkariHydraSetRenderDelegate(void *delegate);
 /** the retained swift `Akari.RenderDelegate`, or null if none was set */
 void *AkariHydraGetRenderDelegate(void);
 
+/** registers a default engine and delegate for hosts that set none, like usdview */
+void AkariHydraEnsureRenderer(void);
+
 /**
  * forces the hdakari renderer plugin to be linked.
  *

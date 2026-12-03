@@ -329,6 +329,7 @@ extension Akari.ShadowAtlas
     \(punctualUniforms(.lightPosRadius))
     \(punctualUniforms(.lightLodBias))
     uniform vec4 u_params;
+    uniform vec4 u_film;
     \(tagUsagePunctualCommon)
     void akpTag(vec3 worldPos, float distToCamera, int lightIdx, vec4 posRadius, float lodBias)
     {
@@ -339,7 +340,7 @@ extension Akari.ShadowAtlas
       int face = akpFaceIndex(lL);
       vec3 fL = akpFaceLocal(face, lL);
       float shadowPixelRadius = (2.0 * 1.4142135) / float(\(shadowMapMaxRes));
-      float footprint = max(u_params.x * distToCamera, 1e-6) / distanceToLight;
+      float footprint = max(u_film.x * mix(distToCamera, 1.0, u_film.y), 1e-6) / distanceToLight;
       float ratio = clamp(shadowPixelRadius / max(footprint, 1e-8), 0.0, 1.0);
       int level = int(clamp(-log2(max(ratio, 1e-8)) + \(Float(punctualLodBias)) + lodBias, 0.0, float(\(lodMax))));
       int tilesPerSide = \(tilemapRes) >> level;
@@ -351,8 +352,8 @@ extension Akari.ShadowAtlas
     }
     void main()
     {
-      ivec2 screenSize = ivec2(u_params.yz);
-      int lightCount = int(u_params.w);
+      ivec2 screenSize = ivec2(u_params.xy);
+      int lightCount = int(u_params.z);
       ivec2 pixel = ivec2(gl_GlobalInvocationID.xy) * 2;
       if (pixel.x >= screenSize.x || pixel.y >= screenSize.y) return;
       vec3 posEye = texelFetch(u_position, pixel, 0).xyz;
@@ -398,6 +399,7 @@ extension Akari.ShadowAtlas
       float4 lightPosRadius[\(maxPunctualLights)];
       float4 lightLodBias[\(maxPunctualLights)];
       float4 params;
+      float4 film;
     };
     inline void akpTag(float3 worldPos, float filmFootprint, int lightIdx, float4 posRadius, float lodBias,
                        device atomic_uint* tiles_buf)
@@ -426,8 +428,8 @@ extension Akari.ShadowAtlas
                              sampler posSampler [[sampler(0)]],
                              uint2 gid [[thread_position_in_grid]])
     {
-      int2 screenSize = int2(u.params.yz);
-      int lightCount = int(u.params.w);
+      int2 screenSize = int2(u.params.xy);
+      int lightCount = int(u.params.z);
       int2 pixel = int2(gid) * 2;
       if (pixel.x >= screenSize.x || pixel.y >= screenSize.y) return;
       float3 posEye = posTex.read(uint2(pixel)).xyz;
@@ -435,7 +437,7 @@ extension Akari.ShadowAtlas
       float3 worldPos = (u.invView * float4(posEye, 1.0)).xyz;
       float distToCamera = abs(posEye.z);
       for (int i = 0; i < lightCount; ++i)
-        akpTag(worldPos, distToCamera * u.params.x, i, u.lightPosRadius[i], u.lightLodBias[i].x, tiles_buf);
+        akpTag(worldPos, u.film.x * mix(distToCamera, 1.0, u.film.y), i, u.lightPosRadius[i], u.lightLodBias[i].x, tiles_buf);
     }
     """
 
@@ -584,8 +586,10 @@ extension Akari.ShadowAtlas
     \(punctualUniforms(.lightLodBias))
     uniform vec4 u_volume;
     uniform vec4 u_params;
+    uniform vec4 u_film;
     uniform vec4 u_lodRange;
     \(tagUsagePunctualCommon)
+    \(Akari.RenderGraph.ShaderLibrary.cameraGLSL)
 
     void tagTile(int tileIdx)
     {
@@ -621,9 +625,9 @@ extension Akari.ShadowAtlas
 
     void tagDirectional(vec3 fitEye)
     {
-      int i = pickLevelIndex(fitEye, u_params.w > 0.5, int(u_lodRange.x), int(u_lodRange.y));
-      if (i < 0 || i >= int(u_params.z)) return;
-      i = min(i + int(u_lodRange.z), int(u_params.z) - 1);
+      int i = pickLevelIndex(fitEye, u_params.z > 0.5, int(u_lodRange.x), int(u_lodRange.y));
+      if (i < 0 || i >= int(u_params.y)) return;
+      i = min(i + int(u_lodRange.z), int(u_params.y) - 1);
       vec4 clip = levelMatrix(i) * vec4(fitEye, 1.0);
       if (clip.w <= 0.0) return;
       vec3 ndc = clip.xyz / clip.w;
@@ -666,15 +670,13 @@ extension Akari.ShadowAtlas
       float t = (float(s) + 0.5) / 64.0;
       float depth = mix(u_volume.x, u_volume.y, t * t);
       vec2 uv = (vec2(froxel) + 0.5) / vec2(grid);
-      vec4 e = u_invProj * vec4(uv * 2.0 - 1.0, 1.0, 1.0);
-      vec3 dirEye = e.xyz / e.w;
-      vec3 posEye = dirEye * (depth / max(-dirEye.z, 1e-6));
+      vec3 posEye = eyeAtDepth(uv * 2.0 - 1.0, depth, u_invProj);
 
-      if (u_params.z > 0.5) tagDirectional((u_eyeToFitEye * vec4(posEye, 1.0)).xyz);
+      if (u_params.y > 0.5) tagDirectional((u_eyeToFitEye * vec4(posEye, 1.0)).xyz);
 
       vec3 worldPos = (u_invView * vec4(posEye, 1.0)).xyz;
-      float footprint = u_params.x * depth;
-      int lightCount = int(u_params.y);
+      float footprint = u_film.x * mix(depth, 1.0, u_film.y);
+      int lightCount = int(u_params.x);
       \(punctualCalls { "tagPunctual(worldPos, footprint, \($0), u_lightPosRadius\($0), u_lightLodBias\($0).x)" })
     }
     """
@@ -694,8 +696,10 @@ extension Akari.ShadowAtlas
       float4 lightLodBias[\(maxPunctualLights)];
       float4 volume;
       float4 params;
+      float4 film;
       float4 lodRange;
     };
+    \(Akari.RenderGraph.ShaderLibrary.cameraMSL)
 
     inline float4x4 levelMatrix(int i, texture2d<float> dataTex) {
       return float4x4(dataTex.read(uint2(0, \(directionalTilemapBase) + i)),
@@ -733,9 +737,9 @@ extension Akari.ShadowAtlas
     inline void tagDirectional(float3 fitEye, constant U& u, texture2d<float> dataTex,
                                device atomic_uint* tiles_buf)
     {
-      int i = pickLevelIndex(fitEye, u.params.w > 0.5, int(u.lodRange.x), int(u.lodRange.y), u);
-      if (i < 0 || i >= int(u.params.z)) return;
-      i = min(i + int(u.lodRange.z), int(u.params.z) - 1);
+      int i = pickLevelIndex(fitEye, u.params.z > 0.5, int(u.lodRange.x), int(u.lodRange.y), u);
+      if (i < 0 || i >= int(u.params.y)) return;
+      i = min(i + int(u.lodRange.z), int(u.params.y) - 1);
       float4 clip = levelMatrix(i, dataTex) * float4(fitEye, 1.0);
       if (clip.w <= 0.0) return;
       float3 ndc = clip.xyz / clip.w;
@@ -784,15 +788,13 @@ extension Akari.ShadowAtlas
       float t = (float(s) + 0.5) / 64.0;
       float depth = mix(u.volume.x, u.volume.y, t * t);
       float2 uv = (float2(froxel) + 0.5) / float2(grid);
-      float4 e = u.invProj * float4(uv * 2.0 - 1.0, 1.0, 1.0);
-      float3 dirEye = e.xyz / e.w;
-      float3 posEye = dirEye * (depth / max(-dirEye.z, 1e-6));
+      float3 posEye = eyeAtDepth(uv * 2.0 - 1.0, depth, u.invProj);
 
-      if (u.params.z > 0.5) tagDirectional((u.eyeToFitEye * float4(posEye, 1.0)).xyz, u, dataTex, tiles_buf);
+      if (u.params.y > 0.5) tagDirectional((u.eyeToFitEye * float4(posEye, 1.0)).xyz, u, dataTex, tiles_buf);
 
       float3 worldPos = (u.invView * float4(posEye, 1.0)).xyz;
-      float footprint = u.params.x * depth;
-      int lightCount = int(u.params.y);
+      float footprint = u.film.x * mix(depth, 1.0, u.film.y);
+      int lightCount = int(u.params.x);
       for (int i = 0; i < lightCount; ++i)
         tagPunctual(worldPos, footprint, i, u.lightPosRadius[i], u.lightLodBias[i].x, tiles_buf);
     }

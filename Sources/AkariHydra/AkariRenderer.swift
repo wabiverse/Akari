@@ -56,6 +56,15 @@ public func registerAkariRenderer(engine: Akari.RenderEngine)
   AkariHydraSetRenderDelegate(Unmanaged.passRetained(Akari.RenderDelegate()).toOpaque())
 }
 
+/// registers a default engine for hosts that only load akari as a hydra plugin, like usdview
+@_cdecl("AkariHydraEnsureRenderer")
+public func AkariHydraEnsureRenderer()
+{
+  guard AkariHydraGetRenderEngine() == nil else { return }
+
+  registerAkariRenderer(engine: Akari.RenderEngine())
+}
+
 /// runs `body` with `engine` as the engine new akari render delegates draw with, so a second hydra engine gets its own, `engine` must outlive what `body` makes
 public func withAkariRenderer<T>(_ engine: Akari.RenderEngine, _ body: () -> T) -> T
 {
@@ -126,9 +135,9 @@ public func unregisterAkariRenderer()
   {
     guard let engine, let hgi else { return }
     let renderer = Unmanaged<Akari.RenderEngine>.fromOpaque(engine).takeUnretainedValue()
-    let hgiMetal = hgi.assumingMemoryBound(to: Pixar.HgiMetal.self)
 
-    renderer.renderFrame(hgi: hgiMetal.pointee,
+    // apple/SwiftUsd imports HgiMetal as a value, so hydra's pointer is wrapped instead of cast
+    renderer.renderFrame(hgi: AkariWrapHydraHgiMetal(hgi),
                          renderParam: renderParam,
                          color: colorBuffer,
                          depth: depthBuffer,

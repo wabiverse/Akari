@@ -62,7 +62,12 @@ public extension Akari.GPU
     /// whether this context was made for `other`
     public func wraps(_ other: Pixar.HgiMetal) -> Bool
     {
-      unsafeBitCast(hgi, to: UnsafeRawPointer.self) == unsafeBitCast(other, to: UnsafeRawPointer.self)
+      #if canImport(HgiMetal)
+        unsafeBitCast(hgi, to: UnsafeRawPointer.self) == unsafeBitCast(other, to: UnsafeRawPointer.self)
+      #else
+        // apple/SwiftUsd's HgiMetal is a wrapper, each hgi has its own queue so the queue tells them apart
+        (hgi.GetQueue() as AnyObject) === (other.GetQueue() as AnyObject)
+      #endif
     }
   }
 
@@ -97,10 +102,15 @@ public extension Akari
       self.metersPerUnit = metersPerUnit
     }
 
+    /// whether view rays run parallel, a projection with no perspective divide
+    public var isOrthographic: Bool
+    {
+      abs(projection[2, 3]) < 1e-6 && abs(projection[3, 3] - 1) < 1e-6
+    }
+
     public var isPerspective: Bool
     {
-      let a = projection[2, 2]
-      return abs(a - 1) > 1e-6 && abs(a + 1) > 1e-6
+      !isOrthographic
     }
 
     /// the physical camera `view` and `projection` describe
@@ -109,10 +119,18 @@ public extension Akari
       var camera = lc_camera.defaultCamera
       camera.mount.setViewTransform(lc_m44f(view.simd))
 
-      if isPerspective
+      let a = projection[2, 2]
+      let b = projection[3, 2]
+
+      if isOrthographic
       {
-        let a = projection[2, 2]
-        let b = projection[3, 2]
+        camera.projection = lc_projection_orthographic
+        camera.ortho_height = lc_meters(2 / max(abs(projection[1, 1]), 1e-9))
+        camera.optics.znear = (b + 1) / a
+        camera.optics.zfar = (b - 1) / a
+      }
+      else
+      {
         camera.optics.znear = abs(b / (a - 1))
         camera.optics.zfar = abs(b / (a + 1))
         camera.optics.focal_length = camera.sensor.focalLength(verticalFOV: lc_radians(2 * atan(1 / projection[1, 1])))
@@ -121,12 +139,26 @@ public extension Akari
       return camera
     }
 
+    /// half the width and height the view spans at a distance in front of the camera
+    public func halfSize(at distance: Float) -> SIMD2<Float>
+    {
+      let halfHeight = lens.pixelSize(at: distance, viewportHeight: 2)
+      let aspect = abs(projection[1, 1] / projection[0, 0])
+      return SIMD2(halfHeight * aspect, halfHeight)
+    }
+
+    /// how wide one pixel is at a distance in front of the camera
+    public func pixelSize(at distance: Float, viewportHeight: Int) -> Float
+    {
+      lens.pixelSize(at: distance, viewportHeight: Float(max(viewportHeight, 1)))
+    }
+
     /// the near and far clip distances, tightened to what `bounds` spans
     public func clipRange(within bounds: (min: SIMD3<Float>, max: SIMD3<Float>)?) -> (near: Float, far: Float)
     {
       var camera = lens
 
-      if let bounds, isPerspective
+      if let bounds
       {
         camera.setClippingPlanes(minNear: camera.optics.znear, maxFar: camera.optics.zfar,
                                  bound1: lc_v3f(bounds.min), bound2: lc_v3f(bounds.max))

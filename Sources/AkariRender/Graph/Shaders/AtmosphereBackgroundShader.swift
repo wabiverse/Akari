@@ -94,6 +94,7 @@ extension Akari.RenderGraph
     }
 
     let fragmentGLSL = #"""
+      \#(ShaderLibrary.cameraGLSL)
       \#(ShaderLibrary.atmosphereGLSL)
       vec4 volumeBoundary(int b, vec2 f, vec2 grid, vec2 atlasSize)
       {
@@ -105,8 +106,8 @@ extension Akari.RenderGraph
       void main()
       {
         if (texelFetch(u_normal_texture, ivec2(gl_FragCoord.xy), 0).a >= 0.5 || u_iblEnabled < 0.5) discard;
-        vec4 e = u_invProj * vec4(var.texCoord * 2.0 - 1.0, -1.0, 1.0);
-        vec3 worldDir = normalize(transpose(mat3(u_view)) * (e.xyz / e.w));
+        vec3 rayEye = eyeRay(var.texCoord * 2.0 - 1.0, u_invProj);
+        vec3 worldDir = transpose(mat3(u_view)) * rayEye;
         vec3 stars = vec3(0.0);
         if (u_domeEnabled > 0.5) {
           vec3 d = normalize(mat3(u_domeFromWorld) * worldDir);
@@ -133,6 +134,7 @@ extension Akari.RenderGraph
       """#
 
     let fragmentMSL = #"""
+      \#(ShaderLibrary.cameraMSL)
       \#(ShaderLibrary.atmosphereMSL)
       float4 volumeBoundary(int b, float2 f, float2 grid, float2 atlasSize, texture2d<float> integrated, sampler smp)
       {
@@ -144,13 +146,13 @@ extension Akari.RenderGraph
       //@main
       {
         if (u_normal_texture.read(uint2(gl_FragCoord.xy)).a >= 0.5 || u_iblEnabled < 0.5) discard_fragment();
-        float4 e = u_invProj * float4(var.texCoord * 2.0 - 1.0, -1.0, 1.0);
+        float3 rayEye = eyeRay(var.texCoord * 2.0 - 1.0, u_invProj);
         float3x3 invView = float3x3(
           float3(u_view[0][0], u_view[1][0], u_view[2][0]),
           float3(u_view[0][1], u_view[1][1], u_view[2][1]),
           float3(u_view[0][2], u_view[1][2], u_view[2][2])
         );
-        float3 worldDir = normalize(invView * (e.xyz / e.w));
+        float3 worldDir = invView * rayEye;
         float3 stars = float3(0.0);
         if (u_domeEnabled > 0.5) {
           float3x3 rot = float3x3(u_domeFromWorld[0].xyz, u_domeFromWorld[1].xyz, u_domeFromWorld[2].xyz);

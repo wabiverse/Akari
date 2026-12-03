@@ -42,6 +42,7 @@ import AkariCore
 import Foundation
 import HdAkari
 import LabGL
+import OpenUSDKit
 
 extension Akari.LabFXEngine
 {
@@ -56,6 +57,8 @@ extension Akari.LabFXEngine
     /// this frame's glass lights in the order the glass maps draw them
     var glass: [Akari.LabFXEngine.GlassFrame] = []
     var glassTextures = Akari.LabFXEngine.GlassTextures()
+    /// each glass as a sphere and the light it lets through, which dims the sky light under it
+    var glassOccluders: GLuint = 0
 
     /// each glass light's map matrix and light, one row per tile, see `GlassAtlas.dataWidth`
     var glassLights: GLuint = 0
@@ -68,6 +71,16 @@ extension Akari.LabFXEngine
 
     /// whether any light has rays waiting, false until the first trace lands
     var causticsTraced = false
+
+    /// how many points of the light a still view has traced, and how many the viewport traced in all
+    var causticsWalked = 0
+    var causticSteps: UInt64 = 0
+
+    /// the point of the light this viewport frame traces from, nil for the center
+    var walkSample: (point: SIMD2<Float>, spread: Float)?
+
+    /// how many frames the view has held still with glass in it
+    var stillGlass = 0
 
     /// the camera the gbuffer was drawn with, which the caustic trace marches against
     var view: Akari.Matrix4 = .identity
@@ -152,7 +165,7 @@ extension Akari.LabFXEngine
     setVector(.water, SIMD4(plane.level, water == nil ? 0 : 1, 1.33, plane.roughness))
     setVector(.waterColor, SIMD4(plane.color, stageMetersPerUnit))
     setVector(.waterBounds, SIMD4(plane.lo.x, plane.lo.y, plane.hi.x, plane.hi.y))
-    setVector(.waterWaves, SIMD4(Float(transparency.waterTime.truncatingRemainder(dividingBy: 3600)), 0, 0, 0))
+    setVector(.waterWaves, SIMD4(Float(transparency.waterTime.truncatingRemainder(dividingBy: 3600)), 0, causticLightSample == nil ? 0 : 1, 0))
     setMatrix(.waterView, view)
     setMatrix(.waterInvView, view.inverse())
   }

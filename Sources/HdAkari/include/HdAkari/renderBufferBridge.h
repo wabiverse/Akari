@@ -54,20 +54,8 @@
 
 PXR_NAMESPACE_OPEN_SCOPE
 
-/**
- * replaces a color aov render buffer's texture with a wrap of an externally
- * owned native texture, which is how labgl hands over its final color buffer.
- * the buffer takes over hgi ownership of the wrap, and destroying it on a
- * reallocation does not destroy the metal object, which labgl still owns.
- * the wrap is described from the aov's own size and format, so the creator's
- * texture must match the aov descriptor.
- *
- * @param renderBuffer  the `HdAkariRenderBuffer` for the color aov.
- * @param hgi           the `HgiMetal` shared with hydra.
- * @param rawResource   the native texture handle from labgl.
- */
+/** hands a texture labgl owns to an aov, wrapped with swift-usd and copied with any other openusd */
 void AkariRenderBufferSetExternalTexture(HdAkariRenderBuffer *renderBuffer,
-                                         HgiMetal *hgi,
                                          uint64_t rawResource);
 
 PXR_NAMESPACE_CLOSE_SCOPE

@@ -41,8 +41,8 @@
 /// how the volume should fill the view, through the froxel grid.
 public struct VolumeSettings: Sendable
 {
-  /// fog density per meter.
-  public var density: Float = 0.02
+  /// fog density per meter, none unless the stage or the user asks for fog
+  public var density: Float = 0
   /// henyey greenstein phase anisotropy.
   public var anisotropy: Float = 0.3
   /// view depth in meters the froxel grid reaches, clamped to the camera's far plane.

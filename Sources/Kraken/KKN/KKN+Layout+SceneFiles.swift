@@ -108,7 +108,7 @@ extension Kraken.Layout
       let hydra = self.hydra
       self.onStage
       { [self] _ in
-        let stage = url.map { UsdStage.open($0.path) } ?? Kraken.StageManager.newStage()
+        let stage = url.map { Kraken.StageManager.openStage($0.path) } ?? Kraken.StageManager.newStage()
         Kraken.SceneEdit.adoptLegacyBindings(stage)
         let view = keepView ? hydra.viewCamera : nil
 

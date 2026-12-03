@@ -72,11 +72,11 @@ public struct RenderFeatures: OptionSet, Sendable
   /// motion blur over the camera's shutter open and close
   public static let motionBlur = RenderFeatures(rawValue: 1 << 14)
 
-  /// the whole realtime stack, screen space and no hardware ray tracing
+  /// the whole realtime stack without ray tracing, bloom only when the camera or the user asks for it
   public static let fullFidelity: RenderFeatures = [
     .imageBasedLighting, .lightProbes, .shadowMaps,
     .screenSpaceReflections, .screenSpaceGI,
-    .temporalAA, .bloom, .depthOfField,
+    .temporalAA, .depthOfField,
     .dynamicResolution, .motionBlur
   ]
 
@@ -84,7 +84,7 @@ public struct RenderFeatures: OptionSet, Sendable
   public static let game60fps: RenderFeatures = [
     .imageBasedLighting, .shadowMaps,
     .screenSpaceReflections,
-    .temporalAA, .bloom,
+    .temporalAA,
     .dynamicResolution
   ]
 }

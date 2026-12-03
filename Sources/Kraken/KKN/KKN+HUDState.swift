@@ -43,6 +43,7 @@ import AkariHydra
 import AkariRender
 import HdAkari
 import HydraKit
+import struct SwiftCrossUI.Binding
 import protocol SwiftCrossUI.ObservableObject
 import class SwiftCrossUI.Published
 #if os(macOS)

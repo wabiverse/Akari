@@ -1,5 +1,5 @@
 {
-  "originHash" : "a55c4f91f3665edd2433d5cc408b71466248ebb4bd5d48b58b9d1649e3d91eaa",
+  "originHash" : "990b810ef7aae46cfbdf81add1ffba56d13914dd68dc09173b7ded23ec6d978b",
   "pins" : [
     {
       "identity" : "androidkit",
@@ -13,10 +13,10 @@
     {
       "identity" : "imgui",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/the-swift-collective/imgui",
+      "location" : "https://github.com/the-swift-collective/imgui.git",
       "state" : {
-        "revision" : "4dbf0078f306bf09a864ff0ce293f9b44b77a450",
-        "version" : "1.92.1"
+        "revision" : "c5eda2d462dee26d4d5d2097b074e454d86a0ea4",
+        "version" : "1.92.2"
       }
     },
     {
@@ -24,8 +24,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://codeberg.org/furbytm/LabCamera.git",
       "state" : {
-        "revision" : "8f30667b53f3bb3ae4e597f24f4943faecf4c83a",
-        "version" : "1.0.0"
+        "revision" : "0318985f646292969116af397ace372b688911fb",
+        "version" : "1.0.1"
       }
     },
     {
@@ -141,8 +141,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/wabiverse/MetaMaterialX.git",
       "state" : {
-        "revision" : "95afbeda16c558581e9716196e6bc22c24be1447",
-        "version" : "1.0.1"
+        "revision" : "52d6f980ea6d6e7ef08350c0449f8021687622e4",
+        "version" : "1.39.6"
       }
     },
     {
@@ -168,8 +168,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/wabiverse/MetaOneTBB.git",
       "state" : {
-        "revision" : "e2fe7dee9c1b6f64290d61e95308e52119fe1f5f",
-        "version" : "1.0.0"
+        "revision" : "f6da621b88f7df984bae364ca2b6f34e907774be",
+        "version" : "2.0.1"
       }
     },
     {
@@ -195,8 +195,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/wabiverse/MetaOpenImageIO.git",
       "state" : {
-        "revision" : "3b213c019a37b7045ea2a5059877944109cdba7a",
-        "version" : "1.0.1"
+        "revision" : "eeb4e0f74415feac64ff2b0555b314ee1d910e2f",
+        "version" : "1.1.0"
       }
     },
     {
@@ -209,21 +209,12 @@
       }
     },
     {
-      "identity" : "metaopenmp",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/wabiverse/MetaOpenMP.git",
-      "state" : {
-        "revision" : "67d7e65f01d0f7ad438af927416b70c0a86f73ee",
-        "version" : "1.0.0"
-      }
-    },
-    {
       "identity" : "metaopensubdiv",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/wabiverse/MetaOpenSubdiv.git",
       "state" : {
-        "revision" : "047c5136a30d7a0dfe838c8c037e4eab198bb243",
-        "version" : "1.0.0"
+        "revision" : "fd2cd66d5f799257cf94eaf08d1b3cf4a427a8d2",
+        "version" : "2.0.3"
       }
     },
     {
@@ -240,8 +231,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/wabiverse/MetaOpenVDB.git",
       "state" : {
-        "revision" : "e489992b9db20729eac5ec226cc0cc512d1b32a6",
-        "version" : "1.0.0"
+        "revision" : "7dc29dfa2972801f19572d25375b488d8758ff6c",
+        "version" : "1.1.0"
       }
     },
     {
@@ -276,8 +267,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/wabiverse/MetaTBB.git",
       "state" : {
-        "revision" : "fb929f5268ed6f6665735ce767ba27d398daf8eb",
-        "version" : "1.0.0"
+        "revision" : "c8be35e888b19ecf66842f60e4a65296753d6168",
+        "version" : "1.1.0"
       }
     },
     {
@@ -287,6 +278,15 @@
       "state" : {
         "revision" : "edad82f89b80f477c4fe3f0ae1b84e84d968f68a",
         "version" : "1.0.1"
+      }
+    },
+    {
+      "identity" : "metaversepythonframework",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/MetaversePythonFramework.git",
+      "state" : {
+        "revision" : "38d31810bed0f140c779313f47d47326eb9d80ae",
+        "version" : "3.11.9"
       }
     },
     {
@@ -314,6 +314,15 @@
       "state" : {
         "revision" : "95946f5af63df8af5a8378dd4ff4c50131d8bbe9",
         "version" : "1.0.0"
+      }
+    },
+    {
+      "identity" : "pythonkit",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/pvieito/PythonKit.git",
+      "state" : {
+        "revision" : "6fee7617cfa910fbac7035276e295ba967adbbb4",
+        "version" : "0.5.1"
       }
     },
     {
@@ -348,8 +357,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-collections",
       "state" : {
-        "revision" : "88754449ab766a739610b660e117762115fabc9c",
-        "version" : "1.7.6"
+        "revision" : "1fafba0208bc3daf47ecd707fc41d2f40c4337e7",
+        "version" : "1.7.7"
       }
     },
     {
@@ -445,7 +454,7 @@
     {
       "identity" : "swift-syntax",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/swiftlang/swift-syntax",
+      "location" : "https://github.com/swiftlang/swift-syntax.git",
       "state" : {
         "revision" : "79e4b74a295b6eb74a8b585e3a39d29e70c1dbd1",
         "version" : "603.0.2"
@@ -465,8 +474,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/wabiverse/swift-usd.git",
       "state" : {
-        "revision" : "4f52dbda1856845ab4cf1684522036d8b5f879bf",
-        "version" : "26.11.3"
+        "revision" : "7a652f3a19225031d13576c7a0278f9ecd817e06",
+        "version" : "26.11.5"
       }
     },
     {
@@ -512,6 +521,816 @@
       "state" : {
         "revision" : "d1babc77772d70c684d5356a7563d06663a8a164",
         "version" : "0.3.3"
+      }
+    },
+    {
+      "identity" : "usd_ar",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_ar.git",
+      "state" : {
+        "revision" : "938959a631a124885d140717deffd3d48b802e12",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_arch",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_arch.git",
+      "state" : {
+        "revision" : "b012f13041b9986530c6d1e37ab1a1ccf12c5daf",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_boost",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_boost.git",
+      "state" : {
+        "revision" : "e97ab91daf420f61e168b219043884909efc0cec",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_camerautil",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_cameraUtil.git",
+      "state" : {
+        "revision" : "99a358c1ee5f451533032117da7d8325817044f0",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_ef",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_ef.git",
+      "state" : {
+        "revision" : "d0a7b97b6efee7c1d6713ee34b15c81a3a9d10e8",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_esf",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_esf.git",
+      "state" : {
+        "revision" : "76a079e464622fbdc22970c647187b25c83e0b69",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_esfusd",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_esfUsd.git",
+      "state" : {
+        "revision" : "3c13a43f4ac51ff7a9d57b9902c9be8354f5f105",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_exec",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_exec.git",
+      "state" : {
+        "revision" : "a2196992965fc0f3d163503a86c321f04e85d3cb",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_execgeom",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_execGeom.git",
+      "state" : {
+        "revision" : "090f0dffb0f9951e8de18aa45b5c4e98fa452ce3",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_execir",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_execIr.git",
+      "state" : {
+        "revision" : "3b88dd74410b51123cb1547659f755770f589df4",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_execusd",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_execUsd.git",
+      "state" : {
+        "revision" : "fb6ece1854a14fcebec025c4b34c0bb287c1db5e",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_garch",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_garch.git",
+      "state" : {
+        "revision" : "d6f7084b48bc94701806bd5af5588271345fc386",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_geomutil",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_geomUtil.git",
+      "state" : {
+        "revision" : "79f8d5197817dbe387ff1f6e76c70ec26e734d12",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_gf",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_gf.git",
+      "state" : {
+        "revision" : "0ead5f34509ceaba37603561a61947409af9bcb5",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_glf",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_glf.git",
+      "state" : {
+        "revision" : "93028f5dcb90aca36721b56f5c929c8c2b3a4b46",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_hd",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_hd.git",
+      "state" : {
+        "revision" : "37477004c0bb847ea342f9544ec9ffaf72f36069",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_hdar",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_hdar.git",
+      "state" : {
+        "revision" : "c95fcdabdccf84655e7cf1b0867922df8dd5ae4e",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_hdgp",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_hdGp.git",
+      "state" : {
+        "revision" : "b730f29ef845d8da82cff7e001daf88d1b004f85",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_hdmtlx",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_hdMtlx.git",
+      "state" : {
+        "revision" : "e0a04304df7dc75de5bddcac7b529ba2410c713f",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_hdsi",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_hdsi.git",
+      "state" : {
+        "revision" : "66d01c7650669dc24b47df3c384102bd942fb12f",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_hdst",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_hdSt.git",
+      "state" : {
+        "revision" : "893b6971f296fc9f28c9d25ca8e7de5b1c299b4a",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_hdstorm",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_hdStorm.git",
+      "state" : {
+        "revision" : "54c891b2478eba70db19d7093fc5b9a12965124b",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_hdx",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_hdx.git",
+      "state" : {
+        "revision" : "30600e990ad0799a6849bbf3917c1a3b19d0442f",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_hf",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_hf.git",
+      "state" : {
+        "revision" : "6e71293666b9ebe172fac4fa5caa80d088fcb885",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_hgi",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_hgi.git",
+      "state" : {
+        "revision" : "9ab79018f9d80cd1bcaa0099cac42b503bd7242d",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_hgigl",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_hgiGL.git",
+      "state" : {
+        "revision" : "a4a1c30f720770638eeb83b2db69faa5db33e51a",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_hgiinterop",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_hgiInterop.git",
+      "state" : {
+        "revision" : "55de0f462b129cabf616256fbe7a0d2566c7e0c8",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_hgimetal",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_hgiMetal.git",
+      "state" : {
+        "revision" : "6fc242d0fb0ae32709d7453c1f224e3ea457edd5",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_hio",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_hio.git",
+      "state" : {
+        "revision" : "46f56493293c1c1ba829a1a88d1a6ef2b9cb3299",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_hioavif",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_hioAvif.git",
+      "state" : {
+        "revision" : "0309d299b66e1fee6763582c6bcb13496dd8d0c9",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_hioimageio",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_hioImageIO.git",
+      "state" : {
+        "revision" : "7fb7dacda0211b2162af71768a4e3f76efea8f38",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_hiooiio",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_hioOiio.git",
+      "state" : {
+        "revision" : "7a9dcadbf5bd19196c1a2e8fa3ba17a096faf1e7",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_hioopenexr",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_hioOpenEXR.git",
+      "state" : {
+        "revision" : "576ee9101c2330fa0538b003484c636a95a0f937",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_hioopenvdb",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_hioOpenVDB.git",
+      "state" : {
+        "revision" : "7f9adf9384d9a9311200c1a5013d177328e9afae",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_js",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_js.git",
+      "state" : {
+        "revision" : "a3cbc2b1119de18cc7cf67a97c3e626782b089d7",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_kind",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_kind.git",
+      "state" : {
+        "revision" : "8b6cb4e84c549217e64db7b6e0b731aaecc6209e",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_pcp",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_pcp.git",
+      "state" : {
+        "revision" : "b67ef6e3ccbc4e1f54ae98a5232b2fec38eefba1",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_pegtl",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_pegtl.git",
+      "state" : {
+        "revision" : "a451f046d0ac346df4672e2e30bd8ebdf660466c",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_plug",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_plug.git",
+      "state" : {
+        "revision" : "f36799c8bcd34710e3613a66c68efe6c51885ff5",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_pxosd",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_pxOsd.git",
+      "state" : {
+        "revision" : "2fad5b4732c7abf9eaa038446dc8eca43def7e66",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_python",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_python.git",
+      "state" : {
+        "revision" : "8d491ab1441ab21c28d01cb12bdf5ebd75083c16",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_sdf",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_sdf.git",
+      "state" : {
+        "revision" : "45647809c0f2dd1a505f862f618d7bbe6136d557",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_sdr",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_sdr.git",
+      "state" : {
+        "revision" : "2979e55b6f50c0bd2c45183f810fa21a1e792d39",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_sdrglslfx",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_sdrGlslfx.git",
+      "state" : {
+        "revision" : "37d1e2206d574fd66bc1ecdc4923433f20b5c2e1",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_tf",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_tf.git",
+      "state" : {
+        "revision" : "72a1abca0b223e29cc95f1cda7f334ac7cb39c33",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_trace",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_trace.git",
+      "state" : {
+        "revision" : "f7fbcb50a61f8834fb69167eb6a9279641ef07fe",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_ts",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_ts.git",
+      "state" : {
+        "revision" : "22e1c8bfed256ea5aa556f2bbf3f85209aadcc92",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_usd",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_usd.git",
+      "state" : {
+        "revision" : "f8e6bfde2b7014de3cc9ce3f215836094aaaf874",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_usdabc",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_usdAbc.git",
+      "state" : {
+        "revision" : "d8691e750c52c44fe9fad9ea6d65f01c70b1ecb4",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_usdapputils",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_usdAppUtils.git",
+      "state" : {
+        "revision" : "e6d6bbe481b113e05d5b2f4ef1b4fef28316942f",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_usdbakemtlx",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_usdBakeMtlx.git",
+      "state" : {
+        "revision" : "d1e307fcefa47f9ac2d7b356fdc00a447cd0efa3",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_usddraco",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_usdDraco.git",
+      "state" : {
+        "revision" : "5f2b34de738b5202e570c0cde7b6a36cd17009d6",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_usdexecimaging",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_usdExecImaging.git",
+      "state" : {
+        "revision" : "8ae62431149c81b29a16f01c8a0235508ab5929a",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_usdgeom",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_usdGeom.git",
+      "state" : {
+        "revision" : "79383b8f3d258f78b572eb212da286fb4e487774",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_usdgeomvalidators",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_usdGeomValidators.git",
+      "state" : {
+        "revision" : "67b69c3159030cee749f0b5a3097b877de41f811",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_usdhydra",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_usdHydra.git",
+      "state" : {
+        "revision" : "ec5d0fadf27be8c3a0ac5e2f8492d00042d3f530",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_usdimaging",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_usdImaging.git",
+      "state" : {
+        "revision" : "24ae5317890465c20cb80826771002b537245d50",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_usdimaginggl",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_usdImagingGL.git",
+      "state" : {
+        "revision" : "a43fab12fe0d51d6f21bcd12846039c5d46c4768",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_usdirimaging",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_usdIrImaging.git",
+      "state" : {
+        "revision" : "631f99cbe387b6280b1a1594fbba52c87a30fa3d",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_usdlod",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_usdLod.git",
+      "state" : {
+        "revision" : "a1afef0fbbec8a599d368aa28d42261215afbdfb",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_usdlodvalidators",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_usdLodValidators.git",
+      "state" : {
+        "revision" : "9b2caf10b3368f0d78a72022d1fa72a067a02b54",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_usdlux",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_usdLux.git",
+      "state" : {
+        "revision" : "dbb167b9b20f57f3b16c5832609c808d6f415401",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_usdluxvalidators",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_usdLuxValidators.git",
+      "state" : {
+        "revision" : "55fb6992be5d890edf22dc57453cab31e083c390",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_usdmedia",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_usdMedia.git",
+      "state" : {
+        "revision" : "ed31285c4c18ccf371ee76d03c4e21661249c3c2",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_usdmediavalidators",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_usdMediaValidators.git",
+      "state" : {
+        "revision" : "172edd2877268d91cabce27bbd866dc0e1e99cc0",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_usdmtlx",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_usdMtlx.git",
+      "state" : {
+        "revision" : "f71944d40fe03acfd2b1885848c853a1c74b31e7",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_usdphysics",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_usdPhysics.git",
+      "state" : {
+        "revision" : "00bcd3ca54d7796b113c0aab9ac618350bcc5b43",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_usdphysicsvalidators",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_usdPhysicsValidators.git",
+      "state" : {
+        "revision" : "a804be50ce110e8801c6cf36f332b770e801d305",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_usdpmc",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_usdPmc.git",
+      "state" : {
+        "revision" : "b7dfd0ffd718c63c368aabde81db2ae4f4cc1273",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_usdproc",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_usdProc.git",
+      "state" : {
+        "revision" : "e849f3a073de70ea02fdfae12b439408a9c27d53",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_usdprocimaging",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_usdProcImaging.git",
+      "state" : {
+        "revision" : "067cde37d84b5710e9ef2030de7743b25a401745",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_usdprofiles",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_usdProfiles.git",
+      "state" : {
+        "revision" : "75513c114890955687aee290e67ead5d0b0ca50c",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_usdrender",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_usdRender.git",
+      "state" : {
+        "revision" : "c98f31ce8af114ca01998c69145456964a85faf2",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_usdri",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_usdRi.git",
+      "state" : {
+        "revision" : "51d82cdc6145dbc9ef01dea9c5c07072694d48e9",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_usdsemantics",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_usdSemantics.git",
+      "state" : {
+        "revision" : "23f32c5238d4acea94626e39107e31bb1b8c3ddb",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_usdshade",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_usdShade.git",
+      "state" : {
+        "revision" : "d3183e4445703915cefef325429e0c97ca00ec63",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_usdshaders",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_usdShaders.git",
+      "state" : {
+        "revision" : "361e91907c675409c60e1188a1f5e0bc14a213f5",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_usdshadevalidators",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_usdShadeValidators.git",
+      "state" : {
+        "revision" : "d3bfaf98ddc13c03ce53b995f16bda712b3bead0",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_usdskel",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_usdSkel.git",
+      "state" : {
+        "revision" : "de6aeca0c03f01e666300d002b4a1fc9f6fbd294",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_usdskelimaging",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_usdSkelImaging.git",
+      "state" : {
+        "revision" : "5d1e1bc30a791ace877ca71bc3382599bfe229a3",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_usdskelvalidators",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_usdSkelValidators.git",
+      "state" : {
+        "revision" : "93f05be40c46e5440e0f5390c05b4a69777eecfb",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_usdui",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_usdUI.git",
+      "state" : {
+        "revision" : "e230a31923938402399040ed46d2550fd98d4578",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_usdutils",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_usdUtils.git",
+      "state" : {
+        "revision" : "03d6602b1c3b9c0882d350a90a827c22b5ca4428",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_usdutilsvalidators",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_usdUtilsValidators.git",
+      "state" : {
+        "revision" : "ec7a1ab6073359dce9e182b11970ff8c5530d2ea",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_usdvalidation",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_usdValidation.git",
+      "state" : {
+        "revision" : "8b07faeca3d6b6003ec9c4d88f847993af36edb3",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_usdvol",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_usdVol.git",
+      "state" : {
+        "revision" : "1f78b2ec84403526281ebc159f81bdbd0a95149f",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_usdvolimaging",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_usdVolImaging.git",
+      "state" : {
+        "revision" : "59a20d4714ee4a6c639398fcac5934f0d7d5cda9",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_vdf",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_vdf.git",
+      "state" : {
+        "revision" : "7c5faad5dc5aa06db92ef03992ea233bbf4bc785",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_vt",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_vt.git",
+      "state" : {
+        "revision" : "12574eb953d1dbdc63f87318416d4507baabf779",
+        "version" : "26.11.5"
+      }
+    },
+    {
+      "identity" : "usd_work",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/wabiverse/usd_work.git",
+      "state" : {
+        "revision" : "e32976dc1287e8a5d6950455e1e89d204b898532",
+        "version" : "26.11.5"
       }
     },
     {

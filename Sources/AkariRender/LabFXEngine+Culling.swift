@@ -373,9 +373,19 @@ extension Akari.LabFXEngine
     geometry.dynamicCulled = encodeDynamicCull(viewProjection)
 
     // each instance draws the level of detail its size needs from the camera, at full output resolution.
-    let eye = view.inverse().transform(.zero)
-    let lodScale = abs(projection[1, 1]) * Float(max(sizes.target.height, 1)) * 0.5 * geometry.instanceLOD.detail
+    var eye = view.inverse().transform(.zero)
+    var lodScale = abs(projection[1, 1]) * Float(max(sizes.target.height, 1)) * 0.5 * geometry.instanceLOD.detail
       * dynamicResolution.geometryScale
+
+    // an orthographic view sizes instances from far behind it, where depth barely changes their size
+    let camera = Akari.Camera(view: view, projection: projection)
+    if camera.isOrthographic
+    {
+      let forward = Akari.Matrix.normalize(view.inverse().transform(SIMD3(0, 0, -1)) - eye)
+      let reach = 64 * max(camera.clipRange(within: nil).far, 1)
+      eye -= forward * reach
+      lodScale *= reach
+    }
 
     geometry.instanceLOD.pixelScale = projection[1, 1] * Float(sizes.render.height) * 0.5
     geometry.instancesCulled = cullInstances(viewProjection, pixelScale: geometry.instanceLOD.pixelScale,

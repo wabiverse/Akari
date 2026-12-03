@@ -42,6 +42,7 @@ import AkariCore
 import HdAkari
 import LabFX
 import LabGL
+import OpenUSDKit
 
 extension Akari.LabFXEngine
 {

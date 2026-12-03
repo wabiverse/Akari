@@ -65,9 +65,11 @@ extension Akari.RenderGraph
         DofNeighborsBuffer.self, DofHalfSourceBuffer.self, DofHalfBuffer.self, TransparentAccumBuffer.self,
         TransparentResolvedBuffer.self, AtmosTransmittanceBuffer.self, AtmosMultiScatterBuffer.self, AtmosSkyViewBuffer.self,
         PlanetCloudMapBuffer.self, AtmosAerialBuffer.self,
-        GlassNearBuffer.self, GlassFarBuffer.self, GlassTransmitBuffer.self, GlassFrontBuffer.self, GlassBackBuffer.self,
-        GlassBehindFrontBuffer.self, GlassBehindBackBuffer.self, TransparentBehindBuffer.self, TransparentBehindResolvedBuffer.self,
-        GlassSunCausticBuffer.self, GlassLocalCausticBuffer.self, GlassCausticAccumBuffer.self, GlassCausticHistoryBuffer.self
+        GlassNearBuffer.self, GlassFarBuffer.self, GlassBehindNearBuffer.self, GlassBehindFarBuffer.self,
+        GlassTransmitBuffer.self, GlassFrontBuffer.self, GlassBackBuffer.self, GlassBehindFrontBuffer.self,
+        GlassBehindBackBuffer.self, TransparentBehindBuffer.self,
+        GlassSunCausticBuffer.self, GlassLocalCausticBuffer.self, GlassCausticAccumBuffer.self, GlassCausticHistoryBuffer.self,
+        GlassStillBuffer.self, GlassStillHistoryBuffer.self
       )
 
       Pass(.clearGbuffer)
@@ -322,6 +324,27 @@ extension Akari.RenderGraph
         Output(GlassFarBuffer.glassFar, GlassFarBuffer.glassFarNormal)
       }
 
+      // the glass behind the nearest from each light, for light that passes through both
+      Pass(.glassBehindNear)
+      {
+        Callback(.drawGlassBehindNear)
+        ClearDepth()
+        ClearOutputs()
+        DepthTest(.greater)
+        WriteDepth()
+        Output(GlassBehindNearBuffer.glassBehindNear, GlassBehindNearBuffer.glassBehindNearNormal)
+      }
+
+      Pass(.glassBehindFar)
+      {
+        Callback(.drawGlassBehindFar)
+        ClearDepth()
+        ClearOutputs()
+        DepthTest(.greater)
+        WriteDepth()
+        Output(GlassBehindFarBuffer.glassBehindFar, GlassBehindFarBuffer.glassBehindFarNormal)
+      }
+
       Pass(.glassTransmit)
       {
         Callback(.drawGlassTransmit)
@@ -330,7 +353,7 @@ extension Akari.RenderGraph
         DepthTest(.always)
         WriteDepth(false)
         Blend(.additive)
-        Output(GlassTransmitBuffer.glassTransmit)
+        Output(GlassTransmitBuffer.glassTransmit, GlassTransmitBuffer.glassTransmitBehind)
       }
 
       Pass(.pointShadows)
@@ -577,24 +600,15 @@ extension Akari.RenderGraph
         Output(TransparentBehindBuffer.self)
       }
 
-      Pass(.transparentBehindComposite)
-      {
-        Quad()
-        Shader(TransparentBehindCompositeShader())
-        Inputs(ColorBuffer.`final`, TransparentBehindBuffer.bColor, TransparentBehindBuffer.bReflect, TransparentBehindBuffer.bTransmit, GBuffer.position, GBuffer.normal,
-               PrefilteredBuffer.prefiltered,
-               GlassFrontBuffer.glassFront, GlassBehindFrontBuffer.glassBehindFront, GlassBehindFrontBuffer.glassBehindFrontNormal,
-               GlassBehindBackBuffer.glassBehindBack, GlassBehindBackBuffer.glassBehindBackNormal)
-        Output(TransparentBehindResolvedBuffer.self)
-      }
-
       Pass(.transparentComposite)
       {
         Quad()
         Shader(TransparentCompositeShader())
         Inputs(ColorBuffer.`final`, TransparentAccumBuffer.tColor, TransparentAccumBuffer.tReflect, TransparentAccumBuffer.tTransmit, TransparentAccumBuffer.tOffset, TransparentAccumBuffer.tDepth, GBuffer.position, GBuffer.normal, PrefilteredBuffer.prefiltered,
                GlassFrontBuffer.glassFront, GlassFrontBuffer.glassFrontNormal, GlassBackBuffer.glassBack, GlassBackBuffer.glassBackNormal,
-               TransparentBehindBuffer.bColor, TransparentBehindBuffer.bReflect, TransparentBehindBuffer.bTransmit, TransparentBehindResolvedBuffer.tBehind)
+               TransparentBehindBuffer.bColor, TransparentBehindBuffer.bReflect, TransparentBehindBuffer.bTransmit,
+               GlassBehindFrontBuffer.glassBehindFront, GlassBehindFrontBuffer.glassBehindFrontNormal,
+               GlassBehindBackBuffer.glassBehindBack, GlassBehindBackBuffer.glassBehindBackNormal)
         Output(TransparentResolvedBuffer.self)
       }
 
@@ -604,6 +618,16 @@ extension Akari.RenderGraph
         Shader(TaaCopyShader(source: .transparent))
         Inputs(TransparentResolvedBuffer.tResolved)
         Output(ColorBuffer.`final`)
+      }
+
+      // the nearest glass joins the depth and motion the upscaler reads so its outline stays sharp
+      Pass(.glassUpscaleDepth)
+      {
+        Callback(.drawDynamicGeometry)
+        DepthTest(.greater)
+        WriteDepth()
+        Shader(GlassViewShader(side: .upscale))
+        Output(GBuffer.velocity)
       }
 
       Pass(.upscaleSanitize)
@@ -692,6 +716,31 @@ extension Akari.RenderGraph
         Shader(TaaCopyShader(source: .taa))
         Inputs(TaaBuffer.`final`)
         Output(HistoryBuffer.history)
+      }
+
+      // averages a still view's glass over the upscaled frames
+      Pass(.glassStill)
+      {
+        Quad()
+        Shader(GlassStillShader())
+        Inputs(TaaBuffer.`final`, GlassStillHistoryBuffer.glassStillHistory, GlassFrontBuffer.glassFront)
+        Output(GlassStillBuffer.glassStill)
+      }
+
+      Pass(.glassStillApply)
+      {
+        Quad()
+        Shader(TaaCopyShader(source: .glassStill))
+        Inputs(GlassStillBuffer.glassStill)
+        Output(TaaBuffer.`final`)
+      }
+
+      Pass(.glassStillHistory)
+      {
+        Quad()
+        Shader(GlassStillCopyShader())
+        Inputs(GlassStillBuffer.glassStill)
+        Output(GlassStillHistoryBuffer.self)
       }
 
       Pass(.depthOfFieldDepth)
@@ -920,7 +969,7 @@ extension Akari.RenderGraph
       {
         Quad()
         Shader(AovShader())
-        Inputs(GBuffer.position, GBuffer.normal)
+        Inputs(GBuffer.position, GBuffer.normal, GlassFrontBuffer.glassFront)
         Output(AovBuffer.self)
       }
 

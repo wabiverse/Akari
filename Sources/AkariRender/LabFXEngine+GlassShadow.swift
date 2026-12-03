@@ -72,8 +72,57 @@ extension Akari.LabFXEngine
   {
     var near: (surface: GLuint, normal: GLuint) = (0, 0)
     var far: (surface: GLuint, normal: GLuint) = (0, 0)
-    var transmit: GLuint = 0
+    var transmit: (near: GLuint, behind: GLuint) = (0, 0)
+    var behindNear: (surface: GLuint, normal: GLuint) = (0, 0)
+    var behindFar: (surface: GLuint, normal: GLuint) = (0, 0)
     var gbuffer: (position: GLuint, normal: GLuint) = (0, 0)
+  }
+
+  /// most glass objects that dim the sky light under them
+  static let maxGlassOccluders = 32
+
+  /// how far a final render softens the glass caustics in meters, its samples already average most of it
+  static let finalCausticSoftening: Float = 0.012
+
+  /// each glass as a sphere the size of its bounds with the light it lets through, a row of two texels each
+  private func uploadGlassOccluders(_ glass: [(min: SIMD3<Float>, max: SIMD3<Float>)], tints: [SIMD4<Float>])
+  {
+    if transparency.glassOccluders == 0
+    {
+      gl.genTextures(count: 1, textures: &transparency.glassOccluders)
+      gl.bindTexture(target: GL_TEXTURE_2D, texture: transparency.glassOccluders)
+      gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_MIN_FILTER, param: GLint(GL_NEAREST))
+      gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_MAG_FILTER, param: GLint(GL_NEAREST))
+      gl.texImage2D(target: GL_TEXTURE_2D, level: 0, internalFormat: GL_RGBA32F,
+                    width: 2, height: GLsizei(Self.maxGlassOccluders), border: 0,
+                    format: GL_RGBA, type: GL_FLOAT, pixels: nil)
+    }
+
+    let count = min(glass.count, tints.count, Self.maxGlassOccluders)
+    var texels: [Float] = []
+    for i in 0 ..< count
+    {
+      let center = (glass[i].min + glass[i].max) * 0.5
+      let half = (glass[i].max - glass[i].min) * 0.5
+      let radius = cbrt(max(half.x * half.y * half.z, 1e-9))
+
+      // one side lets through the same as in the glass maps, then both sides and the light reflecting away
+      let opacity = tints[i].w
+      let color = SIMD3(tints[i].x, tints[i].y, tints[i].z)
+      let side = (1 - opacity) * (SIMD3<Float>(repeating: 1) + (color - 1) * (1 - opacity))
+      let through = side * side * 0.92
+      texels += [center.x, center.y, center.z, radius, through.x, through.y, through.z, 0]
+    }
+
+    if !texels.isEmpty
+    {
+      gl.bindTexture(target: GL_TEXTURE_2D, texture: transparency.glassOccluders)
+      gl.texSubImage2D(target: GL_TEXTURE_2D, level: 0, xOffset: 0, yOffset: 0, width: 2, height: GLsizei(count),
+                       format: GL_RGBA, type: GL_FLOAT, pixels: texels)
+    }
+
+    setSampler(.glassOccluders, transparency.glassOccluders)
+    setFloat(.glassOccluderCount, Float(count))
   }
 
   /// fits glass maps around transparent meshes for the sun and each shadowed light that reaches them, a tile each
@@ -82,13 +131,22 @@ extension Akari.LabFXEngine
     typealias Atlas = Akari.RenderGraph.GlassAtlas
 
     let glass = castsShadows ? geometry.deformer.glassBounds : []
+    uploadGlassOccluders(glass, tints: geometry.deformer.glassTints)
     var frames: [GlassFrame] = []
     var slots: UInt32 = 0
     if !glass.isEmpty
     {
       let reach = Self.glassReach(glass)
-      if let matrix = Self.sunGlassMatrix(glass, toSun: sun)
+      if var matrix = Self.sunGlassMatrix(glass, toSun: sun)
       {
+        // each final render sample shifts the map by part of a texel, so the stair steps average out
+        if let sample = causticLightSample
+        {
+          let texel = 2 / Float(Atlas.tile)
+          let shift = (sample.point - 0.5) * texel
+          matrix = Akari.Matrix4.translation(SIMD3(shift.x, shift.y, 0)) * matrix
+        }
+
         frames.append(GlassFrame(tile: Atlas.sunTile, matrix: matrix, light: SIMD4(simd_normalize(sun), 0),
                                  size: tan(sunAngle), reach: reach))
       }
@@ -102,7 +160,7 @@ extension Akari.LabFXEngine
           let matrix = Self.localGlassMatrix(glass, from: light.position)
         else { continue }
 
-        let strength = light.color * light.intensity * .pi * light.radius * light.radius
+        let strength = light.color * light.intensity * Self.crossSection(light)
         frames.append(GlassFrame(tile: Atlas.localTile(slot: slot), matrix: matrix, light: SIMD4(light.position, 1),
                                  size: Self.extent(light), reach: reach, strength: SIMD4(strength, lightReach),
                                  shape: Self.shape(light)))
@@ -119,23 +177,64 @@ extension Akari.LabFXEngine
     let key = causticKey(frames)
     let moving = key != transparency.causticKey
 
-    // a frame is only kept once it was drawn in full, so a still shot never holds a reduced one
-    let held = transparency.causticsTraced && !moving && transparency.causticsFull
+    // the viewport traces from points across each light like a final render, a still view averages them all
+    let walk = causticLightSample == nil ? viewportCausticSamples : 0
+    if moving { transparency.causticsWalked = 0 }
+
+    // only a frame drawn in full is held, and a final render traces every sample
+    let held = transparency.causticsTraced && !moving && transparency.causticsFull && causticLightSample == nil
+      && transparency.causticsWalked >= walk
     if !held { transparency.causticsFull = !moving }
     transparency.causticKey = key
     transparency.causticsTraced = transparency.causticsTraced || !frames.isEmpty
 
-    setGlassPasses([.glassFrontView, .glassBackView, .glassBehindFrontView, .glassBehindBackView], active: lens && !held)
+    // a still view counts its points from where it stopped, a moving one keeps stepping through them
+    var blend: Float = 0
+    transparency.walkSample = nil
+    if walk > 0, !frames.isEmpty
+    {
+      if held
+      {
+        blend = -1
+      }
+      else
+      {
+        let step = moving ? transparency.causticSteps % UInt64(walk) : UInt64(transparency.causticsWalked)
+        let point = SIMD2(Akari.RenderEngine.halton(step + 1, 5), Akari.RenderEngine.halton(step + 1, 7))
+        transparency.walkSample = (point, 1 / Float(walk).squareRoot())
+        transparency.causticSteps &+= 1
+        if !moving
+        {
+          // what is already blended counts as one point, so stopping never pops
+          transparency.causticsWalked += 1
+          blend = 1 / Float(transparency.causticsWalked + 1)
+        }
+      }
+    }
+
+    // a still view averages its upscaled glass, any edit starts it over and a moving view skips it
+    let sweep = viewportCausticSamples
+    transparency.stillGlass = moving || !lens || causticLightSample != nil || sweep == 0 ? 0 : transparency.stillGlass + 1
+    let still = transparency.stillGlass > 1 ? max(1 / Float(transparency.stillGlass), 1 / Float(sweep)) : 1
+    setVector(.glassStill, SIMD4(still, 0, 0, 0))
+    setGlassPasses([.glassStill, .glassStillApply, .glassStillHistory], active: transparency.stillGlass >= 1)
+
+    // the views are drawn with this frame's jitter, holding an older one would shift the refraction
+    setGlassPasses([.glassFrontView, .glassBackView, .glassBehindFrontView, .glassBehindBackView], active: lens)
+
+    // the upscaler reads depth and motion every frame, so the glass joins them even while the rest is held
+    setGlassPasses([.glassUpscaleDepth], active: lens)
 
     // what lies behind the glass changes with the frame even when the glass holds still
-    setGlassPasses([.transparentBehind, .transparentBehindComposite], active: lens)
-    setGlassPasses([.glassNear, .glassFar, .glassTransmit], active: !frames.isEmpty && !held)
+    setGlassPasses([.transparentBehind], active: lens)
+    setGlassPasses([.glassNear, .glassFar, .glassBehindNear, .glassBehindFar, .glassTransmit], active: !frames.isEmpty && !held)
     setGlassPasses([.glassSunTrace, .glassSunCaustics], active: hasSun && !held)
     setGlassPasses([.glassLocalTrace, .glassLocalCaustics], active: slots != 0 && !held)
 
     // the blend over frames runs while there are caustics, held ones too, so a still view settles on them
     setGlassPasses([.glassCausticTemporal, .glassCausticHistory], active: hasSun || slots != 0)
-    setVector(.glass, SIMD4(hasSun ? 1 : 0, slots != 0 ? 1 : 0, lens ? 1 : 0, 0))
+    setVector(.glass, SIMD4(hasSun ? 1 : 0, slots != 0 ? 1 : 0, lens ? 1 : 0, blend))
+    setVector(.causticSoft, SIMD4(causticLightSample == nil ? 0.05 : Self.finalCausticSoftening, 0, 0, 0))
 
     uploadGlassLights(frames)
 
@@ -144,7 +243,12 @@ extension Akari.LabFXEngine
       transparency.glassTextures = GlassTextures(
         near: (texture(Akari.RenderGraph.GlassNearBuffer.glassNear.ref), texture(Akari.RenderGraph.GlassNearBuffer.glassNearNormal.ref)),
         far: (texture(Akari.RenderGraph.GlassFarBuffer.glassFar.ref), texture(Akari.RenderGraph.GlassFarBuffer.glassFarNormal.ref)),
-        transmit: texture(Akari.RenderGraph.GlassTransmitBuffer.glassTransmit.ref),
+        transmit: (texture(Akari.RenderGraph.GlassTransmitBuffer.glassTransmit.ref),
+                   texture(Akari.RenderGraph.GlassTransmitBuffer.glassTransmitBehind.ref)),
+        behindNear: (texture(Akari.RenderGraph.GlassBehindNearBuffer.glassBehindNear.ref),
+                     texture(Akari.RenderGraph.GlassBehindNearBuffer.glassBehindNearNormal.ref)),
+        behindFar: (texture(Akari.RenderGraph.GlassBehindFarBuffer.glassBehindFar.ref),
+                    texture(Akari.RenderGraph.GlassBehindFarBuffer.glassBehindFarNormal.ref)),
         gbuffer: (texture(Akari.RenderGraph.GBuffer.position.ref), texture(Akari.RenderGraph.GBuffer.normal.ref)))
     }
 
@@ -177,6 +281,8 @@ extension Akari.LabFXEngine
     func mix(_ value: Akari.Matrix4) { value.withUnsafeFloats { for float in $0 { mix(float) } } }
 
     mix(lastGeometryRevision)
+    mix(sceneEdits)
+    if water != nil { mix(Float(transparency.waterTime)) }
     mix(UInt64(frames.count))
     for frame in frames
     {
@@ -249,6 +355,14 @@ extension Akari.LabFXEngine
   {
     guard light.intensity > 0, light.color.max() > 0 else { return 0 }
     return light.radius * light.radius * light.intensity * light.color.max() * 1000
+  }
+
+  /// the light area facing the glass, the same area the lighting pass uses
+  private static func crossSection(_ light: Akari.Lux.PointLight) -> Float
+  {
+    if light.halfWidth != .zero { return 4 * simd_length(light.halfWidth) * simd_length(light.halfHeight) }
+    if light.halfAxis != .zero { return 4 * light.tubeRadius * simd_length(light.halfAxis) + .pi * light.tubeRadius * light.tubeRadius }
+    return .pi * light.radius * light.radius
   }
 
   /// how far a light reaches from its center, it softens glass shadows and caustics like light size softens opaque shadows

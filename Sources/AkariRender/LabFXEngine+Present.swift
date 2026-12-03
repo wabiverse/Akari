@@ -124,11 +124,8 @@ extension Akari.LabFXEngine
       let native = lglGetTextureNativeHandle(texture)
       guard native != 0 else { continue }
 
-      #if canImport(HgiMetal)
-        Pixar.AkariRenderBufferSetExternalTexture(renderBuffer, hgi, native)
-      #else
-        print("Hydra lacks support for using an external texture...")
-      #endif
+      // wrapped with swift-usd, copied with apple/SwiftUsd or vanilla openusd
+      Pixar.AkariRenderBufferSetExternalTexture(renderBuffer, native)
     }
   }
 }

@@ -52,7 +52,8 @@ public extension Akari
     enum Prim
     {
       enum Rprim: String, CaseIterable { case mesh, sphere, cube, cylinder, cone, capsule, volume, basisCurves }
-      enum Sprim: String, CaseIterable { case camera, material, extComputation, sphereLight, cylinderLight, diskLight, rectLight, domeLight, distantLight }
+      /// simpleLight is a viewer's headlight, taken here so akari never uses it as the sun
+      enum Sprim: String, CaseIterable { case camera, material, extComputation, sphereLight, cylinderLight, diskLight, rectLight, domeLight, distantLight, simpleLight }
       enum Bprim: String, CaseIterable { case renderBuffer, openvdbAsset }
     }
 

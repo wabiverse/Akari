@@ -58,6 +58,7 @@ extension Akari.RenderGraph
       Uniforms.ssr
       Uniforms.halfScale
       Uniforms.frameIndex
+      Uniforms.proj
     }
 
     let fragmentGLSL = #"""
@@ -70,6 +71,8 @@ extension Akari.RenderGraph
 
     let fragmentMSL = #"""
       constexpr constant float PI = 3.14159265358979;
+
+      \#(ShaderLibrary.cameraMSL)
 
       float3 finiteColor(float3 c)
       {
@@ -94,7 +97,7 @@ extension Akari.RenderGraph
           float roughness = clamp(u_material_texture.read(fp).r, 0.045, 1.0);
           float a2 = roughness * roughness * roughness * roughness;
           float3 N = gc.xyz;
-          float3 V = normalize(-u_position_texture.read(fp).xyz);
+          float3 V = towardEye(u_position_texture.read(fp).xyz, u_proj);
           float NoV = max(dot(N, V), 1e-4);
           float G1 = 2.0 * NoV / (NoV + sqrt(a2 + (1.0 - a2) * NoV * NoV));
           float depthScale = 1.0 / max(0.01 * abs(gc.w), 1e-3);

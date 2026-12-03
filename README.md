@@ -31,7 +31,7 @@
 Akari can render any (`.usd`, `.usda`, `.usdc`, or `.usdz`) scene passed to the `--usd` argument below, this repo also provides several scenes you can render immediately out of the box.
 
 ### Method 1: Download the Prebuilt Release
-1. **Mac:** Download [Kraken-0.0.8.dmg](https://github.com/wabiverse/Akari/releases/download/v0.0.8/Kraken-0.0.8.dmg), open it and drag the **Kraken** app into your `/Applications` folder. The app is notarized by Apple.
+1. **Mac:** Download [Kraken-0.0.9.dmg](https://github.com/wabiverse/Akari/releases/download/v0.0.9/Kraken-0.0.9.dmg), open it and drag the **Kraken** app into your `/Applications` folder. The app is notarized by Apple.
 2. **iPhone and iPad:** Install [TestFlight](https://apps.apple.com/app/testflight/id899247664), then open the [Kraken TestFlight link](https://testflight.apple.com/join/kwb7Ykse) on your device and tap **Install**.
 3. **Run the App:** Build a scene using the 3D modeler and layout engine, or open your own USD scene with `File` > `Open...`.
 

@@ -63,6 +63,7 @@ extension Akari.RenderGraph
     }
 
     let fragmentGLSL = #"""
+      \#(ShaderLibrary.cameraGLSL)
       vec3 rgbToYCoCg(vec3 c)
       {
         return vec3(0.25 * c.r + 0.5 * c.g + 0.25 * c.b, 0.5 * c.r - 0.5 * c.b, -0.25 * c.r + 0.5 * c.g - 0.25 * c.b);
@@ -152,8 +153,7 @@ extension Akari.RenderGraph
         vec3 posEye = texelFetch(u_position_texture, pixel, 0).xyz;
         if (texelFetch(u_normal_texture, pixel, 0).a < 0.5) {
           vec2 ndc = uv * 2.0 - 1.0;
-          vec4 e = u_invProj * vec4(ndc, -1.0, 1.0);
-          posEye = e.xyz / e.w;
+          posEye = eyeRay(ndc, u_invProj) * 1e7;
         }
         vec4 world = inverse(u_view) * vec4(posEye, 1.0);
         vec4 prevClip = u_prevViewProj * world;
@@ -176,6 +176,7 @@ extension Akari.RenderGraph
       """#
 
     let fragmentMSL = #"""
+      \#(ShaderLibrary.cameraMSL)
       float3 rgbToYCoCg(float3 c)
       {
         return float3(0.25 * c.r + 0.5 * c.g + 0.25 * c.b, 0.5 * c.r - 0.5 * c.b, -0.25 * c.r + 0.5 * c.g - 0.25 * c.b);
@@ -264,8 +265,7 @@ extension Akari.RenderGraph
           float3 posEye = u_position_texture.read(uint2(pixel)).xyz;
           if (u_normal_texture.read(uint2(pixel)).a < 0.5) {
             float2 ndc = uv * 2.0 - 1.0;
-            float4 e = u_invProj * float4(ndc, -1.0, 1.0);
-            posEye = normalize(e.xyz / e.w) * 1e7;
+            posEye = eyeRay(ndc, u_invProj) * 1e7;
           }
           float3x3 invView = float3x3(
             float3(u_view[0][0], u_view[1][0], u_view[2][0]),

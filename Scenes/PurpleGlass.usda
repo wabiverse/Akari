@@ -1,0 +1,160 @@
+#usda 1.0
+(
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Scope "Materials"
+{
+    def Material "DefaultMaterial"
+    {
+        token outputs:ri:surface.connect = </Materials/DefaultMaterial/PxrSurface.outputs:out>
+
+        def Shader "PxrSurface"
+        {
+            uniform token info:id = "PxrSurface"
+            color3f inputs:diffuseColor = (0.8, 0.8, 0.8)
+            float inputs:diffuseGain = 1
+            custom float inputs:glassRoughness = 0.01
+            custom int inputs:multiScatter = 0
+            custom int inputs:mwWalkable = 0
+            custom float inputs:reflectionGain = 1
+            custom color3f inputs:refractionColor = (0.45, 0.35, 1)
+            custom float inputs:refractionGain = 1
+            custom float inputs:roughSpecularRoughness = 0.1
+            color3f inputs:specularEdgeColor = (1, 1, 1)
+            color3f inputs:specularFaceColor = (0.04, 0.04, 0.04)
+            float inputs:specularRoughness = 0.01
+            custom int inputs:thinGlass = 0
+            token outputs:out
+        }
+    }
+
+    def Material "Material"
+    {
+        token outputs:ri:surface.connect = </Materials/Material/PxrSurface.outputs:out>
+        token outputs:surface.connect = </Materials/Material/PreviewSurface.outputs:surface>
+
+        def Shader "PxrSurface"
+        {
+            uniform token info:id = "PxrSurface"
+            color3f inputs:clearcoatFaceColor = (0, 0, 0)
+            float inputs:clearcoatRoughness = 0.03
+            color3f inputs:diffuseColor = (0.8, 0.8, 0.8)
+            float inputs:diffuseGain = 1
+            color3f inputs:glowColor = (1, 1, 1)
+            float inputs:glowGain = 0
+            float inputs:presence = 1
+            custom float inputs:reflectionGain = 1
+            custom color3f inputs:refractionColor = (1, 0.25, 0.55)
+            custom float inputs:refractionGain = 1
+            color3f inputs:specularEdgeColor = (1, 1, 1)
+            color3f inputs:specularFaceColor = (0.04, 0.04, 0.04)
+            float inputs:specularRoughness = 0.5
+            token outputs:out
+        }
+
+        def Shader "PreviewSurface"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (1, 0.25, 0.55)
+            color3f inputs:emissiveColor = (0, 0, 0)
+            float inputs:metallic = 0
+            float inputs:opacity = 0
+            float inputs:roughness = 0.3
+            token outputs:surface
+        }
+    }
+}
+
+def SphereLight "Point"
+{
+    float inputs:intensity = 500
+    float inputs:radius = 0.37256458
+    bool treatAsPoint = 0
+    matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (2.0349, 2.825, 2.0074, 1) )
+    uniform token[] xformOpOrder = ["xformOp:transform"]
+}
+
+def Mesh "Plane"
+{
+    uniform bool doubleSided = 1
+    float3[] extent = [(-1, 0, -1), (1, 0, 1)]
+    int[] faceVertexCounts = [4]
+    int[] faceVertexIndices = [0, 1, 3, 2]
+    normal3f[] normals = [(0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0)] (
+        interpolation = "faceVarying"
+    )
+    point3f[] points = [(-1, 0, 1), (1, 0, 1), (-1, 0, -1), (1, 0, -1)]
+    uniform token subdivisionScheme = "none"
+    matrix4d xformOp:transform = ( (5.590872463559934, 0, 0, 0), (0, 5.590872463559934, 0, 0), (0, 0, 5.590872463559934, 0), (0, 0.04731610626133653, 0, 1) )
+    uniform token[] xformOpOrder = ["xformOp:transform"]
+}
+
+def DomeLight "DomeLight"
+{
+    color3f inputs:color = (0.19999695, 0.19999695, 0.19999695)
+    float inputs:intensity = 1
+}
+
+def Mesh "Icosphere" (
+    prepend apiSchemas = ["MaterialBindingAPI"]
+)
+{
+    uniform bool doubleSided = 1
+    float3[] extent = [(-1, -1, -1), (1, 1, 1)]
+    int[] faceVertexCounts = [3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+    int[] faceVertexIndices = [0, 12, 14, 5, 13, 12, 1, 14, 13, 12, 13, 14, 0, 14, 16, 1, 15, 14, 7, 16, 15, 14, 15, 16, 0, 17, 12, 11, 18, 17, 5, 12, 18, 17, 18, 12, 0, 16, 20, 7, 19, 16, 10, 20, 19, 16, 19, 20, 0, 20, 17, 10, 21, 20, 11, 17, 21, 20, 21, 17, 1, 13, 23, 5, 22, 13, 9, 23, 22, 13, 22, 23, 1, 24, 15, 8, 25, 24, 7, 15, 25, 24, 25, 15, 1, 23, 24, 9, 26, 23, 8, 24, 26, 23, 26, 24, 2, 27, 29, 3, 28, 27, 4, 29, 28, 27, 28, 29, 2, 30, 27, 6, 31, 30, 3, 27, 31, 30, 31, 27, 2, 29, 33, 4, 32, 29, 11, 33, 32, 29, 32, 33, 2, 34, 30, 10, 35, 34, 6, 30, 35, 34, 35, 30, 2, 33, 34, 11, 21, 33, 10, 34, 21, 33, 21, 34, 3, 36, 28, 9, 37, 36, 4, 28, 37, 36, 37, 28, 3, 31, 39, 6, 38, 31, 8, 39, 38, 31, 38, 39, 3, 39, 36, 8, 26, 39, 9, 36, 26, 39, 26, 36, 4, 37, 40, 9, 22, 37, 5, 40, 22, 37, 22, 40, 4, 40, 32, 5, 18, 40, 11, 32, 18, 40, 18, 32, 6, 41, 38, 7, 25, 41, 8, 38, 25, 41, 25, 38, 6, 35, 41, 10, 19, 35, 7, 41, 19, 35, 19, 41]
+    rel material:binding = </Materials/Material>
+    point3f[] points = [(-0.5257311, 0, -0.8506508), (0.5257311, 0, -0.8506508), (-0.5257311, 0, 0.8506508), (0.5257311, 0, 0.8506508), (0, 0.8506508, 0.5257311), (0, 0.8506508, -0.5257311), (0, -0.8506508, 0.5257311), (0, -0.8506508, -0.5257311), (0.8506508, -0.5257311, 0), (0.8506508, 0.5257311, 0), (-0.8506508, -0.5257311, 0), (-0.8506508, 0.5257311, 0), (-0.309017, 0.5, -0.809017), (0.309017, 0.5, -0.809017), (0, 0, -1), (0.309017, -0.5, -0.809017), (-0.309017, -0.5, -0.809017), (-0.809017, 0.309017, -0.5), (-0.5, 0.809017, -0.309017), (-0.5, -0.809017, -0.309017), (-0.809017, -0.309017, -0.5), (-1, 0, 0), (0.5, 0.809017, -0.309017), (0.809017, 0.309017, -0.5), (0.809017, -0.309017, -0.5), (0.5, -0.809017, -0.309017), (1, 0, 0), (0, 0, 1), (0.309017, 0.5, 0.809017), (-0.309017, 0.5, 0.809017), (-0.309017, -0.5, 0.809017), (0.309017, -0.5, 0.809017), (-0.5, 0.809017, 0.309017), (-0.809017, 0.309017, 0.5), (-0.809017, -0.309017, 0.5), (-0.5, -0.809017, 0.309017), (0.809017, 0.309017, 0.5), (0.5, 0.809017, 0.309017), (0.5, -0.809017, 0.309017), (0.809017, -0.309017, 0.5), (0, 1, 0), (0, -1, 0)]
+    uniform int akari:subdivision:renderLevel = 2
+    uniform int akari:subdivision:viewportLevel = 3
+    uniform token subdivisionScheme = "loop"
+    matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (-1.8153378955866037, 1.138902162267611, -1.6913284682123306, 1) )
+    uniform token[] xformOpOrder = ["xformOp:transform"]
+}
+
+def Camera "ThroughSphere"
+{
+    float focalLength = 30
+    float horizontalAperture = 36
+    float verticalAperture = 24
+    matrix4d xformOp:transform = ( (-0.660628, 0, 0.750714, 0), (0.235458, 0.94954, 0.207203, 0), (-0.712832, 0.313646, -0.627293, 0), (-5.6, 3.2, -5, 1) )
+    uniform token[] xformOpOrder = ["xformOp:transform"]
+}
+
+def Camera "ThroughCube"
+{
+    float focalLength = 30
+    float horizontalAperture = 36
+    float verticalAperture = 24
+    matrix4d xformOp:transform = ( (0.662574, 0, -0.748997, 0), (-0.207336, 0.960922, -0.183413, 0), (0.719727, 0.276818, 0.636682, 0), (4.2, 3, 3.6, 1) )
+    uniform token[] xformOpOrder = ["xformOp:transform"]
+}
+
+def Camera "Phone"
+{
+    float focalLength = 30
+    float horizontalAperture = 20
+    float verticalAperture = 36
+    matrix4d xformOp:transform = ( (-0.911219, 0, 0.411921, 0), (0.152799, 0.928656, 0.338009, 0), (-0.382533, 0.370941, -0.84621, 0), (-4.2, 4.2, -8.2, 1) )
+    uniform token[] xformOpOrder = ["xformOp:transform"]
+}
+
+def Mesh "Cube" (
+    prepend apiSchemas = ["MaterialBindingAPI"]
+)
+{
+    uniform bool doubleSided = 1
+    float3[] extent = [(-1, -1, -1), (1, 1, 1)]
+    int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+    int[] faceVertexIndices = [4, 5, 7, 6, 0, 2, 3, 1, 1, 3, 7, 5, 2, 0, 4, 6, 3, 2, 6, 7, 0, 1, 5, 4]
+    rel material:binding = </Materials/DefaultMaterial>
+    normal3f[] normals = [(0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1)] (
+        interpolation = "faceVarying"
+    )
+    point3f[] points = [(-1, -1, 1), (1, -1, 1), (-1, -1, -1), (1, -1, -1), (-1, 1, 1), (1, 1, 1), (-1, 1, -1), (1, 1, -1)]
+    uniform token subdivisionScheme = "none"
+    matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0.031217944334206882, 1.0775958567829462, -0.0799072128831062, 1) )
+    uniform token[] xformOpOrder = ["xformOp:transform"]
+}

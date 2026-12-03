@@ -164,6 +164,8 @@ public extension Akari.Geom
     public private(set) var shadowCapture: OpaquePointer?
     /// each shown transparent mesh's world bounds as of the last update, what the glass shadow map fits.
     public internal(set) var glassBounds: [(min: SIMD3<Float>, max: SIMD3<Float>)] = []
+    /// the constant color and opacity of each glass mesh, in the same order as their bounds
+    public internal(set) var glassTints: [SIMD4<Float>] = []
     public var hasGlass: Bool { !glassBounds.isEmpty }
 
     var kernels = Akari.ComputeKernels<Kernel>()

@@ -74,14 +74,17 @@ extension Akari.RenderGraph
     }
 
     let fragmentGLSL = #"""
+      \#(ShaderLibrary.cameraGLSL)
       void main()
       {
-        vec4 e = u_invProj * vec4(var.texCoord * 2.0 - 1.0, -1.0, 1.0);
+        // each ray starts on the camera plane under its pixel, which is the eye itself for perspective
+        vec2 ndc = var.texCoord * 2.0 - 1.0;
+        vec3 startEye = eyeAtDepth(ndc, 0.0, u_invProj);
         mat3 invView = transpose(mat3(u_view));
-        vec3 eye = invView * -u_view[3].xyz;
-        vec3 dir = normalize(invView * (e.xyz / e.w));
+        vec3 eye = invView * (startEye - u_view[3].xyz);
+        vec3 dir = invView * eyeRay(ndc, u_invProj);
         ivec2 px = ivec2(gl_FragCoord.xy);
-        float tMax = texelFetch(u_normal_texture, px, 0).a >= 0.5 ? length(texelFetch(u_position_texture, px, 0).xyz) : 1e30;
+        float tMax = texelFetch(u_normal_texture, px, 0).a >= 0.5 ? length(texelFetch(u_position_texture, px, 0).xyz - startEye) : 1e30;
         float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * float(frameIndex % 64), vec2(0.06711056, 0.00583715))));
         vec3 sun = mix(vec3(3.0), u_sunOverride.rgb, u_sunOverride.w);
         vec3 up = mix(vec3(0.0, 1.0, 0.0), vec3(0.0, 0.0, 1.0), u_zUp);
@@ -94,21 +97,25 @@ extension Akari.RenderGraph
       """#
 
     let fragmentMSL = #"""
+      \#(ShaderLibrary.cameraMSL)
       \#(ShaderLibrary.volumeMSL)
       \#(ShaderLibrary.atmosphereMSL)
 
       //@main
       {
-        float4 e = u_invProj * float4(var.texCoord * 2.0 - 1.0, -1.0, 1.0);
         float3x3 invView = float3x3(
           float3(u_view[0][0], u_view[1][0], u_view[2][0]),
           float3(u_view[0][1], u_view[1][1], u_view[2][1]),
           float3(u_view[0][2], u_view[1][2], u_view[2][2])
         );
-        float3 eye = invView * -float3(u_view[3][0], u_view[3][1], u_view[3][2]);
-        float3 dir = normalize(invView * (e.xyz / e.w));
+
+        // each ray starts on the camera plane under its pixel, which is the eye itself for perspective
+        float2 ndc = var.texCoord * 2.0 - 1.0;
+        float3 startEye = eyeAtDepth(ndc, 0.0, u_invProj);
+        float3 eye = invView * (startEye - float3(u_view[3][0], u_view[3][1], u_view[3][2]));
+        float3 dir = invView * eyeRay(ndc, u_invProj);
         uint2 px = uint2(gl_FragCoord.xy);
-        float tMax = u_normal_texture.read(px).a >= 0.5 ? length(u_position_texture.read(px).xyz) : 1e30;
+        float tMax = u_normal_texture.read(px).a >= 0.5 ? length(u_position_texture.read(px).xyz - startEye) : 1e30;
         float noise = fract(volumeHash(int3(int2(gl_FragCoord.xy), 0)) + 0.6180339887 * float(frameIndex % 1024));
         float3 sun = mix(float3(3.0), u_sunOverride.rgb, u_sunOverride.w);
         float3 up = mix(float3(0.0, 1.0, 0.0), float3(0.0, 0.0, 1.0), u_zUp);

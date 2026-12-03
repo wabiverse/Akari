@@ -225,6 +225,7 @@ public extension Akari
       {
         statsLock.lock()
         stats.frameMilliseconds = elapsed * 1000.0 / Double(windowFrames)
+        stats.renderScale = akari?.labfx.renderScale ?? 1
         statsLock.unlock()
         windowStart = pullStart
         windowFrames = 0

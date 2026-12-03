@@ -74,8 +74,12 @@ extension Akari.RenderGraph
     static let fogSimMax = Uniform<SIMD4<Float>>("u_fogSimMax")
     static let fogSimMin = Uniform<SIMD4<Float>>("u_fogSimMin")
     static let frameIndex = Uniform<Int32>("frameIndex")
-    /// whether the sun has glass maps this frame in x, whether any local light does in y, and whether there is glass to see through in z.
+    /// glass maps for the sun in x and local lights in y, glass to see through in z, the still caustic blend in w
     static let glass = Uniform<SIMD4<Float>>("u_glass")
+    /// how far the glass caustics soften in meters in x, less for a final render
+    static let causticSoft = Uniform<SIMD4<Float>>("u_causticSoft")
+    /// how much of this frame's glass a still view blends in, 1 keeps nothing from before
+    static let glassStill = Uniform<SIMD4<Float>>("u_glassStill")
     static let gridInvProj = Uniform<Akari.Matrix4>("u_gridInvProj")
     static let halfScale = Uniform<SIMD4<Float>>("u_halfScale")
     static let horizonScan = Uniform<SIMD4<Float>>("u_horizonScan")
@@ -102,6 +106,7 @@ extension Akari.RenderGraph
     static let pointLightColorRadius2 = Uniform<SIMD4<Float>>("u_pointLightColorRadius2")
     static let pointLightColorRadius3 = Uniform<SIMD4<Float>>("u_pointLightColorRadius3")
     static let pointLightCount = Uniform<Float>("u_pointLightCount")
+    static let glassOccluderCount = Uniform<Float>("u_glassOccluderCount")
     static let pointLightPosIntensity0 = Uniform<SIMD4<Float>>("u_pointLightPosIntensity0")
     static let pointLightPosIntensity1 = Uniform<SIMD4<Float>>("u_pointLightPosIntensity1")
     static let pointLightPosIntensity2 = Uniform<SIMD4<Float>>("u_pointLightPosIntensity2")
@@ -176,6 +181,7 @@ extension Akari.RenderGraph
     static let normalAtlas = Sampler("u_normal_atlas", .sampler2D)
     static let outlineLabels = Sampler("u_outlineLabels", .sampler2D)
     static let pointLightData = Sampler("u_pointLightData", .sampler2D)
+    static let glassOccluders = Sampler("u_glassOccluders", .sampler2D)
     static let ltcMatrix = Sampler("u_ltcMatrix", .sampler2D)
     static let ltcAmplitude = Sampler("u_ltcAmplitude", .sampler2D)
     static let primStyle = Sampler("u_primStyle", .sampler2D)

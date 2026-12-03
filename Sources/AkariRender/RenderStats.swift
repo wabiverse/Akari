@@ -48,6 +48,9 @@ public extension Akari
     /// wall clock time per frame averaged over the last second
     public var frameMilliseconds: Double = 0
 
+    /// the fraction of the viewport's size the frame rendered at before upscaling
+    public var renderScale: Float = 1
+
     /// frames rendered per second
     public var framesPerSecond: Double
     {

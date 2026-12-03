@@ -39,9 +39,11 @@
  * ----------------------------------------------------------------- */
 #if __has_include(<pxr/pxrns.h>)
 # include <pxr/pxrns.h>
+# include <Hgi/tokens.h>
 # include <HgiMetal/hgi.h>
 #else
 # include <pxr/pxr.h>
+# include <pxr/imaging/hgi/tokens.h>
 # include <pxr/imaging/hgiMetal/hgi.h>
 #endif
 
@@ -49,16 +51,98 @@
 
 #include <cstdint>
 
+#import <Metal/Metal.h>
+
+// only swift-usd has HgiMetal::CreateExternalTexture, any other openusd copies instead
+#if !defined(AKARI_VANILLA_OPENUSD) && !__has_include(<pxr/pxrns.h>)
+# define AKARI_VANILLA_OPENUSD 1
+#endif
+
 PXR_NAMESPACE_OPEN_SCOPE
 
-void
-AkariRenderBufferSetExternalTexture(HdAkariRenderBuffer *renderBuffer,
-                                    HgiMetal *hgi,
-                                    uint64_t rawResource)
+namespace {
+
+#if AKARI_VANILLA_OPENUSD
+
+/// copies float depth into a depth texture through a staging buffer
+void copyDepthThroughBuffer(id<MTLBlitCommandEncoder> blit, id<MTLTexture> source, id<MTLTexture> destination)
 {
-  if (!renderBuffer || !hgi || rawResource == 0 || renderBuffer->Wraps(rawResource)) {
+  static id<MTLBuffer> staging = nil;
+
+  const NSUInteger rowBytes = source.width * sizeof(float);
+  const NSUInteger imageBytes = rowBytes * source.height;
+  if (!staging || staging.length < imageBytes || staging.device != source.device) {
+#if !__has_feature(objc_arc)
+    [staging release];
+#endif
+    staging = [source.device newBufferWithLength:imageBytes options:MTLResourceStorageModePrivate];
+    staging.label = @"HdAkari depth AOV staging";
+  }
+
+  const MTLSize size = MTLSizeMake(source.width, source.height, 1);
+  [blit copyFromTexture:source
+            sourceSlice:0
+            sourceLevel:0
+           sourceOrigin:MTLOriginMake(0, 0, 0)
+             sourceSize:size
+               toBuffer:staging
+      destinationOffset:0
+ destinationBytesPerRow:rowBytes
+destinationBytesPerImage:imageBytes];
+  [blit copyFromBuffer:staging
+           sourceOffset:0
+      sourceBytesPerRow:rowBytes
+    sourceBytesPerImage:imageBytes
+             sourceSize:size
+              toTexture:destination
+       destinationSlice:0
+       destinationLevel:0
+      destinationOrigin:MTLOriginMake(0, 0, 0)];
+}
+
+/// blits the native texture into the aov's own hgi texture
+void copyIntoAov(HdAkariRenderBuffer *renderBuffer, HgiMetal *hgi, uint64_t rawResource)
+{
+  HgiTextureHandle const &aov = renderBuffer->GetTextureHandle();
+  if (!aov) return;
+
+  id<MTLTexture> source = (__bridge id<MTLTexture>)reinterpret_cast<void *>(rawResource);
+  id<MTLTexture> destination = (__bridge id<MTLTexture>)reinterpret_cast<void *>(aov->GetRawResource());
+  if (!source || !destination || source == destination) return;
+
+  // a blit never scales, so a texture that does not match the aov is skipped
+  if (source.width != destination.width || source.height != destination.height ||
+      source.sampleCount != destination.sampleCount) {
     return;
   }
+
+  // metal cannot blit labgl's float depth into hydra's depth texture, so a buffer goes between them
+  const bool depthFromColor = source.pixelFormat == MTLPixelFormatR32Float &&
+                              destination.pixelFormat == MTLPixelFormatDepth32Float;
+  if (source.pixelFormat != destination.pixelFormat && !depthFromColor) return;
+
+  @autoreleasepool {
+    id<MTLCommandBuffer> commands = [hgi->GetQueue() commandBuffer];
+    commands.label = @"HdAkari AOV copy";
+
+    id<MTLBlitCommandEncoder> blit = [commands blitCommandEncoder];
+    if (depthFromColor) {
+      copyDepthThroughBuffer(blit, source, destination);
+    } else {
+      [blit copyFromTexture:source toTexture:destination];
+    }
+    [blit endEncoding];
+
+    [commands commit];
+  }
+}
+
+#else
+
+/// adopts a zero copy hgi wrap of the native texture as the aov
+void wrapAsAov(HdAkariRenderBuffer *renderBuffer, HgiMetal *hgi, uint64_t rawResource)
+{
+  if (renderBuffer->Wraps(rawResource)) return;
 
   // the wrap is described from the aov's own size and format, so the external texture must match it
   HgiTextureDesc desc;
@@ -70,9 +154,26 @@ AkariRenderBufferSetExternalTexture(HdAkariRenderBuffer *renderBuffer,
   desc.sampleCount = HgiSampleCount1;
   desc.usage = HgiTextureUsageBitsColorTarget | HgiTextureUsageBitsShaderRead;
 
-#if __has_include(<pxr/pxrns.h>)
   renderBuffer->SetWrappedTexture(hgi->CreateExternalTexture(desc, rawResource), rawResource);
-#endif // __has_include(<pxr/pxrns.h>)
+}
+
+#endif
+
+}  // namespace
+
+void
+AkariRenderBufferSetExternalTexture(HdAkariRenderBuffer *renderBuffer, uint64_t rawResource)
+{
+  if (!renderBuffer || rawResource == 0) return;
+
+  Hgi *hgi = renderBuffer->GetHgi();
+  if (!hgi || hgi->GetAPIName() != HgiTokens->Metal) return;
+
+#if AKARI_VANILLA_OPENUSD
+  copyIntoAov(renderBuffer, static_cast<HgiMetal *>(hgi), rawResource);
+#else
+  wrapAsAov(renderBuffer, static_cast<HgiMetal *>(hgi), rawResource);
+#endif
 }
 
 PXR_NAMESPACE_CLOSE_SCOPE

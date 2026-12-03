@@ -39,6 +39,7 @@
  * ----------------------------------------------------------------- */
 
 import AkariCore
+import Foundation
 import LabGL
 
 extension Akari.LabFXEngine
@@ -112,14 +113,24 @@ extension Akari.LabFXEngine
       frame &+= 1
     }
 
-    /// traces a glass light's rays into its ray buffer.
+    /// the water above the glass, its level, meters per unit, index and switch, then its bounds, time and up axis
+    struct Water
+    {
+      var plane = SIMD4<Float>.zero
+      var bounds = SIMD4<Float>.zero
+      var waves = SIMD4<Float>.zero
+    }
+
+    /// traces a glass light's rays into its ray buffer
     func trace(_ glass: GlassFrame, camera: (view: Akari.Matrix4, projection: Akari.Matrix4), textures: GlassTextures,
-               screen: SIMD2<Float>, ior: Float)
+               screen: SIMD2<Float>, ior: Float, sample: (point: SIMD2<Float>, spread: Float)?, water: Water)
     {
       let (near, far, transmit, gbuffer) = (textures.near, textures.far, textures.transmit, textures.gbuffer)
+      let (behindNear, behindFar) = (textures.behindNear, textures.behindFar)
       guard
         prepare(),
-        near.surface != 0, near.normal != 0, far.surface != 0, far.normal != 0, transmit != 0,
+        near.surface != 0, near.normal != 0, far.surface != 0, far.normal != 0, transmit.near != 0, transmit.behind != 0,
+        behindNear.surface != 0, behindNear.normal != 0, behindFar.surface != 0, behindFar.normal != 0,
         gbuffer.position != 0, gbuffer.normal != 0
       else { return }
 
@@ -144,14 +155,38 @@ extension Akari.LabFXEngine
       kernel.set(.tile, SIMD4<Float>(origin.x, origin.y, tile, tile))
       kernel.set(.glassShapeX, glass.shape.x)
       kernel.set(.glassShapeY, glass.shape.y)
+      kernel.set(.glassInverse, glass.matrix.inverse())
+      kernel.set(.glassLightSample, Self.lightSample(sample, round: glass.light.w < 0.5 || glass.shape.x.x == 0 && glass.shape.x.y == 0 && glass.shape.x.z == 0))
+      kernel.set(.glassWater, water.plane)
+      kernel.set(.glassWaterBounds, water.bounds)
+      kernel.set(.glassWaterWaves, water.waves)
       kernel.bind(buffer)
-      for (index, texture) in [near.surface, near.normal, far.surface, far.normal, transmit, gbuffer.position, gbuffer.normal].enumerated()
+      let maps = [near.surface, near.normal, far.surface, far.normal, transmit.near, gbuffer.position, gbuffer.normal,
+                  behindNear.surface, behindNear.normal, behindFar.surface, behindFar.normal, transmit.behind]
+      for (index, texture) in maps.enumerated()
       {
         kernel.sample(texture, at: index)
       }
 
       kernel.dispatch((Self.bundleCount + 63) / 64)
       traced.insert(glass.tile)
+    }
+
+    /// the point on the light a trace starts from and how much of the light's size still softens it
+    private static func lightSample(_ sample: (point: SIMD2<Float>, spread: Float)?, round: Bool) -> SIMD4<Float>
+    {
+      guard let sample else { return SIMD4(0, 0, 1, 0) }
+
+      // a round light spreads its samples over its disc, the softening reaches 0.886 of its radius
+      if round
+      {
+        let radius = sample.point.x.squareRoot() / 0.886
+        let angle = 2 * Float.pi * sample.point.y
+        return SIMD4(radius * cos(angle), radius * sin(angle), sample.spread, 1)
+      }
+
+      let square = sample.point * 2 - 1
+      return SIMD4(square.x, square.y, sample.spread, 1)
     }
 
     /// draws a glass light's traced grid as triangles into the caustic texture the current pass adds to.
@@ -237,6 +272,8 @@ extension Akari.LabFXEngine
       #include <metal_stdlib>
       using namespace metal;
 
+      \#(Akari.RenderGraph.ShaderLibrary.waterMSL)
+
       struct U
       {
         float4x4 glassMatrix;
@@ -248,6 +285,11 @@ extension Akari.LabFXEngine
         float4 tile;
         float4 shapeX;
         float4 shapeY;
+        float4x4 glassInverse;
+        float4 lightSample;
+        float4 water;
+        float4 waterBounds;
+        float4 waterWaves;
       };
 
       struct Bundle
@@ -261,10 +303,18 @@ extension Akari.LabFXEngine
 
       struct Maps
       {
+        texture2d<float> nearMap;
+        texture2d<float> nearNormal;
         texture2d<float> farMap;
         texture2d<float> farNormal;
         texture2d<float> positions;
         texture2d<float> normals;
+        texture2d<float> behindNear;
+        texture2d<float> behindNearNormal;
+        texture2d<float> behindFar;
+        texture2d<float> behindFarNormal;
+        texture2d<float> transmit;
+        texture2d<float> transmitBehind;
       };
 
       // distance from the light, along it for the sun.
@@ -280,6 +330,20 @@ extension Akari.LabFXEngine
         float2 uv = c.xy / max(c.w, 1e-6) * 0.5 + 0.5;
         inside = c.w > 1e-6 && all(uv >= 0.0) && all(uv < 1.0);
         return origin + min(uint2(max(uv, 0.0) * float2(size)), size - 1);
+      }
+
+      // how much light reaches p through the water above it, gathered into caustics by the waves, 1 with no water
+      static float waterAbove(constant U& u, float3 p, float3 travel)
+      {
+        if (u.water.w < 0.5) return 1.0;
+
+        bool zUp = u.waterWaves.y > 0.5;
+        float2 across = zUp ? p.xy : p.xz;
+        float depth = (u.water.x - (zUp ? p.z : p.y)) * u.water.y;
+        float3 down = zUp ? travel : float3(travel.x, travel.z, travel.y);
+        if (depth <= 0.0 || down.z >= 0.0 || any(across < u.waterBounds.xy) || any(across > u.waterBounds.zw)) return 1.0;
+
+        return waterLight(across * u.water.y, depth, down, u.water.z, u.waterWaves.x, 0.0, u.waterWaves.z > 0.5);
       }
 
       // two axes across axis.
@@ -298,8 +362,147 @@ extension Akari.LabFXEngine
         return 1.0 - (f0 + (1.0 - f0) * pow(1.0 - saturate(c), 5.0));
       }
 
+      // the near and far side of one glass under a texel, from the layer nearest the light or the one behind it
+      static bool glassAt(Maps maps, uint2 t, float id, thread float4 &near, thread float4 &nearNormal,
+                          thread float &far, thread float4 &farNormal)
+      {
+        nearNormal = maps.nearNormal.read(t);
+        if (abs(nearNormal.w - id) < 0.5) {
+          near = maps.nearMap.read(t);
+          far = maps.farMap.read(t).r;
+          farNormal = maps.farNormal.read(t);
+          return abs(farNormal.w - id) < 0.5;
+        }
+
+        nearNormal = maps.behindNearNormal.read(t);
+        if (abs(nearNormal.w - id) < 0.5) {
+          near = maps.behindNear.read(t);
+          far = maps.behindFar.read(t).r;
+          farNormal = maps.behindFarNormal.read(t);
+          return abs(farNormal.w - id) < 0.5;
+        }
+
+        return false;
+      }
+
+      // the point a texel's light ray reaches at a distance from the light
+      static float3 texelPoint(constant U& u, uint2 t, uint2 origin, uint2 mapSize, float distance)
+      {
+        float2 ndc = (float2(t - origin) + 0.5) / float2(mapSize) * 2.0 - 1.0;
+        float4 a = u.glassInverse * float4(ndc, 0.25, 1.0);
+        float4 b = u.glassInverse * float4(ndc, 0.75, 1.0);
+        float3 p0 = a.xyz / a.w;
+        float3 p1 = b.xyz / b.w;
+        if (u.light.w > 0.5) return u.light.xyz + normalize(p0 - u.light.xyz) * distance;
+
+        float3 ray = normalize(p1 - p0);
+        float along = -dot(ray, normalize(u.light.xyz));
+        return p0 + ray * (distance - lightDistance(p0, u.light)) / (abs(along) > 1e-4 ? along : 1.0);
+      }
+
+      // the outward normal where a ray leaves the glass, at a seam between flat faces the face it crosses first
+      static bool exitFace(constant U& u, Maps maps, float id, float3 from, float3 dir, float3 q, bool farSide,
+                           uint2 origin, uint2 mapSize, thread float3 &normal)
+      {
+        float4 c = u.glassMatrix * float4(q, 1.0);
+        float2 p = (c.xy / max(c.w, 1e-6) * 0.5 + 0.5) * float2(mapSize);
+        int2 middle = clamp(int2(p), int2(0), int2(mapSize) - 1);
+        float4 near, nearNormal, farNormal;
+        float far;
+        if (!glassAt(maps, origin + uint2(middle), id, near, nearNormal, far, farNormal)) return false;
+
+        float3 center = normalize(farSide ? farNormal.xyz : nearNormal.xyz);
+        float facingSign = dot(center, dir) >= 0.0 ? 1.0 : -1.0;
+        normal = center * facingSign;
+
+        int2 base = int2(floor(p - 0.5));
+        bool seam = false;
+        float nearest = 1e30;
+        float3 face = normal;
+        for (int k = 0; k < 4; ++k) {
+          uint2 t = origin + uint2(clamp(base + int2(k & 1, k >> 1), int2(0), int2(mapSize) - 1));
+          if (!glassAt(maps, t, id, near, nearNormal, far, farNormal)) continue;
+
+          float3 n = normalize(farSide ? farNormal.xyz : nearNormal.xyz);
+          if (dot(n, center) < 0.9) seam = true;
+
+          float3 outward = n * facingSign;
+          float facing = dot(dir, outward);
+          if (facing <= 1e-4) continue;
+
+          float3 onFace = farSide ? texelPoint(u, t, origin, mapSize, far) : near.xyz;
+          float meet = dot(onFace - from, outward) / facing;
+          if (meet > 0.0 && meet < nearest) {
+            nearest = meet;
+            face = outward;
+          }
+        }
+
+        if (seam && nearest < 1e29) normal = face;
+        return true;
+      }
+
+      // whether a point is outside the glass, in front of its near side or past its far side
+      static bool outsideGlass(constant U& u, Maps maps, float id, float3 q, uint2 origin, uint2 mapSize, thread bool &pastFar)
+      {
+        bool onMap = true;
+        uint2 t = mapTexel(q, u.glassMatrix, origin, mapSize, onMap);
+        float4 near, nearNormal, farNormal;
+        float far;
+        if (!onMap || !glassAt(maps, t, id, near, nearNormal, far, farNormal)) return true;
+
+        float d = lightDistance(q, u.light);
+        pastFar = d >= far;
+        return pastFar || d <= near.w;
+      }
+
+      // whether a point inside the glass has passed its far side
+      static bool pastFarSide(constant U& u, Maps maps, float id, float3 q, uint2 origin, uint2 mapSize)
+      {
+        bool onMap = true;
+        uint2 t = mapTexel(q, u.glassMatrix, origin, mapSize, onMap);
+        float4 near, nearNormal, farNormal;
+        float far;
+        if (!onMap || !glassAt(maps, t, id, near, nearNormal, far, farNormal)) return true;
+
+        return lightDistance(q, u.light) >= far;
+      }
+
+      // marches a ray inside the glass to where it leaves and gives that side's outward normal
+      static bool leaveGlass(constant U& u, Maps maps, float id, float3 from, float3 inside, float span, uint2 origin, uint2 mapSize,
+                             thread float3 &exit, thread float3 &normal)
+      {
+        float lo = 0.0;
+        float hi = -1.0;
+        bool pastFar = false;
+        for (int k = 1; k <= 24; ++k) {
+          float d = span * float(k) / 24.0;
+          if (outsideGlass(u, maps, id, from + inside * d, origin, mapSize, pastFar)) {
+            hi = d;
+            break;
+          }
+          lo = d;
+        }
+
+        if (hi < 0.0) return false;
+
+        for (int k = 0; k < 6; ++k) {
+          float mid = 0.5 * (lo + hi);
+          if (outsideGlass(u, maps, id, from + inside * mid, origin, mapSize, pastFar)) {
+            hi = mid;
+          } else {
+            lo = mid;
+          }
+        }
+
+        exit = from + inside * lo;
+        outsideGlass(u, maps, id, from + inside * hi, origin, mapSize, pastFar);
+
+        return exitFace(u, maps, id, from, inside, exit, pastFar, origin, mapSize, normal);
+      }
+
       // refracts a ray in through the glass and out its far side, false when it reflects back, kept is the share of light the surfaces let through
-      static bool through(constant U& u, Maps maps, float3 entry, float3 N0, float thickness, float3 incident,
+      static bool through(constant U& u, Maps maps, float id, float3 entry, float3 N0, float thickness, float3 incident,
                           uint2 origin, uint2 mapSize, thread float3 &start, thread float3 &direction, thread float &kept)
       {
         float ior = u.params.y;
@@ -313,27 +516,38 @@ extension Akari.LabFXEngine
           float along = max(dot(inside, incident), 0.2);
           float reach = 2.5 * thickness / along;
           float lo = 0.0, hi = reach;
-          bool onMap = true;
           for (int k = 1; k <= 16; ++k) {
             float d = reach * float(k) / 16.0;
-            float3 q = entry + inside * d;
-            uint2 t = mapTexel(q, u.glassMatrix, origin, mapSize, onMap);
-            if (!onMap || maps.farNormal.read(t).w < 0.5 || lightDistance(q, u.light) >= maps.farMap.read(t).r) { hi = d; break; }
+            if (pastFarSide(u, maps, id, entry + inside * d, origin, mapSize)) {
+              hi = d;
+              break;
+            }
             lo = d;
           }
+
           for (int k = 0; k < 6; ++k) {
             float mid = 0.5 * (lo + hi);
-            float3 q = entry + inside * mid;
-            uint2 t = mapTexel(q, u.glassMatrix, origin, mapSize, onMap);
-            if (!onMap || maps.farNormal.read(t).w < 0.5 || lightDistance(q, u.light) >= maps.farMap.read(t).r) hi = mid; else lo = mid;
+            if (pastFarSide(u, maps, id, entry + inside * mid, origin, mapSize)) {
+              hi = mid;
+            } else {
+              lo = mid;
+            }
           }
+
           float3 exit = entry + inside * lo;
 
-          // out of the glass at the far surface, unless it reflects back inside.
-          uint2 t = mapTexel(exit, u.glassMatrix, origin, mapSize, onMap);
-          float3 N1 = normalize(maps.farNormal.read(t).xyz);
-          if (dot(N1, inside) < 0.0) N1 = -N1;
+          // out of the glass at the far surface, unless it reflects back inside
+          float3 N1;
+          if (!exitFace(u, maps, id, entry, inside, exit, true, origin, mapSize, N1)) return false;
           float3 out = refract(inside, -N1, ior);
+
+          // past the critical angle light reflects and leaves by another side
+          for (int bounce = 0; bounce < 3 && dot(out, out) < 1e-6; ++bounce) {
+            inside = reflect(inside, N1);
+            if (!leaveGlass(u, maps, id, exit, inside, 4.0 * reach, origin, mapSize, exit, N1)) return false;
+            out = refract(inside, -N1, ior);
+          }
+
           if (dot(out, out) < 1e-6) return false;
           start = exit;
           direction = normalize(out);
@@ -342,12 +556,120 @@ extension Akari.LabFXEngine
         return true;
       }
 
-      // refracts a ray through the glass and marches it across the screen until it passes behind the surface it lands on
-      static bool land(constant U& u, Maps maps, float3 entry, float3 N0, float thickness, float3 incident,
-                       uint2 origin, uint2 mapSize, thread float3 &hit, thread uint2 &landedPixel, thread float &kept)
+      // the first other glass a ray hits within reach, where it enters, the normal there and how thick the glass is
+      static bool meetsGlass(constant U& u, Maps maps, float id, float3 from, float3 direction, float reach, uint2 origin, uint2 mapSize,
+                             thread float &other, thread float3 &entry, thread float3 &normal, thread float &thickness)
+      {
+        // even steps across the glass, which is a quarter of the trace reach
+        float span = reach * 0.375;
+        float before = 0.0;
+        float frontOf = 0.0;
+        for (int k = 1; k <= 64; ++k) {
+          float d = span * float(k) / 64.0;
+          float3 q = from + direction * d;
+          bool onMap = true;
+          uint2 t = mapTexel(q, u.glassMatrix, origin, mapSize, onMap);
+          if (!onMap) {
+            frontOf = 0.0;
+            before = d;
+            continue;
+          }
+
+          // finds another glass in either layer over the texels around q, so a ray never slips past its outline
+          float qd = lightDistance(q, u.light);
+          float4 cq = u.glassMatrix * float4(q, 1.0);
+          int2 base = int2(floor((cq.xy / max(cq.w, 1e-6) * 0.5 + 0.5) * float2(mapSize) - 0.5));
+          float ahead = 0.0;
+          for (int l = 0; l < 8; ++l) {
+            t = origin + uint2(clamp(base + int2((l >> 1) & 1, l >> 2), int2(0), int2(mapSize) - 1));
+            float candidate = (l & 1) == 0 ? maps.nearNormal.read(t).w : maps.behindNearNormal.read(t).w;
+            if (candidate < 0.5 || abs(candidate - id) < 0.5) continue;
+
+            float4 near, nearNormal, farNormal;
+            float far;
+            if (!glassAt(maps, t, candidate, near, nearNormal, far, farNormal)) continue;
+
+            // inside the glass, or past it since the last step when the glass is thin
+            bool inside = qd >= near.w && qd <= far;
+            bool crossed = qd > far && abs(frontOf - candidate) < 0.5;
+            if (qd < near.w) ahead = candidate;
+            if (!inside && !crossed) continue;
+
+            // bisects to where the ray passes the near side
+            other = candidate;
+            float lo = before, hi = d;
+            for (int b = 0; b < 7; ++b) {
+              float mid = 0.5 * (lo + hi);
+              float3 m = from + direction * mid;
+              uint2 tm = mapTexel(m, u.glassMatrix, origin, mapSize, onMap);
+              float4 mNear, mNearNormal, mFarNormal;
+              float mFar;
+              if (onMap && glassAt(maps, tm, other, mNear, mNearNormal, mFar, mFarNormal) && lightDistance(m, u.light) >= mNear.w) {
+                hi = mid;
+              } else {
+                lo = mid;
+              }
+            }
+
+            entry = from + direction * hi;
+            uint2 e = mapTexel(entry, u.glassMatrix, origin, mapSize, onMap);
+            if (!glassAt(maps, e, other, near, nearNormal, far, farNormal)) glassAt(maps, t, other, near, nearNormal, far, farNormal);
+            normal = normalize(nearNormal.xyz);
+            thickness = max(far - near.w, 0.0);
+            return true;
+          }
+
+          frontOf = ahead;
+          before = d;
+        }
+        return false;
+      }
+
+      // where a ray from an edge of the light lands, false when it crosses different glass than the center ray
+      static bool edgeLands(constant U& u, Maps maps, float id, float path, float3 entry, float3 N0, float thickness, float3 edge,
+                            float3 hit, float3 surface, uint2 origin, uint2 mapSize, thread float3 &moved)
       {
         float3 start, direction;
-        if (!through(u, maps, entry, N0, thickness, incident, origin, mapSize, start, direction, kept)) return false;
+        float kept;
+        if (!through(u, maps, id, entry, N0, thickness, edge, origin, mapSize, start, direction, kept)) return false;
+
+        float other, otherThickness;
+        float3 otherEntry, otherNormal;
+        bool meets = meetsGlass(u, maps, id, start, direction, u.march.x, origin, mapSize, other, otherEntry, otherNormal, otherThickness);
+        if (meets != (path > 0.5) || (meets && abs(other - path) > 0.5)) return false;
+        if (meets && !through(u, maps, other, otherEntry, otherNormal, otherThickness, direction, origin, mapSize, start, direction, kept)) return false;
+
+        float facing = dot(direction, surface);
+        if (facing > -1e-3) return false;
+        moved = start + direction * (dot(hit - start, surface) / facing);
+        return true;
+      }
+
+      // refracts a ray through the glass and marches it across the screen until it passes behind the surface it lands on
+      static bool land(constant U& u, Maps maps, float id, float3 entry, float3 N0, float thickness, float3 incident,
+                       uint2 origin, uint2 mapSize, thread float3 &hit, thread uint2 &landedPixel, thread float &kept, thread float &path,
+                       thread float3 &depth)
+      {
+        path = 0.0;
+        depth = float3(0.0);
+        float3 start, direction;
+        if (!through(u, maps, id, entry, N0, thickness, incident, origin, mapSize, start, direction, kept)) return false;
+
+        // light leaving the glass may hit another glass behind it, which bends and tints it again
+        float other, otherThickness;
+        float3 otherEntry, otherNormal;
+        if (meetsGlass(u, maps, id, start, direction, u.march.x, origin, mapSize, other, otherEntry, otherNormal, otherThickness)) {
+          float otherKept;
+          if (!through(u, maps, other, otherEntry, otherNormal, otherThickness, direction, origin, mapSize, start, direction, otherKept)) return false;
+          kept *= otherKept;
+          path = other;
+
+          // the tint comes from whichever layer holds that glass where the light goes in
+          bool onMap = true;
+          uint2 e = mapTexel(otherEntry, u.glassMatrix, origin, mapSize, onMap);
+          depth = abs(maps.nearNormal.read(e).w - other) < 0.5 ? maps.transmit.read(e).rgb : maps.transmitBehind.read(e).rgb;
+        }
+
         float3 eyeStart = (u.view * float4(start, 1.0)).xyz;
         float3 eyeDirection = normalize((u.view * float4(direction, 0.0)).xyz);
         float2 screen = u.march.zw;
@@ -362,7 +684,11 @@ extension Akari.LabFXEngine
           float2 suv = c.xy / c.w * 0.5 + 0.5;
           if (any(suv < 0.0) || any(suv >= 1.0)) return false;
           uint2 pixel = uint2(suv * screen);
-          if (maps.normals.read(pixel).a < 0.5) { before = t; continue; }
+          if (maps.normals.read(pixel).a < 0.5) {
+            before = t;
+            continue;
+          }
+
           float sceneZ = maps.positions.read(pixel).z;
           if (q.z < sceneZ) {
             // passing behind something far in front isn't landing on it.
@@ -374,8 +700,14 @@ extension Akari.LabFXEngine
               float3 m = eyeStart + eyeDirection * mid;
               float4 mc = u.proj * float4(m, 1.0);
               uint2 mp = uint2(clamp(mc.xy / mc.w * 0.5 + 0.5, 0.0, 0.9999) * screen);
-              if (m.z < maps.positions.read(mp).z) { hi = mid; landedPixel = mp; } else lo = mid;
+              if (m.z < maps.positions.read(mp).z) {
+                hi = mid;
+                landedPixel = mp;
+              } else {
+                lo = mid;
+              }
             }
+
             hit = start + direction * hi;
             return true;
           }
@@ -393,6 +725,11 @@ extension Akari.LabFXEngine
                                texture2d<float> transmitMap [[texture(4)]],
                                texture2d<float> positions [[texture(5)]],
                                texture2d<float> normals [[texture(6)]],
+                               texture2d<float> behindNear [[texture(7)]],
+                               texture2d<float> behindNearNormal [[texture(8)]],
+                               texture2d<float> behindFar [[texture(9)]],
+                               texture2d<float> behindFarNormal [[texture(10)]],
+                               texture2d<float> transmitBehind [[texture(11)]],
                                uint id [[thread_position_in_grid]])
       {
         uint grid = uint(u.params.x);
@@ -412,14 +749,19 @@ extension Akari.LabFXEngine
         uint2 mapSize = uint2(u.tile.zw);
         uint2 texel = origin + min(uint2(uv * float2(mapSize)), mapSize - 1);
         float4 n0 = nearNormal.read(texel);
-        if (n0.w < 0.5) { bundles[id] = bundle; return; }
+        if (n0.w < 0.5) {
+          bundles[id] = bundle;
+          return;
+        }
 
         float4 near = nearMap.read(texel);
         float3 entry = near.xyz;
         float3 N0 = normalize(n0.xyz);
         float thickness = farMap.read(texel).r - near.w;
         if (thickness <= 1e-4 * max(abs(near.w), 1.0)) thickness = 0.0;
-        Maps maps = { farMap, farNormal, positions, normals };
+        Maps maps = { nearMap, nearNormal, farMap, farNormal, positions, normals, behindNear, behindNearNormal, behindFar, behindFarNormal,
+                      transmitMap, transmitBehind };
+        float glass = n0.w;
 
         // the light's center and how far its width and height reach across the glass, a square as big as the disc for the sun
         float3 forward = normalize(float3(u.glassMatrix[0][3], u.glassMatrix[1][3], u.glassMatrix[2][3]));
@@ -442,27 +784,63 @@ extension Akari.LabFXEngine
           halfY = ay * u.params.w * 0.886;
         }
 
-        float3 incident = u.light.w > 0.5 ? normalize(entry - u.light.xyz) : -normalize(u.light.xyz);
+        // a final render sample starts from its own point of the light and only softens over its share
+        float3 onLight = halfX * u.lightSample.x + halfY * u.lightSample.y;
+        halfX *= u.lightSample.z;
+        halfY *= u.lightSample.z;
+        float3 lamp = u.light.xyz + onLight;
+        float3 sunAxis = normalize(normalize(u.light.xyz) + onLight);
+
+        float3 incident = u.light.w > 0.5 ? normalize(entry - lamp) : -sunAxis;
         float3 hit;
         uint2 landedPixel = uint2(0);
         float kept = 1.0;
-        if (!land(u, maps, entry, N0, thickness, incident, origin, mapSize, hit, landedPixel, kept)) { bundles[id] = bundle; return; }
+        float path = 0.0;
+        float3 depth = float3(0.0);
+        if (!land(u, maps, glass, entry, N0, thickness, incident, origin, mapSize, hit, landedPixel, kept, path, depth)) {
+          bundles[id] = bundle;
+          return;
+        }
 
-        // where the ray lands from the far edges of the light, so even a small light softens a caustic's edge and overlapping ones blend
+        // where the ray lands from both edges of the light, which is how far the caustic softens
         float3x3 rotate = float3x3(u.view[0].xyz, u.view[1].xyz, u.view[2].xyz);
         float3 surface = normalize(transpose(rotate) * normals.read(landedPixel).xyz);
         for (int axis = 0; axis < 2; ++axis) {
           float3 offset = axis == 0 ? halfX : halfY;
           if (length(offset) < 0.002 * distance) continue;
-          float3 edge = u.light.w > 0.5 ? normalize(entry - u.light.xyz - offset) : -normalize(normalize(u.light.xyz) + offset);
-          float3 start, direction;
-          float edgeKept;
-          if (!through(u, maps, entry, N0, thickness, edge, origin, mapSize, start, direction, edgeKept)) continue;
-          float facing = dot(direction, surface);
-          if (facing > -1e-3) continue;
-          float3 moved = start + direction * (dot(hit - start, surface) / facing);
-          float4 sweep = float4(2.0 * (moved - hit), 1.0);
-          if (axis == 0) bundle.acrossX = sweep; else bundle.acrossY = sweep;
+
+          // the softening shrinks until both edges of the light pass through the same glass
+          float scale = 1.0;
+          float4 sweep = float4(0.0, 0.0, 0.0, 1.0);
+          for (; scale > 0.2; scale *= 0.5) {
+            float3 edgeShift = offset * scale;
+            float3 one = u.light.w > 0.5 ? normalize(entry - lamp - edgeShift) : -normalize(sunAxis + edgeShift);
+            float3 two = u.light.w > 0.5 ? normalize(entry - lamp + edgeShift) : -normalize(sunAxis - edgeShift);
+            float3 movedOne, movedTwo;
+            if (!edgeLands(u, maps, glass, path, entry, N0, thickness, one, hit, surface, origin, mapSize, movedOne)) continue;
+            if (!edgeLands(u, maps, glass, path, entry, N0, thickness, two, hit, surface, origin, mapSize, movedTwo)) continue;
+
+            sweep = float4(movedOne - movedTwo, 1.0);
+            break;
+          }
+
+          // a ray at a shadow's edge still softens a little, so no triangle ends up too sharp
+          if (scale < 0.2) {
+            float3 edge = u.light.w > 0.5 ? normalize(entry - lamp - offset * scale) : -normalize(sunAxis + offset * scale);
+            float3 start, direction;
+            float edgeKept;
+            if (through(u, maps, glass, entry, N0, thickness, edge, origin, mapSize, start, direction, edgeKept)) {
+              float facing = dot(direction, surface);
+              if (facing < -1e-3) sweep = float4(2.0 * (start + direction * (dot(hit - start, surface) / facing) - hit), 1.0);
+            }
+          }
+
+          // the edges only set the softening, the light they lose to other glass arrives through the rays around them
+          if (axis == 0) {
+            bundle.acrossX = sweep;
+          } else {
+            bundle.acrossY = sweep;
+          }
         }
 
         float3 row0 = float3(u.glassMatrix[0][0], u.glassMatrix[1][0], u.glassMatrix[2][0]);
@@ -475,9 +853,12 @@ extension Akari.LabFXEngine
           float facing = max(dot(incident, forward), 0.1);
           carried *= facing * facing * facing;
         }
-        float3 tint = exp(-transmitMap.read(texel).rgb);
+        float3 tint = exp(-(transmitMap.read(texel).rgb + depth));
+
+        // the glass bends the water's caustics, since the light came through the water first
+        float water = waterAbove(u, entry, incident);
         bundle.hit = float4(hit, 1.0);
-        bundle.power = float4(tint * carried * kept, 0.0);
+        bundle.power = float4(tint * carried * kept * water, 0.0);
         bundle.normal = float4(normalize(normals.read(landedPixel).xyz), 0.0);
         bundles[id] = bundle;
       }
@@ -487,6 +868,8 @@ extension Akari.LabFXEngine
     fileprivate static let meshMSL = #"""
       #include <metal_stdlib>
       using namespace metal;
+
+      \#(Akari.RenderGraph.ShaderLibrary.cameraMSL)
 
       struct VertIn
       {
@@ -598,7 +981,7 @@ extension Akari.LabFXEngine
         float4 sweep1 = float4(dot(sx1, px), dot(sx1, py), dot(sy1, px), dot(sy1, py));
 
         // one quad around both triangles at every point of their sweep, a pixel wider so no edge is cut
-        float pixel = 2.0 * abs(A.z) / (abs(u.proj[1][1]) * u.params.y);
+        float pixel = pixelSizeAt(abs(A.z), u.proj, u.params.y);
         float2 spread = 0.5 * max(abs(sweep0.xy) + abs(sweep0.zw), abs(sweep1.xy) + abs(sweep1.zw)) + pixel;
         float2 lo = float2(0.0), hi = float2(0.0);
         if (first) { lo = min(lo, min(b2, c2)); hi = max(hi, max(b2, c2)); }
@@ -607,8 +990,8 @@ extension Akari.LabFXEngine
         float4 clip = u.proj * float4(A + px * corner.x + py * corner.y, 1.0);
         if (clip.w <= 1e-4) return out;
 
-        // half a cell's light over each triangle's area, at least half a pixel so a flat folded triangle stays finite
-        float minimum = 0.5 * pixel * pixel;
+        // half a cell's light over each triangle's area, with a small floor for collapsed triangles
+        float minimum = 0.02 * pixel * pixel;
         out.position = clip;
         out.a = A;
         out.b = b2;
@@ -753,13 +1136,24 @@ extension Akari.LabFXEngine
     runtime.texture(ref.buffer, named: ref.texture)
   }
 
+  /// the water plane as the caustic trace reads it
+  private var glassWater: GlassCaustics.Water
+  {
+    guard let water else { return GlassCaustics.Water() }
+    return GlassCaustics.Water(plane: SIMD4(water.level, stageMetersPerUnit, 1.33, 1),
+                               bounds: SIMD4(water.lo.x, water.lo.y, water.hi.x, water.hi.y),
+                               waves: SIMD4(Float(transparency.waterTime.truncatingRemainder(dividingBy: 3600)), stageIsZUp ? 1 : 0,
+                                            causticLightSample == nil ? 0 : 1, 0))
+  }
+
   /// traces the sun's bundles, or every local light's.
   fileprivate func traceGlass(sun: Bool)
   {
     for glass in transparency.glass where (glass.tile == Akari.RenderGraph.GlassAtlas.sunTile) == sun
     {
       glassCaustics.trace(glass, camera: (transparency.view, transparency.projection), textures: transparency.glassTextures,
-                          screen: SIMD2(Float(sizes.render.width), Float(sizes.render.height)), ior: Self.transparencyIOR)
+                          screen: SIMD2(Float(sizes.render.width), Float(sizes.render.height)), ior: Self.transparencyIOR,
+                          sample: causticLightSample ?? transparency.walkSample, water: glassWater)
     }
   }
 
