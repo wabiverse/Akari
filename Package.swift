@@ -29,19 +29,19 @@ let package = Package(
     .executable(name: "Kraken", targets: ["Kraken"])
   ],
   dependencies: [
-    .package(url: "https://github.com/wabiverse/swift-usd.git", from: "26.11.5"),
+    .package(url: "https://github.com/wabiverse/swift-usd.git", from: "26.11.8"),
     .package(url: "https://github.com/moreSwift/swift-cross-ui.git", from: "0.11.0"),
-    .package(url: "https://github.com/wabiverse/MetaOneTBB.git", from: "2.0.1"),
-    .package(url: "https://github.com/wabiverse/MetaOpenVDB.git", from: "1.1.0"),
+    .package(url: "https://github.com/wabiverse/MetaOneTBB.git", from: "2.0.3"),
+    .package(url: "https://github.com/wabiverse/MetaOpenVDB.git", from: "1.1.3"),
     .package(url: "https://github.com/wabiverse/MetaPtex.git", from: "1.0.0"),
-    .package(url: "https://github.com/wabiverse/MetaOpenSubdiv.git", from: "2.0.3"),
-    .package(url: "https://github.com/wabiverse/MetaOpenColorIO.git", from: "1.0.0"),
+    .package(url: "https://github.com/wabiverse/MetaOpenSubdiv.git", from: "2.0.5"),
+    .package(url: "https://github.com/wabiverse/MetaOpenColorIO.git", from: "1.0.1"),
     .package(url: "https://github.com/wabiverse/Lattice.git", from: "1.0.2"),
     .package(url: "https://codeberg.org/furbytm/LabCamera.git", from: "1.0.1"),
     .package(url: "https://github.com/furbytm/SwiftLabGL.git", from: "0.3.3"),
     .package(url: "https://github.com/furbytm/Nanocolor.git", from: "1.0.0"),
-    .package(url: "https://github.com/wabiverse/MetaOpenImageIO.git", from: "1.1.0"),
-    .package(url: "https://github.com/wabiverse/MetaTIFF.git", from: "1.0.1"),
+    .package(url: "https://github.com/wabiverse/MetaOpenImageIO.git", from: "1.1.2"),
+    .package(url: "https://github.com/wabiverse/MetaTIFF.git", from: "1.0.2"),
     .package(url: "https://github.com/wabiverse/SwiftLabGeomVoxSplat.git", from: "0.0.1"),
   ],
   targets: [
@@ -90,6 +90,8 @@ let package = Package(
         // .target(name: "OpenUSD"),
         .product(name: "LatticeCore", package: "Lattice"),
         .product(name: "LatticeUSD", package: "Lattice"),
+        // lattice's overlays call opencolorio without linking it
+        .product(name: "OpenColorIO", package: "MetaOpenColorIO"),
         .product(name: "Nanocolor", package: "Nanocolor"),
         .product(name: "LabGL", package: "SwiftLabGL"),
         .product(name: "LabFX", package: "SwiftLabGL"),
@@ -147,7 +149,7 @@ let package = Package(
         .define("MFB_PACKAGE_NAME", to: "HdAkari"),
         .define("MFB_ALT_PACKAGE_NAME", to: "HdAkari"),
         .define("MFB_PACKAGE_MODULE", to: "HdAkari")
-      ] + prebuiltOpenUSDCxxSettings,
+      ] + vanillaOpenUSDCxxSettings,
       linkerSettings: prebuiltOpenUSDLinkerSettings
     ),
 
@@ -214,6 +216,41 @@ let package = Package(
   cxxLanguageStandard: .gnucxx17
 )
 
+// usdview with python, qt and its renderers inside, built from source on a mac
+#if os(macOS)
+  if !usesPrebuiltOpenUSD
+  {
+    package.products.append(.executable(name: "usdview", targets: ["usdview"]))
+
+    package.dependencies += [
+      .package(url: "https://github.com/wabiverse/MetaversePythonFramework.git", from: "3.11.10"),
+      .package(url: "https://github.com/wabiverse/MetaPySide.git", from: "6.10.3"),
+      .package(url: "https://github.com/wabiverse/usd_hdStorm.git", from: "26.11.8"),
+      .package(url: "https://github.com/wabiverse/usd_hdEmbree.git", from: "26.11.8"),
+    ]
+
+    package.targets.append(
+      .executableTarget(
+        name: "usdview",
+        dependencies: [
+          .product(name: "Python", package: "MetaversePythonFramework"),
+          .product(name: "PySide", package: "MetaPySide"),
+          .product(name: "UsdPython", package: "swift-usd"),
+          .product(name: "hdStorm", package: "usd_hdStorm"),
+          .product(name: "hdEmbree", package: "usd_hdEmbree"),
+        ],
+        resources: [
+          .embedInCode("Resources/main.py")
+        ],
+        linkerSettings: [
+          // libAkari.dylib, the renderer stays a library of its own like storm and embree
+          .linkedLibrary("Akari")
+        ]
+      )
+    )
+  }
+#endif
+
 // the plugin weakly links the openusd frameworks akari calls, HydraKit does not pass them on
 var usesPrebuiltOpenUSD: Bool
 {
@@ -225,10 +262,12 @@ var usesPrebuiltOpenUSD: Bool
   #endif
 }
 
-// apple/SwiftUsd's openusd is vanilla, it has no HgiMetal::CreateExternalTexture to wrap labgl's aovs with
-var prebuiltOpenUSDCxxSettings: [CXXSetting]
+// only swift-usd has HgiMetal::CreateExternalTexture to wrap labgl's aovs with, the plugin has to load into any openusd
+var vanillaOpenUSDCxxSettings: [CXXSetting]
 {
-  usesPrebuiltOpenUSD ? [.define("AKARI_VANILLA_OPENUSD", to: "1")] : []
+  let isPlugin = ProcessInfo.processInfo.environment["AKARI_PLUGIN"] == "1"
+
+  return isPlugin || usesPrebuiltOpenUSD ? [.define("AKARI_VANILLA_OPENUSD", to: "1")] : []
 }
 
 var prebuiltOpenUSDLinkerSettings: [LinkerSetting]

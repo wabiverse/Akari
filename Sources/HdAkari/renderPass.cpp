@@ -71,6 +71,15 @@ HdAkariRenderPass::HdAkariRenderPass(HdRenderIndex *index,
 
 HdAkariRenderPass::~HdAkariRenderPass() = default;
 
+bool
+HdAkariRenderPass::IsConverged() const
+{
+  auto *param = static_cast<HdAkariRenderParam *>(
+      GetRenderIndex()->GetRenderDelegate()->GetRenderParam());
+
+  return !param || AkariEngineIsConverged(param->GetRenderEngine());
+}
+
 void
 HdAkariRenderPass::_Execute(HdRenderPassStateSharedPtr const &renderPassState,
                             TfTokenVector const & /*renderTags*/)

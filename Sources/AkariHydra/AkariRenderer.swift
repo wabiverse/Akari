@@ -150,6 +150,15 @@ public func unregisterAkariRenderer()
   }
 #endif
 
+/// whether the engine has nothing left to refine in the view it drew last
+@_cdecl("AkariEngineIsConverged")
+public func AkariEngineIsConverged(_ engine: UnsafeMutableRawPointer?) -> Bool
+{
+  guard let engine else { return true }
+
+  return Unmanaged<Akari.RenderEngine>.fromOpaque(engine).takeUnretainedValue().isConverged
+}
+
 /// copy a 4x4 double matrix into 16 floats.
 private func floats16(_ p: UnsafePointer<Double>?) -> [Float]
 {

@@ -2,11 +2,11 @@
 #
 # usd-plugin.sh
 #
-# packages libAkari as a hydra plugin folder for a vanilla openusd of the version apple/SwiftUsd ships
+# packages libAkari as a hydra plugin folder for a vanilla openusd of the version swift-usd builds
 #
 # usage: Tools/Distribute/usd-plugin.sh <products dir> <out dir> [openusd root] [identity]
 #
-# openusd, tbb and opensubdiv come from the host and everything else akari needs is copied into the folder
+# openusd and tbb come from the host and everything else akari needs is copied into the folder
 # the openusd root is only read for its library names
 # without a Developer ID Application certificate the plugin is signed ad hoc and only loads on this mac
 
@@ -25,39 +25,35 @@ fail() { echo "error: $*" >&2; exit 1; }
 here="$(cd "$(dirname "$0")/../.." && pwd)"
 
 rm -rf "$out"
-mkdir -p "$out/Frameworks"
+mkdir -p "$out"
 
-# the host library a framework stands for, empty when akari brings its own copy
+# the host library a dependency stands for, empty when akari brings its own copy
+# the source build links dylibs named like openusd's own and apple/SwiftUsd links frameworks
 hostLibrary() {
-  local name="$1" lib
+  local name="$1"
   case "$name" in
-    Usd_*) lib="libusd_$(echo "${name:4:1}" | tr '[:upper:]' '[:lower:]')${name:5}.dylib" ;;
-    TBB) lib="libtbb.dylib" ;;
-    OsdCPU) lib="libosdCPU.3.6.1.dylib" ;;
-    OsdGPU) lib="libosdGPU.3.6.1.dylib" ;;
-    *) return 0 ;;
+    libusd_*.dylib|libtbb.12.dylib) echo "$name" ;;
+    Usd_*) echo "libusd_$(echo "${name:4:1}" | tr '[:upper:]' '[:lower:]')${name:5}.dylib" ;;
+    TBB) echo "libtbb.dylib" ;;
+    OsdCPU) echo "libosdCPU.3.6.1.dylib" ;;
+    OsdGPU) echo "libosdGPU.3.6.1.dylib" ;;
   esac
-
-  if [[ -n "$usdRoot" ]]; then
-    [[ -e "$usdRoot/lib/$lib" ]] || fail "$name has no $lib in $usdRoot/lib, is it the same openusd version"
-    otool -D "$usdRoot/lib/$lib" | tail -1
-  else
-    echo "@rpath/$lib"
-  fi
 }
 
-# the openusd plugins apple builds as frameworks, a host loads its own
+# the plugins openusd ships, a host loads its own
 isUsdPlugin() {
   case "$1" in
     hdStorm|hdEmbree|hioAvif|hioImageIO|hioOpenEXR|sdrGlslfx|usdAbc|usdShaders) return 0 ;;
+    libhdStorm.dylib|libhdEmbree.dylib|libhio*.dylib|libsdrGlslfx.dylib|libusd[A-Z]*.dylib) return 0 ;;
     *) return 1 ;;
   esac
 }
 
 queue=("$out/libAkari.dylib")
 cp "$products/libAkari.dylib" "$out/"
+buildArgs=""
 
-# walks every binary in the folder, renaming what the host provides and copying in what it does not
+# walks every binary in the folder, pointing it at what the host provides and copying in what it does not
 while ((${#queue[@]})); do
   binary="${queue[0]}"
   queue=("${queue[@]:1}")
@@ -68,31 +64,35 @@ while ((${#queue[@]})); do
       @rpath/*.framework/*)
         name="${dep#@rpath/}"
         name="${name%%.framework/*}"
-        isUsdPlugin "$name" && fail "$(basename "$binary") links the openusd plugin $name, build with -dead_strip_dylibs"
-
-        host="$(hostLibrary "$name")"
-        if [[ -n "$host" ]]; then
-          install_name_tool -change "$dep" "$host" "$binary"
-        elif [[ ! -e "$out/Frameworks/$name.framework" ]]; then
-          [[ -d "$products/$name.framework" ]] || fail "$(basename "$binary") needs $name.framework, missing from $products"
-          cp -R "$products/$name.framework" "$out/Frameworks/"
-          queue+=("$(cd "$out/Frameworks/$name.framework" && pwd -P)/$(readlink "$name" 2>/dev/null || echo "$name")")
-        fi
         ;;
-      @rpath/lib*.dylib)
-        lib="${dep#@rpath/}"
-        if [[ ! -e "$out/$lib" ]]; then
-          [[ -f "$products/$lib" ]] || fail "$(basename "$binary") needs $lib, missing from $products"
-          cp "$products/$lib" "$out/"
-          queue+=("$out/$lib")
-        fi
-        ;;
+      @rpath/libswift*) continue ;;
+      @rpath/*.dylib) name="${dep#@rpath/}" ;;
+      *) continue ;;
     esac
+    isUsdPlugin "$name" && fail "$(basename "$binary") links the openusd plugin $name, build with -dead_strip_dylibs"
+    [[ "$name" == TBB ]] && buildArgs="--no-onetbb "
+
+    host="$(hostLibrary "$name")"
+    if [[ -n "$host" ]]; then
+      [[ -z "$usdRoot" || -e "$usdRoot/lib/$host" ]] || fail "$name has no $host in $usdRoot/lib, is it the same openusd version"
+      [[ "$dep" == "@rpath/$host" ]] || install_name_tool -change "$dep" "@rpath/$host" "$binary"
+    elif [[ "$dep" == *.framework/* ]]; then
+      [[ -e "$out/Frameworks/$name.framework" ]] && continue
+      [[ -d "$products/$name.framework" ]] || fail "$(basename "$binary") needs $name.framework, missing from $products"
+      mkdir -p "$out/Frameworks"
+      cp -R "$products/$name.framework" "$out/Frameworks/"
+      queue+=("$(cd "$out/Frameworks/$name.framework" && pwd -P)/$(readlink "$name" 2>/dev/null || echo "$name")")
+    elif [[ ! -e "$out/$name" ]]; then
+      [[ -f "$products/$name" ]] || fail "$(basename "$binary") needs $name, missing from $products"
+      cp "$products/$name" "$out/"
+      queue+=("$out/$name")
+    fi
   done < <(otool -L "$binary" | tail -n +2 | awk '{print $1}')
 done
 
 # libraries come from the folder first and then from the host's openusd, libAkari's rpaths cover all of them
 for rpath in @loader_path @loader_path/Frameworks; do
+  [[ "$rpath" == */Frameworks && ! -d "$out/Frameworks" ]] && continue
   otool -l "$out/libAkari.dylib" | grep -q "path $rpath " || install_name_tool -add_rpath "$rpath" "$out/libAkari.dylib"
 done
 
@@ -112,11 +112,11 @@ Akari, a Hydra render delegate for OpenUSD
 
 Requirements
   macOS on Apple silicon, macOS 15 or later
-  OpenUSD ${usdVersion:-26.11} (v${usdVersion:-26.11}.1 is what it is built against), built with TBB 2020 as
-  apple/SwiftUsd is, as shared libraries with imaging, validation and exec left on:
+  OpenUSD ${usdVersion:-26.11} (v${usdVersion:-26.11}.1 is what it is built against), as shared libraries with
+  imaging, validation and exec left on, which is how build_usd.py builds it:
 
      git checkout v${usdVersion:-26.11}.1
-     python3 build_scripts/build_usd.py --no-onetbb /path/to/install
+     python3 build_scripts/build_usd.py ${buildArgs}/path/to/install
 
   Hydra running on Metal, the default on macOS
 
@@ -130,7 +130,7 @@ Install
 Akari uses the OpenUSD it is loaded into, it brings no copy of its own.
 EOF
 
-# renaming broke the signatures, so everything is signed again
+# changing rpaths broke the signatures, so everything is signed again
 identity="$(security find-identity -v -p codesigning | grep "$search" | head -1 | awk '{print $2}' || true)"
 if [[ -n "$identity" ]]; then
   sign=(codesign -f -s "$identity" --timestamp --options runtime)
@@ -140,7 +140,6 @@ else
   echo "warning: no '$search' certificate in the keychain, signing ad hoc, the plugin only loads on this mac" >&2
 fi
 
-# the frameworks arrive read only from the package checkout
 chmod -R u+w "$out"
 
 # a framework is signed as a bundle, after anything nested in it

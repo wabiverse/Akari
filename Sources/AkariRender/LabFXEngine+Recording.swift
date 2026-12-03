@@ -445,6 +445,18 @@ extension Akari.LabFXEngine
     return raw
   }
 
+  /// whether geometry, volumes or textures for the current view are still on their way
+  var isSettling: Bool
+  {
+    guard geometry.staticCapture != nil else { return false }
+
+    // a reframe starts half a second after the camera last moved
+    let choosing = geometry.record.count == 0 || geometry.view.reframe || geometry.view.reframing != nil
+      || Date().timeIntervalSince(geometry.view.eyeMoved) < 0.6
+
+    return choosing || !volumes.loading.isEmpty || ptex.isStreaming
+  }
+
   /// chooses the geometry again once the camera settles past its margin, the view size changes or a background load grows the budget
   private func updateReframe(view: Akari.Matrix4, projection: Akari.Matrix4, eye: SIMD3<Float>)
   {

@@ -67,6 +67,13 @@ void AkariEngineRenderFrame(void *engine, void *hgi, void *renderParam,
                             const double *viewMatrix, const double *projMatrix,
                             int width, int height);
 
+/**
+ * whether the engine has nothing left to refine in the view it drew last.
+ *
+ * @param engine the retained `Akari.RenderEngine` as an opaque pointer.
+ */
+bool AkariEngineIsConverged(void *engine);
+
 #ifdef __cplusplus
 }
 #endif

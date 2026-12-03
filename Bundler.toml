@@ -16,3 +16,13 @@ UIApplicationSceneManifest = { type = "dict", value = { UIApplicationSupportsMul
 UISupportedInterfaceOrientations = [ 'UIInterfaceOrientationPortrait', 'UIInterfaceOrientationLandscapeLeft', 'UIInterfaceOrientationLandscapeRight' ]
 "UISupportedInterfaceOrientations~ipad" = [ 'UIInterfaceOrientationPortrait', 'UIInterfaceOrientationPortraitUpsideDown', 'UIInterfaceOrientationLandscapeLeft', 'UIInterfaceOrientationLandscapeRight' ]
 CFBundleDocumentTypes = [ { type = "dict", value = { CFBundleTypeExtensions = [ 'usd', 'usda', 'usdc', 'usdz' ], CFBundleTypeName = 'Universal Scene Description File', CFBundleTypeRole = 'Editor', LSHandlerRank = 'Default', LSIsAppleDefaultForType = true, LSItemContentTypes = [ 'com.pixar.universal-scene-description', 'com.pixar.universal-scene-description-mobile', 'com.pixar.usd.ascii', 'com.pixar.usd.crate' ], CFBundleTypeIconSystemGenerated = true } } ]
+
+[apps.usdview]
+identifier = 'foundation.wabi.usdview'
+product = 'usdview'
+version = '26.11.1'
+category = 'public.app-category.graphics-design'
+icon = 'Branding/Akari.icon'
+
+[apps.usdview.plist]
+CFBundleDocumentTypes = [ { type = "dict", value = { CFBundleTypeExtensions = [ 'usd', 'usda', 'usdc', 'usdz' ], CFBundleTypeName = 'Universal Scene Description File', CFBundleTypeRole = 'Viewer', LSHandlerRank = 'Alternate' } } ]

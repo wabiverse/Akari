@@ -129,6 +129,12 @@ public extension Akari
     private var frameIndex: UInt64 = 0
     /// viewport frames rendered so far
     public private(set) var viewportFrames = 0
+    /// whether another frame of the same view would look the same, hosts that only draw on demand stop there
+    public private(set) var isConverged = false
+    /// viewport frames since the view, the scene or the settings last changed
+    private var stillFrames = 0
+    private var lastSceneEdits: UInt64 = 0
+    private var lastTargetSize = (width: 0, height: 0)
     private var lastStatsRevision: UInt64 = 0
     private var lastCamera: (view: [Float], projection: [Float])?
     private let viewportCameraLock = NSLock()
@@ -353,6 +359,13 @@ public extension Akari
           && (probes.captured < probes.captureTotal || !probes.isReady)
         let bake = baking ? ProbeBake(done: probes.captured / 6, total: probes.captureTotal / 6) : nil
         settingsLock.withLock { _probeBake = bake }
+
+        let changed = cameraMoved || labfx.sceneEdits != lastSceneEdits || lastTargetSize != (width, height)
+        lastSceneEdits = labfx.sceneEdits
+        lastTargetSize = (width, height)
+
+        stillFrames = changed ? 1 : stillFrames + 1
+        isConverged = stillFrames >= settings.samples && !baking && !labfx.isSettling
       }
     }
 

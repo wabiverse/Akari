@@ -60,6 +60,9 @@ public:
                                 HdRprimCollection const &collection);
   HDAKARI_API ~HdAkariRenderPass() override;
 
+  /// false while more frames still refine the image, hosts like usdview only keep drawing until then
+  HDAKARI_API bool IsConverged() const override;
+
 protected:
   HDAKARI_API void _Execute(HdRenderPassStateSharedPtr const &renderPassState,
                             TfTokenVector const &renderTags) override;

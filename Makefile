@@ -1,4 +1,4 @@
-.PHONY: install bundle plugin plugin-zip run signer all dmg testflight universe
+.PHONY: install bundle plugin apple_plugin plugin-zip usdview run signer all dmg testflight universe
 
 # Default target
 all: bundle
@@ -47,13 +47,19 @@ install:
 # builds the akari hydra plugin into PLUGIN_DIR for the openusd install at USD_ROOT
 USD_ROOT ?= $(wildcard $(HOME)/wabi/OpenUSDBuild)
 PLUGIN_DIR ?= .build/plugin/Akari
-PLUGIN_ENV = SWIFT_COLLECTIVE_DYNAMIC_LIBRARIES=1 SWIFTUSD_BUILD_FROM_SOURCE=0
+PLUGIN_ENV = $(SOURCE_ENV) AKARI_PLUGIN=1
 
 plugin: install
-	@echo "📦 Building Akari Hydra Plugin with apple/SwiftUsd..."
+	@echo "📦 Building Akari Hydra Plugin..."
 	$(call UPDATE_WITH,$(PLUGIN_ENV))
 	$(OPEN_FILES) $(PLUGIN_ENV) swift build -c $(BUILD_CONFIG) --product Akari -Xlinker -dead_strip_dylibs -Xlinker -headerpad_max_install_names
-	$(OPEN_FILES) Tools/Distribute/usd-plugin.sh "$$($(PLUGIN_ENV) swift build -c $(BUILD_CONFIG) --show-bin-path)" $(PLUGIN_DIR) $(USD_ROOT)
+	$(OPEN_FILES) Tools/Distribute/usd-plugin.sh "$$($(PLUGIN_ENV) swift build -c $(BUILD_CONFIG) --show-bin-path)" $(PLUGIN_DIR) "$(USD_ROOT)" "$(MAC_IDENTITY)"
+
+# builds the plugin with apple/SwiftUsd, for an openusd built with --no-onetbb
+apple_plugin: PLUGIN_ENV = SWIFT_COLLECTIVE_DYNAMIC_LIBRARIES=1 SWIFTUSD_BUILD_FROM_SOURCE=0 AKARI_PLUGIN=1
+apple_plugin: PLUGIN_DIR = .build/apple_plugin/Akari
+apple_plugin: USD_ROOT =
+apple_plugin: plugin
 
 # zips the plugin for a github release, NOTARIZE=1 also notarizes it with apple
 PLUGIN_ZIP ?= $(DIST_DIR)/Akari-HydraPlugin-macOS-arm64.zip
@@ -70,13 +76,43 @@ plugin-zip: plugin
 	fi
 	@shasum -a 256 $(PLUGIN_ZIP)
 
+# swift-bundler copies every resource bundle it finds, so the ones only the other app uses go first
+KRAKEN_RESOURCES = Akari_Kraken SwiftLabGeomVoxSplat_LabGeomVoxSplat
+USDVIEW_RESOURCES = Akari_usdview MetaPySide_PySide MetaversePythonFramework_PyBundle swift-usd_UsdPython usd_hdEmbree_HdEmbree
+WITHOUT = rm -rf $(foreach name,$(1),.build/out/Products/*/$(name).bundle)
+
+# bundles usdview with python, qt, storm, embree and akari inside, akari as make plugin builds it
+# NOTARIZE=1 also notarizes it with apple and zips it for download
+# MAC_IDENTITY, NOTARY_PROFILE and USDVIEW_ID ship it under another developer account
+USDVIEW_APP = .build/bundler/apps/usdview/usdview.app
+USDVIEW_ZIP ?= $(DIST_DIR)/usdview-macOS-arm64.zip
+USDVIEW_ID ?=
+# what swift-bundler compiles with, any other flags would compile everything again
+BUNDLER_FLAGS = --arch $(shell uname -m) -Xlinker -headerpad_max_install_names -Xswiftc -DSWIFT_BUNDLER_METADATA -Xcc -DSWIFT_BUNDLER_METADATA
+
+usdview: install
+	@echo "📦 Bundling usdview..."
+	$(UPDATE)
+	@$(call WITHOUT,$(KRAKEN_RESOURCES))
+	$(OPEN_FILES) $(PLUGIN_ENV) swift build -c $(BUILD_CONFIG) --product Akari $(BUNDLER_FLAGS)
+	$(OPEN_FILES) $(SOURCE_ENV) swift-bundler bundle -c $(BUILD_CONFIG) usdview
+	@find $(USDVIEW_APP)/Contents/Resources -type d \( -path '*/python/*/iOS' -o -path '*/python/*/xrOS' \) -prune -exec rm -rf {} +
+	Tools/Distribute/sign-app.sh $(USDVIEW_APP) "$(MAC_IDENTITY)" $(USDVIEW_ID)
+	@if [ "$(NOTARIZE)" = "1" ]; then \
+		Tools/Distribute/notarize-app.sh $(USDVIEW_APP) $(USDVIEW_ZIP) $(NOTARY_PROFILE); \
+	else \
+		echo "not notarized, a downloaded copy is blocked the first time it opens, NOTARIZE=1 to notarize"; \
+	fi
+
 bundle: install
 	@echo "📦 Bundling $(APP_NAME)..."
 	$(UPDATE)
+	@$(call WITHOUT,$(USDVIEW_RESOURCES))
 	$(OPEN_FILES) $(SOURCE_ENV) swift-bundler bundle -c $(BUILD_CONFIG) $(if $(PLATFORM),-p $(PLATFORM)) $(if $(DEVICE_ID),--device $(DEVICE_ID)) $(if $(CODESIGN_IDENTITY),--identity $(CODESIGN_IDENTITY) --codesign) $(DEVICE_SIGNING) $(APP_NAME)
 
 run: install
 	@echo "▶️  Running $(APP_NAME)..."
+	@$(call WITHOUT,$(USDVIEW_RESOURCES))
 	@if [ "$(PLATFORM)" = "iOS" ]; then \
 		$(UPDATE); \
 		$(OPEN_FILES) $(SOURCE_ENV) swift-bundler run $(if $(IS_SKIP_TRUE),--skip-build) -c $(BUILD_CONFIG) $(if $(PLATFORM),-p $(PLATFORM)) $(if $(DEVICE_ID),--device $(DEVICE_ID)) $(if $(CODESIGN_IDENTITY),--identity $(CODESIGN_IDENTITY) --codesign) $(DEVICE_SIGNING) $(APP_NAME); \
@@ -97,6 +133,7 @@ BUILD_NUMBER ?= $(shell date +%Y%m%d%H%M)
 
 dmg: install
 	$(UPDATE)
+	@$(call WITHOUT,$(USDVIEW_RESOURCES))
 	$(OPEN_FILES) $(SOURCE_ENV) swift-bundler bundle -c $(BUILD_CONFIG) $(APP_NAME)
 	Tools/Distribute/macos-dmg.sh .build/bundler/apps/$(APP_NAME)/$(APP_NAME).app $(DIST_DIR) "$(MAC_IDENTITY)" $(NOTARY_PROFILE)
 
