@@ -22,7 +22,7 @@ identifier = 'foundation.wabi.usdview'
 product = 'usdview'
 version = '26.11.1'
 category = 'public.app-category.graphics-design'
-icon = 'Branding/Akari.icon'
+icon = 'Branding/usdview.icon'
 
 [apps.usdview.plist]
 CFBundleDocumentTypes = [ { type = "dict", value = { CFBundleTypeExtensions = [ 'usd', 'usda', 'usdc', 'usdz' ], CFBundleTypeName = 'Universal Scene Description File', CFBundleTypeRole = 'Viewer', LSHandlerRank = 'Alternate' } } ]

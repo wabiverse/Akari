@@ -7,7 +7,7 @@
 # usage: Tools/Distribute/usd-plugin.sh <products dir> <out dir> [openusd root] [identity]
 #
 # openusd and tbb come from the host and everything else akari needs is copied into the folder
-# the openusd root is only read for its library names
+# the openusd root is only read to check it has every library and function akari needs
 # without a Developer ID Application certificate the plugin is signed ad hoc and only loads on this mac
 
 set -euo pipefail
@@ -89,6 +89,14 @@ while ((${#queue[@]})); do
     fi
   done < <(otool -L "$binary" | tail -n +2 | awk '{print $1}')
 done
+
+# a function the openusd install does not have keeps the plugin from loading there, unless it is linked weakly
+if [[ -n "$usdRoot" ]]; then
+  missing="$(comm -23 \
+    <(nm -m "$out/libAkari.dylib" | sed -n 's/.*(undefined) external \([^ ]*\) (from libusd_.*/\1/p' | sort -u) \
+    <(nm -gUj "$usdRoot"/lib/libusd_*.dylib 2>/dev/null | sort -u) | c++filt)"
+  [[ -z "$missing" ]] || fail "$usdRoot does not have these functions, see vanillaOpenUSD.cpp"$'\n'"$missing"
+fi
 
 # libraries come from the folder first and then from the host's openusd, libAkari's rpaths cover all of them
 for rpath in @loader_path @loader_path/Frameworks; do

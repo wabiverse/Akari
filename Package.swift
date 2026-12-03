@@ -150,7 +150,7 @@ let package = Package(
         .define("MFB_ALT_PACKAGE_NAME", to: "HdAkari"),
         .define("MFB_PACKAGE_MODULE", to: "HdAkari")
       ] + vanillaOpenUSDCxxSettings,
-      linkerSettings: prebuiltOpenUSDLinkerSettings
+      linkerSettings: pluginLinkerSettings
     ),
 
     .executableTarget(
@@ -262,17 +262,20 @@ var usesPrebuiltOpenUSD: Bool
   #endif
 }
 
+var isPlugin: Bool
+{
+  ProcessInfo.processInfo.environment["AKARI_PLUGIN"] == "1"
+}
+
 // only swift-usd has HgiMetal::CreateExternalTexture to wrap labgl's aovs with, the plugin has to load into any openusd
 var vanillaOpenUSDCxxSettings: [CXXSetting]
 {
-  let isPlugin = ProcessInfo.processInfo.environment["AKARI_PLUGIN"] == "1"
-
   return isPlugin || usesPrebuiltOpenUSD ? [.define("AKARI_VANILLA_OPENUSD", to: "1")] : []
 }
 
-var prebuiltOpenUSDLinkerSettings: [LinkerSetting]
+var pluginLinkerSettings: [LinkerSetting]
 {
-  guard usesPrebuiltOpenUSD else { return [] }
+  guard usesPrebuiltOpenUSD else { return isPlugin ? sourceOpenUSDLinkerSettings : [] }
 
   let frameworks = [
     "Usd_Arch", "Usd_Tf", "Usd_Gf", "Usd_Vt", "Usd_Work", "Usd_Ar", "Usd_Sdf", "Usd_Usd",
@@ -284,4 +287,10 @@ var prebuiltOpenUSDLinkerSettings: [LinkerSetting]
 
   // the Ptex product builds but never reaches the plugin's link line
   return [.unsafeFlags(weak), .linkedLibrary("Ptex")]
+}
+
+// a function stays weak when only vanillaOpenUSD.cpp says so, the linker would go by the swift code that links it strongly
+var sourceOpenUSDLinkerSettings: [LinkerSetting]
+{
+  [.unsafeFlags(["-Xlinker", "-weak_reference_mismatches", "-Xlinker", "weak"])]
 }

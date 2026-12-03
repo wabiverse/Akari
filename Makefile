@@ -1,4 +1,4 @@
-.PHONY: install bundle plugin apple_plugin plugin-zip usdview run signer all dmg testflight universe
+.PHONY: install bundle plugin apple_plugin plugin-zip apple_plugin-zip usdview run signer all dmg testflight universe
 
 # Default target
 all: bundle
@@ -44,21 +44,24 @@ install:
 		echo "✅ swift-bundler is already available. Skipping installation."; \
 	fi
 
-# builds the akari hydra plugin into PLUGIN_DIR for the openusd install at USD_ROOT
-USD_ROOT ?= $(wildcard $(HOME)/wabi/OpenUSDBuild)
+# what swift-bundler compiles with, any other flags would compile everything again
+BUNDLER_FLAGS = --arch $(shell uname -m) -Xlinker -headerpad_max_install_names -Xswiftc -DSWIFT_BUNDLER_METADATA -Xcc -DSWIFT_BUNDLER_METADATA
+
+# builds the akari hydra plugin for an openusd built with the defaults of build_usd.py
+# USD_ROOT checks it against the libraries of an openusd install
+USD_ROOT ?=
 PLUGIN_DIR ?= .build/plugin/Akari
 PLUGIN_ENV = $(SOURCE_ENV) AKARI_PLUGIN=1
 
 plugin: install
 	@echo "📦 Building Akari Hydra Plugin..."
 	$(call UPDATE_WITH,$(PLUGIN_ENV))
-	$(OPEN_FILES) $(PLUGIN_ENV) swift build -c $(BUILD_CONFIG) --product Akari -Xlinker -dead_strip_dylibs -Xlinker -headerpad_max_install_names
+	$(OPEN_FILES) $(PLUGIN_ENV) swift build -c $(BUILD_CONFIG) --product Akari $(BUNDLER_FLAGS) -Xlinker -dead_strip_dylibs
 	$(OPEN_FILES) Tools/Distribute/usd-plugin.sh "$$($(PLUGIN_ENV) swift build -c $(BUILD_CONFIG) --show-bin-path)" $(PLUGIN_DIR) "$(USD_ROOT)" "$(MAC_IDENTITY)"
 
 # builds the plugin with apple/SwiftUsd, for an openusd built with --no-onetbb
-apple_plugin: PLUGIN_ENV = SWIFT_COLLECTIVE_DYNAMIC_LIBRARIES=1 SWIFTUSD_BUILD_FROM_SOURCE=0 AKARI_PLUGIN=1
-apple_plugin: PLUGIN_DIR = .build/apple_plugin/Akari
-apple_plugin: USD_ROOT =
+apple_plugin apple_plugin-zip: PLUGIN_ENV = SWIFT_COLLECTIVE_DYNAMIC_LIBRARIES=1 SWIFTUSD_BUILD_FROM_SOURCE=0 AKARI_PLUGIN=1
+apple_plugin apple_plugin-zip: PLUGIN_DIR = .build/apple_plugin/Akari
 apple_plugin: plugin
 
 # zips the plugin for a github release, NOTARIZE=1 also notarizes it with apple
@@ -66,15 +69,16 @@ PLUGIN_ZIP ?= $(DIST_DIR)/Akari-HydraPlugin-macOS-arm64.zip
 NOTARIZE ?= 0
 
 plugin-zip: plugin
-	@mkdir -p $(dir $(PLUGIN_ZIP))
-	rm -f $(PLUGIN_ZIP)
-	ditto -c -k --sequesterRsrc --keepParent $(PLUGIN_DIR) $(PLUGIN_ZIP)
 	@if [ "$(NOTARIZE)" = "1" ]; then \
-		xcrun notarytool submit $(PLUGIN_ZIP) --keychain-profile $(NOTARY_PROFILE) --wait; \
+		Tools/Distribute/notarize-app.sh $(PLUGIN_DIR) $(PLUGIN_ZIP) $(NOTARY_PROFILE); \
 	else \
+		mkdir -p $(dir $(PLUGIN_ZIP)) && rm -f $(PLUGIN_ZIP) && ditto -c -k --norsrc --noextattr --keepParent $(PLUGIN_DIR) $(PLUGIN_ZIP); \
 		echo "not notarized, a downloaded copy only loads after the user clears quarantine, NOTARIZE=1 to notarize"; \
+		shasum -a 256 $(PLUGIN_ZIP); \
 	fi
-	@shasum -a 256 $(PLUGIN_ZIP)
+
+apple_plugin-zip: PLUGIN_ZIP = $(DIST_DIR)/Akari-HydraPlugin-no-onetbb-macOS-arm64.zip
+apple_plugin-zip: plugin-zip
 
 # swift-bundler copies every resource bundle it finds, so the ones only the other app uses go first
 KRAKEN_RESOURCES = Akari_Kraken SwiftLabGeomVoxSplat_LabGeomVoxSplat
@@ -87,8 +91,6 @@ WITHOUT = rm -rf $(foreach name,$(1),.build/out/Products/*/$(name).bundle)
 USDVIEW_APP = .build/bundler/apps/usdview/usdview.app
 USDVIEW_ZIP ?= $(DIST_DIR)/usdview-macOS-arm64.zip
 USDVIEW_ID ?=
-# what swift-bundler compiles with, any other flags would compile everything again
-BUNDLER_FLAGS = --arch $(shell uname -m) -Xlinker -headerpad_max_install_names -Xswiftc -DSWIFT_BUNDLER_METADATA -Xcc -DSWIFT_BUNDLER_METADATA
 
 usdview: install
 	@echo "📦 Bundling usdview..."
