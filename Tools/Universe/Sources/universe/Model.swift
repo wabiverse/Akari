@@ -112,24 +112,53 @@ struct Workspace
   {
     guard let text = try? String(contentsOf: manifest, encoding: .utf8) else { return [] }
 
-    let pattern = try! NSRegularExpression(pattern: #"\.package\(\s*url:\s*"([^"]+)"\s*,\s*(.*?)\)\s*,?\s*$"#)
+    let package = try! NSRegularExpression(pattern: #"\.package\(\s*url:\s*"([^"]+)"\s*,\s*(.*?)\)\s*,?\s*$"#)
+    let helper = try! NSRegularExpression(pattern: #"func (\w+)\(_ name: String\)"#)
+    let call = try! NSRegularExpression(pattern: #"^\s*(\w+)\("([^"]+)"\)\s*,?\s*$"#)
+    let lines = text.split(separator: "\n").map(String.init).filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+
+    // a helper like usd("usd_tf") fills a package name into one url
+    var helpers = [String: (url: String, rule: String)]()
+    var function = ""
+    for line in lines
+    {
+      if let found = groups(helper, line) { function = found[0] }
+      if let found = groups(package, line), found[0].contains(placeholder) { helpers[function] = (found[0], found[1]) }
+    }
+
     var seen = Set<String>()
     var found = [Dependency]()
-
-    for line in text.split(separator: "\n", omittingEmptySubsequences: false)
+    for line in lines
     {
-      let line = String(line)
-      guard !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") else { continue }
-      guard let match = pattern.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) else { continue }
+      var url = ""
+      var rule = ""
+      if let direct = groups(package, line), !direct[0].contains(placeholder)
+      {
+        url = direct[0]
+        rule = direct[1]
+      }
+      else if let named = groups(call, line), let template = helpers[named[0]]
+      {
+        url = template.url.replacingOccurrences(of: placeholder, with: named[1])
+        rule = template.rule
+      }
 
-      let url = String(line[Range(match.range(at: 1), in: line)!])
-      let rule = String(line[Range(match.range(at: 2), in: line)!])
       let name = repositoryName(url)
-      guard seen.insert(name.lowercased()).inserted else { continue }
+      guard !url.isEmpty, seen.insert(name.lowercased()).inserted else { continue }
 
       found.append(Dependency(name: name, url: url, requirement: requirement(rule), via: via))
     }
     return found
+  }
+
+  // what a helper in a manifest writes where the package name goes
+  private static let placeholder = #"\(name)"#
+
+  private static func groups(_ pattern: NSRegularExpression, _ line: String) -> [String]?
+  {
+    guard let match = pattern.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) else { return nil }
+
+    return (1 ..< match.numberOfRanges).map { Range(match.range(at: $0), in: line).map { String(line[$0]) } ?? "" }
   }
 
   static func repositoryName(_ url: String) -> String
