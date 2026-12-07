@@ -50,8 +50,27 @@ extension Kraken
   {
     @Published var isPlaying = false
     @Published var isReversed = false
-    /// shows the dope sheet instead of the plain ruler.
-    @Published var showsDopeSheet = false
+    /// the editor the area under the viewport shows
+    enum Editor: String, CaseIterable
+    {
+      case ruler
+      case dopeSheet
+      case console
+
+      /// the editors this platform can show, since the console needs the swift toolchain
+      static var available: [Editor]
+      {
+        allCases.filter { $0 != .console || SwiftConsole.isAvailable }
+      }
+    }
+
+    @Published var editor = Editor.ruler
+
+    var showsDopeSheet: Bool
+    {
+      editor == .dopeSheet
+    }
+
     /// called on every frame change, with whether playback is running.
     var onFrame: ((Bool) -> Void)?
     private var lastFrame = Double.nan

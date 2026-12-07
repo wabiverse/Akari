@@ -69,7 +69,7 @@ extension Akari.RenderGraph
         GlassTransmitBuffer.self, GlassFrontBuffer.self, GlassBackBuffer.self, GlassBehindFrontBuffer.self,
         GlassBehindBackBuffer.self, TransparentBehindBuffer.self,
         GlassSunCausticBuffer.self, GlassLocalCausticBuffer.self, GlassCausticAccumBuffer.self, GlassCausticHistoryBuffer.self,
-        GlassStillBuffer.self, GlassStillHistoryBuffer.self
+        GlassStillBuffer.self, GlassStillHistoryBuffer.self, WaterCausticBuffer.self
       )
 
       Pass(.clearGbuffer)
@@ -218,7 +218,7 @@ extension Akari.RenderGraph
       {
         Quad()
         Shader(VolumeScatterShader())
-        Inputs(EnvCubeBuffer.envCube, IrradianceBuffer.irradiance)
+        Inputs(IrradianceBuffer.irradiance)
         Output(VolumeScatterBuffer.volumeScatter)
       }
 
@@ -465,12 +465,27 @@ extension Akari.RenderGraph
         Output(GlassCausticHistoryBuffer.self)
       }
 
+      // the sun's rays through the waves land on the sea floor and splat as caustics
+      Pass(.waterCausticTrace)
+      {
+        Callback(.traceWaterCaustics)
+      }
+
+      Pass(.waterCaustics)
+      {
+        Callback(.splatWaterCaustics)
+        ClearOutputs()
+        Blend(.additive)
+        Output(WaterCausticBuffer.waterCaustic)
+      }
+
       Pass(.resolve)
       {
         Quad()
         Shader(DeferredShadeShader())
         Inputs(GBuffer.diffuse, GBuffer.position, GBuffer.normal, GBuffer.material, GBuffer.specular, EnvCubeBuffer.envCube, PrefilteredBuffer.prefiltered, IrradianceBuffer.irradiance, DfgBuffer.dfg, SsgiAccumBuffer.ssgiAccum, SsgiAccumBuffer.ssgiSpecAccum, SsgiAccumBuffer.ssgiBentAccum, SsgiPrepBuffer.ssgiDepth, SsgiPrepBuffer.ssgiNormal, VolumeIntegratedBuffer.volumeIntegrated, PointShadowBuffer.pointShadow0, PointShadowBuffer.pointShadow1, PointShadowBuffer.pointShadow2, PointShadowBuffer.pointShadow3, PointShadowRawBuffer.pointShadowGuide, SsrAccumBuffer.ssrAccum, SsrBuffer.ssrGuide, SunShadowSoftBuffer.sunShadowSoft, AtmosTransmittanceBuffer.atmosTransmittance, AtmosAerialBuffer.atmosAerial, PlanetCloudMapBuffer.planetCloudMap,
-               GlassCausticAccumBuffer.glassSunCausticAccum, GlassCausticAccumBuffer.glassLocalCausticAccum)
+               GlassCausticAccumBuffer.glassSunCausticAccum, GlassCausticAccumBuffer.glassLocalCausticAccum,
+               WaterCausticBuffer.waterCaustic)
         Output(ColorBuffer.`final`)
       }
 
@@ -533,7 +548,7 @@ extension Akari.RenderGraph
         WriteDepth(false)
         Blend(.additive)
         Shader(MeshTransparentShader())
-        Inputs(GBuffer.position, GBuffer.normal, PrefilteredBuffer.prefiltered, IrradianceBuffer.irradiance, EnvCubeBuffer.envCube)
+        Inputs(GBuffer.position, GBuffer.normal, PrefilteredBuffer.prefiltered, IrradianceBuffer.irradiance)
         Output(TransparentAccumBuffer.self)
       }
 
@@ -596,7 +611,7 @@ extension Akari.RenderGraph
         WriteDepth(false)
         Blend(.additive)
         Shader(MeshTransparentShader(layer: .behind))
-        Inputs(GBuffer.position, GBuffer.normal, PrefilteredBuffer.prefiltered, IrradianceBuffer.irradiance, EnvCubeBuffer.envCube, GlassFrontBuffer.glassFront)
+        Inputs(GBuffer.position, GBuffer.normal, PrefilteredBuffer.prefiltered, IrradianceBuffer.irradiance, GlassFrontBuffer.glassFront)
         Output(TransparentBehindBuffer.self)
       }
 

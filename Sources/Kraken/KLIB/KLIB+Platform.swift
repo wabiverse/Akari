@@ -78,10 +78,16 @@ extension Kraken
       #endif
     }()
 
-    static var isTouch: Bool { current == .touch }
+    static var isTouch: Bool
+    {
+      current == .touch
+    }
 
     /// the smallest side a control a finger has to hit should have.
-    static var hitTarget: Double { isTouch ? 44 : 22 }
+    static var hitTarget: Double
+    {
+      isTouch ? 44 : 22
+    }
   }
 }
 
@@ -116,12 +122,82 @@ extension PlatformView
   }
 }
 
+extension Path
+{
+  /// the path for core graphics in a top down view, so a native view draws the same shape a SwiftCrossUI view does
+  var cgPath: CGPath
+  {
+    Self.build(actions)
+  }
+
+  private static func point(_ p: SIMD2<Double>) -> CGPoint
+  {
+    CGPoint(x: p.x, y: p.y)
+  }
+
+  private static func build(_ actions: [Action]) -> CGMutablePath
+  {
+    var path = CGMutablePath()
+    for action in actions
+    {
+      switch action
+      {
+        case let .moveTo(p):
+          path.move(to: point(p))
+        case let .lineTo(p):
+          path.addLine(to: point(p))
+        case let .quadCurve(control, end):
+          path.addQuadCurve(to: point(end), control: point(control))
+        case let .cubicCurve(control1, control2, end):
+          path.addCurve(to: point(end),
+                        control1: point(control1),
+                        control2: point(control2))
+        case let .rectangle(r):
+          path.addRect(CGRect(x: r.x,
+                              y: r.y,
+                              width: r.width,
+                              height: r.height))
+        case let .circle(center, radius):
+          path.addEllipse(in: CGRect(x: center.x - radius,
+                                     y: center.y - radius,
+                                     width: radius * 2,
+                                     height: radius * 2))
+        case let .arc(center,
+                      radius,
+                      start,
+                      end,
+                      clockwise):
+          // core graphics turns the other way in a top down view, as UIBezierPath does for its own arcs
+          path.addArc(center: point(center),
+                      radius: radius,
+                      startAngle: start,
+                      endAngle: end,
+                      clockwise: !clockwise)
+        case let .transform(t):
+          var matrix = CGAffineTransform(a: t.linearTransform.x,
+                                         b: t.linearTransform.z,
+                                         c: t.linearTransform.y,
+                                         d: t.linearTransform.w,
+                                         tx: t.translation.x,
+                                         ty: t.translation.y)
+          if let moved = path.mutableCopy(using: &matrix) { path = moved }
+        case let .subpath(inner):
+          path.addPath(build(inner))
+      }
+    }
+
+    return path
+  }
+}
+
 #if !os(macOS)
   // UIKit spellings of the AppKit drawing calls the shared views use.
 
   extension UIBezierPath
   {
-    convenience init(roundedRect rect: CGRect, xRadius: CGFloat, yRadius _: CGFloat)
+    convenience init(roundedRect rect: CGRect,
+                     xRadius: CGFloat,
+                     yRadius _: CGFloat)
     {
       self.init(roundedRect: rect, cornerRadius: xRadius)
     }
@@ -131,16 +207,26 @@ extension PlatformView
       addLine(to: point)
     }
 
-    func curve(to point: CGPoint, controlPoint1: CGPoint, controlPoint2: CGPoint)
+    func curve(to point: CGPoint,
+               controlPoint1: CGPoint,
+               controlPoint2: CGPoint)
     {
-      addCurve(to: point, controlPoint1: controlPoint1, controlPoint2: controlPoint2)
+      addCurve(to: point,
+               controlPoint1: controlPoint1,
+               controlPoint2: controlPoint2)
     }
 
     /// angles in degrees, sweeping the way AppKit does in a flipped view.
-    func appendArc(withCenter center: CGPoint, radius: CGFloat, startAngle: CGFloat, endAngle: CGFloat,
+    func appendArc(withCenter center: CGPoint,
+                   radius: CGFloat,
+                   startAngle: CGFloat,
+                   endAngle: CGFloat,
                    clockwise: Bool = false)
     {
-      addArc(withCenter: center, radius: radius, startAngle: startAngle * .pi / 180, endAngle: endAngle * .pi / 180,
+      addArc(withCenter: center,
+             radius: radius,
+             startAngle: startAngle * .pi / 180,
+             endAngle: endAngle * .pi / 180,
              clockwise: !clockwise)
     }
   }
@@ -150,14 +236,29 @@ extension PlatformView
     /// the color mixed toward white by `level`, from 0 to 1.
     func highlight(withLevel level: CGFloat) -> UIColor?
     {
-      var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-      guard getRed(&r, green: &g, blue: &b, alpha: &a) else { return nil }
-      return UIColor(red: r + (1 - r) * level, green: g + (1 - g) * level, blue: b + (1 - b) * level, alpha: a)
+      var r: CGFloat = 0
+      var g: CGFloat = 0
+      var b: CGFloat = 0
+      var a: CGFloat = 0
+      guard getRed(&r,
+                   green: &g,
+                   blue: &b,
+                   alpha: &a) else { return nil }
+      return UIColor(red: r + (1 - r) * level,
+                     green: g + (1 - g) * level,
+                     blue: b + (1 - b) * level,
+                     alpha: a)
     }
 
-    convenience init(srgbRed red: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat)
+    convenience init(srgbRed red: CGFloat,
+                     green: CGFloat,
+                     blue: CGFloat,
+                     alpha: CGFloat)
     {
-      self.init(red: red, green: green, blue: blue, alpha: alpha)
+      self.init(red: red,
+                green: green,
+                blue: blue,
+                alpha: alpha)
     }
   }
 

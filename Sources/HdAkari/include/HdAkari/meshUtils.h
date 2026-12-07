@@ -281,7 +281,8 @@ inline uint64_t HdAkariMeshContentKey(HdAkariMeshData const &mesh)
     | uint8_t(mesh.transform.GetDeterminant() < 0.0 ? 4 : 0)
     | uint8_t(mesh.smooth ? 8 : 0)
     | uint8_t(mesh.shadowCutout ? 16 : 0)
-    | uint8_t(mesh.faceted ? 32 : 0);
+    | uint8_t(mesh.faceted ? 32 : 0)
+    | uint8_t(mesh.unbound ? 64 : 0);
   hash = HdAkariHashBytes(hash, &flags, sizeof(flags));
 
   return hash ? hash : 1;

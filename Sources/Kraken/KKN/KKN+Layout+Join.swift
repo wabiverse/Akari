@@ -54,7 +54,7 @@ extension Kraken.Layout
     guard !selection.isEmpty else { return }
 
     if mode == .edit { exitEdit() }
-    checkpoint()
+    checkpoint("Join")
     let paths = selection
     let active = active
     let time = hydra.currentTimeCode

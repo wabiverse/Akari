@@ -71,9 +71,22 @@ extension Akari.RenderGraph
       Uniforms.water
       Uniforms.waterColor
       Uniforms.waterBounds
+      Uniforms.waterTurn
       Uniforms.waterWaves
+      Uniforms.waterOcean
+      Samplers.ocean0
+      Samplers.ocean1
+      Samplers.ocean2
       Uniforms.sunDirection
-      Uniforms.sunOverride
+      Uniforms.sunIrradiance
+      Samplers.shadowAtlas
+      Samplers.shadowData
+      Samplers.shadowPagetable
+      Uniforms.shadowEnabled
+      Uniforms.shadowLevelCount
+      Uniforms.eyeToLightRotation
+      Uniforms.directionalRefOffset
+      Uniforms.shadowLodRange
       Uniforms.iblEnabled
       Uniforms.zUp
       Uniforms.transparency
@@ -105,7 +118,7 @@ extension Akari.RenderGraph
       }
       """#
 
-    var fragmentMSL: String { ShaderLibrary.cameraMSL + "\n" + ShaderLibrary.probeSphereMSL + "\n" + ShaderLibrary.waterMSL + "\n" + Self.lensMSL + "\n" + mainMSL }
+    var fragmentMSL: String { ShaderLibrary.cameraMSL + "\n" + ShaderLibrary.probeSphereMSL + "\n" + ShaderLibrary.waterMSL + "\n" + ShaderLibrary.sunVisibilityMSL + "\n" + Self.lensMSL + "\n" + mainMSL }
 
     /// traces a view ray through glass and its reflection
     static let lensMSL = #"""
@@ -1146,7 +1159,8 @@ extension Akari.RenderGraph
           bool under = camH < u_water.x;
           float3 hitW = camW + dirW * t;
           float2 hp = zUp ? hitW.xy : hitW.xz;
-          bool inside = all(hp >= u_waterBounds.xy) && all(hp <= u_waterBounds.zw);
+          float2 along = float2(dot(hp, u_waterTurn.xy), hp.y * u_waterTurn.x - hp.x * u_waterTurn.y);
+          bool inside = all(along >= u_waterBounds.xy) && all(along <= u_waterBounds.zw);
 
           // red goes within a few meters, blue green carries, by the water's own color.
           float3 absorb = (1.0 - u_waterColor.rgb) * 0.45 + float3(0.02, 0.01, 0.015);
@@ -1154,19 +1168,31 @@ extension Akari.RenderGraph
           float3 scatter = u_waterColor.rgb * skyAmbient * 0.06;
           float ior = u_water.z;
           float time = u_waterWaves.x;
+          WaterOcean ocean = { u_ocean0, u_ocean1, u_ocean2, u_waterOcean };
 
-          // summed waves, their slope in meters, fading to calm with distance so they don't alias.
-          auto waveNormal = [&](float2 p, float distance) {
-            float shortest = 4.0 * pixelSizeAt(distance / mpu, u_proj, size.y) * mpu;
-            float2 g = waterSlope(p, time, shortest) * exp(-distance / 400.0);
+          // the shortest wave a pixel holds, its footprint stretched along a grazing view
+          auto waveFootprint = [&](float distance, float grazing) {
+            return 4.0 * pixelSizeAt(distance / mpu, u_proj, size.y) * mpu / max(grazing, 0.1);
+          };
+
+          // summed waves, their slope in meters, the ones a pixel can't hold left out so they don't alias.
+          auto waveNormal = [&](float2 p, float distance, float grazing) {
+            float2 g = waterSlope(ocean, p, time, waveFootprint(distance, grazing), u_waterWaves.w);
             return zUp ? normalize(float3(-g.x, -g.y, 1.0)) : normalize(float3(-g.x, 1.0, -g.y));
+          };
+
+          // the waves left out still tilt the light, so far water turns rougher instead of into a mirror.
+          auto waveRoughness = [&](float distance, float grazing) {
+            float alpha = max(u_water.w, 0.02);
+            alpha *= alpha;
+            return sqrt(sqrt(alpha * alpha + 2.0 * waterSlopeVariance(ocean, waveFootprint(distance, grazing), u_waterWaves.w)));
           };
           auto environment = [&](float3 r, float rough) {
             return u_prefiltered_texture.sample(u_prefiltered_texture_smp, mix(r, float3(r.x, r.z, -r.y), u_zUp), level(rough * 5.0)).rgb * u_iblTint.rgb * u_iblEnabled;
           };
 
           if (!under && inside && t > 0.0 && t < dOpaque) {
-            float3 N = waveNormal(hp * mpu, t * mpu);
+            float3 N = waveNormal(hp * mpu, t * mpu, abs(dirH));
             float3 V = -dirW;
             float NoV = saturate(dot(N, V));
             float f0 = pow((ior - 1.0) / (ior + 1.0), 2.0);
@@ -1182,7 +1208,7 @@ extension Akari.RenderGraph
             // the reflection, marched against the scene in screen space before falling back to the sky.
             float3 R = reflect(dirW, N);
             R = normalize(R + upW * max(0.02 - dot(R, upW), 0.0));
-            float rough = max(u_water.w, 0.02);
+            float rough = waveRoughness(t * mpu, abs(dirH));
             float3 reflection = environment(R, rough);
             float s = 0.2 / mpu;
             for (int i = 0; i < 40; ++i) {
@@ -1205,16 +1231,36 @@ extension Akari.RenderGraph
               s *= 1.18;
             }
 
-            // the sun's glint off the waves.
+            // the glint of the sun or moon off the waves, widened by the size of its disk
             float3 L = normalize(u_sunDirection.xyz);
-            float3 sun = mix(float3(3.0), u_sunOverride.rgb, u_sunOverride.w);
             float3 H = normalize(V + L);
-            float a2 = pow(max(rough * rough, 0.002), 2.0);
+            float a2 = pow(max(rough * rough, 0.002) + 0.5 * tan(u_sunDirection.w), 2.0);
             float NoH = saturate(dot(N, H)), NoL = saturate(dot(N, L));
             float D = a2 / (3.14159265 * pow(NoH * NoH * (a2 - 1.0) + 1.0, 2.0));
-            float3 glint = sun * NoL * F * D * 0.25 / max(NoV * NoL, 0.05);
 
-            color = mix(refracted, reflection, F) + glint;
+            // the waves that send the light to the eye are tilted halfway toward it, so far water isn't a mirror for a high moon
+            float Fh = f0 + (1.0 - f0) * pow(1.0 - saturate(dot(V, H)), 5.0);
+
+            // the waves in front hide part of the ones behind, most of them on far water
+            float hidden = NoL * sqrt(NoV * NoV * (1.0 - a2) + a2) + NoV * sqrt(NoL * NoL * (1.0 - a2) + a2);
+            float3 glint = u_sunIrradiance.rgb * NoL * Fh * D * 0.5 / max(hidden, 0.02);
+
+            // land and everything on it shadows the glint, four taps around the pixel soften its edge
+            if (max(glint.r, max(glint.g, glint.b)) > 1e-5) {
+              float spread = max(1.5 * pixelSizeAt(t, u_proj, size.y), 0.05 / mpu);
+              float turn = 6.2831853 * fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * float(frameIndex % 64), float2(0.06711056, 0.00583715))));
+              float lit = 0.0;
+              for (int i = 0; i < 4; ++i) {
+                float2 o = spread * float2(cos(turn + 1.5707963 * float(i)), sin(turn + 1.5707963 * float(i)));
+                float3 at = hitW + (zUp ? float3(o, 0.0) : float3(o.x, 0.0, o.y));
+                lit += 0.25 * sunVisibility((u_waterView * float4(at, 1.0)).xyz, 0, u_shadow_atlas, u_shadow_data, u_shadow_pagetable, _u);
+              }
+              glint *= lit;
+            }
+
+            // the surface fades in over the first 25 cm of depth, a hard waterline stairsteps once it's upscaled
+            float shore = opaque ? saturate(thickness * abs(dirH) * 4.0) : 1.0;
+            color = mix(color, mix(refracted, reflection, F) + glint, shore);
             surfaceOut = float4(1.0 / max(t, 1e-2), 1.0, 0.0, 1.0);
           } else if (under) {
             // under water everything is seen through it, the surface from below through snell's window.
@@ -1222,9 +1268,9 @@ extension Akari.RenderGraph
             float path = upward ? t : min(dOpaque, 1e6);
             float3 seen = color;
             if (upward) {
-              float3 N = waveNormal(hp * mpu, t * mpu);
+              float3 N = waveNormal(hp * mpu, t * mpu, abs(dirH));
               float3 out = refract(dirW, -N, ior);
-              seen = dot(out, out) > 1e-6 ? environment(out, max(u_water.w, 0.02)) : scatter * 4.0;
+              seen = dot(out, out) > 1e-6 ? environment(out, waveRoughness(t * mpu, abs(dirH))) : scatter * 4.0;
             }
             float3 T = exp(-absorb * path * mpu);
             color = seen * T + scatter * (1.0 - T);

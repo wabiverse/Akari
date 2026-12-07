@@ -286,7 +286,7 @@ public extension Akari
               {
                 if !ASTC.encode(source, stride: w, width: w, height: h, into: $0.baseAddress!)
                 {
-                  print("[akari/atlas] astc encode of a \(w)x\(h) region failed, it samples as black")
+                  Akari.Log.error("atlas", "astc encode of a \(w)x\(h) region failed, it samples as black")
                 }
               }
               else

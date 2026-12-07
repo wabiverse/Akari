@@ -40,14 +40,21 @@
 #if __has_include(<pxr/pxrns.h>)
 # include <pxr/pxrns.h>
 # include <Hd/aov.h>
+# include <Hgi/blitCmds.h>
+# include <Hgi/blitCmdsOps.h>
 # include <Hgi/hgiImpl.h>
 # include <Hgi/texture.h>
 #else
 # include <pxr/pxr.h>
 # include <pxr/imaging/hd/aov.h>
+# include <pxr/imaging/hgi/blitCmds.h>
+# include <pxr/imaging/hgi/blitCmdsOps.h>
 # include <pxr/imaging/hgi/hgi.h>
 # include <pxr/imaging/hgi/texture.h>
 #endif
+
+#include <cstdlib>
+#include <unistd.h>
 
 #include "HdAkari/renderBuffer.h"
 #include "HdAkari/renderParam.h"
@@ -72,7 +79,10 @@ HdAkariRenderBuffer::ToHgiFormat(HdFormat format)
   }
 }
 
-HdAkariRenderBuffer::~HdAkariRenderBuffer() = default;
+HdAkariRenderBuffer::~HdAkariRenderBuffer()
+{
+  std::free(_mapped);
+}
 
 void
 HdAkariRenderBuffer::Sync(HdSceneDelegate *sceneDelegate,
@@ -118,6 +128,50 @@ HdAkariRenderBuffer::Allocate(GfVec3i const &dimensions, HdFormat format,
 
   _texture = _hgi->CreateTexture(desc);
   return bool(_texture);
+}
+
+void *
+HdAkariRenderBuffer::Map()
+{
+  if (!_hgi || !_texture) {
+    return nullptr;
+  }
+
+  const size_t bytes = size_t(_width) * _height * HgiGetDataSizeOfFormat(_texture->GetDescriptor().format);
+  if (bytes == 0) {
+    return nullptr;
+  }
+
+  // metal wraps the memory in a buffer without copying, which needs whole pages
+  const size_t page = size_t(getpagesize());
+  const size_t size = (bytes + page - 1) / page * page;
+
+  if (_mappedSize != size) {
+    std::free(_mapped);
+    _mapped = nullptr;
+    _mappedSize = 0;
+
+    if (posix_memalign(&_mapped, page, size) != 0) {
+      _mapped = nullptr;
+      return nullptr;
+    }
+    _mappedSize = size;
+  }
+
+  HgiTextureGpuToCpuOp copy;
+  copy.gpuSourceTexture = _texture;
+  copy.sourceTexelOffset = GfVec3i(0);
+  copy.mipLevel = 0;
+  copy.cpuDestinationBuffer = _mapped;
+  copy.destinationByteOffset = 0;
+  copy.destinationBufferByteSize = size;
+
+  HgiBlitCmdsUniquePtr blit = _hgi->CreateBlitCmds();
+  blit->CopyTextureGpuToCpu(copy);
+  _hgi->SubmitCmds(blit.get(), HgiSubmitWaitTypeWaitUntilCompleted);
+
+  ++_mappers;
+  return _mapped;
 }
 
 VtValue

@@ -486,14 +486,14 @@ extension Kraken
 
     private func setHidden(_ path: String, _ hidden: Bool)
     {
-      layout.checkpoint()
+      layout.checkpoint(hidden ? "Hide" : "Unhide")
       layout.onStage { stage in SceneEdit.setHidden(stage, path, hidden) }
       layout.primsChanged()
     }
 
     private func setActive(_ path: String, _ active: Bool)
     {
-      layout.checkpoint()
+      layout.checkpoint(active ? "Activate" : "Deactivate")
       layout.onStage { stage in SceneEdit.setActive(stage, path, active) }
       layout.primsChanged()
     }

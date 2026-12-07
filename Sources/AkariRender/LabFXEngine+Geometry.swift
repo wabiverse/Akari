@@ -335,6 +335,8 @@ extension Akari.LabFXEngine
     probes.automaticBox = nil
     water = nil
     waterKeys = []
+    waterSheets = [:]
+    waterBeds = [:]
     styles.revision = .max
     styles.transparent = []
     styles.emitters = []

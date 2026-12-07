@@ -114,6 +114,7 @@ extension Kraken
     private var preview: MaterialPreview?
     private var parent = matrix_identity_double4x4
     private var lastCheckpoint = Date.distantPast
+    private var lastCheckpointName = ""
 
     nonisolated static let cameraNames: [Tf.Token] = [.focalLength, .horizontalAperture, .verticalAperture,
                                                       .horizontalApertureOffset, .verticalApertureOffset, .clippingRange,
@@ -144,9 +145,10 @@ extension Kraken
       keyStates[target.id] ?? .none
     }
 
-    /// reloads the active prim, e.g. after a frame change or key edit.
+    /// reloads the active prim and the world, e.g. after a frame change or key edit.
     func reload()
     {
+      layout?.world.reload()
       load(path)
     }
 
@@ -227,6 +229,8 @@ extension Kraken
     /// rereads only the values animation can change during playback, a full reload would lay out the whole panel again
     func reloadAnimated()
     {
+      layout?.world.reloadAnimated()
+
       guard let path, !keyStates.isEmpty || isCamera || isLight else { return }
       let time = hydra.currentTimeCode
       let names = Self.cameraNames + Self.lightNames
@@ -308,16 +312,20 @@ extension Kraken
       return Layout.compose(t, qz * qy * qx, s)
     }
 
-    private func checkpoint()
+    /// starts an action for a property edit. edits to the same property less than a second apart, like a drag
+    /// over a number field, join the action already started
+    func checkpoint(_ name: String)
     {
-      if Date().timeIntervalSince(lastCheckpoint) > 1 { layout?.checkpoint() }
+      if name != lastCheckpointName || Date().timeIntervalSince(lastCheckpoint) > 1 { layout?.checkpoint(name) }
+
       lastCheckpoint = Date()
+      lastCheckpointName = name
     }
 
     private func writeTransform()
     {
       guard let path else { return }
-      checkpoint()
+      checkpoint("Transform")
       layout?.setLocals([path: Self.compose(location, rotation, scale)])
     }
 
@@ -336,7 +344,7 @@ extension Kraken
     func write(_ name: Tf.Token, _ numbers: [Double], type: Sdf.ValueTypeNameType = .float, on target: String? = nil)
     {
       guard let path = target ?? path else { return }
-      checkpoint()
+      checkpoint("Set \(name.string)")
       let animated = keyState(KeyTarget(path: path, name: name.string)) != .none
       if keyframes?.write(path, name, numbers, type: type, animated: animated) == true { return }
       let hydra = hydra
@@ -349,7 +357,7 @@ extension Kraken
     func token(_ name: Tf.Token, _ value: Tf.Token)
     {
       guard let path else { return }
-      checkpoint()
+      checkpoint("Set \(name.string)")
       let hydra = hydra
       hydra.performOnFrameQueue { SceneEdit.setToken(hydra.stage, path, name, value) }
     }
@@ -397,7 +405,7 @@ extension Kraken
                      { on in
                        self[keyPath: keyPath] = on
                        guard let path = self.path else { return }
-                       self.checkpoint()
+                       self.checkpoint("\(on ? "Turn On" : "Turn Off") \("\(flag)".capitalized)")
                        let hydra = self.hydra
                        hydra.performOnFrameQueue
                        {
@@ -499,7 +507,7 @@ extension Kraken
     func bind(material: String)
     {
       guard let path, material != self.material else { return }
-      layout?.checkpoint()
+      layout?.checkpoint("Bind Material")
       let hydra = hydra
       hydra.performOnFrameQueue
       {
@@ -511,7 +519,7 @@ extension Kraken
     func newMaterial()
     {
       guard let path else { return }
-      layout?.checkpoint()
+      layout?.checkpoint("New Material")
       let hydra = hydra
       hydra.performOnFrameQueue
       {

@@ -79,7 +79,7 @@ extension Kraken.Layout
 
     guard !selection.isEmpty else { return }
 
-    checkpoint()
+    checkpoint("Selection to Cursor")
     var locals: [String: simd_double4x4] = [:]
     for path in selection
     {
@@ -164,7 +164,7 @@ extension Kraken.Layout
       return
     }
 
-    checkpoint()
+    checkpoint("Align Camera to View")
     let view = simd_double4x4(columns: (SIMD4<Double>(camera.view.columns.0), SIMD4<Double>(camera.view.columns.1),
                                         SIMD4<Double>(camera.view.columns.2), SIMD4<Double>(camera.view.columns.3)))
     setLocals([path: placement.parent.inverse * view.inverse])

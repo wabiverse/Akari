@@ -69,9 +69,14 @@ public extension Akari
     /// metalfx upscales to this fraction of the target before the downsample pass, 1 when it's off
     public internal(set) var supersampleScale: Float = 1
     var dynamicResolution = DynamicResolution()
+    /// the view, the scene and the target have held still long enough to refine at full resolution
+    public var viewStill = false
     /// the scene's sheet of water, shaded as a plane, and the meshes it came from.
     var water: WaterPlane?
     var waterKeys: Set<UInt64> = []
+    var waterSheets: [UInt64: WaterSheet] = [:]
+    /// the world bounds of meshes wide enough to be a sea floor, x and the other ground axis then up
+    var waterBeds: [UInt64: (lo: SIMD3<Float>, hi: SIMD3<Float>)] = [:]
     /// the temporal history starts over this frame.
     var temporalReset: Bool
     {
@@ -93,20 +98,53 @@ public extension Akari
 
     // buffers at the g-buffer's size, and at half of it.
 
-    // the back layer sits beside the gbuffer and the reflection trace that reads it runs at the gbuffer's size
-    private static let renderBuffers: [Buffer] = [.gbuffer, .backGbuffer, .color, .transparentAccum, .transparentResolved, .upscaleInput,
-                                                  .sunShadowRaw, .sunShadowAccum, .sunShadowHistory,
-                                                  .sunShadowBlur, .sunShadowSoft,
-                                                  .glassFront, .glassBack, .glassBehindFront, .glassBehindBack,
-                                                  .transparentBehind]
+    /// the back layer sits beside the gbuffer and the reflection trace that reads it runs at the gbuffer's size
+    private static let renderBuffers: [Buffer] = [
+      .gbuffer,
+      .backGbuffer,
+      .color,
+      .transparentAccum,
+      .transparentResolved,
+      .upscaleInput,
+      .waterCaustic,
+      .sunShadowRaw,
+      .sunShadowAccum,
+      .sunShadowHistory,
+      .sunShadowBlur,
+      .sunShadowSoft,
+      .glassFront,
+      .glassBack,
+      .glassBehindFront,
+      .glassBehindBack,
+      .transparentBehind,
+    ]
 
-    // the caustics are splatted over the frame and read back through a wide disc, so finer than half size is lost in the blur anyway
-    private static let halfRenderBuffers: [Buffer] = [.glassSunCaustic, .glassLocalCaustic, .glassCausticAccum, .glassCausticHistory,
-                                            .ssgiPrep, .ssgiPyramid, .ssgi, .ssgiAccum, .ssgiHistory, .pointShadowRaw, .pointShadowBlur, .pointShadow, .fogSimHalf,
-                                            .volumeScatter, .volumeIntegrated, .ssr, .ssrResolve, .ssrAccum, .ssrHistory]
+    /// the caustics are splatted over the frame and read back through a wide disc, so finer than half size is lost in the blur anyway
+    private static let halfRenderBuffers: [Buffer] = [
+      .glassSunCaustic,
+      .glassLocalCaustic,
+      .glassCausticAccum,
+      .glassCausticHistory,
+      .ssgiPrep,
+      .ssgiPyramid,
+      .ssgi,
+      .ssgiAccum,
+      .ssgiHistory,
+      .pointShadowRaw,
+      .pointShadowBlur,
+      .pointShadow,
+      .fogSimHalf,
+      .volumeScatter,
+      .volumeIntegrated,
+      .ssr,
+      .ssrResolve,
+      .ssrAccum,
+      .ssrHistory,
+    ]
 
     /// pins the scene buffers to `renderScale` of `width` by `height`, for the next build or resize.
-    private func stageRenderSize(width: Int, height: Int)
+    private func stageRenderSize(width: Int,
+                                 height: Int)
     {
       sizes.stagedRenderScale = renderScale
       sizes.stagedSupersampleScale = supersampleScale
@@ -114,7 +152,9 @@ public extension Akari
       sizes.render.height = max(Int(Float(height) * renderScale), 1)
       for buffer in Self.renderBuffers
       {
-        runtime.stageBufferSize(buffer, width: Int32(sizes.render.width), height: Int32(sizes.render.height))
+        runtime.stageBufferSize(buffer,
+                                width: Int32(sizes.render.width),
+                                height: Int32(sizes.render.height))
       }
 
       // half the target at most but never coarser than the gbuffer, coarser left the reflection and gi traces too coarse to find hits
@@ -122,16 +162,22 @@ public extension Akari
       sizes.half.height = max(min(sizes.render.height, height / 2), 1)
       for buffer in Self.halfRenderBuffers
       {
-        runtime.stageBufferSize(buffer, width: Int32(sizes.half.width), height: Int32(sizes.half.height))
+        runtime.stageBufferSize(buffer,
+                                width: Int32(sizes.half.width),
+                                height: Int32(sizes.half.height))
       }
 
       // the fog simulation reads its half buffer at exactly every other gbuffer pixel
-      runtime.stageBufferSize(.fogSimHalf, width: Int32(max(sizes.render.width / 2, 1)), height: Int32(max(sizes.render.height / 2, 1)))
+      runtime.stageBufferSize(.fogSimHalf,
+                              width: Int32(max(sizes.render.width / 2, 1)),
+                              height: Int32(max(sizes.render.height / 2, 1)))
 
       stageMotionBlurSize(width: width, height: height)
       sizes.supersample.width = supersampleScale > 1 ? Int(Float(width) * supersampleScale) : 1
       sizes.supersample.height = supersampleScale > 1 ? Int(Float(height) * supersampleScale) : 1
-      runtime.stageBufferSize(.supersample, width: Int32(sizes.supersample.width), height: Int32(sizes.supersample.height))
+      runtime.stageBufferSize(.supersample,
+                              width: Int32(sizes.supersample.width),
+                              height: Int32(sizes.supersample.height))
     }
 
     /// cached scene revision, skips capture when geometry is unchanged.
@@ -160,6 +206,10 @@ public extension Akari
     let froxelVolume = Akari.FroxelVolume()
     let glassMaps = GlassMaps()
     let glassCaustics = GlassCaustics()
+    let waterCaustics = WaterCaustics()
+    let ocean = Ocean()
+    /// whether the open sea's waves are on, how steep, and their slope variance, as the water shaders read it
+    var oceanState = SIMD4<Float>.zero
 
     static let mainShadowLights = 4
     static let maxPointLights = 64
@@ -193,6 +243,8 @@ public extension Akari
     public var loadsInBackground = false
     /// the viewport is playing, so a probe bake goes a little each frame instead of all at once.
     public var isPlaying = false
+    /// a final render uses the full environment bake path even if viewport playback is active.
+    var isFinalRender = false
     /// a prim is being transformed, so the light probes hold their last bake until the edit ends.
     public var isEditing = false
     /// the stage's dome light, in place of the procedural sky.
@@ -236,9 +288,32 @@ public extension Akari
         // prevent redundant state changes.
         guard oldValue != lastSunHeight else { return }
 
-        // a new sun height changes the sky cubemap, so the prefiltered ibl maps are made again
-        setIBLPasses(active: true)
-        environment.iblNeedsBake = true
+        environment.skyNeedsUpdate = true
+        if !isPlaying
+          || isFinalRender
+          || sunBakeDistance(height: lastSunHeight,
+                             azimuth: lastSunAzimuth) >= Self.interactiveSunBakeThreshold
+        {
+          environment.iblNeedsBake = true
+        }
+      }
+    }
+
+    /// the last sun azimuth the sky cubemap was drawn with, turning the sun bakes it again too
+    var lastSunAzimuth: Float = 0
+    {
+      didSet
+      {
+        guard oldValue != lastSunAzimuth else { return }
+
+        environment.skyNeedsUpdate = true
+        if !isPlaying
+          || isFinalRender
+          || sunBakeDistance(height: lastSunHeight,
+                             azimuth: lastSunAzimuth) >= Self.interactiveSunBakeThreshold
+        {
+          environment.iblNeedsBake = true
+        }
       }
     }
 
@@ -280,7 +355,7 @@ public extension Akari
       .ssgiPyramid,
       .ssgi,
       .ssgiTemporal,
-      .ssgiHistory
+      .ssgiHistory,
     ]
 
     static let ssrPassNames: [Pass] = [
@@ -288,21 +363,21 @@ public extension Akari
       .ssr,
       .ssrResolve,
       .ssrTemporal,
-      .ssrHistory
+      .ssrHistory,
     ]
 
     /// the faces turned away from the eye that screen space reflections trace behind, drawn right after the gbuffer
     static let backLayerPassNames: [Pass] = [
       .geometryBack,
       .geometryInstancedBack,
-      .geometryDynamicBack
+      .geometryDynamicBack,
     ]
 
     static let gbufferPassNames: [Pass] = [
       .clearGbuffer,
       .geometry,
       .geometryInstanced,
-      .geometryDynamic
+      .geometryDynamic,
     ]
 
     init()
@@ -320,7 +395,10 @@ public extension Akari
       for index in 0 ..< graph.pointee.shaders.size()
       {
         let name = String(graph.pointee.shaders[index].name)
-        for stage in [Akari.RenderGraph.Stage.Kind.vertex, .fragment]
+        for stage in [
+          Akari.RenderGraph.Stage.Kind.vertex,
+          .fragment,
+        ]
         {
           Akari.ShaderSource.watch("\(name).\(stage.rawValue)")
           { [weak self] source in
@@ -341,10 +419,14 @@ public extension Akari
       }
     }
 
-    public func beginFrame(width: Int, height: Int, hgi: Pixar.HgiMetal)
+    public func beginFrame(width: Int,
+                           height: Int,
+                           hgi: Pixar.HgiMetal)
     {
       guard width > 0, height > 0 else { return }
-      ensureEngine(width: width, height: height, hgi: hgi)
+      ensureEngine(width: width,
+                   height: height,
+                   hgi: hgi)
       guard let windowHandle else { return }
 
       // the deformed draws replay unculled until this frame's camera culls them
@@ -353,7 +435,9 @@ public extension Akari
 
       if width != sizes.target.width || height != sizes.target.height
       {
-        labgl.resize(windowHandle, width: Int32(width), height: Int32(height))
+        labgl.resize(windowHandle,
+                     width: Int32(width),
+                     height: Int32(height))
         stageRenderSize(width: width, height: height)
         runtime.resize(rootWidth: Int32(width), rootHeight: Int32(height))
 
@@ -385,20 +469,23 @@ public extension Akari
         forgetGlassViews()
       }
 
-      if environment.iblNeedsBake { setIBLPasses(active: true) }
+      if environment.iblNeedsBake || environment.skyNeedsUpdate { setIBLPasses(active: true) }
 
       if !temporal.thisFrame { temporal.prevViewProjection = nil }
       temporal.thisFrame = false
       setVector(.taa, SIMD4(0, 1, 1, 0))
       setVector(.renderScale, SIMD4(Float(sizes.render.width) / Float(width),
-                                       Float(sizes.render.height) / Float(height),
-                                       0, 0))
+                                    Float(sizes.render.height) / Float(height),
+                                    0,
+                                    0))
       setVector(.supersampleScale, SIMD4(Float(sizes.supersample.width) / Float(width),
-                                            Float(sizes.supersample.height) / Float(height),
-                                            0, 0))
+                                         Float(sizes.supersample.height) / Float(height),
+                                         0,
+                                         0))
       setVector(.halfScale, SIMD4(Float(sizes.render.width) / Float(sizes.half.width),
-                                     Float(sizes.render.height) / Float(sizes.half.height),
-                                     0, 0))
+                                  Float(sizes.render.height) / Float(sizes.half.height),
+                                  0,
+                                  0))
 
       ssgi.thisFrame = false
       setVector(.ssgi, SIMD4(0, 0, 0, 0))
@@ -423,16 +510,20 @@ public extension Akari
       if let windowHandle { labgl.makeCurrent(windowHandle) }
     }
 
-    private func ensureEngine(width: Int, height: Int, hgi: Pixar.HgiMetal)
+    private func ensureEngine(width: Int,
+                              height: Int,
+                              hgi: Pixar.HgiMetal)
     {
       guard windowHandle == nil else { return }
 
       // headless attach, on hydra's queue so the aov handoff stays ordered.
       let queue = Unmanaged.passUnretained(hgi.GetQueue() as AnyObject).toOpaque()
-      guard let handle = labgl.attachOffscreen(width: Int32(width), height: Int32(height), commandQueue: queue)
+      guard let handle = labgl.attachOffscreen(width: Int32(width),
+                                               height: Int32(height),
+                                               commandQueue: queue)
       else
       {
-        print("[akari/labgl] labgl_attachOffscreen failed")
+        Log.error("labgl", "labgl_attachOffscreen failed")
         return
       }
 
@@ -443,17 +534,19 @@ public extension Akari
       guard let parsed = lab.fx.parse(graphSource, length: graphSource.utf8.count)
       else
       {
-        print("[akari/labgl] labfx parse failed")
+        Log.error("labgl", "labfx parse failed")
         return
       }
 
       graph = parsed
 
       stageRenderSize(width: width, height: height)
-      guard runtime.build(parsed, rootWidth: Int32(width), rootHeight: Int32(height))
+      guard runtime.build(parsed,
+                          rootWidth: Int32(width),
+                          rootHeight: Int32(height))
       else
       {
-        print("[akari/labgl] labfx runtime build failed")
+        Log.error("labgl", "labfx runtime build failed")
         return
       }
 
@@ -465,6 +558,7 @@ public extension Akari
       attachVolumetrics()
       attachGlassMaps()
       attachGlassCaustics()
+      attachWaterCaustics()
 
       // compiles in the background, each pass waits only on what it uses.
       lightProbes.precompileShaders()
@@ -472,12 +566,14 @@ public extension Akari
       shadowAtlas.precompileShaders()
       glassMaps.precompileShaders()
       glassCaustics.precompileShaders()
+      waterCaustics.precompileShaders()
+      ocean.precompileShaders()
 
       // capture buffers the geometry passes replay each frame.
       guard createCaptures(), createOutlineCapture()
       else
       {
-        print("[akari/labgl] labgl_captureCreate failed")
+        Log.error("labgl", "labgl_captureCreate failed")
         return
       }
 
@@ -491,6 +587,8 @@ public extension Akari
       froxelVolume.release()
       glassMaps.release()
       glassCaustics.release()
+      waterCaustics.release()
+      ocean.release()
       if transparency.glassLights != 0 { gl.deleteTextures(count: 1, textures: &transparency.glassLights) }
       transparency.glassLights = 0
       transparency.glassPassesActive = [:]

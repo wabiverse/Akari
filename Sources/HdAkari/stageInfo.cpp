@@ -42,6 +42,7 @@
 # include <Tf/staticTokens.h>
 # include <Sdf/assetPath.h>
 # include <Sdf/layer.h>
+# include <Sdf/schema.h>
 # include <Sdf/timeCode.h>
 # include <Tf/pathUtils.h>
 # include <Usd/primRange.h>
@@ -59,6 +60,7 @@
 # include <pxr/base/tf/pathUtils.h>
 # include <pxr/usd/sdf/assetPath.h>
 # include <pxr/usd/sdf/layer.h>
+# include <pxr/usd/sdf/schema.h>
 # include <pxr/usd/sdf/timeCode.h>
 # include <pxr/usd/usd/primRange.h>
 # include <pxr/usd/usdGeom/camera.h>
@@ -148,6 +150,7 @@ HdAkariInspectStage(UsdStage *stage)
   info.startTimeCode = stage->GetStartTimeCode();
   info.endTimeCode = stage->GetEndTimeCode();
   info.timeCodesPerSecond = stage->GetTimeCodesPerSecond();
+  info.framesPerSecond = stage->HasAuthoredMetadata(SdfFieldKeys->FramesPerSecond) ? stage->GetFramesPerSecond() : info.timeCodesPerSecond;
 
   SdfPathVector renderCameras;
   const UsdRenderSettings settings = UsdRenderSettings::GetStageRenderSettings(UsdStageWeakPtr(stage));
@@ -280,12 +283,12 @@ HdAkariPrimLocalCenter(UsdStage *stage, std::string const &path, double timeCode
 }
 
 HdAkariStageVolume
-HdAkariStageVolumeAt(UsdStage *stage, double timeCode)
+HdAkariStageVolumeAt(UsdStage *stage, SdfPath const &settings, double timeCode)
 {
   HdAkariStageVolume volume;
-  if (!stage) return volume;
+  if (!stage || !settings.IsAbsolutePath()) return volume;
 
-  UsdPrim prim = stage->GetPrimAtPath(SdfPath("/World/RenderSettings"));
+  UsdPrim prim = stage->GetPrimAtPath(settings);
   if (!prim) return volume;
 
   const UsdTimeCode t(timeCode);
@@ -332,12 +335,12 @@ HdAkariStageVolumeAt(UsdStage *stage, double timeCode)
 }
 
 HdAkariFogSim
-HdAkariFogSimAt(UsdStage *stage, double timeCode)
+HdAkariFogSimAt(UsdStage *stage, SdfPath const &settings, double timeCode)
 {
   HdAkariFogSim sim;
-  if (!stage) return sim;
+  if (!stage || !settings.IsAbsolutePath()) return sim;
 
-  UsdPrim prim = stage->GetPrimAtPath(SdfPath("/World/RenderSettings"));
+  UsdPrim prim = stage->GetPrimAtPath(settings);
   if (!prim) return sim;
 
   const UsdTimeCode t(timeCode);

@@ -64,7 +64,7 @@ extension Kraken.Layout
     guard let path = path ?? active, !name.isEmpty else { return }
 
     if mode == .edit { exitEdit() }
-    checkpoint()
+    checkpoint("Rename")
     onStage
     { [self] stage in
       let renamed = Kraken.SceneEdit.rename(stage, path, name)
@@ -102,7 +102,7 @@ extension Kraken.Layout
     }
 
     if mode == .edit { exitEdit() }
-    checkpoint()
+    checkpoint(parent == nil ? "Clear Parent" : "Parent")
     let time = hydra.currentTimeCode
     onStage
     { [self] stage in
@@ -135,7 +135,7 @@ extension Kraken.Layout
   {
     guard let path = active, !set.isEmpty, !variant.isEmpty else { return }
 
-    checkpoint()
+    checkpoint("Add Variant \(variant)")
     onStage
     { [self] stage in
       let added = Kraken.SceneEdit.addVariant(stage, path, set: set, variant: variant, select: true)
@@ -154,7 +154,7 @@ extension Kraken.Layout
   {
     guard let path = path ?? active else { return }
 
-    checkpoint()
+    checkpoint("Select Variant \(variant)")
     onStage
     { [self] stage in
       Kraken.SceneEdit.selectVariant(stage, path, set: set, variant: variant)
@@ -195,7 +195,7 @@ extension Kraken.Layout
   /// sets the stage up axis, default prim and documentation, leaving empty ones alone
   func setStageMetadata(upAxis: String = "", defaultPrim: String = "", documentation: String = "")
   {
-    checkpoint()
+    checkpoint("Stage Metadata")
     nonisolated(unsafe) let engine = engine
     onStage
     { [self] stage in

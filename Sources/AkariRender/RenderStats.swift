@@ -51,6 +51,15 @@ public extension Akari
     /// the fraction of the viewport's size the frame rendered at before upscaling
     public var renderScale: Float = 1
 
+    /// smoothed gpu time per frame that dynamic resolution steers by
+    public var gpuMilliseconds: Double = 0
+
+    /// the detail instances pick their levels at, the recorded detail times the frame budget's scale
+    public var instanceDetail: Float = 1
+
+    /// the gpu time of each pass averaged over the last second, empty while pass timing is off
+    public var passTimes: [PassTime] = []
+
     /// frames rendered per second
     public var framesPerSecond: Double
     {
@@ -59,5 +68,12 @@ public extension Akari
 
     public init()
     {}
+  }
+
+  /// a pass and the gpu time it took per frame
+  struct PassTime: Sendable, Equatable
+  {
+    public var name: String
+    public var milliseconds: Double
   }
 }

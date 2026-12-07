@@ -376,6 +376,14 @@ extension Akari.RenderGraph
     static let name = "glassSunCaustic"
   }
 
+  /// the sun the waves gather onto the sea floor over calm water's, how much of each pixel the water's cells covered and that times log2 depth
+  enum WaterCausticBuffer: String, RenderBuffer
+  {
+    case waterCaustic
+
+    static let name = "waterCaustic"
+  }
+
   /// the irradiance every local light refracts through glass onto the g-buffer's surfaces, added up.
   enum GlassLocalCausticBuffer: String, RenderBuffer
   {

@@ -83,6 +83,25 @@ extension Akari.LabFXEngine
       var look: simd_float4x4
       /// wave strength, wave time in seconds and cloud shading.
       var style: SIMD4<Float>
+
+      var air: Air
+      {
+        Air(rayleigh: rayleigh, mie: SIMD4(mie.x + mieExtra.x, mie.y + mieExtra.y, mie.z + mieExtra.z, mie.w),
+            ozone: ozone, ozoneWidth: ground.w)
+      }
+    }
+
+    /// what dims the sun on its way down, per kilometer with the scale height or the ozone's center in w
+    struct Air
+    {
+      var rayleigh: SIMD4<Float>
+      var mie: SIMD4<Float>
+      var ozone: SIMD4<Float>
+      var ozoneWidth: Float
+
+      /// the clear air of earth
+      static let earth = Air(rayleigh: SIMD4(0.005802, 0.013558, 0.0331, 8), mie: SIMD4(0.008396, 0.008396, 0.008396, 1.2),
+                             ozone: SIMD4(0.00065, 0.001881, 0.000085, 25), ozoneWidth: 30)
     }
 
     struct Map
@@ -258,12 +277,9 @@ extension Akari.LabFXEngine
                                                                               SIMD4(planet.fromWorld.columns.2, 0),
                                                                               SIMD4(0, 0, 0, 1)))))
 
-    atmosphere.sunTransmittance = Self.atmosphereSunTransmittance(planet,
-                                                                  bottom: bottom,
-                                                                  top: top,
-                                                                  r: bottom + Float(height),
-                                                                  mu: Akari.Math.dot(up, Akari.Math.normalize(sun)))
-    setVector(.sunOverride, SIMD4(sunE * atmosphere.sunTransmittance, 1))
+    atmosphere.sunTransmittance = Self.sunTransmittance(planet.air, bottom: bottom, top: top, r: bottom + Float(height),
+                                                        mu: Akari.Math.dot(up, Akari.Math.normalize(sun)))
+    setVector(.sunIrradiance, SIMD4(sunE * atmosphere.sunTransmittance, 0))
 
     setAtmospherePasses(luts: luts, skyView: bottom + Float(height) < top, aerial: true)
 
@@ -379,8 +395,7 @@ extension Akari.LabFXEngine
   }
 
   /// the sun transmittance from `r` km toward `mu`, zero behind the planet.
-  private static func atmosphereSunTransmittance(_ planet: Atmosphere.Planet, bottom: Float, top: Float,
-                                                 r: Float, mu: Float) -> SIMD3<Float>
+  static func sunTransmittance(_ air: Atmosphere.Air, bottom: Float, top: Float, r: Float, mu: Float) -> SIMD3<Float>
   {
     if mu < 0, r * r * mu * mu - (r - bottom) * (r + bottom) >= 0 { return .zero }
 
@@ -393,12 +408,12 @@ extension Akari.LabFXEngine
     {
       let t = (Float(i) + 0.5) * dt
       let h = max((t * t + 2 * r * mu * t + r * r).squareRoot() - bottom, 0)
-      let rayleigh = exp(-h / planet.rayleigh.w)
-      let mie = exp(-h / planet.mie.w)
-      let ozone = max(0, 1 - abs(h - planet.ozone.w) / (0.5 * planet.ground.w))
-      let extinction = SIMD3(planet.rayleigh.x, planet.rayleigh.y, planet.rayleigh.z) * rayleigh
-        + (SIMD3(planet.mie.x, planet.mie.y, planet.mie.z) + SIMD3(planet.mieExtra.x, planet.mieExtra.y, planet.mieExtra.z)) * mie
-        + SIMD3(planet.ozone.x, planet.ozone.y, planet.ozone.z) * ozone
+      let rayleigh = exp(-h / air.rayleigh.w)
+      let mie = exp(-h / air.mie.w)
+      let ozone = max(0, 1 - abs(h - air.ozone.w) / (0.5 * air.ozoneWidth))
+      let extinction = SIMD3(air.rayleigh.x, air.rayleigh.y, air.rayleigh.z) * rayleigh
+        + SIMD3(air.mie.x, air.mie.y, air.mie.z) * mie
+        + SIMD3(air.ozone.x, air.ozone.y, air.ozone.z) * ozone
       depth += extinction * dt
     }
 

@@ -241,12 +241,17 @@ extension Kraken.LayoutView
     {
       case .camera:
         let depth = u
-        let w = depth * 0.5 * widget.horizontalAperture / max(widget.focalLength, 1e-3)
+
+        // an orthographic camera sees a window its apertures size in tenths of a unit, the same at every depth
+        let w = widget.orthographic ? 0.05 * widget.horizontalAperture : depth * 0.5 * widget.horizontalAperture / max(widget.focalLength, 1e-3)
         let h = w * widget.verticalAperture / max(widget.horizontalAperture, 1e-3)
         let corners = [SIMD3(-w, -h, -depth), SIMD3(w, -h, -depth), SIMD3(w, h, -depth), SIMD3(-w, h, -depth)]
         for i in 0 ..< 4
         {
-          lines += [.zero, corners[i], corners[i], corners[(i + 1) % 4]]
+          let start = widget.orthographic ? SIMD3(corners[i].x, corners[i].y, 0) : .zero
+          let next = SIMD3(corners[(i + 1) % 4].x, corners[(i + 1) % 4].y, 0)
+          lines += [start, corners[i], corners[i], corners[(i + 1) % 4]]
+          if widget.orthographic { lines += [start, next] }
         }
 
         lines += [SIMD3(-w * 0.7, h * 1.1, -depth), SIMD3(w * 0.7, h * 1.1, -depth),
@@ -434,19 +439,28 @@ extension Kraken.LayoutView
 
   private func drawStatus()
   {
-    if layout.status != shownStatus
+    if layout.statusSerial != shownSerial
     {
+      shownSerial = layout.statusSerial
       shownStatus = layout.status
       statusSince = Date()
     }
 
+    let readingOut = !layout.readout.isEmpty && Date().timeIntervalSince(layout.readoutSince) < 3
+
     if modal != nil
     {
-      text(layout.status, at: CGPoint(x: bounds.midX, y: 10), size: 12, centered: true)
+      text(layout.readout, at: CGPoint(x: bounds.midX, y: 10), size: 12, centered: true)
+    }
+    else if readingOut
+    {
+      text(layout.readout, at: CGPoint(x: 12, y: bounds.maxY - 40), size: 12)
     }
     else if !shownStatus.isEmpty, Date().timeIntervalSince(statusSince) < 3
     {
-      text(shownStatus, at: CGPoint(x: 12, y: bounds.maxY - 40), size: 12)
+      let error = Kraken.MessageBus.level(of: shownStatus) == .error
+      text(shownStatus, at: CGPoint(x: 12, y: bounds.maxY - 40), size: 12,
+           color: error ? PlatformColor(red: 1, green: 0.42, blue: 0.38, alpha: 1) : .white)
     }
 
     let mode = layout.mode == .edit ? "Edit Mode" : "Object Mode"

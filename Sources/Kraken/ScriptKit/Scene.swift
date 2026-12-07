@@ -1,10 +1,62 @@
+/* -----------------------------------------------------------------
+ * :: :  A  K  A  R  I  :                                         ::
+ * -----------------------------------------------------------------
+ * Redistribution  and  use  in  source  and  binary  forms, with or
+ * without  modification,  are permitted provided that the following
+ * conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions  in  binary  form  must  reproduce  the  above
+ *    copyright  notice,  this  list of conditions and the following
+ *    disclaimer   in   the  documentation  and/or  other  materials
+ *    provided with the distribution.
+ *
+ * 3. Neither the name of  the copyright holder nor the names of its
+ *    contributors  may  be  used  to  endorse  or  promote products
+ *    derived  from  this  software  without  specific prior written
+ *    permission.
+ *
+ * THIS   SOFTWARE   IS   PROVIDED  BY  THE  COPYRIGHT  HOLDERS  AND
+ * CONTRIBUTORS  "AS  IS"  AND  ANY  EXPRESS  OR IMPLIED WARRANTIES,
+ * INCLUDING,   BUT  NOT  LIMITED  TO,  THE  IMPLIED  WARRANTIES  OF
+ * MERCHANTABILITY   AND   FITNESS  FOR  A  PARTICULAR  PURPOSE  ARE
+ * DISCLAIMED.   IN   NO   EVENT   SHALL  THE  COPYRIGHT  HOLDER  OR
+ * CONTRIBUTORS  BE  LIABLE  FOR  ANY  DIRECT, INDIRECT, INCIDENTAL,
+ * SPECIAL,  EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+ * LIMITED  TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF
+ * USE,  DATA,  OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED
+ * AND  ON  ANY  THEORY  OF  LIABILITY,  WHETHER IN CONTRACT, STRICT
+ * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
+ * ANY  WAY  OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
+ *
+ *                               Copyright (C) 2026 Wabi Foundation.
+ *                                              All rights reserved.
+ * -----------------------------------------------------------------
+ *  . x x x . o o o . x x x . : : : .    o  x  o    . : : : .
+ * ----------------------------------------------------------------- */
+
 import Foundation
 
 /// what shift a adds
 public enum Kind: String, CaseIterable, Sendable
 {
-  case plane, cube, circle, uvSphere = "uvsphere", icoSphere = "icosphere", cylinder, cone, torus, grid
-  case pointLight = "point", sunLight = "sun", spotLight = "spot", areaLight = "area", cylinderLight = "tube"
+  case plane
+  case cube
+  case circle
+  case uvSphere = "uvsphere"
+  case icoSphere = "icosphere"
+  case cylinder
+  case cone
+  case torus
+  case grid
+  case pointLight = "point"
+  case sunLight = "sun"
+  case spotLight = "spot"
+  case areaLight = "area"
+  case cylinderLight = "tube"
   case camera, empty
 }
 
@@ -23,9 +75,17 @@ public struct AddOptions: Sendable
   public var majorSegments: Int?
   public var minorSegments: Int?
 
-  public init(radius: Double? = nil, depth: Double? = nil, size: Double? = nil, vertices: Int? = nil, rings: Int? = nil,
-              subdivisions: Int? = nil, cuts: Int? = nil, majorRadius: Double? = nil, minorRadius: Double? = nil,
-              majorSegments: Int? = nil, minorSegments: Int? = nil)
+  public init(radius: Double? = nil,
+              depth: Double? = nil,
+              size: Double? = nil,
+              vertices: Int? = nil,
+              rings: Int? = nil,
+              subdivisions: Int? = nil,
+              cuts: Int? = nil,
+              majorRadius: Double? = nil,
+              minorRadius: Double? = nil,
+              majorSegments: Int? = nil,
+              minorSegments: Int? = nil)
   {
     self.radius = radius
     self.depth = depth
@@ -43,11 +103,23 @@ public struct AddOptions: Sendable
   var json: [String: Any]
   {
     var o: [String: Any] = [:]
-    let pairs: [(String, Any?)] = [("radius", radius), ("depth", depth), ("size", size), ("vertices", vertices),
-                                   ("rings", rings), ("subdivisions", subdivisions), ("cuts", cuts),
-                                   ("majorRadius", majorRadius), ("minorRadius", minorRadius),
-                                   ("majorSegments", majorSegments), ("minorSegments", minorSegments)]
-    for (key, value) in pairs { if let value { o[key] = value } }
+    let pairs: [(String, Any?)] = [
+      ("radius", radius),
+      ("depth", depth),
+      ("size", size),
+      ("vertices", vertices),
+      ("rings", rings),
+      ("subdivisions", subdivisions),
+      ("cuts", cuts),
+      ("majorRadius", majorRadius),
+      ("minorRadius", minorRadius),
+      ("majorSegments", majorSegments),
+      ("minorSegments", minorSegments),
+    ]
+    for (key, value) in pairs
+    {
+      if let value { o[key] = value }
+    }
     return o
   }
 }
@@ -55,18 +127,34 @@ public struct AddOptions: Sendable
 /// numpad views, orthographic switches between perspective and orthographic like numpad 5
 public enum View: String, Sendable
 {
-  case front, back, top, bottom, right, left, all, selected, camera, orthographic
+  case front
+  case back
+  case top
+  case bottom
+  case right
+  case left
+  case all
+  case selected
+  case camera
+  case orthographic
 }
 
 public enum Shading: String, Sendable
 {
-  case wireframe, solid, material, rendered
+  case wireframe
+  case solid
+  case material
+  case rendered
 }
 
 /// render features the view turns on and off
 public enum Feature: String, CaseIterable, Sendable
 {
-  case imageBasedLighting = "ibl", lightProbes = "probes", shadows, reflections = "ssr", globalIllumination = "ssgi"
+  case imageBasedLighting = "ibl"
+  case lightProbes = "probes"
+  case shadows
+  case reflections = "ssr"
+  case globalIllumination = "ssgi"
   case temporalAA = "taa", bloom, depthOfField = "dof", volumes, rayTracing = "raytracing"
   case dynamicResolution = "dynamic", motionBlur = "motionblur"
 }
@@ -75,6 +163,14 @@ public enum Feature: String, CaseIterable, Sendable
 public struct Stats: Sendable
 {
   public var fps: Double
+  public var milliseconds: Double
+  public var gpuMilliseconds: Double
+}
+
+/// a pass and the gpu time it took per frame
+public struct PassTime: Sendable
+{
+  public var name: String
   public var milliseconds: Double
 }
 
@@ -92,9 +188,13 @@ public final class Scene
 
   /// file new
   @discardableResult
-  public static func new(up: Axis = .z, keepStarter: Bool = false) -> Scene
+  public static func new(up: Axis = .z,
+                         keepStarter: Bool = false) -> Scene
   {
-    Connection.shared.call("new", ["upAxis": up.rawValue.uppercased(), "keep": keepStarter])
+    Connection.shared.call("new", [
+      "upAxis": up.rawValue.uppercased(),
+      "keep": keepStarter,
+    ])
     return current
   }
 
@@ -192,10 +292,16 @@ public final class Scene
 
   /// shift a
   @discardableResult
-  public func add(_ kind: Kind, _ name: String? = nil, in parent: Prim? = nil, at location: Vec3? = nil,
+  public func add(_ kind: Kind,
+                  _ name: String? = nil,
+                  in parent: Prim? = nil,
+                  at location: Vec3? = nil,
                   _ options: AddOptions = AddOptions()) -> Prim
   {
-    var args: [String: Any] = ["kind": kind.rawValue, "options": options.json]
+    var args: [String: Any] = [
+      "kind": kind.rawValue,
+      "options": options.json,
+    ]
     if let name { args["name"] = name }
     if let parent { args["parent"] = parent.path }
     if let location { args["location"] = json(location) }
@@ -205,16 +311,26 @@ public final class Scene
 
   /// a cylinder between two heights
   @discardableResult
-  public func cylinder(_ name: String, radius: Double, z: ClosedRange<Double>, center: (x: Double, y: Double) = (0, 0),
-                       vertices: Int = 32, in parent: Prim? = nil) -> Mesh
+  public func cylinder(_ name: String,
+                       radius: Double,
+                       z: ClosedRange<Double>,
+                       center: (x: Double, y: Double) = (0, 0),
+                       vertices: Int = 32,
+                       in parent: Prim? = nil) -> Mesh
   {
-    add(.cylinder, name, in: parent, at: Vec3(center.x, center.y, z.middle),
-        AddOptions(radius: radius, depth: z.span, vertices: vertices)) as! Mesh
+    add(.cylinder,
+        name,
+        in: parent,
+        at: Vec3(center.x, center.y, z.middle),
+        AddOptions(radius: radius,
+                   depth: z.span,
+                   vertices: vertices)) as! Mesh
   }
 
   /// a new material
   @discardableResult
-  public func material(_ name: String, in scope: Prim? = nil) -> Material
+  public func material(_ name: String,
+                       in scope: Prim? = nil) -> Material
   {
     var args: [String: Any] = ["name": name]
     if let scope { args["scope"] = scope.path }
@@ -248,7 +364,10 @@ public final class Scene
 
   /// aims the view camera
   @discardableResult
-  public func camera(focus: Vec3? = nil, distance: Double? = nil, pitch: Double? = nil, yaw: Double? = nil) -> ViewCamera
+  public func camera(focus: Vec3? = nil,
+                     distance: Double? = nil,
+                     pitch: Double? = nil,
+                     yaw: Double? = nil) -> ViewCamera
   {
     var args: [String: Any] = [:]
     if let focus { args["focus"] = json(focus) }
@@ -256,7 +375,9 @@ public final class Scene
     if let pitch { args["pitch"] = pitch }
     if let yaw { args["yaw"] = yaw }
     let placed = Connection.shared.call("camera", args) as? [String: Any] ?? [:]
-    return ViewCamera(eye: placed.vector("eye"), forward: placed.vector("forward"), focus: placed.vector("focus"))
+    return ViewCamera(eye: placed.vector("eye"),
+                      forward: placed.vector("forward"),
+                      focus: placed.vector("focus"))
   }
 
   /// the view sun from 1 at noon down to minus 1 at night
@@ -272,16 +393,47 @@ public final class Scene
   }
 
   /// turns a view render feature on or off
-  public func feature(_ feature: Feature, _ on: Bool = true)
+  public func feature(_ feature: Feature,
+                      _ on: Bool = true)
   {
-    Connection.shared.call("feature", ["name": feature.rawValue, "on": on])
+    Connection.shared.call("feature", [
+      "name": feature.rawValue,
+      "on": on,
+    ])
   }
 
   /// viewport fps and frame time
   public var stats: Stats
   {
     let stats = Connection.shared.call("stats") as? [String: Any] ?? [:]
-    return Stats(fps: stats["fps"] as? Double ?? 0, milliseconds: stats["ms"] as? Double ?? 0)
+    return Stats(fps: stats["fps"] as? Double ?? 0,
+                 milliseconds: stats["ms"] as? Double ?? 0,
+                 gpuMilliseconds: stats["gpu"] as? Double ?? 0)
+  }
+
+  /// returns the gpu time of each pass over the last second, longest first. the first read turns timing on and waits for frames
+  public var passTimes: [PassTime]
+  {
+    for attempt in 0 ..< 4
+    {
+      let passes = Connection.shared.call("passes") as? [[String: Any]] ?? []
+      if !passes.isEmpty || attempt == 3
+      {
+        return passes.map
+        {
+          PassTime(name: $0["name"] as? String ?? "",
+                   milliseconds: $0["ms"] as? Double ?? 0)
+        }
+      }
+      Thread.sleep(forTimeInterval: 0.6)
+    }
+    return []
+  }
+
+  /// turns pass timing off now instead of waiting for it to time out
+  public func stopPassTiming()
+  {
+    Connection.shared.call("passes", ["enabled": false])
   }
 
   /// builds things only the viewport shows that never get saved
@@ -293,9 +445,16 @@ public final class Scene
   }
 
   /// view depth of field on a prim or a distance
-  public func depthOfField(focus prim: Prim? = nil, distance: Double? = nil, fStop: Double = 2.8, maxSize: Double? = nil)
+  public func depthOfField(focus prim: Prim? = nil,
+                           distance: Double? = nil,
+                           fStop: Double = 2.8,
+                           maxSize: Double? = nil)
   {
-    var args: [String: Any] = ["on": true, "fStop": fStop, "focus": prim?.path ?? ""]
+    var args: [String: Any] = [
+      "on": true,
+      "fStop": fStop,
+      "focus": prim?.path ?? "",
+    ]
     if let distance { args["distance"] = distance }
     if let maxSize { args["maxSize"] = maxSize }
     Connection.shared.call("dof", args)
@@ -322,12 +481,35 @@ public enum Value: Sendable, ExpressibleByFloatLiteral, ExpressibleByIntegerLite
   case flag(Bool)
   case token(String)
 
-  public init(floatLiteral value: Double) { self = .number(value) }
-  public init(integerLiteral value: Int) { self = .number(Double(value)) }
-  public init(booleanLiteral value: Bool) { self = .flag(value) }
-  public init(arrayLiteral elements: Double...) { self = .numbers(elements) }
-  public init(stringLiteral value: String) { self = .token(value) }
-  public static func vector(_ v: Vec3) -> Value { .numbers([v.x, v.y, v.z]) }
+  public init(floatLiteral value: Double)
+  {
+    self = .number(value)
+  }
+
+  public init(integerLiteral value: Int)
+  {
+    self = .number(Double(value))
+  }
+
+  public init(booleanLiteral value: Bool)
+  {
+    self = .flag(value)
+  }
+
+  public init(arrayLiteral elements: Double...)
+  {
+    self = .numbers(elements)
+  }
+
+  public init(stringLiteral value: String)
+  {
+    self = .token(value)
+  }
+
+  public static func vector(_ v: Vec3) -> Value
+  {
+    .numbers([v.x, v.y, v.z])
+  }
 
   public var number: Double?
   {
@@ -375,13 +557,15 @@ public class Prim: Hashable, CustomStringConvertible
   public internal(set) var path: String
   public let type: String
 
-  required init(path: String, type: String)
+  required init(path: String,
+                type: String)
   {
     self.path = path
     self.type = type
   }
 
-  static func make(path: String, type: String) -> Prim
+  static func make(path: String,
+                   type: String) -> Prim
   {
     switch type
     {
@@ -392,9 +576,21 @@ public class Prim: Hashable, CustomStringConvertible
     }
   }
 
-  public static func == (a: Prim, b: Prim) -> Bool { a.path == b.path }
-  public func hash(into hasher: inout Hasher) { hasher.combine(path) }
-  public var description: String { "\(type) \(path)" }
+  public static func == (a: Prim,
+                         b: Prim) -> Bool
+  {
+    a.path == b.path
+  }
+
+  public func hash(into hasher: inout Hasher)
+  {
+    hasher.combine(path)
+  }
+
+  public var description: String
+  {
+    "\(type) \(path)"
+  }
 
   private var info: [String: Any]
   {
@@ -405,7 +601,13 @@ public class Prim: Hashable, CustomStringConvertible
   public var name: String
   {
     get { String(path.split(separator: "/").last ?? "") }
-    set { path = Connection.shared.call("rename", ["path": path, "name": newValue]) as? String ?? path }
+    set
+    {
+      path = Connection.shared.call("rename", [
+        "path": path,
+        "name": newValue,
+      ]) as? String ?? path
+    }
   }
 
   /// ctrl p keeping it in place
@@ -418,7 +620,10 @@ public class Prim: Hashable, CustomStringConvertible
     }
     set
     {
-      let moved = Connection.shared.call("parent", ["paths": [path], "parent": newValue?.path ?? "/"]) as? [String]
+      let moved = Connection.shared.call("parent", [
+        "paths": [path],
+        "parent": newValue?.path ?? "/",
+      ]) as? [String]
       path = moved?.first ?? path
     }
   }
@@ -450,7 +655,9 @@ public class Prim: Hashable, CustomStringConvertible
 
   /// sets transform parts at once
   @discardableResult
-  public func transform(location: Vec3? = nil, rotation: Vec3? = nil, scale: Vec3? = nil) -> Self
+  public func transform(location: Vec3? = nil,
+                        rotation: Vec3? = nil,
+                        scale: Vec3? = nil) -> Self
   {
     var args: [String: Any] = ["path": path]
     if let location { args["location"] = json(location) }
@@ -471,7 +678,10 @@ public class Prim: Hashable, CustomStringConvertible
     set
     {
       guard let newValue else { return }
-      Connection.shared.call("material.bind", ["path": path, "material": newValue.path])
+      Connection.shared.call("material.bind", [
+        "path": path,
+        "material": newValue.path,
+      ])
     }
   }
 
@@ -480,25 +690,37 @@ public class Prim: Hashable, CustomStringConvertible
   {
     get
     {
-      let numbers = Connection.shared.call("attr.get", ["path": path, "name": attribute]) as? [Double] ?? []
+      let numbers = Connection.shared.call("attr.get", [
+        "path": path,
+        "name": attribute,
+      ]) as? [Double] ?? []
       return numbers.count == 1 ? .number(numbers[0]) : .numbers(numbers)
     }
     set
     {
       if case let .token(t) = newValue
       {
-        Connection.shared.call("token.set", ["path": path, "name": attribute, "value": t])
+        Connection.shared.call("token.set", [
+          "path": path,
+          "name": attribute,
+          "value": t,
+        ])
       }
       else
       {
-        Connection.shared.call("attr.set", ["path": path, "name": attribute, "value": newValue.json])
+        Connection.shared.call("attr.set", [
+          "path": path,
+          "name": attribute,
+          "value": newValue.json,
+        ])
       }
     }
   }
 
   /// sets an attribute
   @discardableResult
-  public func set(_ attribute: String, _ value: Value) -> Self
+  public func set(_ attribute: String,
+                  _ value: Value) -> Self
   {
     self[attribute] = value
     return self
@@ -551,7 +773,11 @@ public struct VariantSet
     nonmutating set
     {
       guard let newValue else { return }
-      Connection.shared.call("variant.select", ["path": prim.path, "set": name, "variant": newValue])
+      Connection.shared.call("variant.select", [
+        "path": prim.path,
+        "set": name,
+        "variant": newValue,
+      ])
     }
   }
 
@@ -559,15 +785,27 @@ public struct VariantSet
   @discardableResult
   public func add(_ variants: String...) -> VariantSet
   {
-    for variant in variants { Connection.shared.call("variant.add", ["path": prim.path, "set": name, "variant": variant]) }
+    for variant in variants
+    {
+      Connection.shared.call("variant.add", [
+        "path": prim.path,
+        "set": name,
+        "variant": variant,
+      ])
+    }
     return self
   }
 
   /// edits inside a variant
-  public func edit(_ variant: String, _ body: () -> Void)
+  public func edit(_ variant: String,
+                   _ body: () -> Void)
   {
     if !variants.contains(variant) { add(variant) }
-    Connection.shared.call("variant.edit", ["path": prim.path, "set": name, "variant": variant])
+    Connection.shared.call("variant.edit", [
+      "path": prim.path,
+      "set": name,
+      "variant": variant,
+    ])
     body()
     Connection.shared.call("variant.done")
   }
@@ -576,7 +814,10 @@ public struct VariantSet
 /// how a mesh subdivides as it renders, the usd subdivision schemes
 public enum Subdivision: String, Sendable
 {
-  case none, catmullClark, loop, bilinear
+  case none
+  case catmullClark
+  case loop
+  case bilinear
 }
 
 public final class Mesh: Prim
@@ -602,7 +843,10 @@ public final class Mesh: Prim
 /// a light
 public final class Light: Prim
 {
-  private func input(_ name: String) -> Double { self["inputs:" + name].number ?? 0 }
+  private func input(_ name: String) -> Double
+  {
+    self["inputs:" + name].number ?? 0
+  }
 
   public var intensity: Double
   {
@@ -655,15 +899,21 @@ public final class Material: Prim
 {
   /// sets a shader input
   @discardableResult
-  public func input(_ name: String, _ value: Value) -> Self
+  public func input(_ name: String,
+                    _ value: Value) -> Self
   {
-    Connection.shared.call("material.set", ["material": path, "input": name, "value": value.json])
+    Connection.shared.call("material.set", [
+      "material": path,
+      "input": name,
+      "value": value.json,
+    ])
     return self
   }
 
   /// metal
   @discardableResult
-  public func metal(_ color: Vec3, roughness: Double) -> Self
+  public func metal(_ color: Vec3,
+                    roughness: Double) -> Self
   {
     input("diffuseGain", 0).input("specularFaceColor", .vector(color)).input("specularEdgeColor", [1, 1, 1])
       .input("specularRoughness", .number(roughness))
@@ -671,7 +921,8 @@ public final class Material: Prim
 
   /// paint or plastic
   @discardableResult
-  public func dielectric(_ color: Vec3, roughness: Double) -> Self
+  public func dielectric(_ color: Vec3,
+                         roughness: Double) -> Self
   {
     input("diffuseGain", 1).input("diffuseColor", .vector(color)).input("specularFaceColor", [0.04, 0.04, 0.04])
       .input("specularEdgeColor", [1, 1, 1]).input("specularRoughness", .number(roughness))
@@ -679,7 +930,8 @@ public final class Material: Prim
 
   /// glow
   @discardableResult
-  public func emission(_ color: Vec3, strength: Double) -> Self
+  public func emission(_ color: Vec3,
+                       strength: Double) -> Self
   {
     input("glowColor", .vector(color)).input("glowGain", .number(strength))
   }

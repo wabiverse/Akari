@@ -124,25 +124,44 @@ extension Kraken
 
     @Published var frameStart: Int
     {
-      didSet { syncPlayback() }
+      didSet
+      {
+        syncPlayback()
+        timelineChanged()
+      }
     }
 
     @Published var frameEnd: Int
     {
-      didSet { syncPlayback() }
+      didSet
+      {
+        syncPlayback()
+        timelineChanged()
+      }
     }
 
     @Published var frameStep: Int
 
     @Published var fps: Int
     {
-      didSet { syncPlayback() }
+      didSet
+      {
+        syncPlayback()
+        timelineChanged()
+      }
     }
 
     @Published var fpsBase: Double
     {
-      didSet { syncPlayback() }
+      didSet
+      {
+        syncPlayback()
+        timelineChanged()
+      }
     }
+
+    /// true while the job reads the range and rate from a newly opened stage, so that reading them doesn't count as an edit
+    private var adopting = false
 
     @Published var customFrameRate: Bool
 
@@ -212,7 +231,7 @@ extension Kraken
       frameEnd = arguments.frameEnd ?? (animated ? Int(info.endTimeCode.rounded()) : defaults.frameEnd)
       frameStep = arguments.frameStep ?? defaults.frameStep
 
-      let rate = arguments.frameRate ?? (info.timeCodesPerSecond > 0 ? info.timeCodesPerSecond : defaults.frameRate)
+      let rate = arguments.frameRate ?? (info.framesPerSecond > 0 ? info.framesPerSecond : defaults.frameRate)
       let rounded = max(Int(rate.rounded()), 1)
       let base = abs(Double(rounded) / rate - 1) < 1e-6 ? 1 : Double(rounded) / rate
       fps = rounded
@@ -267,6 +286,10 @@ extension Kraken
     /// takes on a newly opened scene's cameras, frame range and rate, and looks through its render camera
     func adoptStage()
     {
+      adopting = true
+      timelineEdited = false
+      defer { adopting = false }
+
       renderer.adoptStage()
       cameraView.adoptStage()
       lookingThrough = false
@@ -290,7 +313,7 @@ extension Kraken
       frameStart = animated ? Int(info.startTimeCode.rounded()) : defaults.frameStart
       frameEnd = animated ? Int(info.endTimeCode.rounded()) : defaults.frameEnd
 
-      let rate = info.timeCodesPerSecond > 0 ? info.timeCodesPerSecond : defaults.frameRate
+      let rate = info.framesPerSecond > 0 ? info.framesPerSecond : defaults.frameRate
       let rounded = max(Int(rate.rounded()), 1)
       let base = abs(Double(rounded) / rate - 1) < 1e-6 ? 1 : Double(rounded) / rate
       fps = rounded
@@ -313,6 +336,7 @@ extension Kraken
       output.frameEnd = max(frameEnd, frameStart)
       output.frameStep = max(frameStep, 1)
       output.frameRate = fpsBase > 0 ? Double(max(fps, 1)) / fpsBase : 24
+      output.timeCodesPerSecond = renderer.stageInfo.timeCodesPerSecond > 0 ? renderer.stageInfo.timeCodesPerSecond : output.frameRate
       output.cameraPath = camera?.path
       output.path = path
       output.format = format ?? .png
@@ -396,6 +420,33 @@ extension Kraken
     {
       playback.range = Double(frameStart) ... Double(max(frameEnd, frameStart))
       playback.frameRate = output.frameRate
+    }
+
+    /// becomes true once the user changes the range or rate, and from then on every save writes them into the scene
+    private(set) var timelineEdited = false
+
+    /// called when the user changes the range or rate, which leaves the scene with unsaved changes
+    var onTimelineEdit: (@MainActor (String) -> Void)?
+
+    /// the range and rate a save writes into the scene, or nil when the user hasn't changed them
+    var timelineToSave: Kraken.Authoring.Timeline?
+    {
+      guard timelineEdited else { return nil }
+
+      return Kraken.Authoring.Timeline(start: Double(frameStart), end: Double(max(frameEnd, frameStart)), rate: output.frameRate)
+    }
+
+    /// records a change to the range or rate. the live stage gets them when the scene is saved, so typing a new
+    /// rate or dragging the range never edits the stage once for every step
+    private func timelineChanged()
+    {
+      guard !adopting else { return }
+
+      timelineEdited = true
+
+      let rate = output.frameRate
+      let shown = rate == rate.rounded() ? String(Int(rate)) : String(format: "%.3f", rate)
+      onTimelineEdit?("Frame range \(frameStart) to \(max(frameEnd, frameStart)) at \(shown) fps")
     }
 
     /// shapes the render like the camera's aperture, keeping its longer side

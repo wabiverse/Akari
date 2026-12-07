@@ -56,7 +56,23 @@ extension Kraken.LayoutView
 
   enum Menu
   {
-    case add, delete, snap, shading, context, merge, view, select, object, mesh, edge, mode, layer, sculptView, sculpt, mask, sculptAdd
+    case add
+    case delete
+    case snap
+    case shading
+    case context
+    case merge
+    case view
+    case select
+    case object
+    case mesh
+    case edge
+    case mode
+    case layer
+    case sculptView
+    case sculpt
+    case mask
+    case sculptAdd
   }
 
   func entries(_ kind: Menu) -> [Entry]
@@ -65,54 +81,86 @@ extension Kraken.LayoutView
     let edit = l.mode == .edit
     var items: [Entry] = []
 
-    let snap: [Entry] = [Entry("Cursor to Selected") { l.cursorToSelected() },
-                         Entry("Cursor to World Origin") { l.cursorToOrigin() },
-                         Entry("Selection to Cursor") { l.selectionToCursor() }]
-    let transform: [Entry] = [Entry("Move", "g") { [weak self] in self?.begin(.translate) },
-                              Entry("Rotate", "r") { [weak self] in self?.begin(.rotate) },
-                              Entry("Scale", "s") { [weak self] in self?.begin(.scale) }]
-    let deletes: [Entry] = [Entry("Vertices") { l.editMesh { mesh, _ in mesh.delete(.vertices) } },
-                            Entry("Edges") { l.editMesh { mesh, _ in mesh.delete(.edges) } },
-                            Entry("Faces") { l.editMesh { mesh, _ in mesh.delete(.faces) } },
-                            Entry("Only Faces") { l.editMesh { mesh, _ in mesh.delete(.faces) } }]
-    let edges: [Entry] = [Entry("Edge Crease", "e", .shift) { [weak self] in self?.begin(.crease) },
-                          Entry("Mark Sharp") { l.editMesh { mesh, _ in mesh.markSharp(true) } },
-                          Entry("Clear Sharp") { l.editMesh { mesh, _ in mesh.markSharp(false) } }]
+    let snap: [Entry] = [
+      Entry("Cursor to Selected") { l.cursorToSelected() },
+      Entry("Cursor to World Origin") { l.cursorToOrigin() },
+      Entry("Selection to Cursor") { l.selectionToCursor() },
+    ]
+    let transform: [Entry] = [
+      Entry("Move", "g") { [weak self] in self?.begin(.translate) },
+      Entry("Rotate", "r") { [weak self] in self?.begin(.rotate) },
+      Entry("Scale", "s") { [weak self] in self?.begin(.scale) },
+    ]
+    let deletes: [Entry] = [
+      Entry("Vertices") { l.editMesh { mesh, _ in mesh.delete(.vertices) } },
+      Entry("Edges") { l.editMesh { mesh, _ in mesh.delete(.edges) } },
+      Entry("Faces") { l.editMesh { mesh, _ in mesh.delete(.faces) } },
+      Entry("Only Faces") { l.editMesh { mesh, _ in mesh.delete(.faces) } },
+    ]
+    let edges: [Entry] = [
+      Entry("Edge Crease", "e", .shift) { [weak self] in self?.begin(.crease) },
+      Entry("Mark Sharp") { l.editMesh { mesh, _ in mesh.markSharp(true) } },
+      Entry("Clear Sharp") { l.editMesh { mesh, _ in mesh.markSharp(false) } },
+    ]
     let subdivisions: [Entry] = [Entry("None", "0", .control) { l.setSubdivision(level: 0) }]
       + (1 ... 6).map { level in Entry("Level \(level)", "\(level)", .control) { l.setSubdivision(level: level) } }
-    let merges: [Entry] = [Entry("At Center") { l.editMesh { mesh, _ in mesh.merge(at: nil) } },
-                           Entry("At Cursor") { [weak self] in self?.mergeAtCursor() },
-                           Entry("Collapse") { l.editMesh { mesh, _ in mesh.merge(at: nil) } },
-                           Entry("By Distance") { l.editMesh { mesh, _ in mesh.mergeByDistance(Float(0.0001 * l.unit)) } }]
+    let merges: [Entry] = [
+      Entry("At Center") { l.editMesh { mesh, _ in mesh.merge(at: nil) } },
+      Entry("At Cursor") { [weak self] in self?.mergeAtCursor() },
+      Entry("Collapse") { l.editMesh { mesh, _ in mesh.merge(at: nil) } },
+      Entry("By Distance") { l.editMesh { mesh, _ in mesh.mergeByDistance(Float(0.0001 * l.unit)) } },
+    ]
 
     // edit mode writes its mesh back first so the remesh reads the latest shape
-    let remesh = { (faces: Int, symmetry: Int?) in
+    let remesh =
+    { (faces: Int, symmetry: Int?) in
       if l.mode == .edit { l.exitEdit() }
       l.remesh(faces: faces, symmetry: symmetry)
     }
-    let remeshes: [Entry] = [Entry("Low, 2k Faces") { remesh(2000, nil) },
-                             Entry("Medium, 8k Faces") { remesh(8000, nil) },
-                             Entry("High, 24k Faces") { remesh(24000, nil) },
-                             Entry.separator,
-                             Entry("Symmetric X, 8k Faces") { remesh(8000, 0) }]
+    let remeshes: [Entry] = [
+      Entry("Low, 2k Faces") { remesh(2000, nil) },
+      Entry("Medium, 8k Faces") { remesh(8000, nil) },
+      Entry("High, 24k Faces") { remesh(24000, nil) },
+      Entry.separator,
+      Entry("Symmetric X, 8k Faces") { remesh(8000, 0) },
+    ]
 
     switch kind
     {
       case .add:
         items.append(Entry.header(edit ? "Add Mesh" : "Add"))
 
-        let meshes: [Entry] = Kraken.AddKind.meshes.map { kind in Entry(kind.label) { [weak self] in self?.add(kind) } }
+        /// each entry shows the icon of what it adds, the same icon the swift console draws
+        func adding(_ kind: Kraken.AddKind,
+                    _ title: String? = nil,
+                    _ action: @escaping () -> Void) -> Entry
+        {
+          var entry = Entry(title ?? kind.label, action: action)
+          entry.icon = Kraken.PrimIcon(kind)
+          return entry
+        }
+
+        func group(_ title: String,
+                   _ icon: Kraken.PrimIcon,
+                   _ children: [Entry]) -> Entry
+        {
+          var entry = Entry.submenu(title, children)
+          entry.icon = icon
+          return entry
+        }
+
+        let meshes: [Entry] = Kraken.AddKind.meshes.map { kind in adding(kind) { [weak self] in self?.add(kind) } }
         if edit
         {
           items += meshes
         }
         else
         {
-          items.append(Entry.submenu("Mesh", meshes))
-          let lights: [Entry] = Kraken.AddKind.lights.map { kind in Entry(kind.label) { l.add(kind) } }
-          items.append(Entry.submenu("Light", lights))
-          items.append(Entry(Kraken.AddKind.camera.label) { l.add(.camera) })
-          items.append(Entry.submenu("Empty", [Entry("Plain Axes") { l.add(.empty) }]))
+          items.append(group("Mesh", .mesh, meshes))
+          let lights: [Entry] = Kraken.AddKind.lights.map { kind in adding(kind) { l.add(kind) } }
+          items.append(group("Light", .pointLight, lights))
+          items.append(adding(.camera) { l.add(.camera) })
+          items.append(group("Empty", .empty, [adding(.empty, "Plain Axes") { l.add(.empty) }]))
         }
       case .delete:
         if edit
@@ -129,8 +177,12 @@ extension Kraken.LayoutView
         items += snap
       case .shading:
         items.append(Entry.header("Shading"))
-        items += [("Wireframe", ViewportShading.wireframe), ("Solid", .solid),
-                  ("Material Preview", .materialPreview), ("Rendered", .rendered)].map
+        items += [
+          ("Wireframe", ViewportShading.wireframe),
+          ("Solid", .solid),
+          ("Material Preview", .materialPreview),
+          ("Rendered", .rendered),
+        ].map
         { title, mode -> Entry in
           var item = Entry(title) { l.setShading(mode) }
           item.checked = l.shading == mode
@@ -141,55 +193,68 @@ extension Kraken.LayoutView
         items += merges
       case .context where edit:
         items.append(Entry.header("Context Menu"))
-        items += [Entry("Subdivide") { l.editMesh { mesh, _ in mesh.subdivide() } },
-                  Entry("Extrude", "e") { [weak self] in self?.extrude() },
-                  Entry("Inset Faces", "i") { [weak self] in self?.begin(.inset) },
-                  Entry("Loop Cut", "r", .control) { [weak self] in self?.armLoopCut() },
-                  Entry("Fill", "f") { l.editMesh { mesh, _ in _ = mesh.fill() } },
-                  Entry("Duplicate", "d", .shift) { [weak self] in self?.duplicate() },
-                  Entry("Select Linked", "l", .control) { l.editMesh { mesh, _ in mesh.selectLinked() } },
-                  Entry("Checker Deselect") { l.editMesh { mesh, _ in mesh.checkerDeselect() } },
-                  Entry.separator] + edges + [
-                  Entry.separator, Entry.submenu("Merge", merges), Entry.submenu("Delete", deletes),
-                  Entry.submenu("Snap", snap)]
+        items += [
+          Entry("Subdivide") { l.editMesh { mesh, _ in mesh.subdivide() } },
+          Entry("Extrude", "e") { [weak self] in self?.extrude() },
+          Entry("Inset Faces", "i") { [weak self] in self?.begin(.inset) },
+          Entry("Loop Cut", "r", .control) { [weak self] in self?.armLoopCut() },
+          Entry("Fill", "f") { l.editMesh { mesh, _ in _ = mesh.fill() } },
+          Entry("Duplicate", "d", .shift) { [weak self] in self?.duplicate() },
+          Entry("Select Linked", "l", .control) { l.editMesh { mesh, _ in mesh.selectLinked() } },
+          Entry("Checker Deselect") { l.editMesh { mesh, _ in mesh.checkerDeselect() } },
+          Entry.separator,
+        ] + edges + [
+          Entry.separator,
+          Entry.submenu("Merge", merges),
+          Entry.submenu("Delete", deletes),
+          Entry.submenu("Snap", snap),
+        ]
       case .context:
         items.append(Entry.header("Object Context Menu"))
-        items += [Entry("Shade Smooth") { l.shade(smooth: true) },
-                  Entry("Shade Flat") { l.shade(smooth: false) },
-                  Entry.separator,
-                  Entry.submenu("Subdivision", subdivisions),
-                  Entry.submenu("Remesh", remeshes),
-                  Entry.separator,
-                  Entry("Duplicate Objects", "d", .shift) { [weak self] in self?.duplicate() },
-                  Entry("Delete") { l.deleteSelected() },
-                  Entry.separator, Entry.submenu("Snap", snap),
-                  Entry("Hide Selected", "h") { l.hideSelected() },
-                  Entry("Show Hidden", "h", .option) { l.unhideAll() },
-                  Entry("Frame Selected") { l.frameSelected() }]
+        items += [
+          Entry("Shade Smooth") { l.shade(smooth: true) },
+          Entry("Shade Flat") { l.shade(smooth: false) },
+          Entry.separator,
+          Entry.submenu("Subdivision", subdivisions),
+          Entry.submenu("Remesh", remeshes),
+          Entry.separator,
+          Entry("Duplicate Objects", "d", .shift) { [weak self] in self?.duplicate() },
+          Entry("Delete") { l.deleteSelected() },
+          Entry.separator,
+          Entry.submenu("Snap", snap),
+          Entry("Hide Selected", "h") { l.hideSelected() },
+          Entry("Show Hidden", "h", .option) { l.unhideAll() },
+          Entry("Frame Selected") { l.frameSelected() },
+        ]
       case .view:
         var toolbar = Entry("Toolbar", "t") { [weak self] in self?.layout.showsToolbar.toggle() }
         toolbar.checked = layout.showsToolbar
         var orthographic = Entry("Orthographic") { l.toggleOrthographic() }
         orthographic.checked = layout.orthographic
 
-        items += [toolbar, Entry.separator,
-                  Entry("Frame Selected") { l.frameSelected() },
-                  Entry("Frame All") { l.frameAll() },
-                  Entry.separator,
-                  Entry("Camera") { [weak self] in self?.toggleCamera() },
-                  Entry("Align Active Camera to View") { l.alignCameraToView() },
-                  Entry.separator,
-                  Entry("Top") { l.view(along: .top) },
-                  Entry("Front") { l.view(along: .front) },
-                  Entry("Right") { l.view(along: .right) },
-                  Entry.separator,
-                  orthographic]
+        items += [
+          toolbar,
+          Entry.separator,
+          Entry("Frame Selected") { l.frameSelected() },
+          Entry("Frame All") { l.frameAll() },
+          Entry.separator,
+          Entry("Camera") { [weak self] in self?.toggleCamera() },
+          Entry("Align Active Camera to View") { l.alignCameraToView() },
+          Entry.separator,
+          Entry("Top") { l.view(along: .top) },
+          Entry("Front") { l.view(along: .front) },
+          Entry("Right") { l.view(along: .right) },
+          Entry.separator,
+          orthographic,
+        ]
       case .select:
-        items += [Entry("All", "a") { l.selectAll() },
-                  Entry("None", "a", .option) { l.deselectAll() },
-                  Entry("Invert", "i", .control) { l.invertSelection() },
-                  Entry.separator,
-                  Entry("Box Select", "b") { [weak self] in self?.boxArmed = true }]
+        items += [
+          Entry("All", "a") { l.selectAll() },
+          Entry("None", "a", .option) { l.deselectAll() },
+          Entry("Invert", "i", .control) { l.invertSelection() },
+          Entry.separator,
+          Entry("Box Select", "b") { [weak self] in self?.boxArmed = true },
+        ]
 
         if edit
         {
@@ -202,39 +267,55 @@ extension Kraken.LayoutView
           items.append(Entry("Select Hierarchy", "]") { l.selectHierarchy() })
         }
       case .object:
-        items += [Entry.submenu("Transform", transform),
-                  Entry.submenu("Shading", [Entry("Shade Smooth") { l.shade(smooth: true) },
-                                            Entry("Shade Flat") { l.shade(smooth: false) }]),
-                  Entry.submenu("Subdivision", subdivisions),
-                  Entry.submenu("Remesh", remeshes),
-                  Entry.submenu("Clear", [Entry("Location", "g", .option) { l.clear(.location) },
-                                         Entry("Rotation", "r", .option) { l.clear(.rotation) },
-                                         Entry("Scale", "s", .option) { l.clear(.scale) }]),
-                  Entry.submenu("Snap", snap),
-                  Entry.separator,
-                  Entry("Duplicate Objects", "d", .shift) { [weak self] in self?.duplicate() },
-                  Entry("Delete") { l.deleteSelected() },
-                  Entry("Join", "j", .control) { l.joinSelected() },
-                  Entry.separator,
-                  Entry("Parent to Active", "p", .control) { l.parentSelected() },
-                  Entry.separator,
-                  Entry.submenu("Show/Hide", [Entry("Show Hidden", "h", .option) { l.unhideAll() },
-                                             Entry("Hide Selected", "h") { l.hideSelected() }])]
+        items += [
+          Entry.submenu("Transform", transform),
+          Entry.submenu("Shading", [
+            Entry("Shade Smooth") { l.shade(smooth: true) },
+            Entry("Shade Flat") { l.shade(smooth: false) },
+          ]),
+          Entry.submenu("Subdivision", subdivisions),
+          Entry.submenu("Remesh", remeshes),
+          Entry.submenu("Clear", [
+            Entry("Location", "g", .option) { l.clear(.location) },
+            Entry("Rotation", "r", .option) { l.clear(.rotation) },
+            Entry("Scale", "s", .option) { l.clear(.scale) },
+          ]),
+          Entry.submenu("Snap", snap),
+          Entry.separator,
+          Entry("Duplicate Objects", "d", .shift) { [weak self] in self?.duplicate() },
+          Entry("Delete") { l.deleteSelected() },
+          Entry("Join", "j", .control) { l.joinSelected() },
+          Entry.separator,
+          Entry("Parent to Active", "p", .control) { l.parentSelected() },
+          Entry.separator,
+          Entry.submenu("Show/Hide", [
+            Entry("Show Hidden", "h", .option) { l.unhideAll() },
+            Entry("Hide Selected", "h") { l.hideSelected() },
+          ]),
+        ]
       case .mesh:
-        items += [Entry.submenu("Transform", transform),
-                  Entry("Extrude", "e") { [weak self] in self?.extrude() },
-                  Entry("Inset Faces", "i") { [weak self] in self?.begin(.inset) },
-                  Entry("Subdivide") { l.editMesh { mesh, _ in mesh.subdivide() } },
-                  Entry("Loop Cut", "r", .control) { [weak self] in self?.armLoopCut() },
-                  Entry("Fill", "f") { l.editMesh { mesh, _ in _ = mesh.fill() } },
-                  Entry("Duplicate", "d", .shift) { [weak self] in self?.duplicate() },
-                  Entry.separator, Entry.submenu("Merge", merges), Entry.submenu("Delete", deletes),
-                  Entry.submenu("Snap", snap), Entry.separator, Entry.submenu("Remesh", remeshes)]
+        items += [
+          Entry.submenu("Transform", transform),
+          Entry("Extrude", "e") { [weak self] in self?.extrude() },
+          Entry("Inset Faces", "i") { [weak self] in self?.begin(.inset) },
+          Entry("Subdivide") { l.editMesh { mesh, _ in mesh.subdivide() } },
+          Entry("Loop Cut", "r", .control) { [weak self] in self?.armLoopCut() },
+          Entry("Fill", "f") { l.editMesh { mesh, _ in _ = mesh.fill() } },
+          Entry("Duplicate", "d", .shift) { [weak self] in self?.duplicate() },
+          Entry.separator,
+          Entry.submenu("Merge", merges),
+          Entry.submenu("Delete", deletes),
+          Entry.submenu("Snap", snap),
+          Entry.separator,
+          Entry.submenu("Remesh", remeshes),
+        ]
       case .edge:
         items.append(Entry.header("Edge"))
-        items += edges + [Entry.separator,
-                          Entry("Loop Cut", "r", .control) { [weak self] in self?.armLoopCut() },
-                          Entry("Subdivide") { l.editMesh { mesh, _ in mesh.subdivide() } }]
+        items += edges + [
+          Entry.separator,
+          Entry("Loop Cut", "r", .control) { [weak self] in self?.armLoopCut() },
+          Entry("Subdivide") { l.editMesh { mesh, _ in mesh.subdivide() } },
+        ]
       case .mode:
         let sculpting = l.tab == .sculpting
         var object = Entry("Object Mode") { if l.tab == .sculpting { l.open(.layout) } else { l.exitEdit() } }
@@ -249,14 +330,24 @@ extension Kraken.LayoutView
         sculpt.checked = sculpting
         sculpt.symbol = Kraken.Layout.sculptSymbol
 
-        items += [object, editing, sculpt]
+        items += [
+          object,
+          editing,
+          sculpt,
+        ]
       case .sculptView:
         let sculpt = l.sculpt
         var toolbar = Entry("Toolbar") { l.showsToolbar.toggle() }
         toolbar.checked = l.showsToolbar
         var shelf = Entry("Asset Shelf") { sculpt.showsShelf.toggle() }
         shelf.checked = sculpt.showsShelf
-        items += [toolbar, shelf, Entry.separator, Entry("Frame All", "f") { sculpt.viewport?.frameAll() }, Entry.separator]
+        items += [
+          toolbar,
+          shelf,
+          Entry.separator,
+          Entry("Frame All", "f") { sculpt.viewport?.frameAll() },
+          Entry.separator,
+        ]
 
         for look in Kraken.SculptShading.allCases
         {
@@ -266,22 +357,24 @@ extension Kraken.LayoutView
         }
       case .sculpt:
         let sculpt = l.sculpt
-        items += [Entry("Smooth All") { sculpt.smoothAll() },
-                  Entry("Fill Surface With Paint") { sculpt.fillPaint() },
-                  Entry.submenu("Add Shape", Kraken.SculptShape.allCases.map
-                  { shape in
-                    Entry(shape.rawValue)
-                    {
-                      sculpt.shape = shape
-                      sculpt.insertShape()
-                    }
-                  }),
-                  Entry.separator,
-                  Entry.submenu("Remesh", sculpt.remeshEntries),
-                  Entry("Add Detail", "r", [.control]) { sculpt.addDetail() },
-                  Entry("Reduce Detail", "r", [.control, .shift]) { sculpt.reduceDetail() },
-                  Entry.separator,
-                  Entry("Write to Scene Now") { sculpt.writeNow() }]
+        items += [
+          Entry("Smooth All") { sculpt.smoothAll() },
+          Entry("Fill Surface With Paint") { sculpt.fillPaint() },
+          Entry.submenu("Add Shape", Kraken.SculptShape.allCases.map
+          { shape in
+            Entry(shape.rawValue)
+            {
+              sculpt.shape = shape
+              sculpt.insertShape()
+            }
+          }),
+          Entry.separator,
+          Entry.submenu("Remesh", sculpt.remeshEntries),
+          Entry("Add Detail", "r", [.control]) { sculpt.addDetail() },
+          Entry("Reduce Detail", "r", [.control, .shift]) { sculpt.reduceDetail() },
+          Entry.separator,
+          Entry("Write to Scene Now") { sculpt.writeNow() },
+        ]
       case .sculptAdd:
         items.append(Entry.header("Add Mesh"))
         items += Kraken.AddKind.meshes.map { kind in Entry(kind.label) { l.add(kind) } }
@@ -289,10 +382,12 @@ extension Kraken.LayoutView
         let sculpt = l.sculpt
         var shows = Entry("Show Mask") { sculpt.showsMask.toggle() }
         shows.checked = sculpt.showsMask
-        items += [Entry("Invert Mask") { sculpt.invertMask() },
-                  Entry("Clear Mask") { sculpt.clearMask() },
-                  Entry.separator,
-                  shows]
+        items += [
+          Entry("Invert Mask") { sculpt.invertMask() },
+          Entry("Clear Mask") { sculpt.clearMask() },
+          Entry.separator,
+          shows,
+        ]
       case .layer:
         items.append(Entry.header("Edit Layer"))
 
@@ -305,19 +400,24 @@ extension Kraken.LayoutView
 
         items.append(Entry.separator)
         items.append(Entry.submenu("New Department Layer", Kraken.Authoring.Department.allCases.map
-        { department in Entry(department.rawValue) { l.newDepartment(department) } }))
+          { department in Entry(department.rawValue) { l.newDepartment(department) } }))
     }
 
     return items
   }
 
   /// opens a menu at `p` drawn the native way
-  func popUp(_ kind: Menu, at p: CGPoint)
+  func popUp(_ kind: Menu,
+             at p: CGPoint)
   {
     #if os(macOS)
-      Kraken.MenuPanel.show(menu(kind), at: p, in: self)
+      Kraken.MenuPanel.show(menu(kind),
+                            at: p,
+                            in: self)
     #else
-      Entry.present(entries(kind), from: self, at: p)
+      Entry.present(entries(kind),
+                    from: self,
+                    at: p)
     #endif
   }
 
@@ -353,9 +453,11 @@ extension Kraken.LayoutView
     }
   }
 
-  func add(_ kind: Kraken.AddKind, options: Kraken.AddOptions = .standard)
+  func add(_ kind: Kraken.AddKind,
+           options: Kraken.AddOptions = .standard)
   {
-    guard layout.mode == .edit else
+    guard layout.mode == .edit
+    else
     {
       layout.add(kind, options: options)
       return
@@ -376,10 +478,12 @@ extension Kraken.LayoutView
       { [weak self] in
         guard let self, valid else { return }
 
-        self.layout.editMesh
+        layout.editMesh
         { mesh, world in
           let inverse = world.inverse
-          let points = stride(from: 0, to: flat.count - 2, by: 3).map
+          let points = stride(from: 0,
+                              to: flat.count - 2,
+                              by: 3).map
           { i -> SIMD3<Float> in
             let p = inverse * SIMD4(cursor + SIMD3(Double(flat[i]), Double(flat[i + 1]), Double(flat[i + 2])), 1)
             return SIMD3<Float>(SIMD3(p.x, p.y, p.z))

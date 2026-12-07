@@ -59,7 +59,7 @@ extension Kraken.SceneEdit
     var numbers = [Double](repeating: 0, count: 3)
     let count = Int(Pixar.HdAkariValueNumbers(value, &numbers))
     let text = String(Pixar.HdAkariDescribeValue(value))
-    return Attribute(name: name, isColor: type == .color3f || type == .color3d || type == .color3h,
+    return Attribute(name: name, isColor: type == Sdf.ValueTypeName.color3f || type == Sdf.ValueTypeName.color3d || type == Sdf.ValueTypeName.color3h,
                      value: animated ? text + "  (animated)" : text,
                      components: count == 1 || count == 3 ? count : 0, values: numbers)
   }

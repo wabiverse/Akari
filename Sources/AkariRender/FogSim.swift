@@ -237,7 +237,7 @@ public extension Akari
       guard failed.isEmpty
       else
       {
-        print("[akari] fog sim: kernels \(failed) failed to compile")
+        Akari.Log.error("fog", "fog sim kernels \(failed) failed to compile")
         kernels.release()
         self.failed = true
         return false

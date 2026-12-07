@@ -123,6 +123,7 @@ extension Kraken.Layout
         engine.labfx.setStageMetersPerUnit(metersPerUnit)
         engine.adoptColorManagement(of: stage)
         Pixar.HdAkariJournalClear()
+        self.history.clear()
         Kraken.Authoring.watch(stage)
         Kraken.Modifiers.syncAll(stage, hydra.currentTimeCode)
         let probeTimes = Akari.Playback.probeBakeTimes(stage)
@@ -138,13 +139,12 @@ extension Kraken.Layout
           Kraken.Authoring.variantEdit = nil
           self.editingVariant = nil
           self.edited = false
-          self.undoStack.removeAll()
-          self.redoStack.removeAll()
           self.hidden = []
           self.placements = [:]
 
           self.select([])
           self.inspector.load(nil)
+          self.world.reload()
           self.status = url.map { "Opened \($0.lastPathComponent)" } ?? "New scene"
           self.primsChanged()
           self.refreshLayers()
@@ -265,7 +265,7 @@ extension Kraken.Layout
       { o in
         Widget(path: String(o.path), kind: o.kind, world: Self.matrix(Array(o.world)), size: o.size,
                size2: o.size2, angle: o.angle, focalLength: o.focalLength,
-               horizontalAperture: o.horizontalAperture, verticalAperture: o.verticalAperture)
+               horizontalAperture: o.horizontalAperture, verticalAperture: o.verticalAperture, orthographic: o.orthographic)
       }
 
       var placements: [String: Placement] = [:]

@@ -87,7 +87,7 @@ extension Kraken.LayoutView
       guard !next.originals.isEmpty else { return }
     }
 
-    layout.checkpoint()
+    layout.checkpoint("\(kind)".capitalized)
     layout.dragging = .modal
     modal = next
     update()
@@ -271,7 +271,7 @@ extension Kraken.LayoutView
   {
     guard let modal, let camera else { return }
     let (d, text) = delta(modal, camera)
-    layout.status = text
+    layout.readout = text
     if modal.kind == .crease, var mesh = modal.mesh
     {
       let center = camera.project(modal.pivot) ?? CGPoint(x: bounds.midX, y: bounds.midY)
@@ -315,7 +315,7 @@ extension Kraken.LayoutView
   {
     modal = nil
     layout.dragging = nil
-    layout.status = ""
+    layout.readout = ""
     layout.refresh()
   }
 
@@ -334,6 +334,6 @@ extension Kraken.LayoutView
 
     self.modal = nil
     layout.dragging = nil
-    layout.status = ""
+    layout.readout = ""
   }
 }

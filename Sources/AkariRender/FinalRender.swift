@@ -298,7 +298,7 @@ public extension Akari
             if FileManager.default.createFile(atPath: url.path, contents: nil) { placeholder = url }
           }
 
-          let timeCode = Double(frame)
+          let timeCode = job == .animation ? output.timeCode(frame: frame) : Double(frame)
           hydra.currentTimeCode = timeCode
 
           let pose: (Double) -> Void =
@@ -402,7 +402,7 @@ public extension Akari
         }
 
         akari.labfx.usdCameraLens = cameraPath.map { Pixar.HdAkariCameraLensAt(hydra.stage, std.string($0), timeCode) }
-        akari.labfx.usdVolume = Pixar.HdAkariStageVolumeAt(hydra.stage, timeCode)
+        akari.labfx.syncWorld(hydra.stage, at: timeCode)
         akari.labfx.usdFogDisturbers = Self.fogDisturbers(hydra.stage, timeCode)
 
         let fogSim = akari.labfx.fogSim
@@ -419,6 +419,7 @@ public extension Akari
         akari.labfx.usdCameraShutter = nil
         akari.labfx.usdCameraLens = nil
         akari.labfx.usdVolume = nil
+        akari.labfx.usdWorld = Akari.StageWorld()
         akari.labfx.usdFogDisturbers = []
         akari.labfx.fogSimRequest = nil
       }
@@ -598,8 +599,9 @@ public extension Akari
 
     static func fogSimFrame(_ stage: UsdStage, _ timeCode: Double, zUp: Bool) -> Akari.FogSim.Frame
     {
-      let s = Pixar.HdAkariFogSimAt(stage, timeCode)
-      let v = Pixar.HdAkariStageVolumeAt(stage, timeCode)
+      let settings = Akari.StageWorld.settingsPath(stage) ?? Sdf.Path()
+      let s = Pixar.HdAkariFogSimAt(stage, settings, timeCode)
+      let v = Pixar.HdAkariStageVolumeAt(stage, settings, timeCode)
 
       var f = Akari.FogSim.Frame()
       f.enable = s.enable

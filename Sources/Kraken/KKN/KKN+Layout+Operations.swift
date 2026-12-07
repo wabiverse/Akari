@@ -57,7 +57,7 @@ extension Kraken.Layout
   func add(_ kind: Kraken.AddKind, options: Kraken.AddOptions = .standard, under parent: String? = nil)
   {
     if mode == .edit { exitEdit() }
-    checkpoint()
+    checkpoint("Add \(kind.label)")
     let at = [cursor.x, cursor.y, cursor.z]
     onStage
     { [self] stage in
@@ -76,7 +76,7 @@ extension Kraken.Layout
   {
     guard !selection.isEmpty else { return }
 
-    checkpoint()
+    checkpoint("Delete")
     let paths = selection
     onStage { stage in for path in paths { Kraken.SceneEdit.remove(stage, path) } }
 
@@ -89,7 +89,7 @@ extension Kraken.Layout
   {
     guard !selection.isEmpty else { return }
 
-    checkpoint()
+    checkpoint("Duplicate")
     let paths = selection
     let time = hydra.currentTimeCode
     onStage
@@ -113,7 +113,7 @@ extension Kraken.Layout
   {
     guard !selection.isEmpty else { return }
 
-    checkpoint()
+    checkpoint("Hide")
     let paths = selection
     hidden += paths
     onStage { stage in for path in paths { Kraken.SceneEdit.setHidden(stage, path, true) } }
@@ -126,7 +126,7 @@ extension Kraken.Layout
   {
     guard !hidden.isEmpty else { return }
 
-    checkpoint()
+    checkpoint("Unhide All")
     let paths = hidden
     hidden = []
     onStage { stage in for path in paths { Kraken.SceneEdit.setHidden(stage, path, false) } }
@@ -169,7 +169,7 @@ extension Kraken.Layout
   {
     guard !selection.isEmpty else { return }
 
-    checkpoint()
+    checkpoint("Clear \(what == .location ? "Location" : what == .rotation ? "Rotation" : "Scale")")
     var locals: [String: simd_double4x4] = [:]
     for path in selection
     {

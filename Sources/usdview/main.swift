@@ -30,13 +30,24 @@ setenv("PYTHONNOUSERSITE", "1", 1)
 UsdPython.addModules()
 _ = PyBundler.shared
 
+// `usdview --python script.py arguments` runs a script with the python and openusd inside the app
+let arguments = CommandLine.arguments
+let runsScript = arguments.count > 2 && arguments[1] == "--python"
+
 let sys = PythonKit.Python.import("sys")
 
-sys.argv = PythonObject(CommandLine.arguments)
+sys.argv = PythonObject(runsScript ? Array(arguments.dropFirst(2)) : arguments)
 sys.path = PythonObject([UsdPython.path, PySide.path]) + sys.path + PythonObject(plugins)
 
+// a script finds the modules next to it, the way python itself runs one
+let scriptRunner = """
+  import os, runpy, sys
+  sys.path.insert(0, os.path.dirname(os.path.abspath(sys.argv[0])))
+  runpy.run_path(sys.argv[0], run_name="__main__")
+  """
+
 // prints what went wrong and exits with the code python asks for
-let script = String(decoding: PackageResources.main_py, as: UTF8.self)
+let script = runsScript ? scriptRunner : String(decoding: PackageResources.main_py, as: UTF8.self)
 let failed = PyRun_SimpleStringFlags(script, nil) != 0
 
 // qt and hydra have to go before the process does

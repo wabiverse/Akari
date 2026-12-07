@@ -73,17 +73,13 @@ extension Akari.RenderGraph
       Uniforms.view
       Uniforms.proj
       Uniforms.sunDirection
-      Uniforms.sunOverride
+      Uniforms.sunIrradiance
       Uniforms.iblEnabled
       Uniforms.zUp
       Uniforms.transparency
       Uniforms.frameIndex
       Uniforms.pointLightCount
       Samplers.pointLightData
-      Sampler(EnvCubeBuffer.envCube, .samplerCube)
-      Uniforms.domeEnabled
-      Uniforms.domeSun
-      Uniforms.sunHeight
       if layer == .behind { Sampler(GlassFrontBuffer.glassFront) }
     }
 
@@ -110,7 +106,7 @@ extension Akari.RenderGraph
         Attribute<SIMD4<Float>>("a_color", .color)
         Attribute<SIMD3<Float>>("a_normal", .normal)
         Attribute<SIMD2<Float>>("a_uv", .texcoord)
-        Attribute<Float>("a_pad", .pad)
+        Attribute<SIMD4<Float>>("a_tangent", .tangent)
       }
       Stage(.fragment, glsl: ShaderLibrary.metalOnly, msl: fragmentMSL)
     }
@@ -126,7 +122,7 @@ extension Akari.RenderGraph
         var.currClip = u_currViewProj * vec4(a_position.xyz, 1.0);
         var.prevClip = u_prevViewProj * vec4(a_color.yzw, 1.0);
         var.posWorld = a_position.xyz;
-        var.tri = a_pad;
+        var.tri = a_tangent.x;
 
         float hidden = floor(a_position.w / 8.0);
         float cornerCode = a_position.w - hidden * 8.0;
@@ -155,7 +151,7 @@ extension Akari.RenderGraph
         var.currClip = u_currViewProj * worldPos;
         var.prevClip = u_prevViewProj * (u_instance * float4(a_color.yzw, 1.0));
         var.posWorld = worldPos.xyz;
-        var.tri = a_pad;
+        var.tri = a_tangent.x;
 
         float hidden = floor(a_position.w / 8.0);
         float cornerCode = a_position.w - hidden * 8.0;
@@ -223,12 +219,8 @@ extension Akari.RenderGraph
         float f0 = pow((u_transparency.y - 1.0) / (u_transparency.y + 1.0), 2.0);
         float F = f0 + (1.0 - f0) * pow(1.0 - NoV, 5.0);
 
-        // the same sun the lighting pass shades with, from the sky, the dome or an override, none when the scene has no sun
-        float3 skyAtSun = u_envCube_texture.sample(u_envCube_texture_smp, mix(L, float3(L.x, L.z, -L.y), u_zUp), level(0.0)).rgb * u_iblTint.rgb;
-        float3 dayColor = mix(skyAtSun, float3(1.0), saturate(sunHeight));
-        float3 nightColor = mix(skyAtSun, float3(0.95, 0.95, 1.0), saturate(-sunHeight));
-        float3 dynamicSky = mix(nightColor * 0.12, dayColor * 3.0, smoothstep(-0.3, 0.05, sunHeight));
-        float3 sun = mix(mix(dynamicSky, u_domeSun.rgb, u_domeEnabled) * u_iblEnabled, u_sunOverride.rgb, u_sunOverride.w);
+        // the same sun the lighting pass shades with
+        float3 sun = u_sunIrradiance.rgb;
 
         float3 R = reflect(-V, N);
         float3 sky = mix(R, float3(R.x, R.z, -R.y), u_zUp);

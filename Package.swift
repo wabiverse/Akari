@@ -29,16 +29,16 @@ let package = Package(
     .executable(name: "Kraken", targets: ["Kraken"])
   ],
   dependencies: [
-    .package(url: "https://github.com/wabiverse/swift-usd.git", from: "26.11.8"),
+    .package(url: "https://github.com/wabiverse/swift-usd.git", from: "26.11.10"),
     .package(url: "https://github.com/moreSwift/swift-cross-ui.git", from: "0.11.0"),
-    .package(url: "https://github.com/wabiverse/MetaOneTBB.git", from: "2.0.3"),
+    .package(url: "https://github.com/wabiverse/MetaOneTBB.git", from: "2.0.5"),
     .package(url: "https://github.com/wabiverse/MetaOpenVDB.git", from: "1.1.3"),
     .package(url: "https://github.com/wabiverse/MetaPtex.git", from: "1.0.0"),
-    .package(url: "https://github.com/wabiverse/MetaOpenSubdiv.git", from: "2.0.5"),
+    .package(url: "https://github.com/wabiverse/MetaOpenSubdiv.git", from: "2.0.6"),
     .package(url: "https://github.com/wabiverse/MetaOpenColorIO.git", from: "1.0.1"),
-    .package(url: "https://github.com/wabiverse/Lattice.git", from: "1.0.2"),
+    .package(url: "https://github.com/wabiverse/Lattice.git", from: "1.0.3"),
     .package(url: "https://codeberg.org/furbytm/LabCamera.git", from: "1.0.1"),
-    .package(url: "https://github.com/furbytm/SwiftLabGL.git", from: "0.3.3"),
+    .package(url: "https://github.com/furbytm/SwiftLabGL.git", from: "0.3.5"),
     .package(url: "https://github.com/furbytm/Nanocolor.git", from: "1.0.0"),
     .package(url: "https://github.com/wabiverse/MetaOpenImageIO.git", from: "1.1.2"),
     .package(url: "https://github.com/wabiverse/MetaTIFF.git", from: "1.0.2"),
@@ -225,8 +225,8 @@ let package = Package(
     package.dependencies += [
       .package(url: "https://github.com/wabiverse/MetaversePythonFramework.git", from: "3.11.10"),
       .package(url: "https://github.com/wabiverse/MetaPySide.git", from: "6.10.3"),
-      .package(url: "https://github.com/wabiverse/usd_hdStorm.git", from: "26.11.8"),
-      .package(url: "https://github.com/wabiverse/usd_hdEmbree.git", from: "26.11.8"),
+      .package(url: "https://github.com/wabiverse/usd_hdStorm.git", from: "26.11.10"),
+      .package(url: "https://github.com/wabiverse/usd_hdEmbree.git", from: "26.11.10"),
     ]
 
     package.targets.append(
@@ -256,7 +256,7 @@ var usesPrebuiltOpenUSD: Bool
 {
   #if os(macOS)
     let env = ProcessInfo.processInfo.environment
-    return env["SWIFTUSD_ANDROID_SUPPORT_ENABLED"] != "1" && env["SWIFTUSD_BUILD_FROM_SOURCE"] != "1"
+    return env["SWIFTUSD_ANDROID_SUPPORT_ENABLED"] != "1" && env["WITH_APPLE_SWIFTUSD"] == "1"
   #else
     return false
   #endif

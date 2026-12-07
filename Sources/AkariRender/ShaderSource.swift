@@ -67,7 +67,7 @@ extension Akari
       do { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) }
       catch
       {
-        print("[akari/shaders] can't use \(url.path) for shader sources: \(error)")
+        Log.error("shaders", "can't use \(url.path) for shader sources: \(error)")
         return nil
       }
 
@@ -100,13 +100,13 @@ extension Akari
           guard isSigned(name, bytes, at: copy)
           else
           {
-            print("[akari/shaders] \(copy.lastPathComponent) isn't signed with the shader key, using the built in source")
+            Log.warning("shaders", "\(copy.lastPathComponent) isn't signed with the shader key, using the built in source")
             return builtIn
           }
 
           if let started, started != builtIn
           {
-            print("[akari/shaders] \(name) changed in the build since it was edited, using the edited copy")
+            Log.warning("shaders", "\(name) changed in the build since it was edited, using the edited copy")
           }
           else
           {
@@ -131,7 +131,7 @@ extension Akari
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try source.write(to: file, atomically: true, encoding: .utf8)
       }
-      catch { print("[akari/shaders] can't write \(file.path): \(error)") }
+      catch { Log.error("shaders", "can't write \(file.path): \(error)") }
     }
 
     /// calls `reload` with the new source whenever the reload port names this shader with a signed edit
@@ -165,21 +165,21 @@ extension Akari
       guard let list = watches[name], let first = list.first
       else
       {
-        print("[akari/shaders] no running shader is named \(name)")
+        Log.warning("shaders", "no running shader is named \(name)")
         return
       }
 
       guard let bytes = try? Data(contentsOf: first.file), let source = String(data: bytes, encoding: .utf8)
       else
       {
-        print("[akari/shaders] can't read \(first.file.lastPathComponent)")
+        Log.error("shaders", "can't read \(first.file.lastPathComponent)")
         return
       }
 
       guard isSigned(name, bytes, at: first.file)
       else
       {
-        print("[akari/shaders] \(first.file.lastPathComponent) isn't signed with the shader key, not reloading it")
+        Log.warning("shaders", "\(first.file.lastPathComponent) isn't signed with the shader key, not reloading it")
         return
       }
 
@@ -199,11 +199,10 @@ extension Akari
 
       watches[name] = kept.isEmpty ? nil : kept
 
-      if !kept.isEmpty
-      {
-        print(failed ? "[akari/shaders] \(name) didn't compile, still running the last one"
-                     : "[akari/shaders] reloaded \(name)")
-      }
+      guard !kept.isEmpty else { return }
+
+      if failed { Log.error("shaders", "\(name) didn't compile, still running the last one") }
+      else { Log.info("shaders", "reloaded \(name)") }
     }
 
     /// whether `bytes` read from `file` carry a signature from the private half of the baked in key

@@ -58,22 +58,30 @@ extension Kraken
     let step: Double
     /// how wide it draws, the control column in a properties row or told explicitly anywhere else
     let width: Double?
+    /// follows the value while it animates
+    let live: Bool
+    /// the property to key when i is pressed over this slider
+    let key: KeyTarget?
     let format: (Double) -> String
 
-    init(value: Binding<Double>, range: ClosedRange<Double>, step: Double, width: Double? = nil,
-         format: @escaping (Double) -> String)
+    init(value: Binding<Double>, range: ClosedRange<Double>, step: Double, width: Double? = nil, live: Bool = false,
+         key: KeyTarget? = nil, format: @escaping (Double) -> String)
     {
       self.value = value
       self.range = range
       self.step = step
       self.width = width
+      self.live = live
+      self.key = key
       self.format = format
     }
 
     var body: some View
     {
       NativeView(make: { SliderView() },
-                 update: { [value, range, step, format] view in
+                 update: { [value, range, step, live, key, format] view in
+                   view.read = live ? { value.wrappedValue } : nil
+                   view.keyTarget = key
                    view.value = value.wrappedValue
                    view.range = range
                    view.step = step
@@ -104,12 +112,47 @@ extension Kraken
     var step = 0.01
     var format: (Double) -> String = { "\($0)" }
     var onChange: (Double) -> Void = { _ in }
+    /// the property to key when i is pressed over this slider
+    var keyTarget: KeyTarget?
+    var read: (() -> Double)?
+    {
+      didSet { follow() }
+    }
 
+    private let ticker = Ticker()
     private var hovered = false
     private var drag: (x: CGFloat, value: Double, moved: Bool)?
     #if os(macOS)
       private var trackingArea: NSTrackingArea?
+
+      override func viewDidMoveToWindow()
+      {
+        super.viewDidMoveToWindow()
+        follow()
+      }
+    #else
+      override func didMoveToWindow()
+      {
+        super.didMoveToWindow()
+        follow()
+      }
     #endif
+
+    private func follow()
+    {
+      ticker.run(read != nil && window != nil) { [weak self] in self?.poll() }
+    }
+
+    private func poll()
+    {
+      guard let read, drag == nil else { return }
+
+      let now = read()
+      guard now != value else { return }
+
+      value = now
+      invalidate()
+    }
 
     private static let field = PlatformColor(white: 0.33, alpha: 1)
     private static let fieldHover = PlatformColor(white: 0.4, alpha: 1)
@@ -137,12 +180,14 @@ extension Kraken
       override func mouseEntered(with _: NSEvent)
       {
         hovered = true
+        if let keyTarget { Keyframes.hovered = keyTarget }
         invalidate()
       }
 
       override func mouseExited(with _: NSEvent)
       {
         hovered = false
+        if keyTarget != nil, Keyframes.hovered == keyTarget { Keyframes.hovered = nil }
         invalidate()
       }
 

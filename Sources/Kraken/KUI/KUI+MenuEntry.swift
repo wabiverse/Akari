@@ -69,7 +69,12 @@ extension Kraken
 
       var display: String
       {
-        let marks = [(Modifiers.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘")]
+        let marks = [
+          (Modifiers.control, "⌃"),
+          (.option, "⌥"),
+          (.shift, "⇧"),
+          (.command, "⌘"),
+        ]
         return marks.filter { modifiers.contains($0.0) }.map(\.1).joined() + character.uppercased()
       }
     }
@@ -86,28 +91,50 @@ extension Kraken
     var isDestructive = false
     /// a system symbol shown beside the title, empty for none
     var symbol = ""
+    /// a prim icon drawn beside the title instead of a symbol, so the add menu shows what it adds
+    var icon: PrimIcon?
 
     static var separator: MenuEntry
     {
       MenuEntry(isSeparator: true)
     }
 
-    init(title: String = "", shortcut: String = "", checked: Bool? = nil, isSeparator: Bool = false,
+    init(title: String = "",
+         shortcut: String = "",
+         checked: Bool? = nil,
+         isSeparator: Bool = false,
          action: @escaping () -> Void = {})
     {
       self.title = title
       self.shortcut = shortcut
       self.checked = checked
       self.isSeparator = isSeparator
-      self.action = action
+      self.action = Self.reported(title, action)
     }
 
     /// a command with the key it answers to, empty for none.
-    init(_ title: String, _ character: String = "", _ modifiers: Key.Modifiers = [], action: @escaping () -> Void)
+    init(_ title: String,
+         _ character: String = "",
+         _ modifiers: Key.Modifiers = [],
+         action: @escaping () -> Void)
     {
       self.title = title
       key = character.isEmpty ? nil : Key(character: character, modifiers: modifiers)
-      self.action = action
+      self.action = Self.reported(title, action)
+    }
+
+    /// wraps a command so it posts its title to the message bus every time it runs, from any menu
+    private static func reported(_ title: String,
+                                 _ action: @escaping () -> Void) -> () -> Void
+    {
+      guard !title.isEmpty else { return action }
+
+      let posting: () -> Void =
+      {
+        Kraken.MessageBus.shared.post(.command, title)
+        action()
+      }
+      return posting
     }
 
     /// a title over the commands that follow, not a command itself.
@@ -118,14 +145,18 @@ extension Kraken
       return entry
     }
 
-    static func submenu(_ title: String, _ children: [MenuEntry]) -> MenuEntry
+    static func submenu(_ title: String,
+                        _ children: [MenuEntry]) -> MenuEntry
     {
       var entry = MenuEntry(title: title)
       entry.children = children
       return entry
     }
 
-    var isSubmenu: Bool { !children.isEmpty }
+    var isSubmenu: Bool
+    {
+      !children.isEmpty
+    }
 
     /// the shortcut as shown beside the title.
     var shortcutText: String
@@ -143,10 +174,15 @@ extension Kraken
     {
       private let run: () -> Void
 
-      init(_ title: String, _ key: String = "", _ modifiers: NSEvent.ModifierFlags = [], run: @escaping () -> Void)
+      init(_ title: String,
+           _ key: String = "",
+           _ modifiers: NSEvent.ModifierFlags = [],
+           run: @escaping () -> Void)
       {
         self.run = run
-        super.init(title: title, action: #selector(fire), keyEquivalent: key)
+        super.init(title: title,
+                   action: #selector(fire),
+                   keyEquivalent: key)
         keyEquivalentModifierMask = modifiers
         target = self
       }
@@ -182,25 +218,40 @@ extension Kraken
       if isSeparator { return .separator() }
       if isHeader
       {
-        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        let item = NSMenuItem(title: title,
+                              action: nil,
+                              keyEquivalent: "")
         item.isEnabled = false
         return item
       }
 
       if isSubmenu
       {
-        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        let item = NSMenuItem(title: title,
+                              action: nil,
+                              keyEquivalent: "")
         item.submenu = Self.menu(children, title: title)
+        item.image = image
         return item
       }
 
-      let item = Kraken.MenuAction(title, key?.character ?? "", modifierFlags, run: action)
+      let item = Kraken.MenuAction(title,
+                                   key?.character ?? "",
+                                   modifierFlags,
+                                   run: action)
       item.state = checked == true ? .on : .off
-      if !symbol.isEmpty { item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title) }
+      item.image = image
       return item
     }
 
-    static func menu(_ entries: [Kraken.MenuEntry], title: String = "") -> NSMenu
+    private var image: NSImage?
+    {
+      if let icon { return icon.image() }
+      return symbol.isEmpty ? nil : NSImage(systemSymbolName: symbol, accessibilityDescription: title)
+    }
+
+    static func menu(_ entries: [Kraken.MenuEntry],
+                     title: String = "") -> NSMenu
     {
       let menu = NSMenu(title: title)
       menu.autoenablesItems = false
@@ -213,7 +264,8 @@ extension Kraken
   extension Kraken.MenuEntry
   {
     /// the entries as a UIKit menu, headers start a titled inline section.
-    static func menu(_ entries: [Kraken.MenuEntry], title: String = "") -> UIMenu
+    static func menu(_ entries: [Kraken.MenuEntry],
+                     title: String = "") -> UIMenu
     {
       var sections: [(title: String, items: [UIMenuElement])] = [("", [])]
       for entry in entries
@@ -225,33 +277,63 @@ extension Kraken
 
       let groups = sections.filter { !$0.items.isEmpty }
       guard groups.count > 1 else { return UIMenu(title: title, children: groups.first?.items ?? []) }
-      return UIMenu(title: title, children: groups.map { UIMenu(title: $0.title, options: .displayInline, children: $0.items) })
+      return UIMenu(title: title,
+                    children: groups.map
+                    {
+                      UIMenu(title: $0.title,
+                             options: .displayInline,
+                             children: $0.items)
+                    })
     }
 
     private var menuElement: UIMenuElement?
     {
-      if isSubmenu { return Self.menu(children, title: title) }
+      if isSubmenu
+      {
+        return UIMenu(title: title,
+                      image: image,
+                      children: Self.menu(children).children)
+      }
 
       // menus are only built and picked on the main thread.
       nonisolated(unsafe) let run = action
-      return UIAction(title: title, image: symbol.isEmpty ? nil : UIImage(systemName: symbol),
-                      attributes: isDestructive ? .destructive : [], state: checked == true ? .on : .off) { _ in run() }
+      return UIAction(title: title,
+                      image: image,
+                      attributes: isDestructive ? .destructive : [],
+                      state: checked == true ? .on : .off) { _ in run() }
+    }
+
+    private var image: UIImage?
+    {
+      if let icon { return icon.image().withRenderingMode(.alwaysTemplate) }
+      return symbol.isEmpty ? nil : UIImage(systemName: symbol)
     }
 
     /// shows the entries from a point in `view`, a popover sheet that steps into submenus.
-    static func present(_ entries: [Kraken.MenuEntry], from view: UIView, at point: CGPoint, title: String? = nil)
+    static func present(_ entries: [Kraken.MenuEntry],
+                        from view: UIView,
+                        at point: CGPoint,
+                        title: String? = nil)
     {
       guard let presenter = view.window?.rootViewController?.topmostPresented else { return }
-      let sheet = UIAlertController(title: title, message: nil, preferredStyle: .actionSheet)
+      let sheet = UIAlertController(title: title,
+                                    message: nil,
+                                    preferredStyle: .actionSheet)
       for entry in entries where !entry.isSeparator && !entry.isHeader
       {
         let mark = entry.checked == true ? "✓ " : ""
         sheet.addAction(UIAlertAction(title: mark + entry.title + (entry.isSubmenu ? " ›" : ""),
                                       style: entry.isDestructive ? .destructive : .default)
         { _ in
-          if entry.isSubmenu { present(entry.children, from: view, at: point, title: entry.title) }
+          if entry.isSubmenu
+          {
+            present(entry.children,
+                    from: view,
+                    at: point,
+                    title: entry.title)
+          }
           else { entry.action() }
-        })
+          })
       }
 
       sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
@@ -287,8 +369,11 @@ extension Kraken
     var tap: (@MainActor () -> Void)?
     let entries: @MainActor () -> [MenuEntry]
 
-    init(symbol: @autoclosure @escaping @MainActor () -> String = "", title: @autoclosure @escaping @MainActor () -> String = "",
-         size: Double = FormFactor.hitTarget, clear: Bool = false, tap: (@MainActor () -> Void)? = nil,
+    init(symbol: @autoclosure @escaping @MainActor () -> String = "",
+         title: @autoclosure @escaping @MainActor () -> String = "",
+         size: Double = FormFactor.hitTarget,
+         clear: Bool = false,
+         tap: (@MainActor () -> Void)? = nil,
          entries: @escaping @MainActor () -> [MenuEntry])
     {
       self.symbol = symbol
@@ -305,10 +390,12 @@ extension Kraken
       Self.width(title: title(), size: size)
     }
 
-    static func width(title: String, size: Double) -> Double
+    static func width(title: String,
+                      size: Double) -> Double
     {
       guard !title.isEmpty else { return size }
-      let text = (title as NSString).size(withAttributes: [.font: PlatformFont.systemFont(ofSize: 14, weight: .semibold)])
+      let text = (title as NSString).size(withAttributes: [.font: PlatformFont.systemFont(ofSize: 14,
+                                                                                          weight: .semibold)])
       return (size + Double(text.width) + 14).rounded(.up)
     }
 
@@ -316,7 +403,11 @@ extension Kraken
     {
       NativeView(make: { MenuButtonView() },
                  update: { [symbol, title, size, clear, tap, entries] view in
-                   view.configure(symbol: symbol(), title: title(), corner: clear ? 0 : size * 0.3, tap: tap, entries: entries)
+                   view.configure(symbol: symbol(),
+                                  title: title(),
+                                  corner: clear ? 0 : size * 0.3,
+                                  tap: tap,
+                                  entries: entries)
                  },
                  size: { [title, size] _ in ViewSize(Self.width(title: title(), size: size), size) })
     }
@@ -327,7 +418,10 @@ extension Kraken
     {
       private var entries: @MainActor () -> [MenuEntry] = { [] }
 
-      func configure(symbol: String, title: String, corner _: Double, tap _: (@MainActor () -> Void)?,
+      func configure(symbol: String,
+                     title: String,
+                     corner _: Double,
+                     tap _: (@MainActor () -> Void)?,
                      entries: @escaping @MainActor () -> [MenuEntry])
       {
         self.entries = entries
@@ -343,7 +437,9 @@ extension Kraken
 
       @objc private func open()
       {
-        Kraken.MenuEntry.menu(entries()).popUp(positioning: nil, at: CGPoint(x: 0, y: bounds.height + 4), in: self)
+        Kraken.MenuEntry.menu(entries()).popUp(positioning: nil,
+                                               at: CGPoint(x: 0, y: bounds.height + 4),
+                                               in: self)
       }
     }
   #else
@@ -353,21 +449,33 @@ extension Kraken
       private var shown: (symbol: String, title: String, corner: Double)?
       private var tap: (@MainActor () -> Void)?
 
-      func configure(symbol: String, title: String, corner: Double, tap: (@MainActor () -> Void)?,
+      func configure(symbol: String,
+                     title: String,
+                     corner: Double,
+                     tap: (@MainActor () -> Void)?,
                      entries: @escaping @MainActor () -> [MenuEntry])
       {
         self.entries = entries
 
         // a button with its own tap keeps the menu for a long press, the way uikit buttons offer one
-        if tap != nil, self.tap == nil { addTarget(self, action: #selector(tapped), for: .primaryActionTriggered) }
+        if tap != nil, self.tap == nil
+        {
+          addTarget(self,
+                    action: #selector(tapped),
+                    for: .primaryActionTriggered)
+        }
         self.tap = tap
         showsMenuAsPrimaryAction = tap == nil
-        guard shown?.symbol != symbol || shown?.title != title || shown?.corner != corner else { return }
+        guard shown?.symbol != symbol
+          || shown?.title != title
+          || shown?.corner != corner else { return }
         shown = (symbol, title, corner)
         var config = UIButton.Configuration.plain()
         if !symbol.isEmpty
         {
-          config.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold))
+          config.image = UIImage(systemName: symbol,
+                                 withConfiguration: UIImage.SymbolConfiguration(pointSize: 16,
+                                                                                weight: .semibold))
         }
 
         config.title = title.isEmpty ? nil : title

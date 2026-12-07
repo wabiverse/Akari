@@ -68,17 +68,24 @@ extension Akari.LabFXEngine
     let sunHeight = effectiveSunHeight(light)
     environment.domeWeight = authoredSunDirection == nil || !light.overridesStageSun ? 1 : Akari.Math.smoothstep(0.05, 0.3, sunHeight)
     setFloat(.sunHeight, sunHeight)
+    setFloat(.sunAzimuth, light.sunAzimuth)
 
-    // only the procedural sky, or a dome the sliders rotate, bakes from sun height
-    if atmosphere.planet == nil, dome == nil || light.overridesStageSun { lastSunHeight = sunHeight }
+    // only the procedural sky, or a dome the sliders rotate, bakes from sun height and azimuth
+    if atmosphere.planet == nil, dome == nil || light.overridesStageSun
+    {
+      lastSunHeight = sunHeight
+      lastSunAzimuth = light.sunAzimuth
+    }
 
     let sun = worldSpaceSunDirection(light)
     setVector(.sunDirection, SIMD4(sun.x, sun.y, sun.z, effectiveSunAngle(light) * 0.5))
-    setVector(.sunOverride, environment.distantSun.map { SIMD4($0.irradiance, environment.domeWeight) } ?? .zero)
+    setVector(.sunIrradiance, SIMD4(sunIrradiance(light, iblEnabled: iblEnabled), 0))
+    setVector(.skyDisk, skyDisk(light, iblEnabled: iblEnabled))
 
     applyAtmosphere(sun: sun)
     applyVolumes(sun: sun)
     applyTransparency(projection: projection, view: view)
+    applyWaterCaustics(sun: sun, sunAngle: effectiveSunAngle(light) * 0.5, view: view, projection: projection, rendered: shading == .rendered)
 
     // the viewport traces caustics toward the gliding shadow sun so they move with the shadows, final renders use their own time's sun
     let causticSun = shadows.glidesSun ? shadowAtlas.sunMotion.smoothDirection : sun
@@ -122,7 +129,7 @@ extension Akari.LabFXEngine
     {
       let key = view.simd.inverse * SIMD4(simd_normalize(SIMD3<Float>(-0.45, 0.65, 0.6)), 0)
       setVector(.sunDirection, SIMD4(key.x, key.y, key.z, light.sunAngle * 0.5))
-      setVector(.sunOverride, SIMD4(2.5, 2.5, 2.5, 1))
+      setVector(.sunIrradiance, SIMD4(2.5, 2.5, 2.5, 0))
       setFloat(.pointLightCount, 0)
     }
   }

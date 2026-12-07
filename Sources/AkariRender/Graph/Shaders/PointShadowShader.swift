@@ -255,7 +255,9 @@ extension Akari.RenderGraph
 
         vec2 noisePixel = gl_FragCoord.xy + 5.588238 * float(frameIndex % 64);
         float noise = fract(52.9829189 * fract(dot(noisePixel, vec2(0.06711056, 0.00583715))));
-        float filmFootprint = abs(posEye.z) * 2.0 * u_invProj[1][1] / max(float(fullSize.y), float(fullSize.y) / max(u_renderScale.y, 1e-4));
+
+        // an orthographic view's pixels are the same size at every depth, its inverse has no perspective term
+        float filmFootprint = (u_invProj[2][3] == 0.0 ? 1.0 : abs(posEye.z)) * 2.0 * u_invProj[1][1] / max(float(fullSize.y), float(fullSize.y) / max(u_renderScale.y, 1e-4));
 
         mat4 shadows = mat4(vec4(1.0), vec4(1.0), vec4(1.0), vec4(1.0));
         int count = int(min(u_shadowedPointLightCount, 16.0));
@@ -492,7 +494,9 @@ extension Akari.RenderGraph
 
           float2 noisePixel = gl_FragCoord.xy + 5.588238 * float(frameIndex % 64);
           float noise = fract(52.9829189 * fract(dot(noisePixel, float2(0.06711056, 0.00583715))));
-          float filmFootprint = abs(posEye.z) * 2.0 * u_invProj[1][1] / max(float(fullSize.y), float(fullSize.y) / max(u_renderScale.y, 1e-4));
+
+          // an orthographic view's pixels are the same size at every depth, its inverse has no perspective term
+          float filmFootprint = (u_invProj[2][3] == 0.0 ? 1.0 : abs(posEye.z)) * 2.0 * u_invProj[1][1] / max(float(fullSize.y), float(fullSize.y) / max(u_renderScale.y, 1e-4));
 
           float4x4 shadows = float4x4(float4(1.0), float4(1.0), float4(1.0), float4(1.0));
           int count = int(min(u_shadowedPointLightCount, 16.0));

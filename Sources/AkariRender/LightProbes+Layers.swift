@@ -41,7 +41,6 @@
 import AkariCore
 import Foundation
 import LabGL
-import simd
 
 extension Akari.LightProbes
 {
@@ -67,6 +66,7 @@ extension Akari.LightProbes
     var zUp: Bool
     var iblEnabled: Bool
     var sunHeight: Float
+    var sunAzimuth: Float
   }
 
   /// what the probes were last combined from.
@@ -138,7 +138,7 @@ extension Akari.LightProbes
                    environment: environment, lighting: lighting, white: white, tint: tint, bounces: bounces, spheres: spheres)
     }
 
-    if sun.isLit, !hasSunBake(near: sun.direction, tint: sun.tint)
+    if sun.isLit, !hasSunBake(near: sun.direction, tint: sun.tint), allowsOnDemandSunBakes
     {
       bakeSunLayer(sun.direction, sun.isWhite, sun.tint, true)
       baked = true
@@ -165,7 +165,7 @@ extension Akari.LightProbes
   private func bakeSkyIfNeeded(_ lighting: Lighting, environment: GLuint, bounces: Int) -> Bool
   {
     let key = SkyKey(environment: lighting.environment, zUp: lighting.zUp, iblEnabled: lighting.iblEnabled,
-                     sunHeight: lighting.sunColor.w < 1.5 ? lighting.sunHeight : 0)
+                     sunHeight: lighting.sunHeight, sunAzimuth: lighting.sunAzimuth)
     guard key != skyKey else { return false }
 
     var untinted = lighting
@@ -189,7 +189,7 @@ extension Akari.LightProbes
 
   private func hasSunBake(near direction: SIMD3<Float>, tint: Int) -> Bool
   {
-    nearestSunBakes(direction, tint: tint).first.map { simd_dot($0.direction, direction) >= Self.sunSpacingCos } ?? false
+    nearestSunBakes(direction, tint: tint).first.map { Akari.Math.dot($0.direction, direction) >= Self.sunSpacingCos } ?? false
   }
 
   /// pops planned directions until one has no bake near it yet.
@@ -223,8 +223,8 @@ extension Akari.LightProbes
         let toA = angle(a.direction, sun.direction)
         let toB = angle(b.direction, sun.direction)
         let spacing = Float(Self.sunSpacingDegrees * .pi / 180)
-        if simd_dot(b.direction, a.direction) < 1, toB < 2 * spacing,
-           simd_dot(b.direction - a.direction, sun.direction - a.direction) > 0
+        if Akari.Math.dot(b.direction, a.direction) < 1, toB < 2 * spacing,
+           Akari.Math.dot(b.direction - a.direction, sun.direction - a.direction) > 0
         {
           key.sunB = b.texture
           key.blend = toA / max(toA + toB, 1e-6)
@@ -252,7 +252,7 @@ extension Akari.LightProbes
 
   private func angle(_ a: SIMD3<Float>, _ b: SIMD3<Float>) -> Float
   {
-    acos(min(max(simd_dot(a, b), -1), 1))
+    acos(min(max(Akari.Math.dot(a, b), -1), 1))
   }
 
   /// the two bakes nearest `direction` for this tint, marked as used.
@@ -260,7 +260,7 @@ extension Akari.LightProbes
   {
     let order = sunBakes.indices
       .filter { sunBakes[$0].tint == tint }
-      .sorted { simd_dot(sunBakes[$0].direction, direction) > simd_dot(sunBakes[$1].direction, direction) }
+      .sorted { Akari.Math.dot(sunBakes[$0].direction, direction) > Akari.Math.dot(sunBakes[$1].direction, direction) }
       .prefix(2)
     for i in order { sunBakes[i].used = layerFrame }
     return order.map { sunBakes[$0] }

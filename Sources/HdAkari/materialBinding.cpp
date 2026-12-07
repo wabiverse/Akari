@@ -735,6 +735,7 @@ void HdAkariSyncMaterial(HdSceneDelegate *sceneDelegate, SdfPath const &id,
                        data.roughness, data.metallic, opacityThreshold, textures, materialId);
   const HdAkariSurface surface = HdAkariClassifySurface(textures, data.displayColor, data.opacity, opacityThreshold);
   data.transparent = surface.transparent;
+  data.unbound = materialId.IsEmpty();
   data.shadowCutout = surface.shadowCutout;
   data.emitter = surface.emitter;
   data.emission = surface.emission;
@@ -826,6 +827,9 @@ void HdAkariSyncMaterial(HdSceneDelegate *sceneDelegate, SdfPath const &id,
       SdfPath resolved;
       HdAkariApplyMaterialId(sceneDelegate, materialId, color, opacity, roughness, metallic,
                              opacityThreshold, textures, resolved);
+
+      // a subset with its own material makes the mesh more than its display color
+      if (!resolved.IsEmpty()) data.unbound = false;
 
       // if any subset's material cuts holes, the whole mesh keeps the alpha test.
       data.shadowCutout = data.shadowCutout || HdAkariShadowCutout(textures, opacity, opacityThreshold);

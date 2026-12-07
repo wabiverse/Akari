@@ -44,7 +44,6 @@ import HdAkari
 import HydraKit
 import LabFX
 import LabGL
-import simd
 
 extension Akari.LabFXEngine
 {
@@ -68,9 +67,11 @@ extension Akari.LabFXEngine
     var dirty = Dirty(statics: geometry.record.count == 1 || geometry.view.reframe, dynamics: geometry.deformer.relayout)
     geometry.view.reframe = false
 
-    let removed = releaseExpansions(changed: changed, removed: removed)
+    let releasedRemovals = releaseExpansions(changed: changed, removed: removed)
     var changed = expandFallbackInstances(changed, dirty: &dirty)
-    changed = takeWater(changed, removed: removed)
+    let taken = takeWater(changed, removed: releasedRemovals)
+    let removed = taken.1
+    changed = taken.0
     changed = decimateTransparent(changed)
 
     applyRemovals(removed, dirty: &dirty)
@@ -147,34 +148,72 @@ extension Akari.LabFXEngine
     }
   }
 
-  private func takeWater(_ changed: [Akari.Geom.Recorder.RawMesh], removed: [UInt64]) -> [Akari.Geom.Recorder.RawMesh]
+  private func takeWater(_ changed: [Akari.Geom.Recorder.RawMesh], removed: [UInt64])
+    -> ([Akari.Geom.Recorder.RawMesh], [UInt64])
   {
     // a large flat transparent sheet is water, which the composite shades as a plane.
-    if removed.contains(where: waterKeys.contains)
+    for key in removed
     {
-      water = nil
-      waterKeys.subtract(removed)
+      waterSheets[key] = nil
+      waterBeds[key] = nil
     }
 
-    return changed.filter
-    { mesh in
-      guard mesh.transparent, let plane = waterPlane(mesh) else { return true }
-      waterKeys.insert(mesh.key)
+    let bedWidth = 10 / max(stageMetersPerUnit, 1e-6)
+    for mesh in changed
+    {
+      waterSheets[mesh.key] = waterSheet(mesh)
 
-      // the most finely modeled sheet is the one by the shore, where its level shows.
-      if let water
-      {
-        self.water = plane.detail > water.detail ? plane : water
-        self.water?.lo = pointwiseMin(water.lo, plane.lo)
-        self.water?.hi = pointwiseMax(water.hi, plane.hi)
-      }
-      else
-      {
-        water = plane
-      }
-
-      return false
+      let ground = mesh.instances.isEmpty && !mesh.transparent && !mesh.emitter
+      let bounds = ground ? worldBounds(mesh) : nil
+      let wide = bounds.map { max($0.hi.x - $0.lo.x, $0.hi.y - $0.lo.y) >= bedWidth } ?? false
+      waterBeds[mesh.key] = wide ? bounds : nil
     }
+
+    // the plane is one level, so only sheets meeting the biggest one at its height join it.
+    let sheets = waterSheets.filter { !$0.value.needsBed || hasBed($0.value.plane, except: $0.key) }
+    var chosen = Set<UInt64>()
+    var merged: WaterPlane?
+    if let (key, biggest) = sheets.max(by: { $0.value.plane.footprint < $1.value.plane.footprint })
+    {
+      var plane = biggest.plane
+      chosen.insert(key)
+
+      let tolerance = 0.1 / max(stageMetersPerUnit, 1e-6)
+      var grew = true
+      while grew
+      {
+        grew = false
+        for (other, sheet) in sheets where !chosen.contains(other)
+        {
+          // only sheets turned the same way share the rectangle
+          let level = abs(sheet.plane.level - plane.level) <= tolerance
+          let aligned = (sheet.plane.turn * plane.turn).sum() > 0.9999
+          let touches = all(sheet.plane.lo .<= plane.hi + tolerance) && all(plane.lo .<= sheet.plane.hi + tolerance)
+          guard level, aligned, touches else { continue }
+
+          chosen.insert(other)
+          plane.lo = pointwiseMin(plane.lo, sheet.plane.lo)
+          plane.hi = pointwiseMax(plane.hi, sheet.plane.hi)
+          grew = true
+        }
+      }
+
+      merged = plane
+    }
+
+    // sheets leaving the plane are drawn again, sheets joining it stop being drawn
+    let changedKeys = Set(changed.map(\.key))
+    var meshes = changed.filter { !chosen.contains($0.key) }
+    for key in waterKeys.subtracting(chosen) where !changedKeys.contains(key)
+    {
+      if let sheet = waterSheets[key] { meshes.append(sheet.mesh) }
+    }
+
+    let removals = removed + chosen.subtracting(waterKeys).subtracting(changedKeys)
+    water = merged
+    waterKeys = chosen
+
+    return (meshes, removals)
   }
 
   private func decimateTransparent(_ changed: [Akari.Geom.Recorder.RawMesh]) -> [Akari.Geom.Recorder.RawMesh]

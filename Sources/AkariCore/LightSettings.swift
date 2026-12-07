@@ -45,10 +45,16 @@ public struct LightSettings: Sendable
 {
   /// sun height, for the day and night approximation
   public var sunHeight: Float = 0.6
-  /// angular diameter of the sun disk in radians.
-  public var sunAngle: Float = 4 * .pi / 180
+  /// turns the sky's sun and moon around the up axis in radians, zero sets the sun where it always has
+  public var sunAzimuth: Float = 0
+  /// angular diameter of the sun disk in radians, the real sun's half a degree as seen from earth.
+  public var sunAngle: Float = Self.realSunAngle
+  /// the sun's angular diameter from earth, what usdlux and kraken's added suns author
+  public static let realSunAngle: Float = 0.526 * .pi / 180
   /// sun height and sun angle replace the stage's own dome and sun, otherwise they light it as authored.
   public var overridesStageSun = false
+  /// sun angle alone replaces the size of the stage's own sun, which keeps its place in the sky
+  public var overridesSunAngle = false
   /// whether the procedural sky and its sun light the scene, off a flat grey world stands in and stage lights still light as authored
   public var showsSky = true
   /// shadow atlas configuration.
@@ -63,15 +69,55 @@ public struct LightSettings: Sendable
     self.shadow = shadow
   }
 
-  /// the world direction toward the sun or the moon across dusk, the shading and the shadow cascades both follow it
+  /// how far the sky's sun is above the horizon in radians, under zero once it has set
+  public var sunElevation: Float
+  {
+    Akari.Math.radians(min(max(sunHeight + 0.01, -1), 1) * 75)
+  }
+
+  /// how far the sky's moon is above the horizon in radians. it comes up from just under the horizon once the sun has set into
+  /// twilight and stays low like a summer moon, so it shows in a view of the land and leaves a path on the water
+  public var moonElevation: Float
+  {
+    let climb = Akari.Math.saturate((Self.moonRise - sunHeight) / (1 + Self.moonRise))
+    return Akari.Math.radians(climb * (Self.highestMoon + 0.5) - 0.5)
+  }
+
+  /// how far the moon is above the horizon at midnight in degrees
+  public static let highestMoon: Float = 25
+
+  /// the sun height the moon starts rising at, the sun six degrees down and the sky gone to twilight
+  public static let moonRise: Float = -0.09
+
+  /// whether the sky shines its moon rather than its sun, which keeps lighting until it has set into twilight
+  public var moonIsUp: Bool
+  {
+    sunHeight <= Self.moonRise
+  }
+
+  /// the world direction toward the sky's sun, which sets along its own bearing
   public var sunDirection: SIMD3<Float>
   {
-    let height = Akari.Math.saturate(abs(sunHeight) + 0.01)
-    let angle = Akari.Math.radians(height * 75)
-    let c = cos(angle)
-    let sun = Akari.Math.normalize(SIMD3<Float>(0.4 * c, sin(angle), -0.5 * c))
-    let moon = SIMD3<Float>(-sun.x, sun.y, -sun.z)
-    let t = Akari.Math.smoothstep(-0.3, 0.05, sunHeight)
-    return Akari.Math.normalize(moon + (sun - moon) * t)
+    let c = cos(sunElevation)
+    return Akari.Math.normalize(SIMD3<Float>(bearing.x * c, sin(sunElevation), bearing.z * c))
+  }
+
+  /// the world direction toward the sky's moon, which rises opposite the sun
+  public var moonDirection: SIMD3<Float>
+  {
+    let c = cos(moonElevation)
+    return Akari.Math.normalize(SIMD3<Float>(-bearing.x * c, sin(moonElevation), -bearing.z * c))
+  }
+
+  /// the level direction the sky's sun sets toward, turned by the azimuth the same way the sky shader turns it
+  private var bearing: SIMD3<Float>
+  {
+    Self.turn(SIMD3(0.4, 0, -0.5), by: sunAzimuth, around: SIMD3(0, 1, 0))
+  }
+
+  /// turns a level direction around `up` by `azimuth`
+  public static func turn(_ level: SIMD3<Float>, by azimuth: Float, around up: SIMD3<Float>) -> SIMD3<Float>
+  {
+    level * cos(azimuth) + Akari.Math.cross(level, up) * sin(azimuth)
   }
 }

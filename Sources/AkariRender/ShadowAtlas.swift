@@ -71,8 +71,13 @@ public extension Akari
       /// the sun level offset for froxels.
       public var sunLevelBias: Int
 
-      public init(gridWidth: Int, gridHeight: Int, near: Float, far: Float,
-                  inverseProjection: Matrix4, depthTexture: GLuint, sunLevelBias: Int)
+      public init(gridWidth: Int,
+                  gridHeight: Int,
+                  near: Float,
+                  far: Float,
+                  inverseProjection: Matrix4,
+                  depthTexture: GLuint,
+                  sunLevelBias: Int)
       {
         self.gridWidth = gridWidth
         self.gridHeight = gridHeight
@@ -97,7 +102,7 @@ public extension Akari
       /// level bias the shading pick must add.
       public var lodBias: Float = 0
     }
-    
+
     public struct ShadowSunPayload
     {
       let smooth: SIMD3<Float>
@@ -118,6 +123,16 @@ public extension Akari
     var buffers = Akari.GPUBuffers<Buffer>()
     /// per directional view, its tilemap slot when it has tiles to render.
     var renderViewReadback: GLuint = 0
+    /// draws every stale tile in the frame it goes stale rather than spreading them over frames by the budget
+    public var drawsEveryTile = false
+    /// gpu reports in a row that showed no view waiting on the tile budget
+    var backlogClearReports = 0
+    /// whether stale tiles are still waiting on the per frame budget, a host that stops drawing a still view must keep going until they are in
+    public var hasTileBacklog: Bool
+    {
+      renderViewReadback != 0 && backlogClearReports < Self.backlogClearedAfter
+    }
+
     var frames: [Frame] = []
     var ringCursor = 0
     var frame: Frame
@@ -183,7 +198,8 @@ public extension Akari
       var settle = 0
 
       /// steps a level coarser when the pool ran short and finer once finer levels comfortably fit
-      mutating func adapt(short: Bool, fitsFiner: Bool)
+      mutating func adapt(short: Bool,
+                          fitsFiner: Bool)
       {
         sinceDrop &+= 1
         if sinceDrop > 3600 { hold = 60 }
@@ -256,8 +272,12 @@ public extension Akari
       let lightCount = min(lights.count, Self.maxPunctualLights)
       adaptPunctualBias()
 
-      fitViews(camera: camera, lightDirection: lightDirection, sceneBounds: sceneBounds,
-               settings: settings, lights: lights, punctualFarDistance: punctualFarDistance,
+      fitViews(camera: camera,
+               lightDirection: lightDirection,
+               sceneBounds: sceneBounds,
+               settings: settings,
+               lights: lights,
+               punctualFarDistance: punctualFarDistance,
                snapSun: snapSun)
 
       var punctualDirty = punctualHistory.pendingDirty
@@ -273,7 +293,12 @@ public extension Akari
         let staticRedraw = findStaticRedraw(staticCasters)
         if staticRedraw == nil { casterRedraw = .all }
         frameFit.staticRedraw = staticRedraw ?? 0
-        if casterRedraw == .all || !kernels[.tagUpdatePunctual].isBuilt || frameFit.staticRedraw > 0 { punctualDirty = -1 }
+        if casterRedraw == .all
+          || !kernels[.tagUpdatePunctual].isBuilt
+          || frameFit.staticRedraw > 0
+        {
+          punctualDirty = -1
+        }
       }
       else
       {
@@ -286,7 +311,9 @@ public extension Akari
       dispatchTilemapShift(forceFullShift: frameFit.redraw == .all)
       if sceneChanged, case let .boxes(count) = casterRedraw
       {
-        dispatchTagUpdatePunctual(boxCount: count, lights: lights, lightCount: lightCount)
+        dispatchTagUpdatePunctual(boxCount: count,
+                                  lights: lights,
+                                  lightCount: lightCount)
       }
 
       let invView = camera.view.inverse()
@@ -383,7 +410,8 @@ public extension Akari
                        inverseView: inverseView)
       punctualHistory.update(punctualFaces)
       directionalHistory.updateShifts(directional, slots: directionalSlots)
-      uploadLevelParams(directional: directional, directionalSlots: directionalSlots,
+      uploadLevelParams(directional: directional,
+                        directionalSlots: directionalSlots,
                         inverseView: inverseView)
 
       frameFit = FrameFit(directional: directional,
@@ -420,17 +448,24 @@ public extension Akari
                                  redraw: redraw,
                                  staticRedraw: frameFit.staticRedraw)
 
-      // a turned sun or changed static casters redraw in one frame, so no tile ever shows the old shadow beside the new.
-      let atomic = frameFit.sunChanged || frameFit.staticRedraw > 0 || redraw == .all
-      dispatchSelectViews(budget: atomic ? Int(Int32.max) : Self.renderTileBudget)
+      // sun motion refreshes visible stale pages within the frame budget.
+      let atomic = drawsEveryTile
+        || frameFit.staticRedraw > 0
+        || redraw == .all
+      let budget = atomic
+        ? Int(Int32.max)
+        : frameFit.sunChanged ? Self.movingSunTileBudget : Self.renderTileBudget
+      dispatchSelectViews(budget: budget)
       dispatchPageTable()
 
-      let forceDirectional = frameFit.sunChanged || redraw.isNeeded || frameFit.staticRedraw > 0
+      let forceDirectional = redraw.isNeeded || frameFit.staticRedraw > 0
 
-      let drawn = drawViews(staticCaptures: staticCaptures, dynamicCaptures: dynamicCaptures,
+      let drawn = drawViews(staticCaptures: staticCaptures,
+                            dynamicCaptures: dynamicCaptures,
                             dynamicDrawBounds: dynamicDrawBounds,
                             directional: directional,
-                            directionalSlots: directionalSlots, punctualFaces: punctualFaces,
+                            directionalSlots: directionalSlots,
+                            punctualFaces: punctualFaces,
                             forced: forceDirectional ? Set(directionalSlots) : [])
 
       retireDrawn(views: drawn)

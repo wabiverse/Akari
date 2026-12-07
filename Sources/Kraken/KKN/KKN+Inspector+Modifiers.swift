@@ -59,12 +59,12 @@ extension Kraken.Inspector
     modifiers.first { !appliedModifiers.contains($0.name) && !$0.kind.isRefinement }?.name
   }
 
-  /// runs an edit of the stack on the frame queue, evaluates it and reads the prim back
-  private func edit(_ work: @escaping @Sendable (UsdStage, String) -> Void)
+  /// runs a named edit of the modifier stack on the frame queue, evaluates the stack and reads the prim back
+  private func edit(_ name: String, _ work: @escaping @Sendable (UsdStage, String) -> Void)
   {
     guard let path else { return }
 
-    layout?.checkpoint()
+    layout?.checkpoint(name)
     let engine = hydra
     let time = engine.currentTimeCode
     engine.performOnFrameQueue
@@ -78,30 +78,33 @@ extension Kraken.Inspector
 
   func addModifier(_ kind: Kraken.Modifiers.Kind)
   {
-    edit { stage, path in _ = Kraken.Modifiers.add(stage, path, kind) }
+    edit("Add Modifier") { stage, path in _ = Kraken.Modifiers.add(stage, path, kind) }
   }
 
   func removeModifier(_ name: String)
   {
-    edit { stage, path in Kraken.Modifiers.remove(stage, path, name) }
+    edit("Remove \(name)") { stage, path in Kraken.Modifiers.remove(stage, path, name) }
   }
 
   func moveModifier(_ name: String, up: Bool)
   {
-    edit { stage, path in Kraken.Modifiers.move(stage, path, name, up: up) }
+    edit("Move \(name) \(up ? "Up" : "Down")") { stage, path in Kraken.Modifiers.move(stage, path, name, up: up) }
   }
 
   /// bakes the bottom modifier into the mesh, which only reaches the shot when the scene is saved
   func applyModifier(_ name: String)
   {
-    edit { stage, path in Kraken.Modifiers.apply(stage, path, name) }
+    edit("Apply \(name)") { stage, path in Kraken.Modifiers.apply(stage, path, name) }
     layout?.status = "\(name) applies when the scene is saved"
   }
 
   func modifierShown(_ name: String, render: Bool) -> Binding<Bool>
   {
     Binding(get: { self.modifiers.first { $0.name == name }.map { render ? $0.render : $0.viewport } ?? true },
-            set: { on in self.edit { stage, path in Kraken.Modifiers.show(stage, path, name, render: render, on: on) } })
+            set:
+            { on in
+              self.edit("\(on ? "Show" : "Hide") \(name)") { stage, path in Kraken.Modifiers.show(stage, path, name, render: render, on: on) }
+            })
   }
 
   /// one number of one parameter, the row the panel draws it as
@@ -123,7 +126,7 @@ extension Kraken.Inspector
 
               let values = written
               self.modifiers[at].values[parameter.key] = values
-              self.edit { stage, path in Kraken.Modifiers.set(stage, path, name, parameter, values) }
+              self.edit("Set \(name) \(parameter.key)") { stage, path in Kraken.Modifiers.set(stage, path, name, parameter, values) }
             })
   }
 

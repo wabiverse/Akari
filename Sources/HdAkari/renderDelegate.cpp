@@ -410,4 +410,71 @@ HdAkariRenderDelegate::GetDefaultAovDescriptor(TfToken const &name) const
   }
 }
 
+namespace {
+
+/// a setting value the swift engine reported, as the vt value hydra hosts expect
+VtValue SettingValue(int32_t kind, double number, const char *text)
+{
+  switch (kind) {
+    case 0: return VtValue(number != 0.0);
+    case 1: return VtValue(int(number));
+    case 2: return VtValue(float(number));
+    default: return VtValue(std::string(text ? text : ""));
+  }
+}
+
+}  // namespace
+
+HdRenderSettingDescriptorList
+HdAkariRenderSettingDescriptors(void *engine)
+{
+  HdRenderSettingDescriptorList descriptors;
+  if (!engine) return descriptors;
+
+  AKRenderEngineSettingDescriptors(engine, [](const char *key, const char *name, int32_t kind,
+                                              double number, const char *text, void *ctx) {
+    static_cast<HdRenderSettingDescriptorList *>(ctx)->push_back({name, TfToken(key), SettingValue(kind, number, text)});
+  }, &descriptors);
+
+  return descriptors;
+}
+
+HdRenderSettingDescriptorList
+HdAkariRenderDelegate::GetRenderSettingDescriptors() const
+{
+  return HdAkariRenderSettingDescriptors(_renderEngine);
+}
+
+void
+HdAkariRenderDelegate::SetRenderSetting(TfToken const &key, VtValue const &value)
+{
+  // the base keeps the map and bumps the settings version either way
+  HdRenderDelegate::SetRenderSetting(key, value);
+  if (!_renderEngine) return;
+
+  if (value.IsHolding<bool>()) {
+    AKRenderEngineSetSetting(_renderEngine, key.GetText(), 0, value.UncheckedGet<bool>() ? 1.0 : 0.0, nullptr);
+  } else if (value.IsHolding<std::string>()) {
+    AKRenderEngineSetSetting(_renderEngine, key.GetText(), 3, 0.0, value.UncheckedGet<std::string>().c_str());
+  } else if (value.IsHolding<TfToken>()) {
+    AKRenderEngineSetSetting(_renderEngine, key.GetText(), 3, 0.0, value.UncheckedGet<TfToken>().GetText());
+  } else if (value.CanCast<double>()) {
+    AKRenderEngineSetSetting(_renderEngine, key.GetText(), 2, VtValue::Cast<double>(value).UncheckedGet<double>(), nullptr);
+  }
+}
+
+VtValue
+HdAkariRenderDelegate::GetRenderSetting(TfToken const &key) const
+{
+  VtValue live;
+  if (_renderEngine && AKRenderEngineGetSetting(_renderEngine, key.GetText(), [](const char *, const char *, int32_t kind,
+                                                                                  double number, const char *text, void *ctx) {
+        *static_cast<VtValue *>(ctx) = SettingValue(kind, number, text);
+      }, &live)) {
+    return live;
+  }
+
+  return HdRenderDelegate::GetRenderSetting(key);
+}
+
 PXR_NAMESPACE_CLOSE_SCOPE

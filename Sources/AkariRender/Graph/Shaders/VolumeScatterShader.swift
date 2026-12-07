@@ -50,7 +50,6 @@ extension Akari.RenderGraph
     var uniforms: [Declaration]
     {
       Uniforms.iblTint
-      Sampler(EnvCubeBuffer.envCube, .samplerCube)
       Sampler(IrradianceBuffer.irradiance, .samplerCube)
       Uniforms.iblEnabled
       Samplers.shadowAtlas
@@ -61,11 +60,8 @@ extension Akari.RenderGraph
       Uniforms.view
       Uniforms.proj
       Uniforms.invProj
-      Uniforms.sunHeight
       Uniforms.zUp
-      Uniforms.domeEnabled
-      Uniforms.domeSun
-      Uniforms.sunOverride
+      Uniforms.sunIrradiance
       Uniforms.sunDirection
       Uniforms.shadowEnabled
       Uniforms.shadowLevelCount
@@ -104,8 +100,6 @@ extension Akari.RenderGraph
     let fragmentGLSL = #"""
       \#(ShaderLibrary.cameraGLSL)
       const float PI = 3.14159265358979;
-      const float LIGHT_INTENSITY = 3.0;
-      const float MOON_INTENSITY = 0.12;
 
       vec3 toSkySpace(vec3 v)
       {
@@ -164,7 +158,7 @@ extension Akari.RenderGraph
           vec4 page = texelFetch(u_shadow_pagetable, ivec2(tile.y * 32 + tile.x, int(slotOffset.x)), 0);
           if (page.z < 0.5) continue;
           vec3 levelDepth = texelFetch(u_shadow_data, ivec2(5, 96 + i), 0).xyz;
-          float compareDepth = ((lightRel.z + levelDepth.x) * levelDepth.y + levelDepth.z) * 0.5 + 0.5 - u_shadowBias.x;
+          float compareDepth = ((lightRel.z + levelDepth.x) * levelDepth.y + levelDepth.z) * 0.5 + 0.5;
           vec2 frac = fract(tileFloat);
           uint v = texelFetch(u_shadow_atlas, ivec3(int(page.y) * 256 + int(frac.x * 256.0),
                                                     int(frac.y * 256.0), int(page.x)), 0).r;
@@ -258,12 +252,7 @@ extension Akari.RenderGraph
         float froxelFootprint = pixelSizeAt(depth, u_proj, float(grid.y));
 
         vec3 L = normalize(u_sunDirection.xyz);
-        float nightFade = smoothstep(-0.3, 0.05, sunHeight);
-        vec3 skyL = texture(u_envCube_texture, toSkySpace(L)).rgb * u_iblTint.rgb;
-        vec3 dayColor = mix(skyL, vec3(1.0), clamp(sunHeight, 0.0, 1.0));
-        vec3 nightColor = mix(skyL, vec3(0.95, 0.95, 1.00), clamp(-sunHeight, 0.0, 1.0));
-        vec3 sun = mix(mix(mix(nightColor * MOON_INTENSITY, dayColor * LIGHT_INTENSITY, nightFade), u_domeSun.rgb, u_domeEnabled) * u_iblEnabled, u_sunOverride.rgb, u_sunOverride.w);
-        vec3 light = sun * phaseHG(dot(L, rayDir), u_volume.y) * volumeSunShadow(posEye)
+        vec3 light = u_sunIrradiance.rgb * phaseHG(dot(L, rayDir), u_volume.y) * volumeSunShadow(posEye)
                    * volumeTransmittance(frustumExitDistance(posEye, mat3(u_view) * L))
                    + volumeWorldLight(rayDir);
 
@@ -301,8 +290,6 @@ extension Akari.RenderGraph
     let fragmentMSL = #"""
       \#(ShaderLibrary.cameraMSL)
       constexpr constant float PI = 3.14159265358979;
-      constexpr constant float LIGHT_INTENSITY = 3.0;
-      constexpr constant float MOON_INTENSITY = 0.12;
 
       float phaseHG(float cosTheta, float g)
       {
@@ -329,35 +316,7 @@ extension Akari.RenderGraph
         return u.u_volume.w > 0.5 ? exp(-u.u_volume.x * distance) : 1.0;
       }
 
-      float volumeSunShadow(float3 posEye, texture2d_array<uint> atlasTex, texture2d<float> dataTex,
-                            texture2d<float> pageTableTex, constant Uniforms& u)
-      {
-        if (u.u_shadowEnabled < 0.5) return 1.0;
-        float3 lightRel = (u.u_eyeToLightRotation * float4(posEye, 0.0)).xyz;
-        float3 delta = lightRel - u.u_directionalRefOffset.xyz;
-        int lodMin = int(u.u_shadowLodRange.x);
-        float lod = u.u_shadowLodRange.z > 0.5
-          ? log2(length(delta) * (32.0 / (32.0 - 1.0001)) * 2.0)
-          : length(delta.xy) * (32.0 / (32.0 - 2.5001)) / exp2(float(lodMin - 1)) + float(lodMin - 1);
-        int levelCount = int(u.u_shadowLevelCount);
-        int first = clamp(int(ceil(lod + u.u_shadowLodRange.w)), lodMin, int(u.u_shadowLodRange.y)) - lodMin;
-        for (int i = max(min(first + int(u.u_volumeSunLevelBias), levelCount - 1), 0); i < levelCount; ++i) {
-          float4 slotOffset = dataTex.read(uint2(4, 96 + i));
-          float radius = exp2(u.u_shadowLodRange.x + float(i)) * 0.5;
-          float2 tileFloat = ((lightRel.xy + slotOffset.yz) / radius * 0.5 + 0.5) * 32.0;
-          if (any(tileFloat < float2(0.0)) || any(tileFloat >= float2(32.0))) continue;
-          int2 tile = int2(tileFloat);
-          float4 page = pageTableTex.read(uint2(tile.y * 32 + tile.x, int(slotOffset.x)));
-          if (page.z < 0.5) continue;
-          float3 levelDepth = dataTex.read(uint2(5, 96 + i)).xyz;
-          float compareDepth = ((lightRel.z + levelDepth.x) * levelDepth.y + levelDepth.z) * 0.5 + 0.5 - u.u_shadowBias.x;
-          float2 frac = fract(tileFloat);
-          uint v = atlasTex.read(uint2(uint(page.y) * 256u + uint(frac.x * 256.0), uint(frac.y * 256.0)),
-                                 uint(page.x)).r;
-          return v == 0xFFFFFFFFu || compareDepth <= as_type<float>(v) ? 1.0 : 0.0;
-        }
-        return 1.0;
-      }
+      \#(ShaderLibrary.sunVisibilityMSL)
 
       float volumePointShadow(int lightIdx, float3 lL, int startLod, texture2d_array<uint> atlasTex,
                               texture2d<float> dataTex, texture2d<float> pageTableTex, constant Uniforms& u)
@@ -448,15 +407,9 @@ extension Akari.RenderGraph
           float froxelFootprint = pixelSizeAt(depth, u_proj, float(grid.y));
 
           float3 L = normalize(u_sunDirection.xyz);
-          float nightFade = smoothstep(-0.3, 0.05, sunHeight);
-          float3 skyDir = mix(L, float3(L.x, L.z, -L.y), u_zUp);
-          float3 skyL = texture(u_envCube_texture, skyDir).rgb * u_iblTint.rgb;
-          float3 dayColor = mix(skyL, float3(1.0), saturate(sunHeight));
-          float3 nightColor = mix(skyL, float3(0.95, 0.95, 1.00), saturate(-sunHeight));
-          float3 sun = mix(mix(mix(nightColor * MOON_INTENSITY, dayColor * LIGHT_INTENSITY, nightFade), u_domeSun.rgb, u_domeEnabled) * u_iblEnabled, u_sunOverride.rgb, u_sunOverride.w);
           float3x3 viewRot = float3x3(u_view[0].xyz, u_view[1].xyz, u_view[2].xyz);
-          float3 light = sun * u_volumeLook.y * phaseHG(dot(L, rayDir), u_volume.y)
-                       * volumeSunShadow(posEye, u_shadow_atlas, u_shadow_data, u_shadow_pagetable, _u)
+          float3 light = u_sunIrradiance.rgb * u_volumeLook.y * phaseHG(dot(L, rayDir), u_volume.y)
+                       * sunVisibility(posEye, int(u_volumeSunLevelBias), u_shadow_atlas, u_shadow_data, u_shadow_pagetable, _u)
                        * volumeTransmittance(frustumExitDistance(posEye, viewRot * L, _u), _u);
 
           float3 worldAhead = texture(u_irradiance_texture, mix(rayDir, float3(rayDir.x, rayDir.z, -rayDir.y), u_zUp)).rgb * u_iblTint.rgb;

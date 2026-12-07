@@ -63,6 +63,7 @@ extension Akari.RenderGraph
       Samplers.colorAtlas
       Samplers.materialConstants
       Samplers.primStyle
+      Uniforms.proj
       if side == .upscale
       {
         Uniforms.prevViewProj
@@ -99,7 +100,7 @@ extension Akari.RenderGraph
         Attribute<SIMD4<Float>>("a_color", .color)
         Attribute<SIMD3<Float>>("a_normal", .normal)
         Attribute<SIMD2<Float>>("a_uv", .texcoord)
-        Attribute<Float>("a_pad", .pad)
+        Attribute<SIMD4<Float>>("a_tangent", .tangent)
       }
       Stage(.fragment, glsl: ShaderLibrary.metalOnly, msl: fragmentMSL)
     }
@@ -138,6 +139,7 @@ extension Akari.RenderGraph
         """
 
       return #"""
+        \#(ShaderLibrary.cameraMSL)
         \#(ShaderLibrary.styleMSL)
         \#(ShaderLibrary.glassSurfaceMSL)
 
@@ -156,9 +158,9 @@ extension Akari.RenderGraph
 
           \#(match)
 
-          // the normal faces the camera at the front and away from it at the back.
+          // the normal faces the camera at the front and away from it at the back, an orthographic camera looks the same way everywhere
           float3 n = normalize(var.normalEye);
-          bool facing = dot(n, -var.posEye) > 0.0;
+          bool facing = dot(n, towardEye(var.posEye, u_proj)) > 0.0;
           if (facing != \#(side.isFar ? "false" : "true")) n = -n;
 
           \#(side == .upscale ? upscaleOutput : surfaceOutput(surface, normal))

@@ -39,6 +39,7 @@
  * ----------------------------------------------------------------- */
 
 import AkariCore
+import Foundation
 import HdAkari
 
 public extension Akari
@@ -53,9 +54,12 @@ public extension Akari
       s.features.contains(.shadowMaps)
     }
 
-    public func execute(_: inout Akari.GPU.FrameState, _ ctx: Akari.GPU.FrameContext)
+    public func execute(_: inout Akari.GPU.FrameState,
+                        _ ctx: Akari.GPU.FrameContext)
     {
-      ctx.labfx.markShadowPageUsage(camera: ctx.camera, settings: ctx.settings, isFinalRender: ctx.isFinalRender)
+      ctx.labfx.markShadowPageUsage(camera: ctx.camera,
+                                    settings: ctx.settings,
+                                    isFinalRender: ctx.isFinalRender)
       ctx.labfx.renderShadows(renderParam: ctx.renderParam,
                               camera: ctx.camera,
                               settings: ctx.settings,
@@ -75,9 +79,12 @@ public extension Akari
       s.features.contains(.lightProbes)
     }
 
-    public func execute(_: inout Akari.GPU.FrameState, _ ctx: Akari.GPU.FrameContext)
+    public func execute(_: inout Akari.GPU.FrameState,
+                        _ ctx: Akari.GPU.FrameContext)
     {
-      ctx.labfx.updateLightProbes(renderParam: ctx.renderParam, camera: ctx.camera, settings: ctx.settings)
+      ctx.labfx.updateLightProbes(renderParam: ctx.renderParam,
+                                  camera: ctx.camera,
+                                  settings: ctx.settings)
     }
   }
 
@@ -86,7 +93,8 @@ public extension Akari
   {
     public let id: RenderPassID = .geometry
     public init() {}
-    public func execute(_: inout Akari.GPU.FrameState, _ ctx: Akari.GPU.FrameContext)
+    public func execute(_: inout Akari.GPU.FrameState,
+                        _ ctx: Akari.GPU.FrameContext)
     {
       // opens the frame, rerecords changed meshes into the captures and sets the frame's view matrix
       ctx.labfx.beginFrame(width: ctx.target.width,
@@ -112,7 +120,8 @@ public extension Akari
   {
     public let id: RenderPassID = .lighting
     public init() {}
-    public func execute(_ state: inout Akari.GPU.FrameState, _ ctx: Akari.GPU.FrameContext)
+    public func execute(_ state: inout Akari.GPU.FrameState,
+                        _ ctx: Akari.GPU.FrameContext)
     {
       state.declare(.sceneColorHDR,
                     Akari.GPU.RenderTargetDesc(width: ctx.target.width,
@@ -143,12 +152,14 @@ public extension Akari
       s.features.contains(.screenSpaceGI)
     }
 
-    public func execute(_ state: inout Akari.GPU.FrameState, _ ctx: Akari.GPU.FrameContext)
+    public func execute(_ state: inout Akari.GPU.FrameState,
+                        _ ctx: Akari.GPU.FrameContext)
     {
       state.declare(.screenSpaceGI,
                     Akari.GPU.RenderTargetDesc(width: ctx.target.width,
                                                height: ctx.target.height,
-                                               format: .rgba16f, scale: 0.5))
+                                               format: .rgba16f,
+                                               scale: 0.5))
       ctx.labfx.setScreenSpaceGI(maxRoughness: ctx.settings.reflection.maxRoughness)
     }
   }
@@ -163,18 +174,20 @@ public extension Akari
       s.features.contains(.screenSpaceReflections) || s.features.contains(.hardwareRayTracing)
     }
 
-    public func execute(_ state: inout Akari.GPU.FrameState, _ ctx: Akari.GPU.FrameContext)
+    public func execute(_ state: inout Akari.GPU.FrameState,
+                        _ ctx: Akari.GPU.FrameContext)
     {
       state.declare(.reflections,
                     Akari.GPU.RenderTargetDesc(width: ctx.target.width,
                                                height: ctx.target.height,
-                                               format: .rgba16f, scale: 0.5))
+                                               format: .rgba16f,
+                                               scale: 0.5))
       if ctx.settings.features.contains(.screenSpaceReflections)
       {
         ctx.labfx.setScreenSpaceReflections(maxRoughness: ctx.settings.reflection.maxRoughness)
       }
 
-      // todo: hardware rt fill on miss.
+      // TODO: hardware rt fill on miss.
     }
   }
 
@@ -183,7 +196,8 @@ public extension Akari
   {
     public let id: RenderPassID = .transparency
     public init() {}
-    public func execute(_: inout Akari.GPU.FrameState, _: Akari.GPU.FrameContext) {}
+    public func execute(_: inout Akari.GPU.FrameState,
+                        _: Akari.GPU.FrameContext) {}
 
     // todo, forward shade transparent prims back to front
   }
@@ -198,11 +212,13 @@ public extension Akari
       s.features.contains(.volumetrics)
     }
 
-    public func execute(_ state: inout Akari.GPU.FrameState, _ ctx: Akari.GPU.FrameContext)
+    public func execute(_ state: inout Akari.GPU.FrameState,
+                        _ ctx: Akari.GPU.FrameContext)
     {
       let froxelAtlas = Akari.GPU.RenderTargetDesc(width: ctx.target.width,
                                                    height: ctx.target.height,
-                                                   format: .rgba16f, scale: 0.5)
+                                                   format: .rgba16f,
+                                                   scale: 0.5)
       state.declare(.volumeScatter, froxelAtlas)
       state.declare(.volumeIntegrated, froxelAtlas)
       ctx.labfx.setVolumetrics(camera: ctx.camera, volume: ctx.settings.volume)
@@ -219,7 +235,8 @@ public extension Akari
       s.features.contains(.temporalAA)
     }
 
-    public func execute(_ state: inout Akari.GPU.FrameState, _ ctx: Akari.GPU.FrameContext)
+    public func execute(_ state: inout Akari.GPU.FrameState,
+                        _ ctx: Akari.GPU.FrameContext)
     {
       state.declare(.history,
                     Akari.GPU.RenderTargetDesc(width: ctx.target.width,
@@ -242,7 +259,8 @@ public extension Akari
       s.features.contains(.bloom)
     }
 
-    public func execute(_ state: inout Akari.GPU.FrameState, _ ctx: Akari.GPU.FrameContext)
+    public func execute(_ state: inout Akari.GPU.FrameState,
+                        _ ctx: Akari.GPU.FrameContext)
     {
       state.declare(.bloomChain,
                     Akari.GPU.RenderTargetDesc(width: ctx.target.width / 2,
@@ -257,7 +275,8 @@ public extension Akari
   {
     public let id: RenderPassID = .tonemap
     public init() {}
-    public func execute(_: inout Akari.GPU.FrameState, _ ctx: Akari.GPU.FrameContext)
+    public func execute(_: inout Akari.GPU.FrameState,
+                        _ ctx: Akari.GPU.FrameContext)
     {
       // tonemap stage: exposure, view transform, gamma, dither seed.
       ctx.labfx.setTonemap(exposure: ctx.settings.color.exposure,
@@ -278,9 +297,12 @@ public extension Akari
       s.features.contains(.depthOfField)
     }
 
-    public func execute(_: inout Akari.GPU.FrameState, _ ctx: Akari.GPU.FrameContext)
+    public func execute(_: inout Akari.GPU.FrameState,
+                        _ ctx: Akari.GPU.FrameContext)
     {
-      ctx.labfx.setDepthOfField(width: ctx.target.width, exact: ctx.isFinalRender, settings: ctx.settings.depthOfField)
+      ctx.labfx.setDepthOfField(width: ctx.target.width,
+                                exact: ctx.isFinalRender,
+                                settings: ctx.settings.depthOfField)
     }
   }
 
@@ -289,7 +311,8 @@ public extension Akari
   {
     public let id: RenderPassID = .present
     public init() {}
-    public func execute(_: inout Akari.GPU.FrameState, _ ctx: Akari.GPU.FrameContext)
+    public func execute(_: inout Akari.GPU.FrameState,
+                        _ ctx: Akari.GPU.FrameContext)
     {
       // runs the deferred graph, outlines the selection, presents and wraps the color, id and depth into the aovs
       ctx.labfx.present(target: ctx.target,
@@ -303,7 +326,8 @@ public extension Akari
   {
     public let id: RenderPassID = .depthPrepass
     public init() {}
-    public func execute(_ state: inout Akari.GPU.FrameState, _ ctx: Akari.GPU.FrameContext)
+    public func execute(_ state: inout Akari.GPU.FrameState,
+                        _ ctx: Akari.GPU.FrameContext)
     {
       state.declare(.depth, Akari.GPU.RenderTargetDesc(width: ctx.target.width,
                                                        height: ctx.target.height,

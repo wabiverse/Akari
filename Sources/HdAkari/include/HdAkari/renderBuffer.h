@@ -93,10 +93,12 @@ class SWIFT_UNSAFE_REFERENCE HdAkariRenderBuffer final : public HdRenderBuffer
   HdFormat GetFormat() const override { return _format; }
   bool IsMultiSampled() const override { return _multiSampled; }
 
-  // gpu resident only, there is no cpu staging path yet
-  void *Map() override { return nullptr; }
-  void Unmap() override {}
-  bool IsMapped() const override { return false; }
+  /// reads the aov back to the cpu, hydra's selection and picking tasks read ids this way
+  HDAKARI_API
+  void *Map() override;
+
+  void Unmap() override { if (_mappers > 0) --_mappers; }
+  bool IsMapped() const override { return _mappers > 0; }
   bool IsConverged() const override { return true; }
   void Resolve() override {}
 
@@ -138,6 +140,11 @@ class SWIFT_UNSAFE_REFERENCE HdAkariRenderBuffer final : public HdRenderBuffer
   unsigned int _height = 0;
   HdFormat _format = HdFormatInvalid;
   bool _multiSampled = false;
+
+  // page aligned, metal copies into it without a staging buffer
+  void *_mapped = nullptr;
+  size_t _mappedSize = 0;
+  int _mappers = 0;
 };
 
 PXR_NAMESPACE_CLOSE_SCOPE

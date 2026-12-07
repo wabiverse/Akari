@@ -1143,7 +1143,7 @@ extension Kraken.Layout
           DispatchQueue.main.async
           {
             guard let self, sculpt.opening == path else { return }
-            self.checkpoint()
+            self.checkpoint("Load Sculpt")
             self.onStage
             { stage in
               let made = Kraken.SceneEdit.makeMesh(stage, path, Pixar.UsdTimeCode.Default().GetValue())

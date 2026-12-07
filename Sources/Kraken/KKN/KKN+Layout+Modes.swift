@@ -143,7 +143,7 @@ extension Kraken.Layout
     let time = hydra.currentTimeCode
     let selectMode = selectMode
     let converts = !widgets.contains { $0.path == path }
-    if converts { checkpoint() }
+    if converts { checkpoint("Convert to Mesh") }
 
     onStage
     { [self] stage in

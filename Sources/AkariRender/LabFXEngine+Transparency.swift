@@ -113,11 +113,122 @@ extension Akari.LabFXEngine
     var hi: SIMD2<Float>
     var color: SIMD3<Float>
     var roughness: Float
+    var ior: Float = 1.33
     var detail = 0
+    /// the cosine and sine of the sheet's heading on the ground, `lo` and `hi` are measured along it
+    var turn = SIMD2<Float>(1, 0)
+
+    var footprint: Float { (hi.x - lo.x) * (hi.y - lo.y) }
+
+    /// a point on the ground measured along the sheet's heading
+    func local(_ ground: SIMD2<Float>) -> SIMD2<Float>
+    {
+      SIMD2(ground.x * turn.x + ground.y * turn.y, ground.y * turn.x - ground.x * turn.y)
+    }
+
+    /// the box the turned rectangle covers on the ground
+    var groundBox: (lo: SIMD2<Float>, hi: SIMD2<Float>)
+    {
+      let corners = [lo, SIMD2(hi.x, lo.y), hi, SIMD2(lo.x, hi.y)].map
+      {
+        SIMD2($0.x * turn.x - $0.y * turn.y, $0.x * turn.y + $0.y * turn.x)
+      }
+
+      return (corners.reduce(corners[0], pointwiseMin), corners.reduce(corners[0], pointwiseMax))
+    }
+
+    /// how far wind runs over it, its width, what the swell grows with
+    var fetch: Float { max(hi.x - lo.x, hi.y - lo.y) }
   }
 
+  /// a mesh that passes as water and the plane it makes, kept so it can go back to being drawn
+  struct WaterSheet
+  {
+    var mesh: Akari.Geom.Recorder.RawMesh
+    var plane: WaterPlane
+    /// a sheet without a material is only water once something lies under it, a floor stays a floor
+    var needsBed: Bool
+  }
+
+  /// the look of a sea without a material of its own, clear water that refracts and reflects
+  static let ocean: Pixar.HdAkariPxrSurface =
+  {
+    var surface = Pixar.HdAkariPxrSurface()
+    surface.diffuseGain = 0
+    surface.specularFresnelMode = 1
+    surface.specularIor = Pixar.GfVec3f(1.33, 1.33, 1.33)
+    surface.specularRoughness = 0.02
+    surface.reflectionGain = 1
+    surface.refractionGain = 1
+    surface.refractionColor = Pixar.GfVec3f(0.62, 0.86, 0.9)
+    surface.glassIor = 1.33
+    surface.glassRoughness = 0.02
+    return surface
+  }()
+
   /// the water plane `mesh` makes, nil unless it is at least 20 m across with small waves, resting at the median height
-  func waterPlane(_ mesh: Akari.Geom.Recorder.RawMesh) -> WaterPlane?
+  func waterSheet(_ mesh: Akari.Geom.Recorder.RawMesh) -> WaterSheet?
+  {
+    guard mesh.transparent || mesh.unbound, mesh.instances.isEmpty, var plane = waterPlane(mesh) else { return nil }
+
+    if !mesh.transparent
+    {
+      let look = Pixar.HdAkariApproximatePxrSurface(Self.ocean)
+      plane.color = SIMD3(look.color[0], look.color[1], look.color[2])
+      plane.roughness = look.roughness
+      plane.ior = Self.ocean.glassIor
+    }
+
+    return WaterSheet(mesh: mesh, plane: plane, needsBed: !mesh.transparent)
+  }
+
+  /// a mesh's corners in world space, along the ground then up
+  func worldBounds(_ mesh: Akari.Geom.Recorder.RawMesh) -> (lo: SIMD3<Float>, hi: SIMD3<Float>)
+  {
+    var b = [Float](repeating: 0, count: 6)
+    b.withUnsafeMutableBufferPointer { Pixar.HdAkariPointsBounds(mesh.points, $0.baseAddress!) }
+
+    let m = mesh.worldMatrix
+    let up = stageIsZUp ? 2 : 1, across1 = stageIsZUp ? 1 : 2
+    var lo = SIMD3<Float>(repeating: .greatestFiniteMagnitude), hi = -lo
+    for corner in 0 ..< 8
+    {
+      let x = b[corner & 1 == 0 ? 0 : 3], y = b[corner & 2 == 0 ? 1 : 4], z = b[corner & 4 == 0 ? 2 : 5]
+      let world = SIMD3(m[0] * x + m[4] * y + m[8] * z + m[12],
+                        m[1] * x + m[5] * y + m[9] * z + m[13],
+                        m[2] * x + m[6] * y + m[10] * z + m[14])
+      let flat = SIMD3(world[0], world[across1], world[up])
+      lo = pointwiseMin(lo, flat)
+      hi = pointwiseMax(hi, flat)
+    }
+
+    return (lo, hi)
+  }
+
+  /// whether ground dips at least half a meter under `plane` across half its width, a sea floor and not a floor
+  func hasBed(_ plane: WaterPlane, except key: UInt64) -> Bool
+  {
+    let across = max(plane.hi.x - plane.lo.x, plane.hi.y - plane.lo.y)
+    let depth = 0.5 / max(stageMetersPerUnit, 1e-6)
+    let box = plane.groundBox
+    var lo = SIMD2<Float>(repeating: .greatestFiniteMagnitude), hi = -lo
+
+    // a dome or a backdrop wrapping the scene sinks as far as it is wide, sea floors are shallow next to their sea
+    for (other, bed) in waterBeds where other != key
+    {
+      let inside = bed.lo.x <= box.hi.x && box.lo.x <= bed.hi.x && bed.lo.y <= box.hi.y && box.lo.y <= bed.hi.y
+      let sinks = bed.lo.z <= plane.level - depth && plane.level - bed.lo.z <= across * 0.25
+      guard inside, sinks else { continue }
+
+      lo = pointwiseMin(lo, SIMD2(max(bed.lo.x, box.lo.x), max(bed.lo.y, box.lo.y)))
+      hi = pointwiseMax(hi, SIMD2(min(bed.hi.x, box.hi.x), min(bed.hi.y, box.hi.y)))
+    }
+
+    return max(hi.x - lo.x, hi.y - lo.y) >= across * 0.5
+  }
+
+  /// the plane a flat sheet makes, before what it is made of is looked at
+  private func waterPlane(_ mesh: Akari.Geom.Recorder.RawMesh) -> WaterPlane?
   {
     var sample = [Float](repeating: 0, count: 65536 * 3)
     let count = sample.withUnsafeMutableBufferPointer { Pixar.HdAkariPointsSample(mesh.points, $0.baseAddress!, 65536) }
@@ -125,6 +236,13 @@ extension Akari.LabFXEngine
 
     let matrix = mesh.worldMatrix
     let up = stageIsZUp ? 2 : 1, across0 = 0, across1 = stageIsZUp ? 1 : 2
+
+    // the sheet is measured along its own heading, so a turned sea is still a rectangle
+    var sheet = WaterPlane(level: 0, lo: .zero, hi: .zero, color: .zero, roughness: 0)
+    let heading = SIMD2(matrix[across0], matrix[across1])
+    let length = (heading * heading).sum().squareRoot()
+    if length > 1e-6 { sheet.turn = heading / length }
+
     var lo = SIMD2<Float>(repeating: .greatestFiniteMagnitude), hi = -lo
     var heights = [Float](repeating: 0, count: count)
     for index in 0 ..< count
@@ -133,8 +251,9 @@ extension Akari.LabFXEngine
       let world = SIMD3(matrix[0] * local.x + matrix[4] * local.y + matrix[8] * local.z + matrix[12],
                         matrix[1] * local.x + matrix[5] * local.y + matrix[9] * local.z + matrix[13],
                         matrix[2] * local.x + matrix[6] * local.y + matrix[10] * local.z + matrix[14])
-      lo = pointwiseMin(lo, SIMD2(world[across0], world[across1]))
-      hi = pointwiseMax(hi, SIMD2(world[across0], world[across1]))
+      let along = sheet.local(SIMD2(world[across0], world[across1]))
+      lo = pointwiseMin(lo, along)
+      hi = pointwiseMax(hi, along)
       heights[index] = world[up]
     }
 
@@ -143,8 +262,43 @@ extension Akari.LabFXEngine
     let swell = heights[count * 19 / 20] - heights[count / 20]
     guard across * stageMetersPerUnit >= 20, swell <= across * 0.02 else { return nil }
 
+    // the composite shades the whole rectangle, so a winding river or a pond in a big box is not a plane
+    let footprint = (hi.x - lo.x) * (hi.y - lo.y)
+    guard footprint > 0, waterCoverage(mesh, across: (across0, across1)) >= footprint * 0.9 else { return nil }
+
     return WaterPlane(level: heights[count / 2], lo: lo, hi: hi, color: mesh.color, roughness: mesh.roughness,
-                      detail: mesh.points.size())
+                      detail: mesh.points.size(), turn: sheet.turn)
+  }
+
+  /// the area `mesh` covers seen from above, from up to 65536 of its triangles
+  private func waterCoverage(_ mesh: Akari.Geom.Recorder.RawMesh, across: (Int, Int)) -> Float
+  {
+    let count = mesh.points.size(), triangles = mesh.tris.size()
+    guard triangles > 0 else { return 0 }
+
+    let m = mesh.worldMatrix
+    let stride = max(1, triangles / 65536)
+    var area: Float = 0
+    for index in Swift.stride(from: 0, to: triangles, by: stride)
+    {
+      let tri = mesh.tris[index]
+      let corners = [Int(tri[0]), Int(tri[1]), Int(tri[2])]
+      guard corners.allSatisfy({ $0 >= 0 && $0 < count }) else { continue }
+
+      let flat = corners.map
+      { corner -> SIMD2<Float> in
+        let p = mesh.points[corner]
+        let world = SIMD3(m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12],
+                          m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13],
+                          m[2] * p[0] + m[6] * p[1] + m[10] * p[2] + m[14])
+        return SIMD2(world[across.0], world[across.1])
+      }
+
+      let a = flat[1] - flat[0], b = flat[2] - flat[0]
+      area += abs(a.x * b.y - a.y * b.x) * 0.5
+    }
+
+    return area * Float(stride)
   }
 
   func applyTransparency(projection: Akari.Matrix4, view: Akari.Matrix4)
@@ -162,10 +316,12 @@ extension Akari.LabFXEngine
     setVector(.transparency, SIMD4(stageMetersPerUnit, Self.transparencyIOR, 0.6, Float(projection[1, 1])))
 
     let plane = water ?? WaterPlane(level: 0, lo: .zero, hi: .zero, color: .zero, roughness: 0)
-    setVector(.water, SIMD4(plane.level, water == nil ? 0 : 1, 1.33, plane.roughness))
+    setVector(.water, SIMD4(plane.level, water == nil ? 0 : 1, plane.ior, plane.roughness))
     setVector(.waterColor, SIMD4(plane.color, stageMetersPerUnit))
     setVector(.waterBounds, SIMD4(plane.lo.x, plane.lo.y, plane.hi.x, plane.hi.y))
-    setVector(.waterWaves, SIMD4(Float(transparency.waterTime.truncatingRemainder(dividingBy: 3600)), 0, causticLightSample == nil ? 0 : 1, 0))
+    setVector(.waterTurn, SIMD4(plane.turn.x, plane.turn.y, 0, 0))
+    setVector(.waterWaves, SIMD4(Float(transparency.waterTime.truncatingRemainder(dividingBy: 3600)), 0, causticLightSample == nil ? 0 : 1,
+                                 plane.fetch * stageMetersPerUnit))
     setMatrix(.waterView, view)
     setMatrix(.waterInvView, view.inverse())
   }

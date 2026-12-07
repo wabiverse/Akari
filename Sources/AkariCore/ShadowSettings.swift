@@ -43,8 +43,6 @@ public struct ShadowSettings: Sendable
 {
   /// reach of the sun's shadow in meters, measured from the camera.
   public var maxDistance: Float = 30
-  /// constant offset applied to the comparison depth.
-  public var depthBias: Float = 0.0015
   /// extra offset as surfaces turn away from the light.
   public var normalBias: Float = 0.04
 

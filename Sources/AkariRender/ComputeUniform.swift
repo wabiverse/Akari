@@ -69,6 +69,8 @@ extension Akari
     case glassWater = "u_glassWater"
     case glassWaterBounds = "u_glassWaterBounds"
     case glassWaterWaves = "u_glassWaterWaves"
+    case waterOcean = "u_waterOcean"
+    case glassWaterTurn = "u_glassWaterTurn"
     case glassSlots = "u_glassSlots"
     case glassSun = "u_glassSun"
     case grid

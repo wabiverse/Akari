@@ -64,6 +64,9 @@ class HdAkariScene;
 class HdAkariTextureAtlas;
 
 /// the hydra render delegate for akari, a thin adapter forwarding to the swift `Akari.RenderDelegate` and holding hydra's per renderer state
+/// the settings of a swift `Akari.RenderEngine`, each with the value it draws with now as its default
+HDAKARI_API HdRenderSettingDescriptorList HdAkariRenderSettingDescriptors(void *engine);
+
 class HdAkariRenderDelegate final : public HdRenderDelegate
 {
 public:
@@ -111,6 +114,11 @@ public:
   HDAKARI_API void CommitResources(HdChangeTracker *tracker) override;
 
   HDAKARI_API HdAovDescriptor GetDefaultAovDescriptor(TfToken const &name) const override;
+
+  /// the swift engine's settings, read and written live so hosts like usdview show what akari draws with
+  HDAKARI_API HdRenderSettingDescriptorList GetRenderSettingDescriptors() const override;
+  HDAKARI_API void SetRenderSetting(TfToken const &key, VtValue const &value) override;
+  HDAKARI_API VtValue GetRenderSetting(TfToken const &key) const override;
 
 private:
   void _Initialize();

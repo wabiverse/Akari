@@ -71,6 +71,8 @@ public extension Akari
     {
       public var sunDirection: SIMD3<Float>
       public var sunHeight: Float
+      /// turns the default sky's sun, which the sky layer bakes from like the height
+      public var sunAzimuth: Float
       public var zUp: Bool
       public var iblEnabled: Bool
       /// the sun's color when `w` is 2, the procedural sky's scaled by `w` otherwise.
@@ -242,6 +244,8 @@ public extension Akari
     public var plannedSunDirections: [SIMD3<Float>] = []
     /// whether planned sun directions may bake now.
     public var bakesAhead = true
+    /// viewport playback reuses cached sun directions instead of baking a missing direction on demand.
+    var allowsOnDemandSunBakes = true
     var skyKey: SkyKey?
     var localKey: [SIMD4<Float>]?
     var combineKey: CombineKey?
@@ -655,7 +659,7 @@ public extension Akari
 
     private func fail(_ message: String) -> Bool
     {
-      print("[akari/probes] \(message), light probes disabled")
+      Akari.Log.error("probes", "\(message), light probes disabled")
       release()
       failed = true
       return false

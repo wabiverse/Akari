@@ -83,6 +83,12 @@ extension Akari.ShadowAtlas
   static let instanceMinTexels: Float = 0.5
   /// the most static redraws a frame, the rest wait on their coarser level, tiles dynamic casters moved over always draw
   static let renderTileBudget = 64
+  /// visible stale pages refreshed while the sun moves
+  static let movingSunTileBudget = 256
+  /// set on a view's published render slot when its stale tiles outnumber the frame's budget
+  static let backlogBit: UInt32 = 0x8000_0000
+  /// reports in a row without a backlog before the tiles count as all drawn
+  static let backlogClearedAfter = 4
   /// moved caster boxes tracked per frame, past this neighbors are merged.
   static let maxMovedCasters = 4096
 

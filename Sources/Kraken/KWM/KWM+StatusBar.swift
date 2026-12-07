@@ -94,6 +94,11 @@ extension Kraken
       private var bake: Akari.RenderEngine.ProbeBake?
       private var tick = 0
 
+      /// the newest report from the message bus. errors stay up longer than other reports
+      private var report: MessageBus.Report?
+      private var reportRect = NSRect.zero
+      private var subscription: MessageBus.Subscription?
+
       override init(frame: NSRect)
       {
         super.init(frame: frame)
@@ -101,6 +106,29 @@ extension Kraken
         let timer = Timer(timeInterval: 0.1, target: self, selector: #selector(refresh), userInfo: nil, repeats: true)
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
+
+        subscription = MessageBus.shared.subscribe
+        { [weak self] report in
+          self?.report = report
+          self?.needsDisplay = true
+        }
+      }
+
+      /// how long the newest report stays in the status bar
+      private var reportShown: Bool
+      {
+        guard let report else { return false }
+
+        return Date().timeIntervalSince(report.time) < (report.level == .error ? 12 : 5)
+      }
+
+      /// a click on the report opens the info log, the way a click on a report does in other apps
+      override func mouseDown(with event: NSEvent)
+      {
+        let point = convert(event.locationInWindow, from: nil)
+        guard reportShown, reportRect.contains(point) else { return super.mouseDown(with: event) }
+
+        InfoLog.show()
       }
 
       @available(*, unavailable)
@@ -238,6 +266,9 @@ extension Kraken
           changed = true
         }
 
+        // the report fades out of the bar on a timer, so the bar redraws once more when it expires
+        if report != nil, !reportShown, reportRect != .zero { changed = true }
+
         tick += 1
         if changed { needsDisplay = true }
       }
@@ -315,11 +346,39 @@ extension Kraken
         let size = (memory as NSString).size(withAttributes: Self.digits)
         let memoryX = bounds.width - size.width - 10
         (memory as NSString).draw(at: NSPoint(x: memoryX, y: (Self.height - size.height) / 2), withAttributes: Self.digits)
-        if let bake { drawBake(bake, endingAt: memoryX - 18) }
+
+        var right = memoryX - 18
+        if let bake { right = drawBake(bake, endingAt: right) - 18 }
+
+        reportRect = .zero
+        if reportShown, let report { drawReport(report, endingAt: right, after: x) }
       }
 
-      /// the light probe bake's progress, a label and a bar left of the memory readout
-      private func drawBake(_ bake: Akari.RenderEngine.ProbeBake, endingAt right: CGFloat)
+      /// draws the newest report with a colored dot, right aligned before the bake progress and memory readout
+      private func drawReport(_ report: MessageBus.Report, endingAt right: CGFloat, after left: CGFloat)
+      {
+        let color = InfoLog.color(of: report)
+        let repeats = report.count > 1 ? "  ×\(report.count)" : ""
+        let label = (report.text + repeats) as NSString
+        let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: color]
+
+        let size = label.size(withAttributes: attributes)
+        let width = min(size.width, max(right - left - 24, 0))
+        guard width > 40 else { return }
+
+        let textX = right - width
+        let dot = NSRect(x: textX - 12, y: (Self.height - 6) / 2, width: 6, height: 6)
+        color.setFill()
+        NSBezierPath(ovalIn: dot).fill()
+
+        let box = NSRect(x: textX, y: (Self.height - size.height) / 2, width: width, height: size.height)
+        label.draw(with: box, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attributes)
+        reportRect = NSRect(x: dot.minX - 4, y: 0, width: right - dot.minX + 4, height: Self.height)
+      }
+
+      /// draws the light probe bake progress as a label and a bar left of the memory readout, and returns where it starts
+      @discardableResult
+      private func drawBake(_ bake: Akari.RenderEngine.ProbeBake, endingAt right: CGFloat) -> CGFloat
       {
         let bar = NSRect(x: right - 80, y: (Self.height - 4) / 2, width: 80, height: 4)
         Self.track.setFill()
@@ -331,6 +390,8 @@ extension Kraken
         let label = "Baking light probes \(bake.done)/\(bake.total)" as NSString
         let size = label.size(withAttributes: Self.digits)
         label.draw(at: NSPoint(x: bar.minX - size.width - 8, y: (Self.height - size.height) / 2), withAttributes: Self.digits)
+
+        return bar.minX - size.width - 8
       }
     }
   #endif

@@ -57,10 +57,13 @@ extension Akari.ShadowAtlas
   }
 
   /// the forced views and those the gpu reported tiles for, static captures redraw only stale static pages, which seed the dynamic draws
-  func drawViews(staticCaptures: [OpaquePointer], dynamicCaptures: [OpaquePointer],
+  func drawViews(staticCaptures: [OpaquePointer],
+                 dynamicCaptures: [OpaquePointer],
                  dynamicDrawBounds: [[Float]?],
-                 directional: [Cascade], directionalSlots: [Int],
-                 punctualFaces: [[PunctualFace]], forced: Set<Int>) -> [Int]
+                 directional: [Cascade],
+                 directionalSlots: [Int],
+                 punctualFaces: [[PunctualFace]],
+                 forced: Set<Int>) -> [Int]
   {
     let captures = staticCaptures + dynamicCaptures
     let rects = staticCaptures.map { _ in buffers[.renderRectStatic] } + dynamicCaptures.map { _ in buffers[.renderRect] }
@@ -68,8 +71,10 @@ extension Akari.ShadowAtlas
     let lightCount = punctualFaces.prefix(while: { $0.count == Self.facesPerLight }).count
     let punctualViews = Self.punctualViewBase ..< Self.punctualViewBase
       + lightCount * Self.facesPerLight * Self.lodCount
-    let views = selectViews(directional: directional, directionalSlots: directionalSlots,
-                            punctualViews: punctualViews, forced: forced)
+    let views = selectViews(directional: directional,
+                            directionalSlots: directionalSlots,
+                            punctualViews: punctualViews,
+                            forced: forced)
     guard !views.isEmpty else { return [] }
 
     func viewProjection(_ view: Int) -> Akari.Matrix4
@@ -83,28 +88,52 @@ extension Akari.ShadowAtlas
     let punctualSelected = views.filter { $0 >= Self.punctualViewBase }
 
     // draws each mesh once per shadow view it lands in, or into every view of a group when that isn't possible
-    let bounded = captures.indices.map { ensureDrawBounds(capture: captures[$0], culling: $0, bounds: drawBounds[$0]) }
+    let bounded = captures.indices.map
+    {
+      ensureDrawBounds(capture: captures[$0],
+                       culling: $0,
+                       bounds: drawBounds[$0])
+    }
     var runs: [[Int]] = []
     var culled = [Bool](repeating: true, count: captures.count)
     var instanced = bounded.allSatisfy(\.self)
-      && cullPerView(captures: captures, rects: rects, views: views, slot: 0, viewProjection: viewProjection)
+      && cullPerView(captures: captures,
+                     rects: rects,
+                     views: views,
+                     slot: 0,
+                     viewProjection: viewProjection)
     if !instanced
     {
       runs = Self.buildRuns(views.filter { $0 < Self.punctualViewBase })
-      culled = cullRuns(captures: captures, rects: rects, drawBounds: drawBounds, runs: runs, viewProjection: viewProjection)
-      instanced = culled.allSatisfy(\.self) &&
-        !punctualSelected.isEmpty &&
-        cullPerView(captures: captures, rects: rects, views: punctualSelected, slot: runs.count,
+      culled = cullRuns(captures: captures,
+                        rects: rects,
+                        drawBounds: drawBounds,
+                        runs: runs,
+                        viewProjection: viewProjection)
+      instanced = culled.allSatisfy(\.self)
+        &&
+        !punctualSelected.isEmpty
+        &&
+        cullPerView(captures: captures,
+                    rects: rects,
+                    views: punctualSelected,
+                    slot: runs.count,
                     viewProjection: viewProjection)
       if !instanced, !punctualSelected.isEmpty
       {
         runs += Self.buildRuns(punctualSelected)
-        culled = cullRuns(captures: captures, rects: rects, drawBounds: drawBounds, runs: runs, viewProjection: viewProjection)
+        culled = cullRuns(captures: captures,
+                          rects: rects,
+                          drawBounds: drawBounds,
+                          runs: runs,
+                          viewProjection: viewProjection)
       }
     }
 
-
-    let instancesCulled = cullInstances(captures: captures, rects: rects, runs: runs, culled: culled,
+    let instancesCulled = cullInstances(captures: captures,
+                                        rects: rects,
+                                        runs: runs,
+                                        culled: culled,
                                         viewProjection: viewProjection)
 
     // every run's cull of a capture runs as one pass.
@@ -113,20 +142,34 @@ extension Akari.ShadowAtlas
       labgl.captureFlushInstanceCulls(capture)
     }
 
-    let plan = DrawPlan(captures: captures, runs: runs, culled: culled, instancesCulled: instancesCulled,
-                        instanced: instanced, viewProjection: viewProjection)
+    let plan = DrawPlan(captures: captures,
+                        runs: runs,
+                        culled: culled,
+                        instancesCulled: instancesCulled,
+                        instanced: instanced,
+                        viewProjection: viewProjection)
     dispatchPageClear()
-    drawPass(plan, 0 ..< staticCaptures.count, into: staticAtlas,
-             renderMap: buffers[.renderMapStatic], renderRect: buffers[.renderRectStatic], alphaTest: true)
+    drawPass(plan,
+             0 ..< staticCaptures.count,
+             into: staticAtlas,
+             renderMap: buffers[.renderMapStatic],
+             renderRect: buffers[.renderRectStatic],
+             alphaTest: true)
     dispatchPageCopy()
-    drawPass(plan, staticCaptures.count ..< captures.count, into: atlas,
-             renderMap: buffers[.renderMap], renderRect: buffers[.renderRect], alphaTest: false)
+    drawPass(plan,
+             staticCaptures.count ..< captures.count,
+             into: atlas,
+             renderMap: buffers[.renderMap],
+             renderRect: buffers[.renderRect],
+             alphaTest: false)
 
     return views
   }
 
   /// every view, or once the gpu has reported, the forced ones and those with tiles to render.
-  private func selectViews(directional: [Cascade], directionalSlots: [Int], punctualViews: Range<Int>,
+  private func selectViews(directional: [Cascade],
+                           directionalSlots: [Int],
+                           punctualViews: Range<Int>,
                            forced: Set<Int>) -> [Int]
   {
     var views = Array(directional.indices) + Array(punctualViews)
@@ -140,8 +183,12 @@ extension Akari.ShadowAtlas
       var dirty = Set<UInt32>()
       for i in 0 ..< Self.maxDirectionalTilemaps where published[i] != .max
       {
-        dirty.insert(published[i])
+        dirty.insert(published[i] & ~Self.backlogBit)
       }
+
+      // the readback trails the gpu by a few frames, so a backlog only counts as cleared once several reports in a row show none
+      let backlogged = (0 ..< Self.maxViews).contains { published[$0] != .max && published[$0] & Self.backlogBit != 0 }
+      backlogClearReports = backlogged ? 0 : min(backlogClearReports + 1, Self.backlogClearedAfter)
 
       views = directional.indices.filter
       {
@@ -156,7 +203,10 @@ extension Akari.ShadowAtlas
   }
 
   /// a capture of gpu instanced draws has no per draw bounds, its instances are culled to each run instead.
-  private func cullInstances(captures: [OpaquePointer], rects: [GLuint], runs: [[Int]], culled: [Bool],
+  private func cullInstances(captures: [OpaquePointer],
+                             rects: [GLuint],
+                             runs: [[Int]],
+                             culled: [Bool],
                              viewProjection: (Int) -> Akari.Matrix4) -> [[Bool]]
   {
     let res = GLsizei(Self.tilemapRes * Self.pageResolution)
@@ -182,24 +232,42 @@ extension Akari.ShadowAtlas
 
         return matrices.withUnsafeBytes
         { views in
-          labgl.captureCullInstances(captures[i], viewProjections: views.baseAddress!.assumingMemoryBound(to: Float.self),
-                                     pixelScales: pixelScales, viewCount: UInt32(matrices.count),
-                                     minPixels: Self.instanceMinTexels, rects: rects[i],
-                                     rectIndices: runs[r].map { Int32($0) }, rectGrids: grids, slot: UInt32(r + 1)) != 0
+          labgl.captureCullInstances(captures[i],
+                                     viewProjections: views.baseAddress!.assumingMemoryBound(to: Float.self),
+                                     pixelScales: pixelScales,
+                                     viewCount: UInt32(matrices.count),
+                                     minPixels: Self.instanceMinTexels,
+                                     rects: rects[i],
+                                     rectIndices: runs[r].map { Int32($0) },
+                                     rectGrids: grids,
+                                     slot: UInt32(r + 1)) != 0
         }
       }
     }
   }
 
-  private func drawPass(_ plan: DrawPlan, _ indices: Range<Int>, into image: GLuint, renderMap: GLuint, renderRect: GLuint,
+  private func drawPass(_ plan: DrawPlan,
+                        _ indices: Range<Int>,
+                        into image: GLuint,
+                        renderMap: GLuint,
+                        renderRect: GLuint,
                         alphaTest: Bool)
   {
     guard !indices.isEmpty else { return }
     let res = GLsizei(Self.tilemapRes * Self.pageResolution)
     beginAtlasPass()
-    gl.viewport(x: 0, y: 0, width: res, height: res)
-    gl.scissor(x: 0, y: 0, width: res, height: res)
-    bindDepthShader(into: image, renderMap: renderMap, renderRect: renderRect, alphaTest: alphaTest)
+    gl.viewport(x: 0,
+                y: 0,
+                width: res,
+                height: res)
+    gl.scissor(x: 0,
+               y: 0,
+               width: res,
+               height: res)
+    bindDepthShader(into: image,
+                    renderMap: renderMap,
+                    renderRect: renderRect,
+                    alphaTest: alphaTest)
     uploadViewTransforms(plan)
     for (r, run) in plan.runs.enumerated()
     {
@@ -211,14 +279,30 @@ extension Akari.ShadowAtlas
           ? Int32(res)
           : Int32((Self.tilemapRes >> ((view - Self.punctualViewBase) % Self.lodCount)) * Self.pageResolution)
         plan.viewProjection(view).withUnsafeFloats { transforms.append(contentsOf: $0) }
-        viewports += [0, 0, viewRes, viewRes]
+        viewports += [
+          0,
+          0,
+          viewRes,
+          viewRes,
+        ]
       }
 
-      setAmplification(transforms: transforms, viewports: viewports, viewBase: Int32(run[0]), count: run.count)
+      setAmplification(transforms: transforms,
+                       viewports: viewports,
+                       viewBase: Int32(run[0]),
+                       count: run.count)
       for i in indices
       {
-        if plan.culled[i] { labgl.capturePlaybackCulled(plan.captures[i], slot: UInt32(r + Self.cullSlotBase)) }
-        else if plan.instancesCulled[i][r] { labgl.capturePlaybackInstancesCulled(plan.captures[i], slot: UInt32(r + 1)) }
+        if plan.culled[i]
+        {
+          labgl.capturePlaybackCulled(plan.captures[i],
+                                      slot: UInt32(r + Self.cullSlotBase))
+        }
+        else if plan.instancesCulled[i][r]
+        {
+          labgl.capturePlaybackInstancesCulled(plan.captures[i],
+                                               slot: UInt32(r + 1))
+        }
         else { labgl.capturePlaybackIndirectDraws(plan.captures[i]) }
       }
 
@@ -234,11 +318,18 @@ extension Akari.ShadowAtlas
     endAtlasPass()
   }
 
-  private func bindDepthShader(into image: GLuint, renderMap: GLuint, renderRect: GLuint, alphaTest: Bool)
+  private func bindDepthShader(into image: GLuint,
+                               renderMap: GLuint,
+                               renderRect: GLuint,
+                               alphaTest: Bool)
   {
     gl.useShader(depthShader)
-    gl.setShaderBuffer(depthShader, index: 0, buffer: renderMap)
-    gl.setShaderImageArgument(depthShader, bufferIndex: 1, texture: image)
+    gl.setShaderBuffer(depthShader,
+                       index: 0,
+                       buffer: renderMap)
+    gl.setShaderImageArgument(depthShader,
+                              bufferIndex: 1,
+                              texture: image)
 
     // labgl lays uniforms out in first set order, the order of `U`
     let test: Int32 = (alphaTest && materialAtlas != 0 ? 1 : 0) | (styles != 0 ? 2 : 0)
@@ -248,19 +339,33 @@ extension Akari.ShadowAtlas
     gl.setShaderUniform(depthShader, .glassSlots, Int32(bitPattern: glassSlots))
     if test & 1 != 0
     {
-      gl.setShaderImageArgument(depthShader, bufferIndex: 5, texture: materialConstants != 0 ? materialConstants : materialAtlas)
-      gl.setShaderImageArgument(depthShader, bufferIndex: 6, texture: materialAtlas)
+      gl.setShaderImageArgument(depthShader,
+                                bufferIndex: 5,
+                                texture: materialConstants != 0 ? materialConstants : materialAtlas)
+      gl.setShaderImageArgument(depthShader,
+                                bufferIndex: 6,
+                                texture: materialAtlas)
     }
 
     if test & 2 != 0
     {
-      gl.setShaderImageArgument(depthShader, bufferIndex: 7, texture: styles)
+      gl.setShaderImageArgument(depthShader,
+                                bufferIndex: 7,
+                                texture: styles)
     }
 
-    gl.setShaderBuffer(depthShader, index: 4, buffer: frame[.slotOfView])
-    gl.setShaderVertexBuffer(depthShader, index: 5, buffer: renderRect)
-    gl.setShaderVertexBuffer(depthShader, index: 7, buffer: frame[.viewXf])
-    gl.setShaderVertexBuffer(depthShader, index: 8, buffer: frame[.viewXf])
+    gl.setShaderBuffer(depthShader,
+                       index: 4,
+                       buffer: frame[.slotOfView])
+    gl.setShaderVertexBuffer(depthShader,
+                             index: 5,
+                             buffer: renderRect)
+    gl.setShaderVertexBuffer(depthShader,
+                             index: 7,
+                             buffer: frame[.viewXf])
+    gl.setShaderVertexBuffer(depthShader,
+                             index: 8,
+                             buffer: frame[.viewXf])
   }
 
   private func uploadViewTransforms(_ plan: DrawPlan)
@@ -280,14 +385,26 @@ extension Akari.ShadowAtlas
   }
 
   /// views culled per instance, each instance drawing to its own view.
-  private func drawInstanced(_ plan: DrawPlan, _ indices: Range<Int>, res: GLsizei)
+  private func drawInstanced(_ plan: DrawPlan,
+                             _ indices: Range<Int>,
+                             res: GLsizei)
   {
     var identity: [Float] = []
     Akari.Matrix4.identity.withUnsafeFloats { identity.append(contentsOf: $0) }
-    setAmplification(transforms: identity, viewports: [0, 0, Int32(res), Int32(res)], viewBase: -1, count: 1)
+    setAmplification(transforms: identity,
+                     viewports: [
+                       0,
+                       0,
+                       Int32(res),
+                       Int32(res),
+                     ],
+                     viewBase: -1,
+                     count: 1)
     for i in indices
     {
-      gl.setShaderVertexBuffer(depthShader, index: 8, buffer: culling[i].instanceView)
+      gl.setShaderVertexBuffer(depthShader,
+                               index: 8,
+                               buffer: culling[i].instanceView)
       labgl.capturePlaybackCulled(plan.captures[i], slot: UInt32(plan.runs.count + Self.cullSlotBase))
     }
 
@@ -324,20 +441,26 @@ extension Akari.ShadowAtlas
     return runs
   }
 
-  private func setAmplification(transforms: [Float], viewports: [Int32], viewBase: Int32, count: Int)
+  private func setAmplification(transforms: [Float],
+                                viewports: [Int32],
+                                viewBase: Int32,
+                                count: Int)
   {
     transforms.withUnsafeBufferPointer
     { buf in
       gl.instanceTransformsData(handle: amplification.views,
                                 size: GLsizei(buf.count * MemoryLayout<Float>.size),
-                                transforms: buf.baseAddress, cullRadius: 0, usage: GL_STATIC_DRAW)
+                                transforms: buf.baseAddress,
+                                cullRadius: 0,
+                                usage: GL_STATIC_DRAW)
     }
 
     viewports.withUnsafeBufferPointer
     { buf in
       gl.instanceViewportsData(handle: amplification.viewports,
                                size: GLsizei(buf.count * MemoryLayout<Int32>.size),
-                               viewports: buf.baseAddress, usage: GL_STATIC_DRAW)
+                               viewports: buf.baseAddress,
+                               usage: GL_STATIC_DRAW)
     }
 
     gl.setShaderUniform(depthShader, .viewBase, viewBase)
@@ -346,12 +469,20 @@ extension Akari.ShadowAtlas
                               count: GLsizei(count))
   }
 
-  private func cullRuns(captures: [OpaquePointer], rects: [GLuint], drawBounds: [[Float]?], runs: [[Int]],
+  private func cullRuns(captures: [OpaquePointer],
+                        rects: [GLuint],
+                        drawBounds: [[Float]?],
+                        runs: [[Int]],
                         viewProjection: (Int) -> Akari.Matrix4) -> [Bool]
   {
     let none = [Bool](repeating: false, count: captures.count)
     guard kernels[.cull].isBuilt, runs.count <= Self.maxRuns else { return none }
-    var culled = captures.indices.map { ensureDrawBounds(capture: captures[$0], culling: $0, bounds: drawBounds[$0]) }
+    var culled = captures.indices.map
+    {
+      ensureDrawBounds(capture: captures[$0],
+                       culling: $0,
+                       bounds: drawBounds[$0])
+    }
 
     guard !runs.isEmpty else { return culled }
 
@@ -383,15 +514,24 @@ extension Akari.ShadowAtlas
     let kernel = kernels[.cull]
     for (i, (capture, entry)) in zip(captures, culling).enumerated() where culled[i]
     {
-      kernel.set(.params, SIMD4<Int32>(Int32(entry.count), Int32(runs.count), 0, 0))
-      kernel.bind(entry.bounds, frame[.runViews], frame[.runXf], rects[i], entry.visibility)
+      kernel.set(.params, SIMD4<Int32>(Int32(entry.count),
+                                       Int32(runs.count),
+                                       0,
+                                       0))
+      kernel.bind(entry.bounds,
+                  frame[.runViews],
+                  frame[.runXf],
+                  rects[i],
+                  entry.visibility)
       kernel.dispatch((entry.count * runs.count + 63) / 64)
 
       for r in runs.indices
       {
-        guard labgl.captureEncodeCulled(capture, visibility: entry.visibility,
+        guard labgl.captureEncodeCulled(capture,
+                                        visibility: entry.visibility,
                                         offset: Int32(r * entry.count * MemoryLayout<UInt32>.size),
-                                        slot: UInt32(r + Self.cullSlotBase), instanceStride: 0) != 0
+                                        slot: UInt32(r + Self.cullSlotBase),
+                                        instanceStride: 0) != 0
         else
         {
           culled[i] = false
@@ -404,7 +544,10 @@ extension Akari.ShadowAtlas
   }
 
   /// culls each draw against `views`, writing its instance count and the view for each instance.
-  private func cullPerView(captures: [OpaquePointer], rects: [GLuint], views: [Int], slot: Int,
+  private func cullPerView(captures: [OpaquePointer],
+                           rects: [GLuint],
+                           views: [Int],
+                           slot: Int,
                            viewProjection: (Int) -> Akari.Matrix4) -> Bool
   {
     guard
@@ -433,8 +576,16 @@ extension Akari.ShadowAtlas
     let kernel = kernels[.cullPunctual]
     for (i, (capture, entry)) in zip(captures, culling).enumerated()
     {
-      kernel.set(.params, SIMD4<Int32>(Int32(entry.count), Int32(views.count), Int32(slot * entry.count), 0))
-      kernel.bind(entry.bounds, frame[.punctualViews], frame[.viewXf], rects[i], entry.visibility, entry.instanceView)
+      kernel.set(.params, SIMD4<Int32>(Int32(entry.count),
+                                       Int32(views.count),
+                                       Int32(slot * entry.count),
+                                       0))
+      kernel.bind(entry.bounds,
+                  frame[.punctualViews],
+                  frame[.viewXf],
+                  rects[i],
+                  entry.visibility,
+                  entry.instanceView)
       kernel.dispatch((entry.count + 63) / 64)
 
       guard labgl.captureEncodeCulled(capture,
@@ -465,13 +616,17 @@ extension Akari.ShadowAtlas
   }
 
   /// `bounds` replaces the capture's own per draw bounds when its draws move.
-  private func ensureDrawBounds(capture: OpaquePointer, culling index: Int, bounds override: [Float]?) -> Bool
+  private func ensureDrawBounds(capture: OpaquePointer,
+                                culling index: Int,
+                                bounds override: [Float]?) -> Bool
   {
     var entry = culling[index]
     defer { culling[index] = entry }
 
     let generation = labgl.captureGeneration(capture)
-    if generation != entry.generation || capture != entry.capture || override != nil
+    if generation != entry.generation
+      || capture != entry.capture
+      || override != nil
     {
       entry.generation = generation
       entry.capture = capture
@@ -491,11 +646,14 @@ extension Akari.ShadowAtlas
           gl.deleteBuffer(buf)
         }
 
-        entry.bounds = makeBuffer(LGL_BUFFER_COMPUTE_READ | LGL_BUFFER_MAP_WRITE, Float.self,
+        entry.bounds = makeBuffer(LGL_BUFFER_COMPUTE_READ | LGL_BUFFER_MAP_WRITE,
+                                  Float.self,
                                   count: count * 6)
-        entry.visibility = makeBuffer(LGL_BUFFER_COMPUTE_READ | LGL_BUFFER_COMPUTE_WRITE, UInt32.self,
+        entry.visibility = makeBuffer(LGL_BUFFER_COMPUTE_READ | LGL_BUFFER_COMPUTE_WRITE,
+                                      UInt32.self,
                                       count: Self.maxRuns * count)
-        entry.instanceView = makeBuffer(LGL_BUFFER_COMPUTE_READ | LGL_BUFFER_COMPUTE_WRITE, UInt32.self,
+        entry.instanceView = makeBuffer(LGL_BUFFER_COMPUTE_READ | LGL_BUFFER_COMPUTE_WRITE,
+                                        UInt32.self,
                                         count: Self.maxViews * count)
         entry.capacity = count
       }
@@ -541,7 +699,11 @@ extension Akari.ShadowAtlas
     gl.unmapBuffer(frame[.drawnView])
 
     let kernel = kernels[.retireDrawn]
-    kernel.bind(buffers[.tiles], frame[.slotOfView], frame[.drawnView], buffers[.renderRect], buffers[.renderRectStatic])
+    kernel.bind(buffers[.tiles],
+                frame[.slotOfView],
+                frame[.drawnView],
+                buffers[.renderRect],
+                buffers[.renderRectStatic])
     kernel.dispatch((Self.maxViews * Self.tilemapRes * Self.tilemapRes + 63) / 64)
   }
 
@@ -550,11 +712,15 @@ extension Akari.ShadowAtlas
   {
     guard
       kernels[.pageClear].isBuilt,
-      buildPageList(renderMap: buffers[.renderMapStatic], list: frame[.clearListStatic], args: buffers[.clearArgsStatic])
+      buildPageList(renderMap: buffers[.renderMapStatic],
+                    list: frame[.clearListStatic],
+                    args: buffers[.clearArgsStatic])
     else { return }
 
     kernels[.pageClear].bind(frame[.clearListStatic])
-    kernels[.pageClear].image(staticAtlas, at: 0, format: GLenum(GL_R32UI))
+    kernels[.pageClear].image(staticAtlas,
+                              at: 0,
+                              format: GLenum(GL_R32UI))
     kernels[.pageClear].dispatch(indirect: buffers[.clearArgsStatic])
   }
 
@@ -563,17 +729,25 @@ extension Akari.ShadowAtlas
   {
     guard
       kernels[.pageCopy].isBuilt,
-      buildPageList(renderMap: buffers[.renderMap], list: frame[.clearList], args: buffers[.clearArgs])
+      buildPageList(renderMap: buffers[.renderMap],
+                    list: frame[.clearList],
+                    args: buffers[.clearArgs])
     else { return }
 
     kernels[.pageCopy].bind(frame[.clearList])
-    kernels[.pageCopy].image(staticAtlas, at: 0, format: GLenum(GL_R32UI))
-    kernels[.pageCopy].image(atlas, at: 1, format: GLenum(GL_R32UI))
+    kernels[.pageCopy].image(staticAtlas,
+                             at: 0,
+                             format: GLenum(GL_R32UI))
+    kernels[.pageCopy].image(atlas,
+                             at: 1,
+                             format: GLenum(GL_R32UI))
     kernels[.pageCopy].dispatch(indirect: buffers[.clearArgs])
   }
 
   /// lists the pages a render map draws into, as the indirect page kernels' z.
-  private func buildPageList(renderMap: GLuint, list: GLuint, args: GLuint) -> Bool
+  private func buildPageList(renderMap: GLuint,
+                             list: GLuint,
+                             args: GLuint) -> Bool
   {
     guard
       kernels[.buildClearList].isBuilt,

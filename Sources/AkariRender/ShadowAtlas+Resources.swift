@@ -207,12 +207,12 @@ extension Akari.ShadowAtlas
     else { return fail("shader compilation failed") }
     if failed.contains(.tagUsageVolume)
     {
-      print("[akari/shadow] volume usage tagging failed to compile, fog shadows fall back to surface pages")
+      Akari.Log.error("shadow", "volume usage tagging failed to compile, fog shadows fall back to surface pages")
     }
 
     if failed.contains(.tagUpdatePunctual)
     {
-      print("[akari/shadow] point light update tagging failed to compile, moving casters redraw every face")
+      Akari.Log.error("shadow", "point light update tagging failed to compile, moving casters redraw every face")
     }
 
     guard makeBuffers() else { return fail("SSBO allocation failed") }
@@ -366,7 +366,7 @@ extension Akari.ShadowAtlas
 
   private func fail(_ message: String) -> Bool
   {
-    print("[akari/shadow] \(message)")
+    Akari.Log.error("shadow", message)
     release()
 
     return false

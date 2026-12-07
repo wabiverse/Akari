@@ -64,19 +64,23 @@ extension Kraken
     static let collapseDistance = 80.0
 
     /// how close an area is to collapsing, from 0 at its minimum size to 1 once it collapses.
-    static func overshoot(_ size: Double, minimum: Double) -> Double
+    static func overshoot(_ size: Double,
+                          minimum: Double) -> Double
     {
       min(max((minimum - size) / collapseDistance, 0), 1)
     }
 
     /// the size an area is drawn at, between its minimum and `max`, or 0 once collapsed.
-    static func shown(_ size: Double, minimum: Double, max: Double) -> Double
+    static func shown(_ size: Double,
+                      minimum: Double,
+                      max: Double) -> Double
     {
       overshoot(size, minimum: minimum) >= 1 ? 0 : min(Swift.max(size, minimum), max)
     }
 
     /// the size an area keeps when a drag ends, so the next drag starts from its edge.
-    static func settled(_ size: Double, minimum: Double) -> Double
+    static func settled(_ size: Double,
+                        minimum: Double) -> Double
     {
       overshoot(size, minimum: minimum) >= 1 ? minimum - collapseDistance : max(size, minimum)
     }
@@ -85,11 +89,14 @@ extension Kraken
     let hydra: Hydra.RenderEngine
     let driver: any Akari.HydraFrameDriver
     let scene: Binding<Kraken.SceneFile>
-    let timeline: Kraken.Timeline
+    /// observed so switching the editor under the viewport swaps the view there, it publishes no per frame changes
+    @State var timeline: Kraken.Timeline
 
     @State var settings: Kraken.HUDState
     @State var renderJob: Kraken.RenderJob
     @State var showsTimeline = true
+    /// the swift session, which lives as long as the window so switching editors keeps its names
+    @State var console = Kraken.SwiftConsole()
     @State var showsPlaybackMenu = false
     @State var openMenu: TopMenu?
     @State var showsProperties = true
@@ -130,6 +137,45 @@ extension Kraken
       max(room.height - 290, timelineMinimum)
     }
 
+    /// the height an editor under the viewport needs to be useful
+    private static func room(for editor: Timeline.Editor) -> Double
+    {
+      switch editor
+      {
+        case .ruler:
+          Double(TimelineView.rulerHeight)
+        case .dopeSheet:
+          #if os(macOS)
+            Double(DopeSheetView.height)
+          #else
+            220
+          #endif
+        case .console:
+          230
+      }
+    }
+
+    /// grows the area under the viewport when the editor switched to needs more room
+    private func editorChanged(_ editor: Timeline.Editor)
+    {
+      let room = Self.room(for: editor)
+      if timelineBody < room { timelineBody = room }
+    }
+
+    /// shows an editor under the viewport, or hides the area when that editor is already showing
+    private func toggle(_ editor: Timeline.Editor)
+    {
+      if showsTimeline, timeline.editor == editor
+      {
+        showsTimeline = false
+        return
+      }
+
+      showsTimeline = true
+      timeline.editor = editor
+      editorChanged(editor)
+    }
+
     /// leaves the properties panel at least 160 points.
     private static var outlinerMaximum: Double
     {
@@ -138,17 +184,23 @@ extension Kraken
 
     private var timelineShown: Double
     {
-      Self.shown(timelineBody, minimum: Self.timelineMinimum, max: Self.timelineMaximum)
+      Self.shown(timelineBody,
+                 minimum: Self.timelineMinimum,
+                 max: Self.timelineMaximum)
     }
 
     private var sidebarShown: Double
     {
-      Self.shown(sidebarWidth, minimum: Self.sidebarMinimum, max: Self.sidebarMaximum)
+      Self.shown(sidebarWidth,
+                 minimum: Self.sidebarMinimum,
+                 max: Self.sidebarMaximum)
     }
 
     private var outlinerShown: Double
     {
-      Self.shown(outlinerHeight, minimum: Self.outlinerMinimum, max: Self.outlinerMaximum)
+      Self.shown(outlinerHeight,
+                 minimum: Self.outlinerMinimum,
+                 max: Self.outlinerMaximum)
     }
 
     @State var showsStatistics = true
@@ -172,7 +224,7 @@ extension Kraken
       self.scene = scene
       _settings = State(wrappedValue: settings)
       _renderJob = State(wrappedValue: renderJob)
-      self.timeline = timeline
+      _timeline = State(wrappedValue: timeline)
       layout.sceneURL = scene.wrappedValue.fileURL
       let playback = timeline.playback
       layout.adoptStage =
@@ -185,6 +237,14 @@ extension Kraken
       }
 
       layout.toggleCamera = { [renderJob] in renderJob.toggleCameraView() }
+
+      // the save writes the frame range and rate, and changing them leaves the scene with unsaved changes
+      layout.timelineToSave = { [renderJob] in renderJob.timelineToSave }
+      renderJob.onTimelineEdit =
+      { [weak layout] text in
+        layout?.edited = true
+        Kraken.MessageBus.shared.post(.timeline, text)
+      }
 
       layout.keyframes.timeline = timeline
       timeline.onFrame = { [weak layout] playing in layout?.keyframes.frameChanged(playing: playing) }
@@ -265,14 +325,18 @@ extension Kraken
             {
               if showsObjects, layout.tab == .assets
               {
-                let shown = Self.shown(objectsWidth, minimum: Self.objectsMinimum, max: Self.sidebarMaximum)
+                let shown = Self.shown(objectsWidth,
+                                       minimum: Self.objectsMinimum,
+                                       max: Self.sidebarMaximum)
                 if shown > 0
                 {
                   AssetBrowser(layout: layout, shelf: AssetShelf.objects)
                     .frame(width: shown)
                     .area("objects")
                 }
-                AreaEdge(axis: .vertical, collapses: "objects", direction: .left)
+                AreaEdge(axis: .vertical,
+                         collapses: "objects",
+                         direction: .left)
                 { dx in
                   objectsWidth = min(max(objectsWidth + dx, -200), Self.sidebarMaximum)
                   return Self.overshoot(objectsWidth, minimum: Self.objectsMinimum)
@@ -328,14 +392,18 @@ extension Kraken
             }
             if showsAssets, layout.tab == .assets
             {
-              AreaEdge(axis: .horizontal, collapses: "assets", direction: .down)
+              AreaEdge(axis: .horizontal,
+                       collapses: "assets",
+                       direction: .down)
               { dy in
                 assetsHeight = min(max(assetsHeight - dy, -200), Self.timelineMaximum)
                 return Self.overshoot(assetsHeight, minimum: Self.assetsMinimum)
               }
               reset: { assetsHeight = Self.assetsDefault }
               ended: { assetsHeight = Self.settled(assetsHeight, minimum: Self.assetsMinimum) }
-              let shown = Self.shown(assetsHeight, minimum: Self.assetsMinimum, max: Self.timelineMaximum)
+              let shown = Self.shown(assetsHeight,
+                                     minimum: Self.assetsMinimum,
+                                     max: Self.timelineMaximum)
               if shown > 0
               {
                 AssetBrowser(layout: layout, shelf: AssetShelf.materials)
@@ -345,36 +413,50 @@ extension Kraken
             }
             if showsTimeline
             {
-              AreaEdge(axis: .horizontal, collapses: "timeline", direction: .down)
+              AreaEdge(axis: .horizontal,
+                       collapses: "timeline",
+                       direction: .down)
               { dy in
                 timelineBody = min(max(timelineBody - dy, -200), Self.timelineMaximum)
                 return Self.overshoot(timelineBody, minimum: Self.timelineMinimum)
               }
-              reset: { timelineBody = Double(TimelineView.rulerHeight) }
+              reset: { timelineBody = Self.room(for: timeline.editor) }
               ended: { timelineBody = Self.settled(timelineBody, minimum: Self.timelineMinimum) }
-              TimelineView(timeline: timeline, job: renderJob, layout: layout, bodyHeight: timelineShown,
-                           editorChanged: { dope in if dope, timelineBody < 160
-                           {
-                             #if os(macOS)
-                              timelineBody = Double(DopeSheetView.height)
-                             #else
-                              timelineBody = Double(220)
-                             #endif
-                           }
-              })
-              { showsPlaybackMenu.toggle() }
-              .area("timeline")
+              if timeline.editor == .console
+              {
+                SwiftConsoleView(console: console,
+                                 timeline: timeline,
+                                 layout: layout,
+                                 bodyHeight: timelineShown,
+                                 editorChanged: editorChanged)
+                  .area("timeline")
+              }
+              else
+              {
+                TimelineView(timeline: timeline,
+                             job: renderJob,
+                             layout: layout,
+                             bodyHeight: timelineShown,
+                             editorChanged: editorChanged)
+                { showsPlaybackMenu.toggle() }
+                  .area("timeline")
+              }
             }
           }
 
           if showsProperties
           {
-            AreaEdge(axis: .vertical, collapses: "sidebar", direction: .right)
+            AreaEdge(axis: .vertical,
+                     collapses: "sidebar",
+                     direction: .right)
             { dx in
               sidebarWidth = min(max(sidebarWidth - dx, 0), Self.sidebarMaximum)
               return Self.overshoot(sidebarWidth, minimum: Self.sidebarMinimum)
             }
-            reset: { sidebarWidth = Self.sidebarDefault; outlinerHeight = PrimOutliner.height }
+            reset: {
+              sidebarWidth = Self.sidebarDefault
+              outlinerHeight = PrimOutliner.height
+            }
             ended: { sidebarWidth = Self.settled(sidebarWidth, minimum: Self.sidebarMinimum) }
             if sidebarShown > 0
             {
@@ -387,7 +469,9 @@ extension Kraken
                     .frame(width: sidebarShown, height: outliner)
                     .area("outliner")
                 }
-                AreaEdge(axis: .horizontal, collapses: "outliner", direction: .up)
+                AreaEdge(axis: .horizontal,
+                         collapses: "outliner",
+                         direction: .up)
                 { dy in
                   outlinerHeight = min(max(outlinerHeight + dy, -200), Self.outlinerMaximum)
                   return Self.overshoot(outlinerHeight, minimum: Self.outlinerMinimum)
@@ -403,7 +487,10 @@ extension Kraken
                   }
                   else
                   {
-                    HUD(state: settings, job: renderJob, inspector: layout.inspector, width: Int(sidebarShown) - 30)
+                    HUD(state: settings,
+                        job: renderJob,
+                        inspector: layout.inspector,
+                        width: Int(sidebarShown) - 30)
                   }
                 }
                 .frame(width: sidebarShown, alignment: .leading)
@@ -439,7 +526,9 @@ extension Kraken
 
         ForEach(TopMenu.allCases, id: \.self)
         { menu in
-          MenuTitle(title: menu.rawValue, width: menu.width, open: openMenu == menu)
+          MenuTitle(title: menu.rawValue,
+                    width: menu.width,
+                    open: openMenu == menu)
           {
             openMenu = openMenu == menu ? nil : menu
           }
@@ -485,7 +574,7 @@ extension Kraken
         }
       }
     }
-    
+
     private var layoutOverlay: some View
     {
       LayoutOverlay(layout: layout,
@@ -558,33 +647,62 @@ extension Kraken
       }
     }
 
+    /// the view menu entries that pick what shows under the viewport, the swift console only where it can run
+    private var editorEntries: [MenuEntry]
+    {
+      let timelineEntry = MenuEntry(title: "Timeline", checked: showsTimeline && timeline.editor != .console)
+      {
+        toggle(timeline.editor == .console ? .ruler : timeline.editor)
+      }
+      let consoleEntry = MenuEntry(title: "Swift Console",
+                                   checked: showsTimeline && timeline.editor == .console)
+      {
+        toggle(.console)
+      }
+      return SwiftConsole.isAvailable ? [
+        timelineEntry,
+        consoleEntry,
+      ] : [
+        timelineEntry,
+      ]
+    }
+
     func entries(for menu: TopMenu) -> [MenuEntry]
     {
       switch menu
       {
         case .file:
           let layout = layout
-          var entries = [MenuEntry(title: "New", shortcut: "⌘N") { layout.newScene() },
-                         MenuEntry(title: "Open…", shortcut: "⌘O") { layout.openScene() },
-                         MenuEntry.separator,
-                         MenuEntry(title: "Save", shortcut: "⌘S") { layout.save() }]
+          var entries = [
+            MenuEntry(title: "New", shortcut: "⌘N") { layout.newScene() },
+            MenuEntry(title: "Open…", shortcut: "⌘O") { layout.openScene() },
+            MenuEntry.separator,
+            MenuEntry(title: "Save", shortcut: "⌘S") { layout.save() },
+          ]
           #if os(macOS)
             entries.append(MenuEntry(title: "Save As…", shortcut: "⇧⌘S") { layout.askSaveAs() })
             entries.append(MenuEntry.separator)
             entries.append(MenuEntry(title: "Run Script…") { Kraken.ScriptHost.choose(layout: layout) })
           #endif
-          return entries + [MenuEntry.separator, MenuEntry(title: "Quit Akari", shortcut: "⌘Q") { Self.quit() }]
+          return entries + [
+            MenuEntry.separator,
+            MenuEntry(title: "Quit Akari", shortcut: "⌘Q") { Self.quit() },
+          ]
         case .edit:
           let layout = layout
-          return [MenuEntry(title: "Undo", shortcut: "⌘Z") { layout.undo() },
-                  MenuEntry(title: "Redo", shortcut: "⇧⌘Z") { layout.redo() }]
+          return [
+            MenuEntry(title: "Undo", shortcut: "⌘Z") { layout.undo() },
+            MenuEntry(title: "Redo", shortcut: "⇧⌘Z") { layout.redo() },
+          ]
         case .render:
           let settings = settings
           let renderJob = renderJob
           let renders: [MenuEntry] = [
             MenuEntry(title: "Render Image", shortcut: "F12") { renderJob.renderImage() },
             MenuEntry(title: "Render Animation", shortcut: "⌃F12") { renderJob.renderAnimation() },
-            MenuEntry(title: "View Render", shortcut: "F11", checked: renderJob.showsResult) { renderJob.toggleResult() },
+            MenuEntry(title: "View Render",
+                      shortcut: "F11",
+                      checked: renderJob.showsResult) { renderJob.toggleResult() },
             MenuEntry.separator,
           ]
           let qualities: [MenuEntry] = RenderQuality.allCases.map
@@ -606,17 +724,21 @@ extension Kraken
           return renders + qualities + [MenuEntry.separator] + upscalers
         case .view:
           return [
-            MenuEntry(title: "Camera", shortcut: "Numpad 0", checked: renderJob.lookingThrough)
+            MenuEntry(title: "Camera",
+                      shortcut: "Numpad 0",
+                      checked: renderJob.lookingThrough)
             {
               renderJob.toggleCameraView()
             },
-            MenuEntry(title: "Orthographic", shortcut: "Numpad 5", checked: layout.orthographic)
+            MenuEntry(title: "Orthographic",
+                      shortcut: "Numpad 5",
+                      checked: layout.orthographic)
             {
               layout.toggleOrthographic()
             },
             MenuEntry.separator,
             MenuEntry(title: "Properties", checked: showsProperties) { showsProperties.toggle() },
-            MenuEntry(title: "Timeline", checked: showsTimeline) { showsTimeline.toggle() },
+          ] + editorEntries + [
             MenuEntry(title: "Object Assets", checked: showsObjects)
             {
               showsObjects.toggle()
@@ -628,6 +750,8 @@ extension Kraken
               if showsAssets, assetsHeight < Self.assetsMinimum { assetsHeight = Self.assetsDefault }
             },
             MenuEntry(title: "Statistics", checked: showsStatistics) { showsStatistics.toggle() },
+            MenuEntry.separator,
+            MenuEntry(title: "Info Log") { Kraken.InfoLog.show() },
           ]
         case .help:
           return [MenuEntry(title: "About Akari") { showsAbout = true }]
@@ -687,7 +811,10 @@ extension Kraken
 
     @State var hovered = false
 
-    init(title: String, width: Int, open: Bool, tap: @escaping () -> Void)
+    init(title: String,
+         width: Int,
+         open: Bool,
+         tap: @escaping () -> Void)
     {
       self.title = title
       self.width = width
@@ -721,7 +848,9 @@ extension Kraken
 
     @State var hovered = false
 
-    init(title: String, selected: Bool, tap: @escaping () -> Void)
+    init(title: String,
+         selected: Bool,
+         tap: @escaping () -> Void)
     {
       self.title = title
       self.selected = selected
@@ -749,7 +878,8 @@ extension Kraken
     let entries: [MenuEntry]
     let dismiss: () -> Void
 
-    init(entries: [MenuEntry], dismiss: @escaping () -> Void)
+    init(entries: [MenuEntry],
+         dismiss: @escaping () -> Void)
     {
       self.entries = entries
       self.dismiss = dismiss
@@ -779,7 +909,8 @@ extension Kraken
 
     private static let width = 200
 
-    init(entry: MenuEntry, dismiss: @escaping () -> Void)
+    init(entry: MenuEntry,
+         dismiss: @escaping () -> Void)
     {
       self.entry = entry
       self.dismiss = dismiss

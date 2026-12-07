@@ -106,6 +106,25 @@ extension Kraken
       #endif
     }
 
+    /// asks a question with two answers. the answer is true when the first one was picked
+    static func choose(_ title: String, message: String, yes: String, no: String, then answer: @escaping @MainActor (Bool) -> Void)
+    {
+      #if os(macOS)
+        NSApp.activate()
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        alert.addButton(withTitle: yes)
+        alert.addButton(withTitle: no)
+        answer(alert.runModal() == .alertFirstButtonReturn)
+      #else
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: yes, style: .default) { _ in answer(true) })
+        alert.addAction(UIAlertAction(title: no, style: .destructive) { _ in answer(false) })
+        present(alert)
+      #endif
+    }
+
     /// picks a scene to open, on ios a folder too so the scene's layers and textures open with it
     static func openScene(near folder: URL?, then open: @escaping @MainActor (URL) -> Void)
     {

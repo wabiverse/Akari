@@ -74,6 +74,9 @@ struct HdAkariStageInfo
   double endTimeCode = 0;
   double timeCodesPerSecond = 24;
 
+  /// the rate the stage asks to be played back at. it is the time code rate when the stage doesn't author one
+  double framesPerSecond = 24;
+
   /// the first spatial audio prim's resolved file, empty when there is none
   std::string soundtrack;
 
@@ -181,9 +184,10 @@ struct HdAkariStageVolume
   double seconds = 0;
 };
 
-HDAKARI_API HdAkariStageVolume HdAkariStageVolumeAt(UsdStage *stage, double timeCode);
+/// the fog the prim at `settings` authors at `timeCode`
+HDAKARI_API HdAkariStageVolume HdAkariStageVolumeAt(UsdStage *stage, SdfPath const &settings, double timeCode);
 
-/// the fog smoke simulation `/World/RenderSettings` asks for through `akari:fogSim:*`
+/// the fog smoke simulation the stage's render settings ask for through `akari:fogSim:*`
 struct HdAkariFogSim
 {
   bool enable = false;
@@ -199,7 +203,7 @@ struct HdAkariFogSim
   double damping = 0.4;
 };
 
-HDAKARI_API HdAkariFogSim HdAkariFogSimAt(UsdStage *stage, double timeCode);
+HDAKARI_API HdAkariFogSim HdAkariFogSimAt(UsdStage *stage, SdfPath const &settings, double timeCode);
 
 /// writes up to `capacity` fog disturbers into `out`, eight floats each with position, radius, velocity and lift
 HDAKARI_API int HdAkariFogDisturbersAt(UsdStage *stage, double timeCode, float *out, int capacity, double window = 1.0);

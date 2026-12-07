@@ -144,7 +144,8 @@ extension Akari.RenderGraph.ShaderLibrary
       vec3 lightRelZ = (u_eyeToLightRotation * vec4(biasedPosEye, 0.0)).xyz;
       vec3 levelDepth = shadowLevelDepth(i);
       float ndcZ = (lightRelZ.z + levelDepth.x) * levelDepth.y + levelDepth.z;
-      float compareDepth = ndcZ * 0.5 + 0.5 - u_shadowBias.x;
+      // no constant depth bias, the normal offset and the receiver's own slope keep surfaces from shadowing themselves
+      float compareDepth = ndcZ * 0.5 + 0.5;
 
       float tileTexelStep = 1.5 / 256.0 * clamp(scale * (32.0 / (32.0 - 1.0001)) / levelSize, 0.5, 1.0);
 
@@ -197,6 +198,42 @@ extension Akari.RenderGraph.ShaderLibrary
     {
       float blocker;
       return directionalShadow(posEye, normalEye, NoL, noise, blocker);
+    }
+    """#
+
+  /// one hard tap of the sun's shadow for points off the g-buffer, like fog and water
+  static let sunVisibilityMSL = #"""
+    float sunVisibility(float3 posEye, int levelBias, texture2d_array<uint> atlasTex, texture2d<float> dataTex,
+                        texture2d<float> pageTableTex, constant Uniforms& u)
+    {
+      if (u.u_shadowEnabled < 0.5) return 1.0;
+      float3 lightRel = (u.u_eyeToLightRotation * float4(posEye, 0.0)).xyz;
+      float3 delta = lightRel - u.u_directionalRefOffset.xyz;
+      int lodMin = int(u.u_shadowLodRange.x);
+      float lod = u.u_shadowLodRange.z > 0.5
+        ? log2(length(delta) * (32.0 / (32.0 - 1.0001)) * 2.0)
+        : length(delta.xy) * (32.0 / (32.0 - 2.5001)) / exp2(float(lodMin - 1)) + float(lodMin - 1);
+      int levelCount = int(u.u_shadowLevelCount);
+      int first = clamp(int(ceil(lod + u.u_shadowLodRange.w)), lodMin, int(u.u_shadowLodRange.y)) - lodMin;
+
+      // a point off the g-buffer may have no page at its own level, so coarser ones stand in
+      for (int i = max(min(first + levelBias, levelCount - 1), 0); i < levelCount; ++i) {
+        float4 slotOffset = dataTex.read(uint2(4, 96 + i));
+        float radius = exp2(u.u_shadowLodRange.x + float(i)) * 0.5;
+        float2 tileFloat = ((lightRel.xy + slotOffset.yz) / radius * 0.5 + 0.5) * 32.0;
+        if (any(tileFloat < float2(0.0)) || any(tileFloat >= float2(32.0))) continue;
+
+        int2 tile = int2(tileFloat);
+        float4 page = pageTableTex.read(uint2(tile.y * 32 + tile.x, int(slotOffset.x)));
+        if (page.z < 0.5) continue;
+
+        float3 levelDepth = dataTex.read(uint2(5, 96 + i)).xyz;
+        float compareDepth = ((lightRel.z + levelDepth.x) * levelDepth.y + levelDepth.z) * 0.5 + 0.5;
+        float2 frac = fract(tileFloat);
+        uint v = atlasTex.read(uint2(uint(page.y) * 256u + uint(frac.x * 256.0), uint(frac.y * 256.0)), uint(page.x)).r;
+        return v == 0xFFFFFFFFu || compareDepth <= as_type<float>(v) ? 1.0 : 0.0;
+      }
+      return 1.0;
     }
     """#
 
@@ -307,7 +344,8 @@ extension Akari.RenderGraph.ShaderLibrary
       float3 lightRelZ = (u.u_eyeToLightRotation * float4(biasedPosEye, 0.0)).xyz;
       float3 levelDepth = shadowLevelDepth(i, dataTex);
       float ndcZ = (lightRelZ.z + levelDepth.x) * levelDepth.y + levelDepth.z;
-      float compareDepth = ndcZ * 0.5 + 0.5 - u.u_shadowBias.x;
+      // no constant depth bias, the normal offset and the receiver's own slope keep surfaces from shadowing themselves
+      float compareDepth = ndcZ * 0.5 + 0.5;
 
       float tileTexelStep = 1.5 / 256.0 * clamp(scale * (32.0 / (32.0 - 1.0001)) / levelSize, 0.5, 1.0);
 

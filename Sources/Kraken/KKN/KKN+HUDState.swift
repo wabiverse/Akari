@@ -91,6 +91,7 @@ extension Kraken
             $0.light.sunHeight = height
             $0.light.sunAngle = angle
             $0.light.overridesStageSun = false
+            $0.light.overridesSunAngle = false
           }
         }
       }

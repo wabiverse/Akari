@@ -217,7 +217,7 @@ extension Akari.Geom.Deformer
         float sl = length(sum);
         n = sl > 1e-8 ? sum / sl : fn.xyz;
       }
-      int o = int(gid) * 14;
+      int o = int(gid) * 18;
       VEC3 wp = VEC3(xf[base + 0] * lp.x + xf[base + 4] * lp.y + xf[base + 8] * lp.z + xf[base + 12],
                      xf[base + 1] * lp.x + xf[base + 5] * lp.y + xf[base + 9] * lp.z + xf[base + 13],
                      xf[base + 2] * lp.x + xf[base + 6] * lp.y + xf[base + 10] * lp.z + xf[base + 14]);
@@ -281,7 +281,11 @@ extension Akari.Geom.Deformer
       out_verts[o + 10] = nw.x;
       out_verts[o + 11] = nw.y;
       out_verts[o + 12] = nw.z;
-      out_verts[o + 13] = float(int(gid) / 3);
+      out_verts[o + 13] = 0.0;
+      out_verts[o + 14] = float(int(gid) / 3);
+      out_verts[o + 15] = 0.0;
+      out_verts[o + 16] = 0.0;
+      out_verts[o + 17] = 0.0;
     """
 
   /// per point, its world position once, for the shadows indexed draws.
@@ -290,14 +294,14 @@ extension Akari.Geom.Deformer
       int p = int(gid);
       int base = point_mesh[p] * 40;
       VEC3 lp = VEC3(points[p * 3], points[p * 3 + 1], points[p * 3 + 2]);
-      int o = p * 14;
+      int o = p * 18;
       out_verts[o + 0] = xf[base + 0] * lp.x + xf[base + 4] * lp.y + xf[base + 8] * lp.z + xf[base + 12];
       out_verts[o + 1] = xf[base + 1] * lp.x + xf[base + 5] * lp.y + xf[base + 9] * lp.z + xf[base + 13];
       out_verts[o + 2] = xf[base + 2] * lp.x + xf[base + 6] * lp.y + xf[base + 10] * lp.z + xf[base + 14];
       if (xf[base + 37] > 0.5) { out_verts[o + 0] = 0.0; out_verts[o + 1] = 0.0; out_verts[o + 2] = 0.0; }
       out_verts[o + 3] = 1.0;
       out_verts[o + 4] = xf[base + 25];
-      for (int k = 5; k < 14; ++k) out_verts[o + k] = 0.0;
+      for (int k = 5; k < 18; ++k) out_verts[o + k] = 0.0;
       out_verts[o + 7] = 1.0;
     """
 
@@ -419,7 +423,7 @@ extension Akari.Geom.Deformer
 
   static let settleBody = """
       if (int(gid) >= PARAMS.x) return;
-      int o = int(gid) * 14;
+      int o = int(gid) * 18;
       out_verts[o + 5] = out_verts[o + 0];
       out_verts[o + 6] = out_verts[o + 1];
       out_verts[o + 7] = out_verts[o + 2];

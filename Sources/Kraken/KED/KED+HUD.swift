@@ -150,9 +150,9 @@ extension Kraken
           {
             SceneProperties(job: job)
           }
-          else if shown == .world
+          else if shown == .world, let world = inspector.layout?.world
           {
-            WorldProperties(state: state)
+            WorldProperties(state: state, world: world)
           }
           else if shown == .object
           {
@@ -381,10 +381,12 @@ extension Kraken
   struct WorldProperties: View
   {
     @State private var state: Kraken.HUDState
+    @State private var world: Kraken.WorldState
 
-    init(state: Kraken.HUDState)
+    init(state: Kraken.HUDState, world: Kraken.WorldState)
     {
       _state = State(wrappedValue: state)
+      _world = State(wrappedValue: world)
     }
 
     var body: some View
@@ -395,15 +397,9 @@ extension Kraken
         {
           PropertiesPanel("Sky", toggle: state.binding(\.light.showsSky))
           {
-            Properties.slider("Sun Height", state.binding(\.light.sunHeight, marking: \.light.overridesStageSun), in: -1 ... 1, step: 0.01)
-            {
-              String(format: "%.2f", $0)
-            }
-
-            Properties.slider("Sun Angle", state.binding(\.light.sunAngle, scale: 180 / .pi, marking: \.light.overridesStageSun), in: 0 ... 20, step: 0.1)
-            {
-              String(format: "%.1f°", $0)
-            }
+            Properties.slider(world, .sunHeight, in: -1 ... 1, step: 0.01) { String(format: "%.2f", $0) }
+            Properties.slider(world, .sunAngle, in: 0 ... 20, step: 0.1) { String(format: "%.1f°", $0) }
+            Properties.slider(world, .sunAzimuth, in: -180 ... 180, step: 1) { String(format: "%.0f°", $0) }
           }
 
           PropertiesPanel("Surface")
@@ -412,22 +408,11 @@ extension Kraken
             Properties.check("Light Probes", state.binding(for: .lightProbes))
           }
 
-          PropertiesPanel("Volume", toggle: state.binding(for: .volumetrics))
+          PropertiesPanel("Volume", toggle: world.fogBinding)
           {
-            Properties.slider("Density", state.binding(\.volume.density), in: 0 ... 0.2, step: 0.001)
-            {
-              String(format: "%.3f", $0)
-            }
-
-            Properties.slider("Anisotropy", state.binding(\.volume.anisotropy), in: -0.9 ... 0.9, step: 0.01)
-            {
-              String(format: "%+.2f", $0)
-            }
-
-            Properties.slider("Max Distance", state.binding(\.volume.maxDistance), in: 5 ... 500, step: 1)
-            {
-              String(format: "%.0f m", $0)
-            }
+            Properties.slider(world, .density, in: 0 ... 0.2, step: 0.001) { String(format: "%.3f", $0) }
+            Properties.slider(world, .anisotropy, in: -0.9 ... 0.9, step: 0.01) { String(format: "%+.2f", $0) }
+            Properties.slider(world, .maxDistance, in: 5 ... 500, step: 1) { String(format: "%.0f m", $0) }
 
             Properties.check("Shadows", state.volumeShadowsBinding)
           }

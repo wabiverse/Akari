@@ -50,6 +50,85 @@ extension Akari.RenderGraph.ShaderLibrary
                                           float4(-0.921, -0.391, 0.8, 0.04), float4(0.94, 0.342, 0.42, 0.03),
                                           float4(-0.766, 0.643, 0.33, 0.025), float4(-0.423, -0.906, 0.27, 0.02) };
 
+    // the long waves a wide water raises on top of the ripples, lengths in meters before they grow with its width
+    constant float4 waterSwellTable[4] = { float4(0.866, 0.5, 7.0, 0.045), float4(0.208, 0.978, 5.1, 0.04),
+                                           float4(0.996, -0.087, 3.7, 0.035), float4(0.559, 0.829, 2.6, 0.03) };
+
+    // the ripples' directions once the wind has room to line them up behind the swell, still spread so the caustics net
+    constant float2 waterWindTable[8] = { float2(0.866, 0.5), float2(0.469, 0.883), float2(0.982, -0.191), float2(0.035, 0.999),
+                                          float2(0.978, 0.208), float2(0.743, 0.669), float2(0.906, -0.423), float2(0.225, 0.974) };
+
+    // the open sea's three tiles of waves, on in x, how steep in y and every wave's slope variance in z
+    struct WaterOcean
+    {
+      texture2d<float> tile0;
+      texture2d<float> tile1;
+      texture2d<float> tile2;
+      float4 state;
+    };
+
+    // the open sea's slope at p in meters, each tile read at the mip whose texels are a quarter of the shortest wave kept
+    float2 waterOceanSlope(WaterOcean ocean, float2 p, float shortest)
+    {
+      constexpr sampler wrap(address::repeat, filter::linear, mip_filter::linear);
+      float2 g = float2(0.0);
+      float3 lengths = float3(250.0, 37.0, 5.3);
+      float3 lod = max(log2(max(shortest, 1e-4) / (4.0 * lengths / 256.0)), 0.0);
+      g += ocean.tile0.sample(wrap, p / lengths.x, level(lod.x)).xy;
+      g += ocean.tile1.sample(wrap, p / lengths.y, level(lod.y)).xy;
+      g += ocean.tile2.sample(wrap, p / lengths.z, level(lod.z)).xy;
+      return g * ocean.state.y;
+    }
+
+    // the slope variance of the sea's waves shorter than `shortest`, spread evenly over the octaves from 4 cm to the longest
+    float waterOceanVariance(WaterOcean ocean, float shortest)
+    {
+      return ocean.state.z * ocean.state.y * ocean.state.y * saturate(log2(max(shortest, 0.04) / 0.04) / 11.0);
+    }
+
+    // how much longer the swell runs over `fetch` meters of water, none over a pool or a pond
+    float waterSwellScale(float fetch)
+    {
+      return clamp(sqrt(fetch / 60.0), 1.0, 8.0);
+    }
+
+    // how far the water is from a pool toward open sea, 0 up to 60 meters across and 1 from 240
+    float waterOpen(float fetch)
+    {
+      return saturate((waterSwellScale(fetch) - 1.0) * 0.5);
+    }
+
+    // a swell wave at its length over `fetch`, with its slope fading in as the water widens
+    float4 waterSwell(int i, float fetch)
+    {
+      float scale = waterSwellScale(fetch);
+      float4 wave = waterSwellTable[i];
+      return float4(wave.xy, wave.z * scale, wave.w * waterOpen(fetch));
+    }
+
+    // how much longer and steeper the ripples run over `fetch` meters, slower than the swell so a shallow bed still focuses them
+    float waterRippleScale(float fetch)
+    {
+      return sqrt(waterSwellScale(fetch));
+    }
+
+    // the ripples grow with the water, so the caustics they draw keep pace with the waves on top
+    float4 waterWave(int i, float fetch)
+    {
+      if (i >= 8) return waterSwell(i - 8, fetch);
+
+      float scale = waterRippleScale(fetch);
+      float4 wave = waterWaveTable[i];
+      float2 direction = mix(wave.xy, waterWindTable[i] * length(wave.xy), waterOpen(fetch));
+      return float4(direction, wave.z * scale, wave.w * scale);
+    }
+
+    // the finest wave that still draws its own caustic at `depth`, the sun's half degree disc smears anything shorter
+    float waterCausticShortest(float depth, float shortest)
+    {
+      return max(shortest, depth * 0.0093 * 3.0);
+    }
+
     // a random value from 0 to 1 for a cell
     float hash21(float2 p)
     {
@@ -90,9 +169,9 @@ extension Akari.RenderGraph.ShaderLibrary
     }
 
     // warps where the waves are read, so the lines bend without doubling up
-    float2 waterWarp(float2 p, float time, float shortest)
+    float2 waterWarp(float2 p, float time, float shortest, float fetch)
     {
-      float size = max(shortest, 0.45);
+      float size = max(shortest, 0.45 * waterRippleScale(fetch));
       float frequency = 1.5 / size;
       float fade = shortest > 0.0 ? saturate((1.0 / frequency) / shortest - 1.0) : 1.0;
       return p + fbmWarp2(p * frequency, time) * (size * 0.22 * fade);
@@ -104,29 +183,108 @@ extension Akari.RenderGraph.ShaderLibrary
       return shortest > 0.0 ? saturate(wave.z / shortest - 1.0) : 1.0;
     }
 
-    // the slope of the waves at p in meters
-    float2 waterSlope(float2 p, float time, float shortest)
+    // the open sea around p, how hard the wind blows on each group of waves and how far their crests have wandered
+    struct WaterPatch
     {
+      float3 gusts;
+      float4 meander;
+    };
+
+    // patches many waves wide drifting downwind, so the summed waves stop repeating across the sea
+    WaterPatch waterPatch(float2 p, float time, float fetch)
+    {
+      WaterPatch patch = { float3(1.0), float4(0.0) };
+      float open = waterOpen(fetch);
+      if (open <= 0.0) return patch;
+
+      float2 drift = waterWindTable[0] * time * 0.6;
+      float2 ripples = (p - drift) / (15.0 * waterRippleScale(fetch));
+      float2 swell = (p - drift * 0.5) / (20.0 * waterSwellScale(fetch));
+      float3 n = float3(vnoise(ripples), vnoise(ripples + float2(37.1, 11.3)), vnoise(swell + float2(5.7, 63.9)));
+      patch.gusts = mix(float3(1.0), 0.3 + 1.4 * n, open);
+
+      // the crests bend over a few patches, each wave by its own mix of two slow fields
+      float4 m = float4(vnoise(ripples * 0.6 + float2(71.3, 2.9)), vnoise(ripples * 0.6 + float2(13.7, 91.1)),
+                        vnoise(swell * 0.8 + float2(29.3, 47.9)), vnoise(swell * 0.8 + float2(83.1, 17.3)));
+      patch.meander = (m - 0.5) * (2.0 * open);
+      return patch;
+    }
+
+    // the gust a wave feels, its share of the wind patches at p
+    float waterGust(int i, WaterPatch patch)
+    {
+      return i >= 8 ? patch.gusts.z : ((i & 1) ? patch.gusts.y : patch.gusts.x);
+    }
+
+    // how far a wave's crests have wandered at p, in radians of its phase, up to a cycle and a half either way
+    float waterMeander(int i, WaterPatch patch)
+    {
+      float angle = float(i) * 2.39996;
+      float2 m = i >= 8 ? patch.meander.zw : patch.meander.xy;
+      return 9.42478 * dot(m, float2(cos(angle), sin(angle)));
+    }
+
+    // the slope of the summed waves at p in meters
+    float2 waterSineSlope(float2 p, float time, float shortest, float fetch)
+    {
+      WaterPatch patch = waterPatch(p, time, fetch);
       float2 g = float2(0.0);
-      for (int i = 0; i < 8; ++i) {
-        float4 wave = waterWaveTable[i];
+      for (int i = 0; i < 12; ++i) {
+        float4 wave = waterWave(i, fetch);
         float weight = waterWeight(wave, shortest);
-        if (weight <= 0.0) continue;
+        if (weight <= 0.0 || wave.w <= 0.0) continue;
 
         float2 d = normalize(wave.xy);
         float k = 6.2831853 / wave.z;
-        float phase = k * dot(d, p) + time * sqrt(9.81 * k);
-        g += d * wave.w * cos(phase) * weight;
+        float phase = k * dot(d, p) + time * sqrt(9.81 * k) + waterMeander(i, patch);
+        g += d * wave.w * cos(phase) * weight * waterGust(i, patch);
       }
 
       // the slopes are held a little low so a seabed a few meters down gets single crisp lines
       return g * 0.85;
     }
 
-    // where light coming down along incident lands at a depth under the surface point s, with z up
-    float2 waterLanding(float2 s, float3 incident, float depth, float ior, float time, float shortest)
+    // how far the water is toward the open sea's waves, 0 over a pool and 1 once it is wide
+    float waterOceanWeight(WaterOcean ocean, float fetch)
     {
-      float2 g = waterSlope(s, time, shortest);
+      return ocean.state.x > 0.5 ? waterOpen(fetch) : 0.0;
+    }
+
+    // the slope of the waves at p in meters, the summed waves over a pool and the sea's spectrum over open water
+    float2 waterSlope(WaterOcean ocean, float2 p, float time, float shortest, float fetch)
+    {
+      float open = waterOceanWeight(ocean, fetch);
+      if (open >= 1.0) return waterOceanSlope(ocean, p, shortest);
+      float2 g = waterSineSlope(p, time, shortest, fetch);
+      return open > 0.0 ? mix(g, waterOceanSlope(ocean, p, shortest), open) : g;
+    }
+
+    // the slope variance of the summed waves too short for a pixel to hold, what they leave behind as roughness
+    float waterSineVariance(float shortest, float fetch)
+    {
+      float variance = 0.0;
+      for (int i = 0; i < 12; ++i) {
+        float4 wave = waterWave(i, fetch);
+        float weight = waterWeight(wave, shortest);
+        float slope = wave.w * 0.85;
+        variance += 0.5 * slope * slope * (1.0 - weight * weight);
+      }
+
+      return variance;
+    }
+
+    // the slope variance of the waves too short for a pixel to hold
+    float waterSlopeVariance(WaterOcean ocean, float shortest, float fetch)
+    {
+      float open = waterOceanWeight(ocean, fetch);
+      if (open >= 1.0) return waterOceanVariance(ocean, shortest);
+      return mix(waterSineVariance(shortest, fetch), waterOceanVariance(ocean, shortest), open);
+    }
+
+    // where light coming down along incident lands at a depth under the surface point s, with z up
+    float2 waterLanding(WaterOcean ocean, float2 s, float3 incident, float depth, float ior, float time, float shortest, float fetch)
+    {
+      float2 g = waterSlope(ocean, s, time, shortest, fetch);
       float3 r = refract(incident, normalize(float3(-g, 1.0)), 1.0 / ior);
       if (r.z > -1e-3) return s;
 
@@ -134,42 +292,45 @@ extension Akari.RenderGraph.ShaderLibrary
     }
 
     // how much brighter the waves make the light reaching p, the area it left the surface over the area it lands on
-    float waterCaustic(float2 p, float depth, float3 incident, float ior, float time, float shortest)
+    float waterCaustic(WaterOcean ocean, float2 p, float depth, float3 incident, float ior, float time, float shortest, float fetch)
     {
       if (depth <= 0.0 || incident.z > -1e-3) return 1.0;
 
-      p = waterWarp(p, time, shortest);
+      shortest = waterCausticShortest(depth, shortest);
+      // the sea's spectrum never repeats, only the summed waves need their lines bent
+      if (waterOceanWeight(ocean, fetch) < 1.0) p = waterWarp(p, time, shortest, fetch);
 
       // walks back up the ray to the surface point it came through, first calm and then with the waves
       float3 calm = refract(incident, float3(0.0, 0.0, 1.0), 1.0 / ior);
       float2 s = p - calm.xy * (depth / -calm.z);
-      s += p - waterLanding(s, incident, depth, ior, time, shortest);
+      s += p - waterLanding(ocean, s, incident, depth, ior, time, shortest, fetch);
 
       // a small patch so the thin lines stay delicate
       float e = 0.008;
-      float2 here = waterLanding(s, incident, depth, ior, time, shortest);
-      float2 dx = waterLanding(s + float2(e, 0.0), incident, depth, ior, time, shortest) - here;
-      float2 dy = waterLanding(s + float2(0.0, e), incident, depth, ior, time, shortest) - here;
+      float2 here = waterLanding(ocean, s, incident, depth, ior, time, shortest, fetch);
+      float2 dx = waterLanding(ocean, s + float2(e, 0.0), incident, depth, ior, time, shortest, fetch) - here;
+      float2 dy = waterLanding(ocean, s + float2(0.0, e), incident, depth, ior, time, shortest, fetch) - here;
       float spread = abs(dx.x * dy.y - dx.y * dy.x) / (e * e);
 
       // a focus gathers light without end, so the lines are held to a finite brightness
       return min(1.0 / sqrt(spread * spread + 0.0004), 25.0);
     }
 
-    // the slope of the waves at p, with how it changes across p in h as xx, xy and yy
-    float2 waterSlopeCurve(float2 p, float time, float shortest, thread float3& h)
+    // the slope of the summed waves at p, with how it changes across p in h as xx, xy and yy
+    float2 waterSineSlopeCurve(float2 p, float time, float shortest, float fetch, thread float3& h)
     {
+      WaterPatch patch = waterPatch(p, time, fetch);
       float2 g = float2(0.0);
       h = float3(0.0);
-      for (int i = 0; i < 8; ++i) {
-        float4 wave = waterWaveTable[i];
+      for (int i = 0; i < 12; ++i) {
+        float4 wave = waterWave(i, fetch);
         float weight = waterWeight(wave, shortest);
-        if (weight <= 0.0) continue;
+        if (weight <= 0.0 || wave.w <= 0.0) continue;
 
         float2 d = normalize(wave.xy);
         float k = 6.2831853 / wave.z;
-        float phase = k * dot(d, p) + time * sqrt(9.81 * k);
-        float a = wave.w * weight;
+        float phase = k * dot(d, p) + time * sqrt(9.81 * k) + waterMeander(i, patch);
+        float a = wave.w * weight * waterGust(i, patch);
         g += d * a * cos(phase);
 
         float bend = -a * k * sin(phase);
@@ -180,6 +341,24 @@ extension Akari.RenderGraph.ShaderLibrary
       return g * 0.85;
     }
 
+    // the slope of the waves at p, with how it changes across p in h as xx, xy and yy, the sea's by differences a quarter wave apart
+    float2 waterSlopeCurve(WaterOcean ocean, float2 p, float time, float shortest, float fetch, thread float3& h)
+    {
+      float open = waterOceanWeight(ocean, fetch);
+      float3 sine = float3(0.0);
+      float2 g = open < 1.0 ? waterSineSlopeCurve(p, time, shortest, fetch, sine) : float2(0.0);
+      if (open <= 0.0) {
+        h = sine;
+        return g;
+      }
+
+      float e = max(shortest * 0.25, 0.02);
+      float2 x = (waterOceanSlope(ocean, p + float2(e, 0.0), shortest) - waterOceanSlope(ocean, p - float2(e, 0.0), shortest)) / (2.0 * e);
+      float2 y = (waterOceanSlope(ocean, p + float2(0.0, e), shortest) - waterOceanSlope(ocean, p - float2(0.0, e), shortest)) / (2.0 * e);
+      h = mix(sine, float3(x.x, 0.5 * (x.y + y.x), y.y), open);
+      return mix(g, waterOceanSlope(ocean, p, shortest), open);
+    }
+
     // how far light drifts sideways per meter of depth once the surface slope g bends it
     float2 waterDrift(float3 incident, float2 g, float ior)
     {
@@ -188,18 +367,24 @@ extension Akari.RenderGraph.ShaderLibrary
     }
 
     // the caustic from every surface point that sends light to p, each found by newton steps from its own seed
-    float waterCausticAll(float2 p, float depth, float3 incident, float ior, float time, float shortest)
+    float waterCausticAll(WaterOcean ocean, float2 p, float depth, float3 incident, float ior, float time, float shortest, float fetch)
     {
       if (depth <= 0.0 || incident.z > -1e-3) return 1.0;
 
-      p = waterWarp(p, time, shortest);
+      shortest = waterCausticShortest(depth, shortest);
+      // the sea's spectrum never repeats, only the summed waves need their lines bent
+      if (waterOceanWeight(ocean, fetch) < 1.0) p = waterWarp(p, time, shortest, fetch);
 
       float3 calm = refract(incident, float3(0.0, 0.0, 1.0), 1.0 / ior);
       float2 center = p - calm.xy * (depth / -calm.z);
 
       // how far the steepest the waves get can bend the light
       float slope = 0.0;
-      for (int i = 0; i < 8; ++i) slope += waterWaveTable[i].w * waterWeight(waterWaveTable[i], shortest);
+      for (int i = 0; i < 12; ++i) {
+        float4 wave = waterWave(i, fetch);
+        slope += wave.w * waterWeight(wave, shortest) * mix(1.0, 1.7, waterOpen(fetch));
+      }
+      slope = mix(slope, 3.0 * sqrt(ocean.state.z) * ocean.state.y / 0.85, waterOceanWeight(ocean, fetch));
       float reach = depth * slope * 0.85 * (1.0 - 1.0 / ior) / (-calm.z) * 1.15 + 1e-3;
 
       const int seeds = 5;
@@ -214,7 +399,7 @@ extension Akari.RenderGraph.ShaderLibrary
 
           for (int k = 0; k < 5; ++k) {
             float3 h;
-            float2 g = waterSlopeCurve(s, time, shortest, h);
+            float2 g = waterSlopeCurve(ocean, s, time, shortest, fetch, h);
             float2 q = waterDrift(incident, g, ior);
             float2 qx = (waterDrift(incident, g + float2(1e-3, 0.0), ior) - q) * 1e3;
             float2 qy = (waterDrift(incident, g + float2(0.0, 1e-3), ior) - q) * 1e3;
@@ -245,13 +430,19 @@ extension Akari.RenderGraph.ShaderLibrary
       return min(total, 50.0);
     }
 
-    // the share of light reaching p through the surface and the waves, from every surface point or only the nearest
-    float waterLight(float2 p, float depth, float3 incident, float ior, float time, float shortest, bool every)
+    // the share of light the calm surface lets through coming down along incident
+    float waterThrough(float3 incident, float ior)
     {
       float f0 = pow((ior - 1.0) / (ior + 1.0), 2.0);
-      float through = 1.0 - (f0 + (1.0 - f0) * pow(1.0 - saturate(-incident.z), 5.0));
-      return through * (every ? waterCausticAll(p, depth, incident, ior, time, shortest)
-                              : waterCaustic(p, depth, incident, ior, time, shortest));
+      return 1.0 - (f0 + (1.0 - f0) * pow(1.0 - saturate(-incident.z), 5.0));
+    }
+
+    // the share of light reaching p through the surface and the waves, from every surface point or only the nearest
+    float waterLight(WaterOcean ocean, float2 p, float depth, float3 incident, float ior, float time, float shortest, float fetch, bool every)
+    {
+      float through = waterThrough(incident, ior);
+      return through * (every ? waterCausticAll(ocean, p, depth, incident, ior, time, shortest, fetch)
+                              : waterCaustic(ocean, p, depth, incident, ior, time, shortest, fetch));
     }
     """#
 }

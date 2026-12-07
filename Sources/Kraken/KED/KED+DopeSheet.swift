@@ -190,7 +190,7 @@ import SwiftCrossUI
       private func poll()
       {
         guard let layout else { return }
-        let now = (layout.selection, layout.keyframes.revision, time)
+        let now = (layout.keyframes.paths, layout.keyframes.revision, time)
         if now.0 != shown.selection || now.1 != shown.revision
         {
           shown = now
@@ -207,7 +207,7 @@ import SwiftCrossUI
       {
         guard let layout, !loading else { return }
         loading = true
-        let paths = layout.selection
+        let paths = layout.keyframes.paths, revision = layout.keyframes.revision
         layout.onStage
         { [weak self] stage in
           let found = SceneEdit.channels(stage, paths)
@@ -217,7 +217,9 @@ import SwiftCrossUI
             self.loading = false
             self.channels = found
             self.rebuildRows()
-            if self.shown.selection != layout.selection { self.reload() }
+
+            // a key added while this ran isn't in what it found
+            if paths != layout.keyframes.paths || revision != layout.keyframes.revision { self.reload() }
           }
         }
       }

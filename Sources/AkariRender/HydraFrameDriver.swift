@@ -41,6 +41,7 @@
 import AkariCore
 import Foundation
 import HydraKit
+import LabGL
 import Nanocolor
 
 @_silgen_name("objc_autoreleasePoolPush")
@@ -72,6 +73,10 @@ public extension Akari
 
     private let statsLock = NSLock()
     private var stats = Akari.RenderStats()
+
+    /// the time a script last read the pass times. timing turns itself off once nobody reads them for a while
+    private var passTimesReadAt: CFAbsoluteTime = 0
+    private static let passTimingIdle: CFAbsoluteTime = 30
 
     /// the hydra selection the outline labels were last built for.
     private var selectionKey: SelectionKey?
@@ -139,7 +144,8 @@ public extension Akari
       statsLock.unlock()
     }
 
-    private func objectLabels(_ engine: Hydra.RenderEngine, _ paths: [String]) -> [Int32]
+    private func objectLabels(_ engine: Hydra.RenderEngine,
+                              _ paths: [String]) -> [Int32]
     {
       if primPaths == nil
       {
@@ -169,7 +175,8 @@ public extension Akari
       guard let cache = primPaths, let top = cache.last?.id, !paths.isEmpty else { return [] }
 
       var labels = [Int32](repeating: 0, count: Int(top) + 1)
-      let index = Dictionary(paths.enumerated().map { ($1, Int32($0 + 1)) }, uniquingKeysWith: { first, _ in first })
+      let index = Dictionary(paths.enumerated().map { ($1, Int32($0 + 1)) },
+                             uniquingKeysWith: { first, _ in first })
       var found = Set<Int32>()
 
       for entry in cache
@@ -194,7 +201,8 @@ public extension Akari
       return labels
     }
 
-    public init(hydra: Hydra.RenderEngine, akari: Akari.RenderEngine)
+    public init(hydra: Hydra.RenderEngine,
+                akari: Akari.RenderEngine)
     {
       engine = hydra
       self.akari = akari
@@ -212,6 +220,38 @@ public extension Akari
       return stats
     }
 
+    /// returns the gpu time of each pass over the last second and turns pass timing on if it was off
+    public func passTimes() -> [Akari.PassTime]
+    {
+      statsLock.lock()
+      defer { statsLock.unlock() }
+
+      passTimesReadAt = CFAbsoluteTimeGetCurrent()
+      labgl.setPassTiming(1)
+      return stats.passTimes
+    }
+
+    /// turns pass timing off so the frame goes back to costing nothing extra
+    public func stopPassTiming()
+    {
+      statsLock.lock()
+      defer { statsLock.unlock() }
+
+      labgl.setPassTiming(0)
+      stats.passTimes = []
+    }
+
+    /// reads the pass times labgl gathered since the last call
+    private func takePassTimes() -> [Akari.PassTime]
+    {
+      var times = [labgl_PassTime](repeating: labgl_PassTime(), count: 128)
+      let count = Int(labgl.takePassTimes(&times, capacity: Int32(times.count)))
+      return times.prefix(count).map
+      {
+        Akari.PassTime(name: String(cString: $0.name), milliseconds: $0.milliseconds)
+      }
+    }
+
     public func hydraWillPull(deltaTime _: Double)
     {
       framePool = autoreleasePoolPush()
@@ -226,6 +266,21 @@ public extension Akari
         statsLock.lock()
         stats.frameMilliseconds = elapsed * 1000.0 / Double(windowFrames)
         stats.renderScale = akari?.labfx.renderScale ?? 1
+        stats.gpuMilliseconds = (akari?.labfx.dynamicResolution.gpuTime ?? 0) * 1000
+        stats.instanceDetail = akari.map { $0.labfx.geometry.instanceLOD.detail * $0.labfx.dynamicResolution.geometryScale } ?? 1
+
+        if labgl.passTimingEnabled() != 0
+        {
+          if pullStart - passTimesReadAt > Self.passTimingIdle
+          {
+            labgl.setPassTiming(0)
+            stats.passTimes = []
+          }
+          else
+          {
+            stats.passTimes = takePassTimes()
+          }
+        }
         statsLock.unlock()
         windowStart = pullStart
         windowFrames = 0
@@ -317,11 +372,19 @@ public extension Akari
       let c = engine.selectionOutlineColor
       let rgb = transformColor(to: namedColorSpace("lin_rec709_scene")!,
                                from: namedColorSpace("srgb_rec709_scene")!,
-                               RGB(r: c[0], g: c[1], b: c[2]))
-      let color = SIMD4(rgb.r, rgb.g, rgb.b, c[3])
+                               RGB(r: c[0],
+                                   g: c[1],
+                                   b: c[2]))
+      let color = SIMD4(rgb.r,
+                        rgb.g,
+                        rgb.b,
+                        c[3])
       akari.selection = selectionLabels.map
       {
-        Akari.Selection(labels: $0.labels, all: $0.all, color: color, width: engine.selectionOutlineWidth)
+        Akari.Selection(labels: $0.labels,
+                        all: $0.all,
+                        color: color,
+                        width: engine.selectionOutlineWidth)
       }
     }
   }

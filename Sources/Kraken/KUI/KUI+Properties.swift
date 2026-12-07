@@ -113,6 +113,24 @@ extension Kraken
       row(label) { SliderField(value: binding, range: range, step: step, format: format) }
     }
 
+    /// a slider row for a value of the world, with the key decorator that animates it
+    @MainActor
+    static func slider(_ world: WorldState, _ property: WorldState.Property, in range: ClosedRange<Double>, step: Double,
+                       _ format: @escaping (Double) -> String) -> some View
+    {
+      let target = world.target(property), state = world.keyState(property)
+
+      return HStack(spacing: 4)
+      {
+        row(property.label)
+        {
+          SliderField(value: world.binding(property), range: range, step: step, live: state != .none, key: target, format: format)
+        }
+
+        KeyDecorator(state: state) { world.layout?.keyframes.toggle(target, keyed: state == .keyed) }
+      }
+    }
+
     /// a dim note under the controls, lined up with the control column
     @MainActor
     static func note(_ text: String) -> some View

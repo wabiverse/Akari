@@ -61,6 +61,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string>
 
 #include "HdAkari/light.h"
 #include "HdAkari/domeImage.h"
@@ -91,6 +92,17 @@ bool CameraVisible(HdSceneDelegate *sceneDelegate, SdfPath const &id)
   }
 
   return true;
+}
+
+/// whether a light is a viewer's headlight, the task controller puts its GlfSimpleLight in params, a usd light never has one
+bool ViewerHeadlight(HdSceneDelegate *sceneDelegate, SdfPath const &id)
+{
+  const VtValue params = sceneDelegate->GetLightParamValue(id, HdLightTokens->params);
+  if (params.IsEmpty()) return false;
+
+  static const std::string glf = "GlfSimpleLight";
+  const std::string type = params.GetTypeName();
+  return type.size() >= glf.size() && type.compare(type.size() - glf.size(), glf.size(), glf) == 0;
 }
 
 }
@@ -158,6 +170,14 @@ HdAkariLight::Sync(HdSceneDelegate *sceneDelegate,
     }
     
     scene->UpdateDome(std::move(dome));
+    *dirtyBits = HdChangeTracker::Clean;
+    return;
+  }
+
+  // hydra 2.0 hands every renderer but storm the viewer's camera light as a distant light, akari never makes it the sun
+  if (_type == HdPrimTypeTokens->distantLight && ViewerHeadlight(sceneDelegate, id))
+  {
+    scene->RemoveDistant(id);
     *dirtyBits = HdChangeTracker::Clean;
     return;
   }

@@ -1,0 +1,182 @@
+/* -----------------------------------------------------------------
+ * :: :  A  K  A  R  I  :                                         ::
+ * -----------------------------------------------------------------
+ * Redistribution  and  use  in  source  and  binary  forms, with or
+ * without  modification,  are permitted provided that the following
+ * conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions  in  binary  form  must  reproduce  the  above
+ *    copyright  notice,  this  list of conditions and the following
+ *    disclaimer   in   the  documentation  and/or  other  materials
+ *    provided with the distribution.
+ *
+ * 3. Neither the name of  the copyright holder nor the names of its
+ *    contributors  may  be  used  to  endorse  or  promote products
+ *    derived  from  this  software  without  specific prior written
+ *    permission.
+ *
+ * THIS   SOFTWARE   IS   PROVIDED  BY  THE  COPYRIGHT  HOLDERS  AND
+ * CONTRIBUTORS  "AS  IS"  AND  ANY  EXPRESS  OR IMPLIED WARRANTIES,
+ * INCLUDING,   BUT  NOT  LIMITED  TO,  THE  IMPLIED  WARRANTIES  OF
+ * MERCHANTABILITY   AND   FITNESS  FOR  A  PARTICULAR  PURPOSE  ARE
+ * DISCLAIMED.   IN   NO   EVENT   SHALL  THE  COPYRIGHT  HOLDER  OR
+ * CONTRIBUTORS  BE  LIABLE  FOR  ANY  DIRECT, INDIRECT, INCIDENTAL,
+ * SPECIAL,  EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+ * LIMITED  TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF
+ * USE,  DATA,  OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED
+ * AND  ON  ANY  THEORY  OF  LIABILITY,  WHETHER IN CONTRACT, STRICT
+ * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
+ * ANY  WAY  OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
+ *
+ *                               Copyright (C) 2026 Wabi Foundation.
+ *                                              All rights reserved.
+ * -----------------------------------------------------------------
+ *  . x x x . o o o . x x x . : : : .    o  x  o    . : : : .
+ * ----------------------------------------------------------------- */
+
+import AkariCore
+import Foundation
+import HdAkari
+import HydraKit
+
+public extension Akari
+{
+  /// the properties akari adds to usd prims, the world's sit on the stage's render settings
+  struct Properties: Usd.Namespace
+  {
+    public static let namespace = "akari"
+
+    /// turns the fog on or off
+    public let volumetrics = Usd.Property<Bool?>()
+    public let sun = Sun()
+    public let volume = Volume()
+
+    public init()
+    {}
+
+    /// the default sky's sun
+    public struct Sun: Usd.Namespace
+    {
+      /// from -1 at midnight to 1 at noon
+      public let height = Usd.Property<Float?>()
+      /// the size of the disk in degrees
+      public let angle = Usd.Property<Float?>()
+      /// turns the sun and moon around the up axis in degrees, zero keeps the sky's own bearing
+      public let azimuth = Usd.Property<Float?>()
+
+      public init()
+      {}
+    }
+
+    /// the fog
+    public struct Volume: Usd.Namespace
+    {
+      /// per meter
+      public let density = Usd.Property<Float?>()
+      public let anisotropy = Usd.Property<Float?>()
+      /// in meters
+      public let maxDistance = Usd.Property<Float?>()
+
+      public init()
+      {}
+    }
+  }
+}
+
+public extension Usd.Properties
+{
+  var akari: Akari.Properties { .shared }
+}
+
+public extension Akari
+{
+  /// the sky and fog a stage authors on its render settings prim, nil for what it leaves to the render settings
+  struct StageWorld: Equatable, Sendable
+  {
+    public var sunHeight: Float?
+    /// in degrees
+    public var sunAngle: Float?
+    /// in degrees
+    public var sunAzimuth: Float?
+    public var density: Float?
+    public var anisotropy: Float?
+    public var maxDistance: Float?
+
+    public init()
+    {}
+
+    /// reads the world at `timeCode` from the prim at `settings`
+    public init(_ stage: UsdStage, _ settings: Sdf.Path?, at timeCode: Double)
+    {
+      guard let settings else { return }
+
+      let prim = stage.GetPrimAtPath(settings)
+      guard prim.IsValid() else { return }
+
+      let time = Usd.TimeCode(timeCode)
+      let akari = prim.attributes.akari
+
+      sunHeight = Self.number(akari.sun.height, at: time)
+      sunAngle = Self.number(akari.sun.angle, at: time)
+      sunAzimuth = Self.number(akari.sun.azimuth, at: time)
+      density = Self.number(akari.volume.density, at: time)
+      anisotropy = Self.number(akari.volume.anisotropy, at: time)
+      maxDistance = Self.number(akari.volume.maxDistance, at: time)
+    }
+
+    /// reads a float, or a double from a file that authored one
+    private static func number(_ attribute: Usd.Attribute, at time: Usd.TimeCode) -> Float?
+    {
+      guard attribute.isValid else { return nil }
+      return attribute.get(Float.self, at: time) ?? attribute.get(Double.self, at: time).map { Float($0) }
+    }
+
+    /// the prim that holds the world, nil while the stage has none
+    public static func settingsPath(_ stage: UsdStage) -> Sdf.Path?
+    {
+      let candidates = [Sdf.Path("/World/RenderSettings"), newSettingsPath(stage)]
+      return candidates.first { stage.GetPrimAtPath($0).IsValid() }
+    }
+
+    /// where the world is authored on a stage without one, under its default prim so it travels with it
+    public static func newSettingsPath(_ stage: UsdStage) -> Sdf.Path
+    {
+      let root = stage.GetDefaultPrim()
+      return Sdf.Path((root.IsValid() ? root.GetPath().string : "") + "/RenderSettings")
+    }
+
+    /// puts the authored sky over `light`
+    public func apply(to light: inout LightSettings)
+    {
+      if let sunHeight
+      {
+        light.sunHeight = min(max(sunHeight, -1), 1)
+        light.overridesStageSun = true
+      }
+
+      if let sunAngle
+      {
+        light.sunAngle = min(max(sunAngle, 0), 180) * .pi / 180
+        light.overridesSunAngle = true
+      }
+
+      // turns the default sky, and a stage sun only once the sun height replaces it
+      if let sunAzimuth
+      {
+        light.sunAzimuth = sunAzimuth * .pi / 180
+      }
+    }
+
+    /// puts the authored fog over `volume`
+    public func apply(to volume: inout VolumeSettings)
+    {
+      if let density { volume.density = density }
+      if let anisotropy { volume.anisotropy = anisotropy }
+      if let maxDistance { volume.maxDistance = maxDistance }
+    }
+  }
+}

@@ -61,16 +61,20 @@ extension Kraken
     let layout: Layout
     /// height below the header. 0 when collapsed to just the header.
     let bodyHeight: Double
-    /// called when switching editors, with true for the dope sheet.
-    var editorChanged: (Bool) -> Void = { _ in }
+    /// called when switching editors, with the one switched to.
+    var editorChanged: (Timeline.Editor) -> Void = { _ in }
     let openPlayback: () -> Void
 
     static let headerHeight = 26
     static let rulerHeight = 46
     static let height = headerHeight + rulerHeight
 
-    init(timeline: Timeline, job: RenderJob, layout: Layout, bodyHeight: Double = Double(TimelineView.rulerHeight),
-         editorChanged: @escaping (Bool) -> Void = { _ in }, openPlayback: @escaping () -> Void)
+    init(timeline: Timeline,
+         job: RenderJob,
+         layout: Layout,
+         bodyHeight: Double = Double(TimelineView.rulerHeight),
+         editorChanged: @escaping (Timeline.Editor) -> Void = { _ in },
+         openPlayback: @escaping () -> Void)
     {
       self.bodyHeight = bodyHeight
       self.editorChanged = editorChanged
@@ -79,41 +83,6 @@ extension Kraken
       _keyframes = State(wrappedValue: layout.keyframes)
       self.layout = layout
       self.openPlayback = openPlayback
-    }
-
-    /// switches between the timeline ruler and the dope sheet.
-    private var editorToggle: some View
-    {
-      HStack(spacing: 1)
-      {
-        ForEach([false, true], id: \.self)
-        { dope in
-          Group
-          {
-            if dope
-            {
-              ZStack
-              {
-                DopeSheetIcon.Rows().stroke(Properties.label, style: StrokeStyle(width: 1))
-                DopeSheetIcon.Keys().fill(Properties.text)
-              }
-            }
-            else
-            {
-              TimelineIcon().stroke(Properties.text, style: StrokeStyle(width: 1.3))
-            }
-          }
-          .frame(width: 14, height: 14)
-          .frame(width: 26, height: 20)
-          .background(RoundedRectangle(cornerRadius: 4)
-            .fill(timeline.showsDopeSheet == dope ? Properties.accent : Properties.field))
-            .onTapGesture
-            {
-              timeline.showsDopeSheet = dope
-              editorChanged(dope)
-            }
-        }
-      }
     }
 
     /// auto keying keys every edit on the current frame.
@@ -146,7 +115,7 @@ extension Kraken
           .frame(height: 20)
           .onTapGesture { openPlayback() }
 
-          editorToggle
+          EditorToggle(timeline: timeline, changed: editorChanged)
 
           Spacer()
 
@@ -154,10 +123,13 @@ extension Kraken
           {
             TransportButton("backward.end.fill") { timeline.jump(toEnd: false) }
             TransportButton("backward.frame.fill") { timeline.step(by: -1) }
-            TransportButton(timeline.isPlaying && timeline.isReversed ? "pause.fill" : "arrowtriangle.left.fill",
-                            active: timeline.isPlaying && timeline.isReversed) { timeline.toggle(reverse: true) }
-            TransportButton(timeline.isPlaying && !timeline.isReversed ? "pause.fill" : "arrowtriangle.right.fill",
-                            active: timeline.isPlaying && !timeline.isReversed) { timeline.toggle() }
+            TransportButton(timeline.isPlaying
+              && timeline.isReversed ? "pause.fill" : "arrowtriangle.left.fill",
+              active: timeline.isPlaying
+                && timeline.isReversed) { timeline.toggle(reverse: true) }
+            TransportButton(timeline.isPlaying
+              && !timeline.isReversed ? "pause.fill" : "arrowtriangle.right.fill",
+              active: timeline.isPlaying && !timeline.isReversed) { timeline.toggle() }
             TransportButton("forward.frame.fill") { timeline.step(by: 1) }
             TransportButton("forward.end.fill") { timeline.jump(toEnd: true) }
             autoKeyButton
@@ -165,11 +137,17 @@ extension Kraken
 
           Spacer()
 
-          NumberField(value: Binding(get: { timeline.frame }, set: { timeline.seek(to: $0) }), width: 64, live: true)
+          NumberField(value: Binding(get: { timeline.frame }, set: { timeline.seek(to: $0) }),
+                      width: 64,
+                      live: true)
           HStack(spacing: 1)
           {
-            NumberField(value: job.$frameStart, label: "Start", width: 92)
-            NumberField(value: job.$frameEnd, label: "End", width: 92)
+            NumberField(value: job.$frameStart,
+                        label: "Start",
+                        width: 92)
+            NumberField(value: job.$frameEnd,
+                        label: "End",
+                        width: 92)
           }
           .cornerRadius(4)
         }
@@ -180,15 +158,63 @@ extension Kraken
         if bodyHeight > 0, timeline.showsDopeSheet
         {
           #if os(macOS)
-            NativeDopeSheet(layout: layout, timeline: timeline, start: { job.frameStart }, end: { job.frameEnd })
+            NativeDopeSheet(layout: layout,
+                            timeline: timeline,
+                            start: { job.frameStart },
+                            end: { job.frameEnd })
               .frame(height: bodyHeight)
           #endif
         }
         else if bodyHeight > 0
         {
-          TimelineRuler(frame: timeline.frame, start: job.frameStart, end: job.frameEnd)
+          TimelineRuler(frame: timeline.frame,
+                        start: job.frameStart,
+                        end: job.frameEnd)
           { timeline.seek(to: $0) }
-          .frame(height: bodyHeight)
+            .frame(height: bodyHeight)
+        }
+      }
+    }
+  }
+
+  /// switches the area under the viewport between the ruler, the dope sheet and the swift console.
+  @MainActor
+  struct EditorToggle: View
+  {
+    @State var timeline: Timeline
+    let changed: (Timeline.Editor) -> Void
+
+    var body: some View
+    {
+      HStack(spacing: 1)
+      {
+        ForEach(Timeline.Editor.available, id: \.self)
+        { editor in
+          Group
+          {
+            switch editor
+            {
+              case .ruler:
+                TimelineIcon().stroke(Properties.text, style: StrokeStyle(width: 1.3))
+              case .dopeSheet:
+                ZStack
+                {
+                  DopeSheetIcon.Rows().stroke(Properties.label, style: StrokeStyle(width: 1))
+                  DopeSheetIcon.Keys().fill(Properties.text)
+                }
+              case .console:
+                ConsoleIcon().stroke(Properties.text, style: StrokeStyle(width: 1.3))
+            }
+          }
+          .frame(width: 14, height: 14)
+          .frame(width: 26, height: 20)
+          .background(RoundedRectangle(cornerRadius: 4)
+            .fill(timeline.editor == editor ? Properties.accent : Properties.field))
+          .onTapGesture
+          {
+            timeline.editor = editor
+            changed(editor)
+          }
         }
       }
     }
@@ -203,7 +229,9 @@ extension Kraken
 
     @State private var hovered = false
 
-    init(_ symbol: @autoclosure @escaping () -> String, active: Bool = false, action: @escaping () -> Void)
+    init(_ symbol: @autoclosure @escaping () -> String,
+         active: Bool = false,
+         action: @escaping () -> Void)
     {
       self.symbol = symbol
       self.active = active
@@ -212,7 +240,9 @@ extension Kraken
 
     var body: some View
     {
-      SymbolIcon(symbol(), size: 9, white: 0.85)
+      SymbolIcon(symbol(),
+                 size: 9,
+                 white: 0.85)
         .frame(width: 24, height: 20)
         .background(RoundedRectangle(cornerRadius: 4)
           .fill(active ? Properties.accent : hovered ? Properties.fieldHover : Properties.field))
@@ -230,8 +260,10 @@ extension Kraken
     let end: () -> Int
     let scrub: (Int) -> Void
 
-    init(frame: @autoclosure @escaping () -> Int, start: @autoclosure @escaping () -> Int,
-         end: @autoclosure @escaping () -> Int, scrub: @escaping (Int) -> Void)
+    init(frame: @autoclosure @escaping () -> Int,
+         start: @autoclosure @escaping () -> Int,
+         end: @autoclosure @escaping () -> Int,
+         scrub: @escaping (Int) -> Void)
     {
       self.frame = frame
       self.start = start
@@ -280,7 +312,9 @@ extension Kraken
     func poll()
     {
       let now = read()
-      guard now.frame != current || now.start != start || now.end != end else { return }
+      guard now.frame != current
+        || now.start != start
+        || now.end != end else { return }
       (current, start, end) = now
       invalidate()
     }
@@ -339,17 +373,39 @@ extension Kraken
       Self.background.setFill()
       bounds.fill()
       Self.band.setFill()
-      CGRect(x: 0, y: 0, width: bounds.width, height: Self.numbers).fill()
+      CGRect(x: 0,
+             y: 0,
+             width: bounds.width,
+             height: Self.numbers).fill()
 
       let pixelsPerFrame = Double(bounds.width) / (shown.hi - shown.lo)
-      let steps = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 5000, 10000]
+      let steps = [
+        1,
+        2,
+        5,
+        10,
+        20,
+        25,
+        50,
+        100,
+        200,
+        250,
+        500,
+        1000,
+        2000,
+        5000,
+        10000,
+      ]
       let step = steps.first { Double($0) * pixelsPerFrame >= 56 } ?? 10000
       var frame = (Int(shown.lo.rounded(.up)) / step) * step
       while Double(frame) <= shown.hi
       {
         let px = x(Double(frame)).rounded() + 0.5
         Self.tick.setFill()
-        CGRect(x: px - 0.5, y: Self.numbers, width: 1, height: bounds.height - Self.numbers).fill()
+        CGRect(x: px - 0.5,
+               y: Self.numbers,
+               width: 1,
+               height: bounds.height - Self.numbers).fill()
         let text = "\(frame)" as NSString
         let size = text.size(withAttributes: Self.label)
 
@@ -360,19 +416,34 @@ extension Kraken
       }
 
       Self.outside.setFill()
-      CGRect(x: 0, y: Self.numbers, width: x(Double(start)), height: bounds.height - Self.numbers).fill()
+      CGRect(x: 0,
+             y: Self.numbers,
+             width: x(Double(start)),
+             height: bounds.height - Self.numbers).fill()
       let endX = x(Double(end) + 1)
-      CGRect(x: endX, y: Self.numbers, width: bounds.width - endX, height: bounds.height - Self.numbers).fill()
+      CGRect(x: endX,
+             y: Self.numbers,
+             width: bounds.width - endX,
+             height: bounds.height - Self.numbers).fill()
 
       let px = x(Double(current)).rounded()
       Self.accent.setFill()
-      CGRect(x: px - 1, y: Self.numbers, width: 2, height: bounds.height - Self.numbers).fill()
+      CGRect(x: px - 1,
+             y: Self.numbers,
+             width: 2,
+             height: bounds.height - Self.numbers).fill()
       let text = "\(current)" as NSString
       let size = text.size(withAttributes: Self.playhead)
       let tagWidth = size.width + 12
-      let tag = CGRect(x: min(max(px - tagWidth / 2, 0), bounds.width - tagWidth), y: 1, width: tagWidth, height: Self.numbers - 2)
-      PlatformBezierPath(roundedRect: tag, xRadius: 4, yRadius: 4).fill()
-      text.draw(at: CGPoint(x: tag.midX - size.width / 2, y: tag.midY - size.height / 2), withAttributes: Self.playhead)
+      let tag = CGRect(x: min(max(px - tagWidth / 2, 0), bounds.width - tagWidth),
+                       y: 1,
+                       width: tagWidth,
+                       height: Self.numbers - 2)
+      PlatformBezierPath(roundedRect: tag,
+                         xRadius: 4,
+                         yRadius: 4).fill()
+      text.draw(at: CGPoint(x: tag.midX - size.width / 2, y: tag.midY - size.height / 2),
+                withAttributes: Self.playhead)
     }
   }
 
@@ -392,12 +463,34 @@ extension Kraken
     }
   }
 
+  /// the swift console editor icon, a prompt chevron and a cursor.
+  struct ConsoleIcon: Shape
+  {
+    nonisolated func path(in bounds: Path.Rect) -> Path
+    {
+      let x = bounds.x
+      let y = bounds.y
+      let w = bounds.width
+      let h = bounds.height
+      return Path()
+        .move(to: SIMD2(x + 0.1 * w, y + 0.22 * h))
+        .addLine(to: SIMD2(x + 0.42 * w, y + 0.5 * h))
+        .addLine(to: SIMD2(x + 0.1 * w, y + 0.78 * h))
+        .move(to: SIMD2(x + 0.52 * w, y + 0.8 * h))
+        .addLine(to: SIMD2(x + 0.92 * w, y + 0.8 * h))
+    }
+  }
+
   /// the dope sheet editor icon, with key diamonds on two rows.
   enum DopeSheetIcon
   {
     static let rows = [0.3, 0.72]
     /// each key's place in fractions of the icon
-    static let keys = [(0.3, 0), (0.75, 0), (0.55, 1)]
+    static let keys = [
+      (0.3, 0),
+      (0.75, 0),
+      (0.55, 1),
+    ]
 
     struct Rows: Shape
     {

@@ -68,6 +68,12 @@ extension Akari.RenderGraph
         return 1.0 - min(min(line.x, line.y), 1.0);
       }
 
+      // the x, y and z axis lines in kraken's gizmo colors, the grid draws after tonemapping so they match on screen
+      vec4 axisLineColor(int axis)
+      {
+        return axis == 0 ? vec4(1.0, 0.2, 0.32, 1.0) : axis == 1 ? vec4(0.54, 0.86, 0.0, 1.0) : vec4(0.17, 0.56, 1.0, 1.0);
+      }
+
       void main()
       {
         if (u_viewGrid.x < 0.5) discard;
@@ -76,7 +82,20 @@ extension Akari.RenderGraph
         vec2 ndc = var.texCoord * 2.0 - 1.0;
         vec3 dir = invView * eyeRay(ndc, u_gridInvProj);
         vec3 eye = invView * -u_view[3].xyz;
-        vec3 up = u_zUp > 0.5 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);
+
+        // the floor, or in an orthographic view looking straight down an axis the plane across it
+        int normalAxis = u_zUp > 0.5 ? 2 : 1;
+        vec3 forward = abs(invView * vec3(0.0, 0.0, -1.0));
+        float aligned = max(forward.x, max(forward.y, forward.z));
+        if (isOrthographic(u_gridInvProj) && aligned > 0.9999)
+        {
+          normalAxis = forward.x == aligned ? 0 : forward.y == aligned ? 1 : 2;
+        }
+
+        vec3 up = vec3(0.0);
+        up[normalAxis] = 1.0;
+        int across = normalAxis == 0 ? 1 : 0;
+        int along = normalAxis == 2 ? 1 : 2;
 
         // the ray starts on the camera plane under the pixel, which is the eye itself for perspective
         vec3 start = invView * eyeAtDepth(ndc, 0.0, u_gridInvProj) + eye;
@@ -85,7 +104,7 @@ extension Akari.RenderGraph
         if (t <= 0.0) discard;
 
         vec3 p = start + dir * t;
-        vec2 plane = u_zUp > 0.5 ? p.xy : vec2(p.x, -p.z);
+        vec2 plane = vec2(p[across], p[along]);
         vec2 w = max(fwidth(plane), vec2(1e-6));
 
         // geometry above or on the floor hides the grid, a height test with a pixel margin stays steady on coplanar surfaces
@@ -117,21 +136,28 @@ extension Akari.RenderGraph
         float minor = gridLine(plane, w, fine) * (1.0 - blend);
         float major = gridLine(plane, w, fine * 10.0);
 
-        float xAxis = 1.0 - min(abs(plane.y) / w.y * 0.6, 1.0);
-        float yAxis = 1.0 - min(abs(plane.x) / w.x * 0.6, 1.0);
+        // each axis line runs where the other in plane coordinate is zero
+        float acrossLine = 1.0 - min(abs(plane.y) / w.y * 0.6, 1.0);
+        float alongLine = 1.0 - min(abs(plane.x) / w.x * 0.6, 1.0);
 
         float height = max(abs(dot(eye, up)), u_viewGrid.y);
         float fade = (1.0 - smoothstep(0.0, 1.0, t / (height * 40.0))) * smoothstep(0.0, 0.3, abs(facing));
 
         vec4 color = vec4(vec3(0.35), max(minor * 0.25, major * 0.45));
-        color = mix(color, vec4(0.85, 0.2, 0.25, 0.8), xAxis);
-        color = mix(color, vec4(0.45, 0.75, 0.2, 0.8), yAxis);
+        color = mix(color, axisLineColor(across), acrossLine);
+        color = mix(color, axisLineColor(along), alongLine);
         o_tonemap_texture = vec4(color.rgb, color.a * fade * through);
       }
       """#
 
     let fragmentMSL = #"""
       \#(ShaderLibrary.cameraMSL)
+      // the x, y and z axis lines in kraken's gizmo colors, the grid draws after tonemapping so they match on screen
+      float4 axisLineColor(int axis)
+      {
+        return axis == 0 ? float4(1.0, 0.2, 0.32, 1.0) : axis == 1 ? float4(0.54, 0.86, 0.0, 1.0) : float4(0.17, 0.56, 1.0, 1.0);
+      }
+
       //@main
       {
         if (u_viewGrid.x < 0.5) discard_fragment();
@@ -140,7 +166,20 @@ extension Akari.RenderGraph
         float2 ndc = var.texCoord * 2.0 - 1.0;
         float3 dir = invView * eyeRay(ndc, u_gridInvProj);
         float3 eye = invView * -u_view[3].xyz;
-        float3 up = u_zUp > 0.5 ? float3(0.0, 0.0, 1.0) : float3(0.0, 1.0, 0.0);
+
+        // the floor, or in an orthographic view looking straight down an axis the plane across it
+        int normalAxis = u_zUp > 0.5 ? 2 : 1;
+        float3 forward = abs(invView * float3(0.0, 0.0, -1.0));
+        float aligned = max(forward.x, max(forward.y, forward.z));
+        if (isOrthographic(u_gridInvProj) && aligned > 0.9999)
+        {
+          normalAxis = forward.x == aligned ? 0 : forward.y == aligned ? 1 : 2;
+        }
+
+        float3 up = float3(0.0);
+        up[normalAxis] = 1.0;
+        int across = normalAxis == 0 ? 1 : 0;
+        int along = normalAxis == 2 ? 1 : 2;
 
         // the ray starts on the camera plane under the pixel, which is the eye itself for perspective
         float3 start = invView * eyeAtDepth(ndc, 0.0, u_gridInvProj) + eye;
@@ -149,7 +188,7 @@ extension Akari.RenderGraph
         if (t <= 0.0) discard_fragment();
 
         float3 p = start + dir * t;
-        float2 plane = u_zUp > 0.5 ? p.xy : float2(p.x, -p.z);
+        float2 plane = float2(p[across], p[along]);
         float2 w = max(fwidth(plane), float2(1e-6));
 
         // geometry above or on the floor hides the grid, a height test with a pixel margin stays steady on coplanar surfaces
@@ -183,15 +222,16 @@ extension Akari.RenderGraph
         float minor = (1.0 - min(min(fineLine.x, fineLine.y), 1.0)) * (1.0 - blend);
         float major = 1.0 - min(min(coarseLine.x, coarseLine.y), 1.0);
 
-        float xAxis = 1.0 - min(abs(plane.y) / w.y * 0.6, 1.0);
-        float yAxis = 1.0 - min(abs(plane.x) / w.x * 0.6, 1.0);
+        // each axis line runs where the other in plane coordinate is zero
+        float acrossLine = 1.0 - min(abs(plane.y) / w.y * 0.6, 1.0);
+        float alongLine = 1.0 - min(abs(plane.x) / w.x * 0.6, 1.0);
 
         float height = max(abs(dot(eye, up)), u_viewGrid.y);
         float fade = (1.0 - smoothstep(0.0, 1.0, t / (height * 40.0))) * smoothstep(0.0, 0.3, abs(facing));
 
         float4 color = float4(float3(0.35), max(minor * 0.25, major * 0.45));
-        color = mix(color, float4(0.85, 0.2, 0.25, 0.8), xAxis);
-        color = mix(color, float4(0.45, 0.75, 0.2, 0.8), yAxis);
+        color = mix(color, axisLineColor(across), acrossLine);
+        color = mix(color, axisLineColor(along), alongLine);
         o_tonemap_texture = float4(color.rgb, color.a * fade * through);
       }
       """#

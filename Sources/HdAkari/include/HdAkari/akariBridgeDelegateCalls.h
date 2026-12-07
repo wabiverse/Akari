@@ -42,6 +42,9 @@
 
 /* the parts of `HdRenderDelegate` implemented in swift */
 
+#include <stdbool.h>
+#include <stdint.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -81,6 +84,42 @@ int32_t AKRenderDelegateDefaultAovDescriptor(void *delegate, const char *name);
 const char *AKRenderDelegateRprimClassName(void *delegate, const char *typeId);
 const char *AKRenderDelegateSprimClassName(void *delegate, const char *typeId);
 const char *AKRenderDelegateBprimClassName(void *delegate, const char *typeId);
+
+/**
+ * called once for each render setting the swift engine reports.
+ *
+ * @param key     the hydra setting token, such as akari:quality.
+ * @param name    the label a host shows next to it.
+ * @param kind    0 a flag, 1 a whole number, 2 a number, 3 text.
+ * @param number  the value of a flag or number kind, flags are 0 or 1.
+ * @param text    the value of a text kind, empty for the others.
+ * @param context passed through from the caller.
+ */
+typedef void (*AKSettingCallback)(const char *key, const char *name, int32_t kind,
+                                  double number, const char *text, void *context);
+
+/**
+ * every render setting the engine owns with its current value as the
+ * default, what hosts like usdview list. hydra pushes those defaults back
+ * when a renderer starts, so they must be what the engine already draws with.
+ *
+ * @param engine  the retained `Akari.RenderEngine` as an opaque pointer.
+ */
+void AKRenderEngineSettingDescriptors(void *engine, AKSettingCallback cb, void *context);
+
+/**
+ * the live value of one render setting, reported once through `cb`.
+ *
+ * @return false for a key the engine doesn't own, `cb` isn't called then.
+ */
+bool AKRenderEngineGetSetting(void *engine, const char *key, AKSettingCallback cb, void *context);
+
+/**
+ * edits one render setting, the engine picks it up at the start of its next frame.
+ *
+ * @return false for a key the engine doesn't own.
+ */
+bool AKRenderEngineSetSetting(void *engine, const char *key, int32_t kind, double number, const char *text);
 
 #ifdef __cplusplus
 }

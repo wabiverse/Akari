@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- the hardened runtime of local mac builds, the bundled libraries are ad hoc signed so library validation stays off -->
+<!-- no get-task-allow, it would let DYLD_LIBRARY_PATH back in and an openusd install would replace the libusd_ libraries -->
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.cs.disable-library-validation</key>
+  <true/>
+</dict>
+</plist>

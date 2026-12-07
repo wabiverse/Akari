@@ -185,12 +185,14 @@ extension Kraken
     var loopCut: (edge: Edge, ring: [Edge])?
     var widgetHits: [(path: String, points: [CGPoint])] = []
     var shownStatus = ""
+    var shownSerial = -1
     var statusSince = Date.distantPast
     var lightDrag: (handle: LightHandle, widget: Layout.Widget, placement: Layout.Placement, from: SIMD3<Double>)?
     var lightHover: LightHandle?
     /// a library asset or usd file being dragged over the viewport
     var assetDrop: AssetDrop?
 
+    // the grid overlay's axis lines in GridOverlayShader use these same three colors
     static let red = PlatformColor(red: 1, green: 0.2, blue: 0.32, alpha: 1)
     static let green = PlatformColor(red: 0.54, green: 0.86, blue: 0, alpha: 1)
     static let blue = PlatformColor(red: 0.17, green: 0.56, blue: 1, alpha: 1)
@@ -312,7 +314,8 @@ extension Kraken
       h.combine(layout.tool)
       h.combine(layout.overlays)
       h.combine(layout.xray)
-      h.combine(layout.status)
+      h.combine(layout.statusSerial)
+      h.combine(layout.readout)
       h.combine(layout.cursor.x)
       h.combine(layout.cursor.y)
       h.combine(layout.cursor.z)
@@ -350,7 +353,8 @@ extension Kraken
       #endif
 
       let state = shownState
-      guard state != drawnState || Date().timeIntervalSince(statusSince) < 3.2 else { return }
+      let fading = Date().timeIntervalSince(statusSince) < 3.2 || Date().timeIntervalSince(layout.readoutSince) < 3.2
+      guard state != drawnState || fading else { return }
       drawnState = state
       invalidate()
     }
@@ -372,14 +376,14 @@ extension Kraken
 
     // MARK: axes
 
-    /// the x, y and z axes, z up whichever way the stage is.
+    /// the stage's own x, y and z axes, so a y up stage shows y pointing up
     func axis(_ i: Int) -> SIMD3<Double>
     {
       switch i
       {
         case 0: SIMD3(1, 0, 0)
-        case 1: layout.isZUp ? SIMD3(0, 1, 0) : SIMD3(0, 0, -1)
-        default: layout.up
+        case 1: SIMD3(0, 1, 0)
+        default: SIMD3(0, 0, 1)
       }
     }
 

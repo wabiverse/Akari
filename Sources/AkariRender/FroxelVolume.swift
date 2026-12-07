@@ -104,7 +104,7 @@ public extension Akari
       guard kernels.wait().isEmpty
       else
       {
-        print("[akari/volume] froxel compute kernels failed to compile, volumetrics disabled")
+        Akari.Log.error("volume", "froxel compute kernels failed to compile, volumetrics disabled")
         release()
         failed = true
         return false

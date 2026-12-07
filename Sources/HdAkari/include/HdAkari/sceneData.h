@@ -120,6 +120,7 @@ struct HdAkariMeshData
   GfVec3f displayColor = GfVec3f(0.8f, 0.8f, 0.8f);
   float opacity = 1.0f;     // from the bound material's preview surface
   bool transparent = false; // a constant opacity below 1 without a threshold, drawn by the transparency pass
+  bool unbound = false;     // no material is bound, the look is only its display color
   bool emitter = false;     // black and emissive, light that casts no shadow
   GfVec3f emission = GfVec3f(0.0f); // an emitter's constant radiance, zero when it doesn't light the scene
   float lightDiffuse = 1.0f;        // how much of its diffuse and specular lighting an emitter gives, usdlux's multipliers

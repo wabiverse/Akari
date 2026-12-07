@@ -576,7 +576,7 @@ extension Kraken
       guard let asset, !began, !finished else { return }
       began = true
       if layout.mode == .edit { layout.exitEdit() }
-      if asset.kind == .model { layout.checkpoint() }
+      if asset.kind == .model { layout.checkpoint("Place \(asset.name)") }
       let time = layout.hydra.currentTimeCode
       let shared = shared
       layout.onStage
@@ -700,7 +700,7 @@ extension Kraken
             return
           }
 
-          layout.checkpoint()
+          layout.checkpoint("Apply \(asset.name)")
           layout.onStage
           { stage in
             let result = SceneEdit.applyMaterial(stage, asset, to: target)
@@ -725,18 +725,17 @@ extension Kraken
       finished = true
       view?.invalidate()
       guard wasBegun else { return }
+
+      // the drag started its own action, so cancelling that action reverts what it placed and leaves nothing in the history
       let layout = layout
       let shared = shared
+      layout.cancelAction()
+
       layout.onStage
       { _ in
-        let created = shared.path != nil
-        if created { Pixar.HdAkariJournalSeek(shared.start) }
-        let start = String(shared.start)
-        DispatchQueue.main.async
-        {
-          if layout.undoStack.last?.text == start { layout.undoStack.removeLast() }
-          if created { layout.primsChanged() }
-        }
+        guard shared.path != nil else { return }
+
+        DispatchQueue.main.async { layout.primsChanged() }
       }
     }
   }
@@ -762,7 +761,7 @@ extension Kraken.Layout
         return
       }
 
-      checkpoint()
+      checkpoint("Apply \(asset.name)")
       onStage
       { [self] stage in
         let result = Kraken.SceneEdit.applyMaterial(stage, asset, to: target)

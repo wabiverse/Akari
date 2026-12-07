@@ -69,6 +69,9 @@
 #include "HdAkari/api.h"
 
 #include <cstddef>
+#if defined(__APPLE__)
+# include <TargetConditionals.h>
+#endif
 #include <memory>
 #include <mutex>
 #include <unordered_map>
@@ -78,8 +81,12 @@ PXR_NAMESPACE_OPEN_SCOPE
 
 class HdRenderIndex;
 
-/// the most instances one prototype draws from one instancer, it only bounds what a tiny prototype would allocate
-inline constexpr size_t HdAkariMaxInstances = size_t(1) << 14;
+/// the most instances one prototype draws from one instancer with nested instancers composed, it only bounds what they allocate
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+inline constexpr size_t HdAkariMaxInstances = size_t(1) << 17;
+#else
+inline constexpr size_t HdAkariMaxInstances = size_t(1) << 22;
+#endif
 
 /// a prototype's instances, the matrices taking its points to world space with nested instancers composed
 struct HdAkariInstanceSet

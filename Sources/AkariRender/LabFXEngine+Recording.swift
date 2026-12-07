@@ -385,6 +385,7 @@ extension Akari.LabFXEngine
                                           contentKey: mesh.contentKey)
 
     raw.transparent = mesh.transparent
+    raw.unbound = mesh.unbound
     raw.emitter = mesh.emitter
     raw.emission = SIMD3(mesh.emission[0], mesh.emission[1], mesh.emission[2])
     raw.lightLobes = SIMD2(mesh.lightDiffuse, mesh.lightSpecular)

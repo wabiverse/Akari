@@ -63,7 +63,9 @@ public extension Akari.LabFXEngine
   }
 
   /// fits the shadow views to this frame and marks the pages it uses, final renders snap the sun instead of gliding
-  func markShadowPageUsage(camera: Akari.Camera, settings: RenderSettings, isFinalRender: Bool = false)
+  func markShadowPageUsage(camera: Akari.Camera,
+                           settings: RenderSettings,
+                           isFinalRender: Bool = false)
   {
     shadows.glidesSun = false
     guard settings.features.contains(.shadowMaps) else { return }
@@ -75,6 +77,10 @@ public extension Akari.LabFXEngine
       posTex != 0,
       let sceneBounds
     else { return }
+
+    // the sun and the moon stand opposite each other, so the glide between them would sweep the shadows over the whole scene
+    let sunlight = sunIrradiance(settings.light, iblEnabled: settings.features.contains(.imageBasedLighting))
+    shadowAtlas.sunMotion.jumps = sunlight.max() < Self.darkSunlight
 
     shadowAtlas.markPageUsage(gbufferPosition: posTex,
                               camera: camera,
@@ -92,7 +98,13 @@ public extension Akari.LabFXEngine
                               volume: volumetrics.froxels,
                               snapSun: isFinalRender)
     shadows.glidesSun = !isFinalRender
+
+    // a final frame has no later frames to finish the tiles in, so it draws every stale one now
+    shadowAtlas.drawsEveryTile = isFinalRender
   }
+
+  /// sunlight too dim for its shadows to show
+  private static let darkSunlight: Float = 5e-4
 
   /// wide suns use coarser shadow tiles so their soft edges fit and the screen blur widens them the rest of the way
   func sunShadowSettings(_ light: LightSettings) -> ShadowSettings
@@ -101,6 +113,12 @@ public extension Akari.LabFXEngine
     let halfAngle = min(effectiveSunAngle(light) * 0.5, 1.5)
     shadow.levelLodBias += min(max(log2(tan(halfAngle) / tan(2 * .pi / 180)), 0), 1).rounded()
     return shadow
+  }
+
+  /// whether the sun or a light still has shadow tiles waiting on the per frame budget, a still view is not done until they are drawn
+  var shadowTilesPending: Bool
+  {
+    shadows.ready && shadowAtlas.hasTileBacklog
   }
 
   /// changes with the scene but not when a capture rerecords, a settling reframe would make every page stale and blink the shadows
@@ -195,21 +213,28 @@ public extension Akari.LabFXEngine
     setSampler(.shadowPagetable, shadowAtlas.pageTable)
   }
 
-  private func bindShadowViews(_ views: [Akari.ShadowAtlas.View], settings: ShadowSettings)
+  private func bindShadowViews(_ views: [Akari.ShadowAtlas.View],
+                               settings: ShadowSettings)
   {
     ensureShadowBindings()
     setSampler(.shadowData, shadowAtlas.data)
 
     setFloat(.shadowLevelCount, Float(views.count))
-    setVector(.shadowBias, SIMD4(settings.depthBias, settings.normalBias, 0, 0))
+    setVector(.shadowBias, SIMD4(0,
+                                 settings.normalBias,
+                                 0,
+                                 0))
 
     let sun = shadowAtlas.sun
     setMatrix(.eyeToLightRotation, sun.eyeToLightRotation)
-    setVector(.directionalRefOffset, SIMD4(sun.refOffset.x, sun.refOffset.y, sun.refOffset.z, 0))
+    setVector(.directionalRefOffset, SIMD4(sun.refOffset.x,
+                                           sun.refOffset.y,
+                                           sun.refOffset.z,
+                                           0))
     setVector(.shadowLodRange, SIMD4(Float(sun.lodMin),
-                                        Float(sun.lodMax),
-                                        sun.isClipmap ? 1 : 0,
-                                        sun.lodBias))
+                                     Float(sun.lodMax),
+                                     sun.isClipmap ? 1 : 0,
+                                     sun.lodBias))
   }
 
   static let importanceGrid = (width: 64, height: 36)
@@ -224,10 +249,13 @@ public extension Akari.LabFXEngine
   {
     if pointLights.onScreen.readback == 0
     {
-      pointLights.onScreen.kernel = Akari.ComputeKernel(label: "akari-light-importance", glsl: Self.importanceGLSL,
-                                                        msl: Self.importanceMSL, threadgroup: SIMD3(256, 1, 1))
+      pointLights.onScreen.kernel = Akari.ComputeKernel(label: "akari-light-importance",
+                                                        glsl: Self.importanceGLSL,
+                                                        msl: Self.importanceMSL,
+                                                        threadgroup: SIMD3(256, 1, 1))
       _ = pointLights.onScreen.kernel.wait()
-      pointLights.onScreen.readback = gl.createComputeReadback(sizeBytes: GLsizei(16 * MemoryLayout<Float>.size), ringSize: 3)
+      pointLights.onScreen.readback = gl.createComputeReadback(sizeBytes: GLsizei(16 * MemoryLayout<Float>.size),
+                                                               ringSize: 3)
     }
 
     guard
@@ -237,7 +265,9 @@ public extension Akari.LabFXEngine
     else { return }
 
     var size: GLsizei = 0
-    if let raw = gl.computeReadbackLatest(pointLights.onScreen.readback, size: &size), size == GLsizei(16 * MemoryLayout<Float>.size)
+    if let raw = gl.computeReadbackLatest(pointLights.onScreen.readback,
+                                          size: &size),
+      size == GLsizei(16 * MemoryLayout<Float>.size)
     {
       let sums = raw.assumingMemoryBound(to: Float.self)
       for (slot, key) in pointLights.slots.enumerated() where slot < 16
@@ -251,8 +281,17 @@ public extension Akari.LabFXEngine
     let textures = [
       runtime.texture(.gbuffer, named: .position),
       runtime.texture(.gbuffer, named: .normal),
-      pointLights.texture
-    ] + ([.pointShadow0, .pointShadow1, .pointShadow2, .pointShadow3] as [Attachment]).map { runtime.texture(.pointShadow, named: $0) }
+      pointLights.texture,
+    ] + ([
+      .pointShadow0,
+      .pointShadow1,
+      .pointShadow2,
+      .pointShadow3,
+    ] as [Attachment]).map
+    {
+      runtime.texture(.pointShadow,
+                      named: $0)
+    }
     guard textures.allSatisfy({ $0 != 0 }) else { return }
 
     let kernel = pointLights.onScreen.kernel
@@ -287,11 +326,15 @@ public extension Akari.LabFXEngine
     }
 
     kernel.set(.params, SIMD4<Float>(Float(min(pointLights.shadowed.count, 16)),
-                                     Float(Self.importanceGrid.width), Float(Self.importanceGrid.height), Float(boxCount)))
+                                     Float(Self.importanceGrid.width),
+                                     Float(Self.importanceGrid.height),
+                                     Float(boxCount)))
 
     for (index, texture) in textures.enumerated()
     {
-      kernel.sample(texture, at: index, sampler: index)
+      kernel.sample(texture,
+                    at: index,
+                    sampler: index)
     }
 
     kernel.bind(gl.computeReadbackCurrentBuffer(pointLights.onScreen.readback), boxes)

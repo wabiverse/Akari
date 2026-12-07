@@ -92,7 +92,7 @@ extension Akari.LabFXEngine
       guard shaders.values.allSatisfy({ gl.waitShader($0) != 0 })
       else
       {
-        print("[akari/glass] glass map shaders failed to compile, glass casts no tinted light")
+        Akari.Log.error("glass", "glass map shaders failed to compile, glass casts no tinted light")
         failed = true
         return false
       }
@@ -108,7 +108,7 @@ extension Akari.LabFXEngine
       guard views != 0, viewports != 0, !lightBuffers.contains(0)
       else
       {
-        print("[akari/glass] glass map buffers failed to allocate, glass casts no tinted light")
+        Akari.Log.error("glass", "glass map buffers failed to allocate, glass casts no tinted light")
         failed = true
         return false
       }

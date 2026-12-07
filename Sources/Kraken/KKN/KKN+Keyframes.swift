@@ -97,6 +97,7 @@ extension Kraken
     private var held = Set<KeyTarget>()
     private var frame = Double.nan
     private var lastReload = Date.distantPast
+    private var sunPlan: Task<Void, Never>?
     #if os(macOS)
       private var monitor: Any?
     #endif
@@ -119,9 +120,13 @@ extension Kraken
     func insert(_ target: KeyTarget)
     {
       held.remove(target)
+
+      // the world's values only reach the stage with their first key
+      let seed = layout?.world.seed(target)
       edit("Inserted Keyframe")
       { stage, time in
-        target.isTransform ? SceneEdit.keyTransform(stage, target.path, time)
+        seed?(stage)
+        return target.isTransform ? SceneEdit.keyTransform(stage, target.path, time)
           : SceneEdit.insertKey(stage, target.path, target.name, time)
       }
     }
@@ -179,7 +184,7 @@ extension Kraken
     {
       guard let layout else { return }
 
-      layout.checkpoint()
+      layout.checkpoint(status)
       let time = time
       layout.onStage
       { [weak self] stage in
@@ -197,8 +202,27 @@ extension Kraken
     func changed(reload: Bool)
     {
       revision += 1
-      if reload { layout?.inspector.reload() }
+      if reload
+      {
+        layout?.inspector.reload()
+        planSunBakes()
+      }
+
       layout?.refresh()
+    }
+
+    /// bakes the light probes ahead for the sky's keys once they have been left alone for a moment
+    private func planSunBakes()
+    {
+      sunPlan?.cancel()
+      sunPlan = Task
+      { [weak self] in
+        try? await Task.sleep(for: .milliseconds(500))
+        guard !Task.isCancelled, let self, let layout = self.layout, let playback = self.timeline?.playback,
+              layout.world.keyState(.sunHeight) != .none || layout.world.keyState(.sunAzimuth) != .none else { return }
+
+        layout.onStage { playback.planSunBakes($0) }
+      }
     }
 
     // MARK: edits
@@ -255,12 +279,21 @@ extension Kraken
       }
     }
 
-    /// moves to the selection's next or previous keyed frame
+    /// the prims the dope sheet shows, the selection and the world once it is keyed
+    var paths: [String]
+    {
+      guard let layout else { return [] }
+
+      let world = layout.world
+      return layout.selection + (world.keyStates.isEmpty || layout.selection.contains(world.path) ? [] : [world.path])
+    }
+
+    /// moves to the next or previous keyed frame of the selection and the world
     func jumpToKey(forward: Bool)
     {
       guard let layout else { return }
 
-      let paths = layout.selection, now = time
+      let paths = paths, now = time
       layout.onStage
       { [weak self] stage in
         let times = Set(SceneEdit.channels(stage, paths).flatMap(\.times)).sorted()
@@ -379,9 +412,6 @@ extension Kraken
       self.control = control()
     }
 
-    static var keyed: Color { Color(red: 0.87, green: 0.76, blue: 0.24) }
-    static var animated: Color { Color(red: 0.42, green: 0.74, blue: 0.40) }
-
     var body: some View
     {
       let state = target.map { inspector.keyState($0) } ?? .none
@@ -391,19 +421,35 @@ extension Kraken
         Properties.row(label) { control }
         if let target
         {
-          Group
-          {
-            switch state
-            {
-              case .keyed: KeyDiamond().fill(Self.keyed)
-              case .animated: KeyDiamond().fill(Self.animated)
-              case .none: KeyDiamond(dot: true).fill(Properties.label)
-            }
-          }
-          .frame(width: 14, height: 14)
-          .onTapGesture { inspector.keyframes?.toggle(target, keyed: state == .keyed) }
+          KeyDecorator(state: state) { inspector.keyframes?.toggle(target, keyed: state == .keyed) }
         }
       }
+    }
+  }
+
+  /// the key decorator beside a property, clicking it toggles the key
+  @MainActor
+  struct KeyDecorator: View
+  {
+    static var keyed: Color { Color(red: 0.87, green: 0.76, blue: 0.24) }
+    static var animated: Color { Color(red: 0.42, green: 0.74, blue: 0.40) }
+
+    let state: KeyState
+    let toggle: @MainActor () -> Void
+
+    var body: some View
+    {
+      Group
+      {
+        switch state
+        {
+          case .keyed: KeyDiamond().fill(Self.keyed)
+          case .animated: KeyDiamond().fill(Self.animated)
+          case .none: KeyDiamond(dot: true).fill(Properties.label)
+        }
+      }
+      .frame(width: 14, height: 14)
+      .onTapGesture { toggle() }
     }
   }
 }

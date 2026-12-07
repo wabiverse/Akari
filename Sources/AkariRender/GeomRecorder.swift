@@ -91,6 +91,8 @@ public extension Akari.Geom
       public var skinRevision: UInt64 = 0
       /// drawn by the transparency pass instead of the gbuffer.
       public var transparent = false
+      /// no material is bound, so it shows only its display color.
+      public var unbound = false
       /// black and emissive, casts no shadow.
       public var emitter = false
       /// an emitter's constant radiance, what it lights the scene with, zero when it doesn't.

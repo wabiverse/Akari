@@ -97,7 +97,7 @@ extension Akari.LabFXEngine
         guard kernels.wait().isEmpty, meshShader != 0
         else
         {
-          print("[akari/glass] caustic kernels failed to compile, glass casts no caustics")
+          Akari.Log.error("glass", "caustic kernels failed to compile, glass casts no caustics")
           failed = true
           return false
         }
@@ -119,6 +119,11 @@ extension Akari.LabFXEngine
       var plane = SIMD4<Float>.zero
       var bounds = SIMD4<Float>.zero
       var waves = SIMD4<Float>.zero
+      var ocean = SIMD4<Float>.zero
+      /// the cosine and sine of the water rectangle's heading
+      var turn = SIMD4<Float>(1, 0, 0, 0)
+      /// the sea's three slope tiles, or none
+      var tiles: [GLuint] = []
     }
 
     /// traces a glass light's rays into its ray buffer
@@ -160,9 +165,11 @@ extension Akari.LabFXEngine
       kernel.set(.glassWater, water.plane)
       kernel.set(.glassWaterBounds, water.bounds)
       kernel.set(.glassWaterWaves, water.waves)
+      kernel.set(.waterOcean, water.ocean)
+      kernel.set(.glassWaterTurn, water.turn)
       kernel.bind(buffer)
       let maps = [near.surface, near.normal, far.surface, far.normal, transmit.near, gbuffer.position, gbuffer.normal,
-                  behindNear.surface, behindNear.normal, behindFar.surface, behindFar.normal, transmit.behind]
+                  behindNear.surface, behindNear.normal, behindFar.surface, behindFar.normal, transmit.behind] + water.tiles
       for (index, texture) in maps.enumerated()
       {
         kernel.sample(texture, at: index)
@@ -290,6 +297,8 @@ extension Akari.LabFXEngine
         float4 water;
         float4 waterBounds;
         float4 waterWaves;
+        float4 waterOcean;
+        float4 waterTurn;
       };
 
       struct Bundle
@@ -333,7 +342,7 @@ extension Akari.LabFXEngine
       }
 
       // how much light reaches p through the water above it, gathered into caustics by the waves, 1 with no water
-      static float waterAbove(constant U& u, float3 p, float3 travel)
+      static float waterAbove(constant U& u, WaterOcean ocean, float3 p, float3 travel)
       {
         if (u.water.w < 0.5) return 1.0;
 
@@ -341,9 +350,10 @@ extension Akari.LabFXEngine
         float2 across = zUp ? p.xy : p.xz;
         float depth = (u.water.x - (zUp ? p.z : p.y)) * u.water.y;
         float3 down = zUp ? travel : float3(travel.x, travel.z, travel.y);
-        if (depth <= 0.0 || down.z >= 0.0 || any(across < u.waterBounds.xy) || any(across > u.waterBounds.zw)) return 1.0;
+        float2 along = float2(dot(across, u.waterTurn.xy), across.y * u.waterTurn.x - across.x * u.waterTurn.y);
+        if (depth <= 0.0 || down.z >= 0.0 || any(along < u.waterBounds.xy) || any(along > u.waterBounds.zw)) return 1.0;
 
-        return waterLight(across * u.water.y, depth, down, u.water.z, u.waterWaves.x, 0.0, u.waterWaves.z > 0.5);
+        return waterLight(ocean, across * u.water.y, depth, down, u.water.z, u.waterWaves.x, 0.0, u.waterWaves.w, u.waterWaves.z > 0.5);
       }
 
       // two axes across axis.
@@ -730,6 +740,9 @@ extension Akari.LabFXEngine
                                texture2d<float> behindFar [[texture(9)]],
                                texture2d<float> behindFarNormal [[texture(10)]],
                                texture2d<float> transmitBehind [[texture(11)]],
+                               texture2d<float> ocean0 [[texture(12)]],
+                               texture2d<float> ocean1 [[texture(13)]],
+                               texture2d<float> ocean2 [[texture(14)]],
                                uint id [[thread_position_in_grid]])
       {
         uint grid = uint(u.params.x);
@@ -856,7 +869,8 @@ extension Akari.LabFXEngine
         float3 tint = exp(-(transmitMap.read(texel).rgb + depth));
 
         // the glass bends the water's caustics, since the light came through the water first
-        float water = waterAbove(u, entry, incident);
+        WaterOcean ocean = { ocean0, ocean1, ocean2, u.waterOcean };
+        float water = waterAbove(u, ocean, entry, incident);
         bundle.hit = float4(hit, 1.0);
         bundle.power = float4(tint * carried * kept * water, 0.0);
         bundle.normal = float4(normalize(normals.read(landedPixel).xyz), 0.0);
@@ -865,7 +879,7 @@ extension Akari.LabFXEngine
       """#
 
     /// draws each grid cell's two triangles between where its corners landed, so gathered rays shrink them brighter and crossings add up into bright lines
-    fileprivate static let meshMSL = #"""
+    static let meshMSL = #"""
       #include <metal_stdlib>
       using namespace metal;
 
@@ -955,8 +969,10 @@ extension Akari.LabFXEngine
         Bundle b = bundles[base + 1];
         Bundle c = bundles[base + grid + 1];
         Bundle d = bundles[base + grid];
-        bool first = onOneSurface(a, b, c, u.params.z);
-        bool second = onOneSurface(a, c, d, u.params.z);
+        // water cells are as far apart as the grid lands them, so a gap is a few of their own widths
+        float reach = u.strength.w < 0.0 ? u.params.z * max(max(a.power.w, b.power.w), max(c.power.w, d.power.w)) : u.params.z;
+        bool first = onOneSurface(a, b, c, reach);
+        bool second = onOneSurface(a, c, d, reach);
         if (!first && !second) return out;
 
         // everything in eye space, in the plane of the surface the corners landed on
@@ -1109,10 +1125,16 @@ extension Akari.LabFXEngine
         if (abs(dot(offset, cross(in.planeX, in.planeY))) > 0.01 + 0.02 * abs(x.z)) discard_fragment();
 
         float2 p = float2(dot(offset, in.planeX), dot(offset, in.planeY));
-        float3 irradiance = float3(0.0);
-        if (may0) irradiance += in.irradiance0 * coverage(p, in.b, in.c, in.sweep0);
-        if (may1) irradiance += in.irradiance1 * coverage(p, in.c, in.d, in.sweep1);
+        float cover0 = may0 ? coverage(p, in.b, in.c, in.sweep0) : 0.0;
+        float cover1 = may1 ? coverage(p, in.c, in.d, in.sweep1) : 0.0;
+        float3 irradiance = in.irradiance0 * cover0 + in.irradiance1 * cover1;
         if (all(irradiance <= 0.0)) discard_fragment();
+
+        // water keeps how much of the pixel its cells covered and at what depth, so the shading knows where it has caustics
+        if (u.strength.w < 0.0) {
+          float cover = cover0 + cover1;
+          return float4(irradiance.r, cover, cover * log2(max(-x.z, 1e-4)), 0.0);
+        }
 
         float3 toLight = u.light.w > 0.5 ? (u.view * float4(u.light.xyz, 1.0)).xyz - x : (u.view * float4(u.light.xyz, 0.0)).xyz;
         float3 light;
@@ -1137,13 +1159,14 @@ extension Akari.LabFXEngine
   }
 
   /// the water plane as the caustic trace reads it
-  private var glassWater: GlassCaustics.Water
+  var glassWater: GlassCaustics.Water
   {
     guard let water else { return GlassCaustics.Water() }
-    return GlassCaustics.Water(plane: SIMD4(water.level, stageMetersPerUnit, 1.33, 1),
+    return GlassCaustics.Water(plane: SIMD4(water.level, stageMetersPerUnit, water.ior, 1),
                                bounds: SIMD4(water.lo.x, water.lo.y, water.hi.x, water.hi.y),
                                waves: SIMD4(Float(transparency.waterTime.truncatingRemainder(dividingBy: 3600)), stageIsZUp ? 1 : 0,
-                                            causticLightSample == nil ? 0 : 1, 0))
+                                            causticLightSample == nil ? 0 : 1, water.fetch * stageMetersPerUnit),
+                                 ocean: oceanState, turn: SIMD4(water.turn.x, water.turn.y, 0, 0), tiles: ocean.tiles)
   }
 
   /// traces the sun's bundles, or every local light's.

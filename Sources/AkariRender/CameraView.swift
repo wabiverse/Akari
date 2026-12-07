@@ -179,7 +179,7 @@ public extension Akari
         return
       }
 
-      akari.labfx.usdVolume = Pixar.HdAkariStageVolumeAt(hydra.stage, hydra.currentTimeCode)
+      akari.labfx.syncWorld(hydra.stage, at: hydra.currentTimeCode)
       akari.labfx.usdFogDisturbers = FinalRender.fogDisturbers(hydra.stage, hydra.currentTimeCode)
 
       let fogSim = akari.labfx.fogSim

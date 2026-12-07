@@ -47,8 +47,9 @@ public extension Akari.Geom
   /// gathers meshes into one vertex and index buffer pair and draws it whenever either would overflow or on the last `draw`
   final class Batch
   {
-    public static let vertexFloats = 14
-    public static let vertexStride = vertexFloats * MemoryLayout<Float>.stride // 56
+    /// labgl's vertex, position, color, uv, normal and its spare slot, then the tangent frame that carries the triangle
+    public static let vertexFloats = 18
+    public static let vertexStride = vertexFloats * MemoryLayout<Float>.stride // 72
 
     private let maxVerts: Int
     private let maxIndices: Int
@@ -212,6 +213,10 @@ public extension Akari.Geom
           d[11] = n3 * nx + n4 * ny + n5 * nz
           d[12] = n6 * nx + n7 * ny + n8 * nz
           d[13] = 0
+          d[14] = 0
+          d[15] = 0
+          d[16] = 0
+          d[17] = 0
 
           d += Self.vertexFloats
         }
@@ -376,6 +381,10 @@ public extension Akari.Geom
           d[11] = n3 * nx + n4 * ny + n5 * nz
           d[12] = n6 * nx + n7 * ny + n8 * nz
           d[13] = 0
+          d[14] = 0
+          d[15] = 0
+          d[16] = 0
+          d[17] = 0
 
           d += Self.vertexFloats
         }

@@ -133,6 +133,13 @@ public extension Akari
     public private(set) var isConverged = false
     /// viewport frames since the view, the scene or the settings last changed
     private var stillFrames = 0
+    /// when the view, the scene or the settings last changed
+    private var lastChange: Double = 0
+    /// still frames drawn at the refined full resolution, a still view only converges once enough of them build up
+    private var refinedFrames = 0
+    /// refines a still view at full resolution before converging, for hosts that stop drawing once converged and pay it once
+    public var refinesStillView = false
+    private var lastWorld = Akari.StageWorld()
     private var lastSceneEdits: UInt64 = 0
     private var lastTargetSize = (width: 0, height: 0)
     private var lastStatsRevision: UInt64 = 0
@@ -171,7 +178,15 @@ public extension Akari
 
       var settings = stored
 
-      // the stage's `/World/RenderSettings` can turn the fog on or off over the settings
+      // the sky and fog the stage authors and animates stand in for the settings own
+      let world = labfx.usdWorld
+      world.apply(to: &settings.light)
+      world.apply(to: &settings.volume)
+
+      let worldMoved = world != lastWorld
+      lastWorld = world
+
+      // the stage's render settings prim can turn the fog on or off over the settings
       if let stage = labfx.usdVolume, stage.hasEnabled
       {
         if stage.enabled
@@ -197,7 +212,7 @@ public extension Akari
         }
       }
 
-      if pending { labfx.sceneEdits &+= 1 }
+      if pending || worldMoved { labfx.sceneEdits &+= 1 }
       if pending || settings.features != graphFeatures
       {
         pipeline.settings = settings
@@ -224,8 +239,16 @@ public extension Akari
       // the hydra frame queue never drains an autorelease pool, so one drains here before metal objects pile up
       autoreleasepool
       {
-        drawFrame(hgi: hgi, renderParam: renderParam, color: color, depth: depth, primId: primId,
-                  instanceId: instanceId, view: view, projection: projection, width: width, height: height,
+        drawFrame(hgi: hgi,
+                  renderParam: renderParam,
+                  color: color,
+                  depth: depth,
+                  primId: primId,
+                  instanceId: instanceId,
+                  view: view,
+                  projection: projection,
+                  width: width,
+                  height: height,
                   isFinalRender: isFinalRender)
       }
     }
@@ -252,6 +275,7 @@ public extension Akari
       var settings = applyPendingSettings()
       let finalSample = finalRenderSample
       let isFinalRender = isFinalRender || finalSample != nil
+      labfx.isFinalRender = isFinalRender
 
       // the viewport accumulates over the render sample count too, not only a final render
       settings.samples = max(settings.renderSamples, 1)
@@ -287,13 +311,24 @@ public extension Akari
         viewportCameraLock.withLock { _viewportCamera = (Matrix4(view).simd, Matrix4(projection).simd) }
       }
 
-      let unjitteredCamera = Akari.Camera(view: Matrix4(view), projection: Matrix4(projection),
+      let unjitteredCamera = Akari.Camera(view: Matrix4(view),
+                                          projection: Matrix4(projection),
                                           metersPerUnit: labfx.stageMetersPerUnit)
       var camera = unjitteredCamera
 
       labfx.cameraShutter = SIMD2(Float(renderParam.GetShutterOpen()), Float(renderParam.GetShutterClose()))
+      // a view held still a moment refines at full resolution, a brief pause while navigating keeps the moving scale
+      let now = ProcessInfo.processInfo.systemUptime
+      labfx.viewStill = refinesStillView
+        && !isFinalRender
+        && !cameraMoved
+        && lastTargetSize == (width, height)
+        && stillFrames > 1
+        && now - lastChange > 0.3
       labfx.updateRenderScale(settings: settings)
-      labfx.configureUpscale(settings: settings, width: width, height: height)
+      labfx.configureUpscale(settings: settings,
+                             width: width,
+                             height: height)
       labfx.taaJitter = .zero
 
       let renderSamples = max(settings.renderSamples, 1)
@@ -306,7 +341,8 @@ public extension Akari
       }
 
       // the viewport traces from the same points as a final render, or from the center without the temporal blend
-      labfx.viewportCausticSamples = finalSample == nil && settings.features.contains(.temporalAA) ? renderSamples : 0
+      labfx.viewportCausticSamples = finalSample == nil
+        && settings.features.contains(.temporalAA) ? renderSamples : 0
 
       if settings.features.contains(.temporalAA)
       {
@@ -318,7 +354,8 @@ public extension Akari
         let renderWidth = Float(max(Int(Float(width) * labfx.renderScale), 1))
         let renderHeight = Float(max(Int(Float(height) * labfx.renderScale), 1))
         camera.projection = Matrix4.translation(SIMD3(2 * jitter.x / renderWidth,
-                                                      2 * jitter.y / renderHeight, 0)) * camera.projection
+                                                      2 * jitter.y / renderHeight,
+                                                      0)) * camera.projection
         labfx.taaJitter = jitter
       }
 
@@ -343,9 +380,13 @@ public extension Akari
 
       var state = Akari.GPU.FrameState(target: target)
 
+      // names each node for the gpu pass timer while a script has it on
+      let timesPasses = labgl.passTimingEnabled() != 0
       for node in graph
       {
+        if timesPasses { labgl.pushPassName(node.id.rawValue) }
         node.execute(&state, ctx)
+        if timesPasses { labgl.popPassName() }
       }
 
       frameIndex &+= 1
@@ -355,22 +396,36 @@ public extension Akari
 
         // six cube faces make a probe
         let probes = labfx.lightProbes
-        let baking = settings.features.contains(.lightProbes) && probes.inView && probes.captureTotal > 0
+        let baking = settings.features.contains(.lightProbes)
+          && probes.inView
+          && probes.captureTotal > 0
           && (probes.captured < probes.captureTotal || !probes.isReady)
         let bake = baking ? ProbeBake(done: probes.captured / 6, total: probes.captureTotal / 6) : nil
         settingsLock.withLock { _probeBake = bake }
 
-        let changed = cameraMoved || labfx.sceneEdits != lastSceneEdits || lastTargetSize != (width, height)
+        let changed = cameraMoved
+          || labfx.sceneEdits != lastSceneEdits
+          || lastTargetSize != (width, height)
         lastSceneEdits = labfx.sceneEdits
         lastTargetSize = (width, height)
 
         stillFrames = changed ? 1 : stillFrames + 1
-        isConverged = stillFrames >= settings.samples && !baking && !labfx.isSettling
+        if changed { lastChange = ProcessInfo.processInfo.systemUptime }
+        refinedFrames = labfx.viewStill && !changed ? refinedFrames + 1 : 0
+        let refined = !refinesStillView
+          || !settings.features.contains(.dynamicResolution)
+          || refinedFrames >= settings.samples
+        isConverged = stillFrames >= settings.samples
+          && refined
+          && !baking
+          && !labfx.isSettling
+          && !labfx.shadowTilesPending
       }
     }
 
     /// the radical inverse of index in base, which spreads samples evenly from 0 to 1
-    static func halton(_ index: UInt64, _ base: UInt64) -> Float
+    static func halton(_ index: UInt64,
+                       _ base: UInt64) -> Float
     {
       var result: Float = 0
       var fraction: Float = 1
@@ -387,7 +442,8 @@ public extension Akari
     }
 
     /// whether two camera matrices match within a small epsilon
-    private func matrixNear(_ a: [Float], _ b: [Float]) -> Bool
+    private func matrixNear(_ a: [Float],
+                            _ b: [Float]) -> Bool
     {
       a.count == b.count && zip(a, b).allSatisfy { abs($0 - $1) <= 1e-6 }
     }

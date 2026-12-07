@@ -73,6 +73,23 @@ HDAKARI_API void HdAkariJournalSeek(size_t position);
 /// forgets every recorded change
 HDAKARI_API void HdAkariJournalClear();
 
+/// while the journal is suspended, changes still mark their layer as changed, but undo never takes them back
+HDAKARI_API void HdAkariJournalSuspend(bool suspend);
+
+/// replaces everything in `layer` with what the file at `path` holds. neither file is written, and the layer is left with
+/// unsaved changes. undo can't take a restore back
+HDAKARI_API bool HdAkariRestoreLayer(SdfLayerHandle const &layer, std::string const &path);
+
+/// the same as HdAkariRestoreLayer, for a layer that was just opened and isn't part of a stage yet
+HDAKARI_API bool HdAkariRestoreOpenedLayer(SdfLayerRefPtr const &layer, std::string const &path);
+
+/// starts collecting usd errors and warnings for the app to show. they still print to the terminal. calling it twice is safe
+HDAKARI_API void HdAkariDiagnosticsInstall();
+
+/// returns the oldest collected error or warning, or an empty string when there are none.
+/// the level is set to 1 for a warning and 2 for an error
+HDAKARI_API std::string HdAkariDiagnosticsNext(int *level);
+
 /// a value as the properties panel shows it
 HDAKARI_API std::string HdAkariDescribeValue(VtValue const &value);
 

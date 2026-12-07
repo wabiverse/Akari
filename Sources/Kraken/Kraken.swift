@@ -82,6 +82,15 @@ struct Kraken: App
 
   init()
   {
+    // a child that dies, like the language server or the repl, or a script client that hangs up would otherwise take
+    // kraken down with it on the next write. the write fails with an error instead
+    #if !os(Windows)
+      signal(SIGPIPE, SIG_IGN)
+    #endif
+
+    // the engine compiles its shaders before there is a window, so the bus listens first
+    MessageBus.shared.listenToEngine()
+
     StageManager.raiseOpenFileLimit()
     StageManager.enterWorkingFolder()
 
@@ -114,7 +123,10 @@ struct Kraken: App
     Pixar.HdAkariSetSyncStage(newScene.stage)
 
     hydra = Hydra.RenderEngine(stage: newScene.stage,
-                               selectionColor: Pixar.GfVec4f(1.0, Float(0xA0) / 255, Float(0x28) / 255, 1.0),
+                               selectionColor: Pixar.GfVec4f(1.0,
+                                                             Float(0xA0) / 255,
+                                                             Float(0x28) / 255,
+                                                             1.0),
                                selectionOutlineWidth: 8,
                                rendererPluginId: Tf.Token(Akari.rendererPluginId))
 
@@ -138,7 +150,7 @@ struct Kraken: App
     if let lattice
     {
       lattice.inner = frameDriver
-      lattice.time = { (playback.frame - playback.range.lowerBound) / playback.frameRate }
+      lattice.time = { (playback.frame - playback.range.lowerBound) / playback.timeCodesPerSecond }
       hydra.frameDelegate = lattice
     }
 
@@ -148,6 +160,7 @@ struct Kraken: App
                                  defaultPath: RenderJob.defaultOutputPath(for: newScene.fileURL),
                                  arguments: render)
     renderJob = newRenderJob
+    ScriptServer.renderJob = newRenderJob
 
     timeline = Timeline(playback: playback)
     if !isHeadlessRender
@@ -160,13 +173,19 @@ struct Kraken: App
     }
 
     settings = HUDState(engine: engine, hydra: hydra)
-    let newLayout = Layout(engine: engine, hydra: hydra, driver: frameDriver)
+    let newLayout = Layout(engine: engine,
+                           hydra: hydra,
+                           driver: frameDriver)
     newLayout.settings = settings
+    newLayout.world.reload()
     layout = newLayout
 
     // scripts given with s run once the window is up
     let scripts = args.scripts
     if !isHeadlessRender, scripts.socket { ScriptServer.start(newLayout, shared: true) }
+
+    // keeps a copy of unsaved work, and offers to restore it after a crash
+    if !isHeadlessRender { Recovery.start(newLayout) }
     if !isHeadlessRender, !scripts.files.isEmpty
     {
       DispatchQueue.main.asyncAfter(deadline: .now() + 2)
@@ -176,7 +195,8 @@ struct Kraken: App
     }
     scene = Kraken.SceneFile(fileURL: newScene.fileURL)
 
-    Console.success("first light, rendering with \(Akari.rendererPluginId) on \(Akari.GPU.Capabilities.current)", from: .akari)
+    Console.success("first light, rendering with \(Akari.rendererPluginId) on \(Akari.GPU.Capabilities.current)",
+                    from: .akari)
   }
 
   var body: some Scene

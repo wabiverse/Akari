@@ -92,7 +92,7 @@ extension Akari.RenderGraph
         Attribute<SIMD4<Float>>("a_color", .color)
         Attribute<SIMD3<Float>>("a_normal", .normal)
         Attribute<SIMD2<Float>>("a_uv", .texcoord)
-        Attribute<Float>("a_pad", .pad)
+        Attribute<SIMD4<Float>>("a_tangent", .tangent)
       }
       Stage(.fragment, glsl: layer == .back ? ShaderLibrary.metalOnly : fragmentGLSL, msl: fragmentMSL)
     }
@@ -108,7 +108,7 @@ extension Akari.RenderGraph
         var.currClip = u_currViewProj * vec4(a_position.xyz, 1.0);
         var.prevClip = u_prevViewProj * vec4(a_color.yzw, 1.0);
         var.posWorld = a_position.xyz;
-        var.tri = a_pad;
+        var.tri = a_tangent.x;
 
         float hidden = floor(a_position.w / 8.0);
         float cornerCode = a_position.w - hidden * 8.0;
@@ -139,7 +139,7 @@ extension Akari.RenderGraph
         var.currClip = u_currViewProj * worldPos;
         var.prevClip = u_prevViewProj * (u_instance * float4(a_color.yzw, 1.0));
         var.posWorld = worldPos.xyz;
-        var.tri = a_pad;
+        var.tri = a_tangent.x;
 
         float hidden = floor(a_position.w / 8.0);
         float cornerCode = a_position.w - hidden * 8.0;

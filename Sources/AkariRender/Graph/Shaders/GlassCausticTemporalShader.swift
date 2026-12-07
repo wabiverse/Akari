@@ -124,7 +124,8 @@ extension Akari.RenderGraph
         float2 gbufferSize = float2(positions.get_width(), positions.get_height());
         float2 perCausticPixel = gbufferSize / max(size, float2(1.0));
         float2 here = (float2(pixel) + 0.5) / perCausticPixel;
-        float pixelSize = 2.0 * abs(posEye.z) * abs(invProj[1][1]) / size.y;
+        // an orthographic view's pixels are the same size at every depth, its inverse has no perspective term
+        float pixelSize = 2.0 * (invProj[2][3] == 0.0 ? 1.0 : abs(posEye.z)) * abs(invProj[1][1]) / size.y;
         float radius = clamp(soften / max(pixelSize, 1e-6), 1.0, 32.0);
         float turn = 6.2831853 * noise;
 

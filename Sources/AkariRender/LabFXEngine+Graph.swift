@@ -80,7 +80,6 @@ extension Akari.LabFXEngine
     case domeFromSky = "u_domeFromSky"
     case domeFromWorld = "u_domeFromWorld"
     case domeMap = "u_domeMap"
-    case domeSun = "u_domeSun"
     case emissiveAtlas = "u_emissive_atlas"
     case exposure
     case eyeToLightRotation = "u_eyeToLightRotation"
@@ -161,12 +160,14 @@ extension Akari.LabFXEngine
     case shadowLevelCount = "u_shadowLevelCount"
     case shadowLodRange = "u_shadowLodRange"
     case shadowPagetable = "u_shadow_pagetable"
+    case skyDisk = "u_skyDisk"
     case ssgi = "u_ssgi"
     case ssgiSize = "u_ssgiSize"
     case ssr = "u_ssr"
     case sunDirection = "u_sunDirection"
     case sunHeight
-    case sunOverride = "u_sunOverride"
+    case sunAzimuth
+    case sunIrradiance = "u_sunIrradiance"
     case supersampleScale = "u_supersampleScale"
     case taa = "u_taa"
     case taaJitter = "u_taaJitter"
@@ -190,10 +191,15 @@ extension Akari.LabFXEngine
     case volumeWorldFromTexture = "u_volumeWorldFromTexture"
     case water = "u_water"
     case waterBounds = "u_waterBounds"
+    case waterTurn = "u_waterTurn"
     case waterColor = "u_waterColor"
     case waterInvView = "u_waterInvView"
     case waterView = "u_waterView"
     case waterWaves = "u_waterWaves"
+    case waterOcean = "u_waterOcean"
+    case ocean0 = "u_ocean0"
+    case ocean1 = "u_ocean1"
+    case ocean2 = "u_ocean2"
     case zUp = "u_zUp"
 
     static let pointLightPosIntensity: [Uniform] = [.pointLightPosIntensity0, .pointLightPosIntensity1,
@@ -264,6 +270,8 @@ extension Akari.LabFXEngine
     case glassStillApply = "glass still apply"
     case glassStillHistory = "glass still history"
     case glassTransmit = "glass transmit"
+    case waterCaustics = "water caustics"
+    case waterCausticTrace = "water caustic trace"
     case gridOverlay = "grid overlay"
     case hiz
     case irradiance
@@ -346,6 +354,7 @@ extension Akari.LabFXEngine
     case glassSunCaustic
     case glassStill
     case glassStillHistory
+    case waterCaustic
     case motionNeighbors
     case motionTiles
     case motionTiles8
@@ -420,6 +429,8 @@ extension Akari.LabFXEngine
     case splatGlassSun = "splat-glass-sun"
     case traceGlassLocal = "trace-glass-local"
     case traceGlassSun = "trace-glass-sun"
+    case splatWaterCaustics = "splat-water-caustics"
+    case traceWaterCaustics = "trace-water-caustics"
     case drawOutlineMask = "draw-outline-mask"
     case drawStaticInstancedGeometry = "draw-static-instanced-geometry"
     case metalfxUpscale = "metalfx-upscale"

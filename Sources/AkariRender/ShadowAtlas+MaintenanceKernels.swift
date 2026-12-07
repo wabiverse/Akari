@@ -612,8 +612,11 @@ extension Akari.ShadowAtlas
         }
       }
       bool dirty = x1 >= 0;
+
+      // the top bit marks a view with more stale tiles than this frame's budget draws, so the host keeps drawing until they are all in
+      uint backlog = slot >= 0 && allow < dirty_count[view] ? \(backlogBit)u : 0u;
       render_view[view] = slot >= 0 && (dirty || dirty_count[view] > 0u)
-        ? uint(view < \(maxDirectionalTilemaps) ? slot : view) : 0xFFFFFFFFu;
+        ? uint(view < \(maxDirectionalTilemaps) ? slot : view) | backlog : 0xFFFFFFFFu;
       render_rect[view] = dirty ? uint(x0 | (y0 << 5) | (x1 << 10) | (y1 << 15) | (1 << 20)) : 0u;
       render_rect_static[view] = sx1 >= 0 ? uint(sx0 | (sy0 << 5) | (sx1 << 10) | (sy1 << 15) | (1 << 20)) : 0u;
     """

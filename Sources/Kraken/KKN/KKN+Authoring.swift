@@ -301,31 +301,65 @@ extension Kraken
       body()
     }
 
-    /// saves every changed layer, the root layer to `path` instead when there's one.
-    nonisolated static func save(_ stage: UsdStage, as path: String?) -> Bool
+    /// the frame range and frame rate that a scene file stores in its root layer metadata
+    struct Timeline: Sendable, Equatable
     {
-      var saved = true
+      var start: Double
+      var end: Double
+      var rate: Double
+    }
+
+    /// saves every changed layer and returns the names of any that failed. with a path, the root layer is exported to that file instead.
+    /// a timeline gets written into the root layer first. the undo history is kept, so a saved edit can still be undone
+    nonisolated static func save(_ stage: UsdStage, as path: String?, timeline: Timeline? = nil) -> (saved: Bool, failed: [String])
+    {
+      var failed: [String] = []
       let root = identifier(stage.getRootLayer())
       let session = identifier(stage.GetSessionLayer())
+
+      if let timeline { write(timeline, into: stage.getRootLayer().pointee) }
+
       for handle in stage.GetUsedLayers(true)
       {
         let layer = handle.pointee
         let id = identifier(handle)
         let exporting = id == root && path != nil
+
         guard exporting || (!layer.IsAnonymous() && layer.IsDirty()) else { continue }
         if id == session { continue }
-        if id == root, let path
+
+        let wrote = if id == root, let path
         {
-          saved = layer.Export(std.string(path), std.string(), Pixar.SdfLayer.FileFormatArguments()) && saved
+          layer.Export(std.string(path), std.string(), Pixar.SdfLayer.FileFormatArguments())
         }
         else
         {
-          saved = layer.Save(false) && saved
+          layer.Save(false)
         }
+
+        if !wrote { failed.append(layerName(handle)) }
       }
 
-      if saved { Pixar.HdAkariJournalClear() }
-      return saved
+      return (failed.isEmpty, failed)
+    }
+
+    /// writes the range and playback rate into the live root layer, so the next save carries them like any other edit.
+    /// the file is never touched from outside, because a crate save rewrites the file in place and expects its old bytes.
+    /// the rate goes into framesPerSecond only. a new timeCodesPerSecond would make usd recompose every prim,
+    /// which stalls big scenes for half a minute, so it keeps the rate the scene already composes with
+    nonisolated static func write(_ timeline: Timeline, into layer: Pixar.SdfLayer)
+    {
+      // the timeline belongs to the output properties, so undo never takes back what a save wrote
+      Pixar.HdAkariJournalSuspend(true)
+      defer { Pixar.HdAkariJournalSuspend(false) }
+
+      // the time code rate falls back to the frame rate when it isn't authored, so it is pinned to what it is now
+      // before the frame rate changes. pinning it to the same value doesn't recompose anything
+      if !layer.HasTimeCodesPerSecond() { layer.SetTimeCodesPerSecond(layer.GetTimeCodesPerSecond()) }
+
+      if !layer.HasStartTimeCode() || layer.GetStartTimeCode() != timeline.start { layer.SetStartTimeCode(timeline.start) }
+      if !layer.HasEndTimeCode() || layer.GetEndTimeCode() != timeline.end { layer.SetEndTimeCode(timeline.end) }
+      if !layer.HasFramesPerSecond() || layer.GetFramesPerSecond() != timeline.rate { layer.SetFramesPerSecond(timeline.rate) }
     }
   }
 }

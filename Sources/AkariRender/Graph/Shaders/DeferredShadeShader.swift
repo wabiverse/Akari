@@ -70,13 +70,12 @@ extension Akari.RenderGraph
       Uniforms.domeBackground
       Uniforms.domeFromWorld
       Uniforms.domeColor
-      Uniforms.domeSun
-      Uniforms.sunOverride
+      Uniforms.sunIrradiance
+      Uniforms.skyDisk
       Uniforms.viewShading
       Uniforms.viewGrid
       Uniforms.proj
       Uniforms.invProj
-      Uniforms.sunHeight
       Uniforms.zUp
       Uniforms.sunDirection
       Uniforms.shadowEnabled
@@ -120,11 +119,17 @@ extension Akari.RenderGraph
       Sampler(SunShadowSoftBuffer.sunShadowSoft)
       Sampler(GlassCausticAccumBuffer.glassSunCausticAccum)
       Sampler(GlassCausticAccumBuffer.glassLocalCausticAccum)
+      Sampler(WaterCausticBuffer.waterCaustic)
       Uniforms.glass
       Uniforms.water
       Uniforms.waterBounds
+      Uniforms.waterTurn
       Uniforms.waterColor
       Uniforms.waterWaves
+      Uniforms.waterOcean
+      Samplers.ocean0
+      Samplers.ocean1
+      Samplers.ocean2
       Uniforms.ssr
       Uniforms.halfScale
       Uniforms.horizonScan
@@ -162,9 +167,8 @@ extension Akari.RenderGraph
 
     let fragmentGLSL = #"""
       \#(ShaderLibrary.cameraGLSL)
+      \#(ShaderLibrary.skyDiskGLSL)
       const float PI = 3.14159265358979;
-      const float LIGHT_INTENSITY = 3.0;
-      const float MOON_INTENSITY = 0.12;
 
       vec3 F_Schlick(vec3 f0, float VoH)
       {
@@ -401,6 +405,11 @@ extension Akari.RenderGraph
               vec2 uv = vec2((atan(d.z, d.x) + 0.5 * PI) / (2.0 * PI), acos(clamp(d.y, -1.0, 1.0)) / PI);
               sky = mix(sky, textureLod(u_domeMap, vec2(fract(uv.x), uv.y), 0.0).rgb * u_domeColor.rgb, u_domeEnabled);
             }
+
+            if (u_skyDisk.w > 0.5 && u_viewShading.x < 0.5 && !isOrthographic(u_proj)) {
+              float pixel = pixelSizeAt(1.0, u_proj, float(textureSize(u_normal_texture, 0).y));
+              sky += u_skyDisk.rgb * skyDisk(worldDir, normalize(u_sunDirection.xyz), u_sunDirection.w, pixel, toSkySpace(worldDir).y);
+            }
             sky *= u_domeBackground;
             vec4 fog = volumeFog(gl_FragCoord.xy, u_volumeRange.y);
             o_final_texture = vec4(sky * fog.a + fog.rgb, 1.0);
@@ -425,7 +434,6 @@ extension Akari.RenderGraph
         vec3 diffuseColor = baseColor * (1.0 - metallic);
 
         vec3 L = normalize(u_sunDirection.xyz);
-        float nightFade = smoothstep(-0.3, 0.05, sunHeight);
 
         vec2 noisePixel = gl_FragCoord.xy + 5.588238 * float(frameIndex % 64);
         float noise = fract(52.9829189 * fract(dot(noisePixel, vec2(0.06711056, 0.00583715))));
@@ -458,14 +466,9 @@ extension Akari.RenderGraph
           vec3 Fr = D * Vis * F * NoLs * normalization;
           vec3 Fd = (kD * diffuseColor / PI) * sunIrradiance;
 
-          vec3 skyL = toSkySpace(L);
-          vec3 dayColor = mix(texture(u_envCube_texture, skyL).rgb * u_iblTint.rgb, vec3(1.0), clamp(sunHeight, 0.0, 1.0));
-          vec3 nightColor = mix(texture(u_envCube_texture, skyL).rgb * u_iblTint.rgb, vec3(0.95, 0.95, 1.00), clamp(-sunHeight, 0.0, 1.0));
-          vec3 dynamicSky = mix(nightColor * MOON_INTENSITY, dayColor * LIGHT_INTENSITY, nightFade);
-
           float shadow = texelFetch(u_sunShadowSoft_texture, gbufferPixel, 0).r;
 
-          color += (Fd + Fr) * mix(mix(dynamicSky, u_domeSun.rgb, u_domeEnabled) * u_iblEnabled, u_sunOverride.rgb, u_sunOverride.w) * shadow;
+          color += (Fd + Fr) * u_sunIrradiance.rgb * shadow;
         }
 
         color += pointLightRadiance(worldPos, N, V, NoV, roughness, f0, diffuseColor,
@@ -513,9 +516,8 @@ extension Akari.RenderGraph
       \#(ShaderLibrary.waterMSL)
       \#(ShaderLibrary.atmosphereMSL)
       \#(ShaderLibrary.styleMSL)
+      \#(ShaderLibrary.skyDiskMSL)
       constexpr constant float PI = 3.14159265358979;
-      constexpr constant float LIGHT_INTENSITY = 3.0;
-      constexpr constant float MOON_INTENSITY = 0.12;
 
       float3 F_Schlick(float3 f0, float VoH)
       {
@@ -765,7 +767,8 @@ extension Akari.RenderGraph
       }
 
       // how much light reaches p through the water above it, gathered into caustics by the waves, 1 above the water
-      float underWater(float3 p, float3 travel, float shortest, constant Uniforms& u)
+      // splat is the caustic already splatted here, -1 to search for it instead and -2 for none where the splat missed
+      float underWater(WaterOcean ocean, float3 p, float3 travel, float shortest, float splat, constant Uniforms& u)
       {
         if (u.u_water.y < 0.5) return 1.0;
 
@@ -773,15 +776,19 @@ extension Akari.RenderGraph
         float mpu = u.u_waterColor.w;
         float2 across = zUp ? p.xy : p.xz;
         float depth = (u.u_water.x - (zUp ? p.z : p.y)) * mpu;
-        bool inside = all(across >= u.u_waterBounds.xy) && all(across <= u.u_waterBounds.zw);
+        float2 along = float2(dot(across, u.u_waterTurn.xy), across.y * u.u_waterTurn.x - across.x * u.u_waterTurn.y);
+        bool inside = all(along >= u.u_waterBounds.xy) && all(along <= u.u_waterBounds.zw);
         float3 down = zUp ? travel : float3(travel.x, travel.z, travel.y);
         if (!inside || depth <= 0.0 || down.z >= 0.0) return 1.0;
+        // the splatted caustics fade out from 6 to 8 meters down, the sun's disc blurs them away by then
+        if (splat >= 0.0) return waterThrough(down, u.u_water.z) * mix(splat, 1.0, saturate(depth * 0.5 - 3.0));
+        if (splat < -1.5) return waterThrough(down, u.u_water.z);
 
-        return waterLight(across * mpu, depth, down, u.u_water.z, u.u_waterWaves.x, shortest, u.u_waterWaves.z > 0.5);
+        return waterLight(ocean, across * mpu, depth, down, u.u_water.z, u.u_waterWaves.x, shortest, u.u_waterWaves.w, u.u_waterWaves.z > 0.5);
       }
 
       float3 pointLightRadiance(float3 worldPos, float3 N, float3 V, float NoV,
-                                float roughness, float3 f0, float3 diffuseColor, float waterShortest,
+                                float roughness, float3 f0, float3 diffuseColor, float waterShortest, WaterOcean ocean,
                                 float4x4 shadows, texture2d<float> lightData,
                                 texture2d<float> ltcMatrix, sampler ltcMatrixSmp,
                                 texture2d<float> ltcAmplitude, sampler ltcAmplitudeSmp, constant Uniforms& u)
@@ -919,7 +926,7 @@ extension Akari.RenderGraph
           bool aboveWater = (u.u_zUp > 0.5 ? posIntensity.z : posIntensity.y) > u.u_water.x;
           float water = 1.0;
           if (aboveWater && posIntensity.w * window * shade > 0.0) {
-            water = underWater(worldPos, normalize(worldPos - posIntensity.xyz), waterShortest, u);
+            water = underWater(ocean, worldPos, normalize(worldPos - posIntensity.xyz), waterShortest, -1.0, u);
           }
 
           color += (Fd * lobes.x + Fr * lobes.y) * colorRadius.xyz * posIntensity.w * window * water * shade;
@@ -956,6 +963,12 @@ extension Akari.RenderGraph
               float2 uv = float2((atan2(d.z, d.x) + 0.5 * PI) / (2.0 * PI), acos(clamp(d.y, -1.0, 1.0)) / PI);
               sky = mix(sky, textureLod(u_domeMap, float2(fract(uv.x), uv.y), 0.0).rgb * u_domeColor.rgb, u_domeEnabled);
             }
+
+            // parallel view rays see no disk, all of them would hit it at once
+            if (u_skyDisk.w > 0.5 && u_viewShading.x < 0.5 && !isOrthographic(u_proj)) {
+              float pixel = pixelSizeAt(1.0, u_proj, float(u_normal_texture.get_height()));
+              sky += u_skyDisk.rgb * skyDisk(worldDir, normalize(u_sunDirection.xyz), u_sunDirection.w, pixel, toSkySpace(worldDir, u_zUp).y);
+            }
             sky *= u_domeBackground;
             float4 fog = volumeFog(gl_FragCoord.xy, u_volumeRange.y,
                                    u_volumeIntegrated_texture, u_volumeIntegrated_texture_smp, _u);
@@ -979,7 +992,6 @@ extension Akari.RenderGraph
           float3 diffuseColor = baseColor * (1.0 - metallic);
 
           float3 L = normalize(u_sunDirection.xyz);
-          float nightFade = smoothstep(-0.3, 0.05, sunHeight);
 
           float2 noisePixel = gl_FragCoord.xy + 5.588238 * float(frameIndex % 64);
           float noise = fract(52.9829189 * fract(dot(noisePixel, float2(0.06711056, 0.00583715))));
@@ -991,6 +1003,7 @@ extension Akari.RenderGraph
 
           // waves shorter than four pixels fade out of the caustics
           float waterShortest = 4.0 * pixelSizeAt(-posEye.z, u_proj, float(u_position_texture.get_height())) * u_waterColor.w;
+          WaterOcean ocean = { u_ocean0, u_ocean1, u_ocean2, u_waterOcean };
 
           float cosTheta = dot(N, L);
           float sinSigma = sin(u_sunDirection.w);
@@ -1042,14 +1055,9 @@ extension Akari.RenderGraph
             float3 Fr = D * Vis * F * NoLs * normalization;
             float3 Fd = (kD * diffuseColor / PI) * sunIrradiance;
 
-            float3 skyL = toSkySpace(L, u_zUp);
-            float3 dayColor = mix(texture(u_envCube_texture, skyL).rgb * u_iblTint.rgb, float3(1.0), saturate(sunHeight));
-            float3 nightColor = mix(texture(u_envCube_texture, skyL).rgb * u_iblTint.rgb, float3(0.95, 0.95, 1.00), saturate(-sunHeight));
-            float3 dynamicSky = mix(nightColor * MOON_INTENSITY, dayColor * LIGHT_INTENSITY, nightFade);
-
             float shadow = u_sunShadowSoft_texture.read(gbufferPixel).r;
 
-            float3 sunColor = mix(mix(dynamicSky, u_domeSun.rgb, u_domeEnabled) * u_iblEnabled, u_sunOverride.rgb, u_sunOverride.w);
+            float3 sunColor = u_sunIrradiance.rgb;
             if (u_atmosphere.x > 0.5) {
               Atmosphere atm = makeAtmosphere(u_atmosphere, u_atmosRayleigh, u_atmosMie, u_atmosMieExtra, u_atmosOzone, u_atmosGround);
               float3 p = u_atmosCamera.xyz + invView * posEye * u_atmosFrame.x;
@@ -1067,7 +1075,15 @@ extension Akari.RenderGraph
             float3 lit = float3(shadow);
 
             // the sun reaches points under the water through the waves, the search is skipped in full shadow
-            if (shadow > 0.0) lit *= underWater(worldPos, -L, waterShortest, _u);
+            if (shadow > 0.0) {
+              // the caustics the sun's rays splatted onto the sea floor, over what calm water would bring
+              float splat = -1.0;
+              if (u_waterWaves.y > 0.5) {
+                float4 w = u_waterCaustic_texture.read(gbufferPixel);
+                splat = w.g > 0.05 ? min(w.r / min(w.g, 1.0), 50.0) : -2.0;
+              }
+              lit *= underWater(ocean, worldPos, -L, waterShortest, splat, _u);
+            }
 
             // the glass caustics already include the water the light came through
             lit += sunCaustic;
@@ -1076,7 +1092,7 @@ extension Akari.RenderGraph
             sunShadow = lit;
           }
 
-          float3 pointLit = pointLightRadiance(worldPos, N, V, NoV, roughness, f0, diffuseColor, waterShortest,
+          float3 pointLit = pointLightRadiance(worldPos, N, V, NoV, roughness, f0, diffuseColor, waterShortest, ocean,
                                                pointShadowUpsample(gbufferPixel, posEye, normalEye, u_pointShadow0_texture,
                                                                    u_pointShadow1_texture, u_pointShadow2_texture,
                                                                    u_pointShadow3_texture, u_pointShadowGuide_texture, _u),

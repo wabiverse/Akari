@@ -200,7 +200,7 @@ extension Akari.LabFXEngine
     guard !file.isEmpty, let grid = Pixar.HdAkariLoadVolumeGrid(std.string(file), std.string(name), Int32(resolution))
     else
     {
-      print("[akari] volume: could not read '\(name)' from \(file)")
+      Akari.Log.error("volume", "could not read '\(name)' from \(file)")
       return nil
     }
 

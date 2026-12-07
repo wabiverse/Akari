@@ -39,7 +39,6 @@
  * ----------------------------------------------------------------- */
 
 import AkariCore
-import simd
 
 extension Akari.ShadowAtlas
 {
@@ -54,6 +53,9 @@ extension Akari.ShadowAtlas
 
     /// starts pointing up so the shadows fly in on a scene's first load, kept on purpose for now
     public private(set) var smoothDirection: SIMD3<Float> = SIMD3<Float>(0, 1, 0)
+
+    /// jumps to the sun instead of gliding, for when the sky trades its sun for the moon and neither shines
+    var jumps = false
 
     private var movingFrames = 0
     private var settleFrames = 0
@@ -81,9 +83,9 @@ extension Akari.ShadowAtlas
         return changed
       }
 
-      let continuousGlide = simd_mix(smoothDirection, direction, SIMD3<Float>(repeating: Self.blendFactor))
+      let continuousGlide = smoothDirection + (direction - smoothDirection) * (jumps ? 1 : Self.blendFactor)
       var nextSmooth = Akari.ShadowAtlas.quantize(Akari.Math.normalize(continuousGlide))
-      if simd_distance_squared(nextSmooth, target) < Self.arrivalDistance * Self.arrivalDistance
+      if Akari.Math.lengthSquared(nextSmooth - target) < Self.arrivalDistance * Self.arrivalDistance
       {
         nextSmooth = target
       }

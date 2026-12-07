@@ -85,10 +85,13 @@ extension Kraken
     nonisolated static let longestRequest = 256 << 20
 
     static var shared: ScriptServer?
+    /// the output properties of the app, which the timeline op reads and changes
+    weak static var renderJob: RenderJob?
 
     /// starts the server once, shared lets outside tools connect
     @discardableResult
-    static func start(_ layout: Layout, shared open: Bool = false) -> ScriptServer
+    static func start(_ layout: Layout,
+                      shared open: Bool = false) -> ScriptServer
     {
       let server = shared ?? ScriptServer(layout: layout)
       if open, !server.everyone.value
@@ -124,11 +127,13 @@ extension Kraken
       withUnsafeMutableBytes(of: &address.sun_path) { raw in raw.copyBytes(from: bytes.map { UInt8(bitPattern: $0) }) }
       let bound = withUnsafePointer(to: &address)
       {
-        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+        $0.withMemoryRebound(to: sockaddr.self,
+                             capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
       }
 
       // only this user can reach the socket
-      guard bound == 0, chmod(socketPath, 0o600) == 0, Darwin.listen(fd, 8) == 0 else
+      guard bound == 0, chmod(socketPath, 0o600) == 0, Darwin.listen(fd, 8) == 0
+      else
       {
         Console.error("script socket: \(String(cString: strerror(errno)))")
         close(fd)
@@ -137,19 +142,27 @@ extension Kraken
 
       listener = fd
       let everyone = everyone
-      let thread = Thread { [weak self] in
+      let thread = Thread
+      { [weak self] in
         while true
         {
           let client = accept(fd, nil, nil)
-          if client < 0 { if errno == EINTR { continue }; return }
-          guard Self.trusted(client, anyone: everyone.value) else
+          if client < 0
+          {
+            if errno == EINTR { continue }
+            return
+          }
+          guard Self.trusted(client, anyone: everyone.value)
+          else
           {
             Console.warn("script socket turned away a process kraken didn't start, launch with --script-socket to allow it")
             close(client)
             continue
           }
 
-          let serve = Thread { self?.serve(client) }
+          // a constant crosses into the client thread, the weak var itself can't
+          let server = self
+          let serve = Thread { server?.serve(client) }
           serve.start()
         }
       }
@@ -159,16 +172,22 @@ extension Kraken
     }
 
     /// same user, and kraken or one of its children unless shared
-    nonisolated static func trusted(_ client: Int32, anyone: Bool) -> Bool
+    nonisolated static func trusted(_ client: Int32,
+                                    anyone: Bool) -> Bool
     {
-      var uid = uid_t(), gid = gid_t()
+      var uid = uid_t()
+      var gid = gid_t()
       guard getpeereid(client, &uid, &gid) == 0, uid == getuid() else { return false }
       if anyone { return true }
 
       #if os(macOS)
         var pid = pid_t(0)
         var size = socklen_t(MemoryLayout<pid_t>.size)
-        guard getsockopt(client, SOL_LOCAL, LOCAL_PEERPID, &pid, &size) == 0 else { return false }
+        guard getsockopt(client,
+                         SOL_LOCAL,
+                         LOCAL_PEERPID,
+                         &pid,
+                         &size) == 0 else { return false }
 
         // walk up the parent pids looking for kraken
         let kraken = getpid()
@@ -178,7 +197,11 @@ extension Kraken
           if pid <= 1 { return false }
           var info = proc_bsdinfo()
           let length = Int32(MemoryLayout<proc_bsdinfo>.size)
-          guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, length) == length else { return false }
+          guard proc_pidinfo(pid,
+                             PROC_PIDTBSDINFO,
+                             0,
+                             &info,
+                             length) == length else { return false }
           pid = pid_t(info.pbi_ppid)
         }
 
@@ -189,7 +212,7 @@ extension Kraken
     }
 
     /// answers one scripts requests in order until it hangs up
-    nonisolated private func serve(_ client: Int32)
+    private nonisolated func serve(_ client: Int32)
     {
       var pending = Data()
       var chunk = [UInt8](repeating: 0, count: 65536)
@@ -215,7 +238,8 @@ extension Kraken
           done.wait()
           var out = reply.value
           out.append(0x0A)
-          let sent = out.withUnsafeBytes { raw -> Bool in
+          let sent = out.withUnsafeBytes
+          { raw -> Bool in
             var offset = 0
             while offset < raw.count
             {
@@ -245,16 +269,39 @@ extension Kraken
               let op = request["op"] as? String else { throw Failure("a request needs an op") }
         id = request["id"] ?? NSNull()
         let result = try await handle(op, request["args"] as? [String: Any] ?? [:])
-        if follow, ["add", "parent", "transform", "mesh.op", "object", "remove"].contains(op) { layout.hydra.frameAll() }
-        reply = ["id": id, "ok": true, "result": result]
+        if follow,
+           [
+             "add",
+             "parent",
+             "transform",
+             "mesh.op",
+             "object",
+             "remove",
+           ].contains(op)
+        {
+          layout.hydra.frameAll()
+        }
+        reply = [
+          "id": id,
+          "ok": true,
+          "result": result,
+        ]
       }
       catch let failure as Failure
       {
-        reply = ["id": id, "ok": false, "error": failure.message]
+        reply = [
+          "id": id,
+          "ok": false,
+          "error": failure.message,
+        ]
       }
       catch
       {
-        reply = ["id": id, "ok": false, "error": "\(error)"]
+        reply = [
+          "id": id,
+          "ok": false,
+          "error": "\(error)",
+        ]
       }
 
       // json has no nan or infinity and foundation aborts on them rather than throwing, so they go out as null
@@ -296,26 +343,30 @@ extension Kraken
       }
     }
 
-    private func string(_ args: [String: Any], _ key: String) throws -> String
+    private func string(_ args: [String: Any],
+                        _ key: String) throws -> String
     {
       guard let value = args[key] as? String, !value.isEmpty else { throw Failure("needs \(key)") }
       return value
     }
 
-    private func numbers(_ args: [String: Any], _ key: String) -> [Double]?
+    private func numbers(_ args: [String: Any],
+                         _ key: String) -> [Double]?
     {
       if let n = args[key] as? Double { return [n] }
       if let n = args[key] as? Int { return [Double(n)] }
       return (args[key] as? [Any])?.compactMap { ($0 as? Double) ?? ($0 as? Int).map(Double.init) }
     }
 
-    private func vector(_ args: [String: Any], _ key: String) throws -> SIMD3<Double>
+    private func vector(_ args: [String: Any],
+                        _ key: String) throws -> SIMD3<Double>
     {
       guard let v = numbers(args, key), v.count == 3 else { throw Failure("needs \(key) as [x, y, z]") }
       return SIMD3(v[0], v[1], v[2])
     }
 
-    private func optionalVector(_ args: [String: Any], _ key: String) throws -> SIMD3<Double>?
+    private func optionalVector(_ args: [String: Any],
+                                _ key: String) throws -> SIMD3<Double>?
     {
       args[key] == nil ? nil : try vector(args, key)
     }
@@ -330,7 +381,8 @@ extension Kraken
       await onStage { $0.GetPrimAtPath(Sdf.Path(path)).isValid }
     }
 
-    private func needsPrim(_ args: [String: Any], _ key: String = "path") async throws -> String
+    private func needsPrim(_ args: [String: Any],
+                           _ key: String = "path") async throws -> String
     {
       let path = try string(args, key)
       guard await exists(path) else { throw Failure("\(path) isn't on the stage") }
@@ -343,41 +395,138 @@ extension Kraken
       return mesh
     }
 
-    private func handle(_ op: String, _ args: [String: Any]) async throws -> Any
+    private func handle(_ op: String,
+                        _ args: [String: Any]) async throws -> Any
     {
       switch op
       {
         case "hello":
-          return ["version": Akari.version, "socket": socketPath, "scene": layout.sceneURL?.path ?? ""]
+          return [
+            "version": Akari.version,
+            "socket": socketPath,
+            "scene": layout.sceneURL?.path ?? "",
+          ]
         case "status":
           layout.status = args["text"] as? String ?? ""
           return true
         case "stats":
           // what the fps counter shows, averaged over the last second
           guard let stats = layout.driver?.snapshot() else { throw Failure("no viewport is drawing") }
-          return ["fps": stats.framesPerSecond, "ms": stats.frameMilliseconds, "scale": stats.renderScale]
+          return [
+            "fps": stats.framesPerSecond,
+            "ms": stats.frameMilliseconds,
+            "scale": stats.renderScale,
+            "gpu": stats.gpuMilliseconds,
+            "detail": stats.instanceDetail,
+          ]
+        case "passes":
+          // the gpu time of each pass over the last second. asking turns the timing on and enabled false turns it off
+          guard let driver = layout.driver else { throw Failure("no viewport is drawing") }
+          if args["enabled"] as? Bool == false
+          {
+            driver.stopPassTiming()
+            return [[String: Any]]()
+          }
+          return driver.passTimes().map
+          {
+            [
+              "name": $0.name,
+              "ms": $0.milliseconds,
+            ]
+          }
         case "camera":
           // the script aims the view itself from here on
           follow = false
           return try await viewCamera(args)
-        case "sun":
-          guard let settings = layout.settings else { throw Failure("no render settings to change") }
-          let height = Float(numbers(args, "height")?.first ?? 0.6)
-          settings.edit
+        case "timeline":
+          // sets the frame range and rate the same way the timeline and the output properties do
+          guard let job = Self.renderJob else { throw Failure("no output properties to change") }
+
+          if let start = numbers(args, "start")?.first { job.frameStart = Int(start.rounded()) }
+          if let end = numbers(args, "end")?.first { job.frameEnd = Int(end.rounded()) }
+
+          if let rate = numbers(args, "fps")?.first, rate > 0
           {
-            $0.light.sunHeight = min(max(height, -1), 1)
-            $0.light.overridesStageSun = true
+            let rounded = max(Int(rate.rounded()), 1)
+            let base = abs(Double(rounded) / rate - 1) < 1e-6 ? 1 : Double(rounded) / rate
+            job.customFrameRate = FrameRate.preset(fps: rounded, base: base) == nil
+            job.fps = rounded
+            job.fpsBase = base
+          }
+
+          // moves to a frame, and plays or stops
+          let playback = layout.keyframes.timeline?.playback
+          if let frame = numbers(args, "frame")?.first { playback?.seek(to: frame) }
+          if let play = args["play"] as? Bool { if play { playback?.play() } else { playback?.pause() } }
+
+          return [
+            "start": job.frameStart,
+            "end": job.frameEnd,
+            "fps": job.output.frameRate,
+            "frame": playback?.frame ?? 0,
+          ]
+        case "sun":
+          // sets the world tab's sun height, or its sun angle or azimuth in degrees
+          if let angle = numbers(args, "angle")?.first
+          {
+            layout.world.binding(.sunAngle).wrappedValue = min(max(angle, 0), 20)
+          }
+
+          if let azimuth = numbers(args, "azimuth")?.first
+          {
+            layout.world.binding(.sunAzimuth).wrappedValue = min(max(azimuth, -180), 180)
+          }
+
+          if (args["angle"] == nil && args["azimuth"] == nil) || args["height"] != nil
+          {
+            layout.world.binding(.sunHeight).wrappedValue = min(max(numbers(args, "height")?.first ?? 0.6, -1), 1)
           }
 
           return true
+        case "world":
+          // the world tab's values and key states, keying, unkeying or setting the one `name` labels first
+          if let name = args["name"] as? String
+          {
+            guard let property = Kraken.WorldState.Property.all.first(where: { $0.label == name })
+            else
+            {
+              let labels = Kraken.WorldState.Property.all.map(\.label)
+              throw Failure("name is one of \(labels.joined(separator: ", "))")
+            }
+
+            if let value = numbers(args, "value")?.first { layout.world.binding(property).wrappedValue = value }
+            if let key = args["key"] as? Bool
+            {
+              layout.keyframes.toggle(layout.world.target(property),
+                                      keyed: !key)
+            }
+            await settle()
+          }
+
+          return Dictionary(uniqueKeysWithValues: Kraken.WorldState.Property.all.map
+          {
+            ($0.label, [
+              "value": layout.world.binding($0).wrappedValue,
+              "keys": "\(layout.world.keyState($0))",
+            ] as [String: Any])
+          })
         case "feature":
           guard let settings = layout.settings else { throw Failure("no render settings to change") }
-          let features: [String: RenderFeatures] = ["ibl": .imageBasedLighting, "probes": .lightProbes, "shadows": .shadowMaps,
-                                                    "ssr": .screenSpaceReflections, "ssgi": .screenSpaceGI, "taa": .temporalAA,
-                                                    "bloom": .bloom, "dof": .depthOfField, "volumes": .volumetrics,
-                                                    "raytracing": .hardwareRayTracing, "dynamic": .dynamicResolution,
-                                                    "motionblur": .motionBlur]
-          guard let feature = features[try string(args, "name")] else { throw Failure("feature is one of \(features.keys.sorted())") }
+          let features: [String: RenderFeatures] = [
+            "ibl": .imageBasedLighting,
+            "probes": .lightProbes,
+            "shadows": .shadowMaps,
+            "ssr": .screenSpaceReflections,
+            "ssgi": .screenSpaceGI,
+            "taa": .temporalAA,
+            "bloom": .bloom,
+            "dof": .depthOfField,
+            "volumes": .volumetrics,
+            "raytracing": .hardwareRayTracing,
+            "dynamic": .dynamicResolution,
+            "motionblur": .motionBlur,
+          ]
+          guard let feature = try features[string(args, "name")] else { throw Failure("feature is one of \(features.keys.sorted())") }
           let on = args["on"] as? Bool ?? true
           settings.edit { if on { $0.features.insert(feature) } else { $0.features.remove(feature) } }
           return on
@@ -391,7 +540,8 @@ extension Kraken
           guard let settings = layout.settings else { throw Failure("no render settings to change") }
           if let name = args["name"] as? String
           {
-            guard let upscaler = Upscaler(rawValue: name) else
+            guard let upscaler = Upscaler(rawValue: name)
+            else
             {
               throw Failure("upscaler is one of \(Upscaler.allCases.map(\.rawValue).joined(separator: ", "))")
             }
@@ -405,7 +555,8 @@ extension Kraken
           guard let settings = layout.settings else { throw Failure("no render settings to change") }
           if let id = args["id"] as? String
           {
-            guard let picked = settings.renderers.first(where: { $0.id == id || $0.name == id }) else
+            guard let picked = settings.renderers.first(where: { $0.id == id || $0.name == id })
+            else
             {
               throw Failure("no renderer \(id), there's \(settings.renderers.map(\.id).joined(separator: ", "))")
             }
@@ -413,8 +564,17 @@ extension Kraken
             settings.rendererSelection.wrappedValue = picked
           }
 
-          return ["id": settings.renderer.id, "name": settings.renderer.name,
-                  "renderers": settings.renderers.map { ["id": $0.id, "name": $0.name] }]
+          return [
+            "id": settings.renderer.id,
+            "name": settings.renderer.name,
+            "renderers": settings.renderers.map
+            {
+              [
+                "id": $0.id,
+                "name": $0.name,
+              ]
+            },
+          ]
         case "session":
           // edits go to the session layer which is never saved
           let on = args["on"] as? Bool ?? true
@@ -435,7 +595,7 @@ extension Kraken
         case "new":
           return try await newScene(args)
         case "open":
-          let url = URL(fileURLWithPath: try string(args, "path"))
+          let url = try URL(fileURLWithPath: string(args, "path"))
           await withCheckedContinuation
           { (done: CheckedContinuation<Void, Never>) in
             layout.replaceStage(with: url, asking: false) { done.resume() }
@@ -453,6 +613,8 @@ extension Kraken
             var answered = false
             layout.save(as: path)
             {
+              // a save that takes longer than the wait still calls back later, and by then the wait has already answered
+              guard !answered else { return }
               answered = true
               done.resume(returning: true)
             }
@@ -474,7 +636,8 @@ extension Kraken
           return layout.sceneURL?.path ?? ""
         case "stage":
           if args.isEmpty { return try await stageInfo() }
-          layout.setStageMetadata(upAxis: args["upAxis"] as? String ?? "", defaultPrim: args["defaultPrim"] as? String ?? "",
+          layout.setStageMetadata(upAxis: args["upAxis"] as? String ?? "",
+                                  defaultPrim: args["defaultPrim"] as? String ?? "",
                                   documentation: args["doc"] as? String ?? "")
           await settle()
           return try await stageInfo()
@@ -483,10 +646,16 @@ extension Kraken
           return await onStage
           { stage in
             stage.traverse().filter { root == "/" || $0.GetPath().string.hasPrefix(root + "/") }
-              .map { ["path": $0.GetPath().string, "type": $0.typeName.string] }
+              .map
+              {
+                [
+                  "path": $0.GetPath().string,
+                  "type": $0.typeName.string,
+                ]
+              }
           }
         case "get":
-          return try await describe(try await needsPrim(args))
+          return try await describe(needsPrim(args))
         case "add":
           return try await add(args)
         case "select":
@@ -497,7 +666,7 @@ extension Kraken
           return layout.selection
         case "rename":
           let path = try await needsPrim(args)
-          return try await rename(path, try string(args, "name"))
+          return try await rename(path, string(args, "name"))
         case "parent":
           let paths = args["paths"] as? [String] ?? []
           let parent = try string(args, "parent")
@@ -515,35 +684,39 @@ extension Kraken
           if let paths = args["paths"] as? [String] { layout.select(paths) }
           layout.joinSelected()
           await settle()
-          return ["selection": layout.selection, "status": layout.status]
+          return [
+            "selection": layout.selection,
+            "status": layout.status,
+          ]
         case "select.hierarchy":
           if let paths = args["paths"] as? [String] { layout.select(paths) }
           layout.selectHierarchy()
           await settle()
           return layout.selection
         case "transform":
-          return try await transform(try await needsPrim(args), args)
+          return try await transform(needsPrim(args), args)
         case "cursor":
           if let v = try optionalVector(args, "location") { layout.cursor = v * layout.unit }
           return json(layout.cursor / layout.unit)
         case "attr.set":
-          return try await setAttribute(try await needsPrim(args), args)
+          return try await setAttribute(needsPrim(args), args)
         case "attr.get":
           let path = try await needsPrim(args)
-          let name = Tf.Token(try string(args, "name"))
+          let name = try Tf.Token(string(args, "name"))
           let time = layout.hydra.currentTimeCode
           return await onStage { Array(Kraken.SceneEdit.values($0, path, [name], time)) }
         case "token.set":
           let path = try await needsPrim(args)
-          let name = Tf.Token(try string(args, "name")), value = Tf.Token(try string(args, "value"))
-          layout.checkpoint()
+          let name = try Tf.Token(string(args, "name"))
+          let value = try Tf.Token(string(args, "value"))
+          layout.checkpoint("Set \(name.string)")
           let wrote = await onStage { Kraken.SceneEdit.setToken($0, path, name, value) }
           if !wrote { throw Failure("couldn't set \(name.string)") }
           return true
         case "retype":
           let path = try await needsPrim(args)
-          let type = Tf.Token(try string(args, "type"))
-          layout.checkpoint()
+          let type = try Tf.Token(string(args, "type"))
+          layout.checkpoint("Change Type to \(type.string)")
           let done = await onStage
           { stage in
             Kraken.Authoring.edit(stage, path)
@@ -570,7 +743,7 @@ extension Kraken
         case "material.bind":
           let path = try await needsPrim(args)
           let material = try await needsPrim(args, "material")
-          layout.checkpoint()
+          layout.checkpoint("Bind Material")
           let bound = await onStage { Kraken.SceneEdit.bindMaterial($0, path, material) }
           if !bound { throw Failure("couldn't bind \(material) to \(path)") }
           layout.inspector.reload()
@@ -582,17 +755,21 @@ extension Kraken
         case "variant.add":
           let path = try await needsPrim(args)
           layout.select([path])
-          layout.addVariant(set: try string(args, "set"), variant: try string(args, "variant"))
+          try layout.addVariant(set: string(args, "set"), variant: string(args, "variant"))
           await settle()
           return try await variants(path)
         case "variant.select":
           let path = try await needsPrim(args)
-          layout.selectVariant(set: try string(args, "set"), variant: try string(args, "variant"), on: path)
+          try layout.selectVariant(set: string(args, "set"),
+                                   variant: string(args, "variant"),
+                                   on: path)
           await settle()
           return try await variants(path)
         case "variant.edit":
           let path = try await needsPrim(args)
-          layout.editVariant(set: try string(args, "set"), variant: try string(args, "variant"), on: path)
+          try layout.editVariant(set: string(args, "set"),
+                                 variant: string(args, "variant"),
+                                 on: path)
           await settle()
           return true
         case "variant.done":
@@ -600,26 +777,30 @@ extension Kraken
           await settle()
           return true
         case "variants":
-          return try await variants(try await needsPrim(args))
+          return try await variants(needsPrim(args))
         case "edit":
-          return try await beginEdit(try await needsPrim(args))
+          return try await beginEdit(needsPrim(args))
         case "object":
           if layout.mode == .edit { layout.exitEdit() }
           await settle()
           return true
         case "mesh":
-          return snapshot(try needsMesh())
+          return try snapshot(needsMesh())
         case "mesh.select":
           return try selectElements(args)
         case "mesh.op":
-          return try await meshOp(try string(args, "op"), args)
+          return try await meshOp(string(args, "op"), args)
         case "view":
-          try view(try string(args, "view"))
+          try view(string(args, "view"))
           return true
         case "shading":
-          let modes: [String: ViewportShading] = ["solid": .solid, "material": .materialPreview, "rendered": .rendered,
-                                                  "wireframe": .wireframe]
-          guard let mode = modes[try string(args, "mode")] else { throw Failure("shading is solid, material, rendered or wireframe") }
+          let modes: [String: ViewportShading] = [
+            "solid": .solid,
+            "material": .materialPreview,
+            "rendered": .rendered,
+            "wireframe": .wireframe,
+          ]
+          guard let mode = try modes[string(args, "mode")] else { throw Failure("shading is solid, material, rendered or wireframe") }
           layout.setShading(mode)
           return true
         case "undo":
@@ -630,6 +811,41 @@ extension Kraken
           layout.redo()
           await settle()
           return true
+        case "history":
+          // returns the action names in both chains, newest first, once every queued edit has landed
+          let history = layout.history
+          let snapshot = await onStage
+          { _ in
+            history.settle()
+            return History.Snapshot(done: history.done?.chain.map(\.name) ?? [],
+                                    undone: history.undone?.chain.map(\.name) ?? [])
+          }
+
+          return [
+            "done": snapshot.done,
+            "undone": snapshot.undone,
+          ]
+        case "log":
+          // returns the newest reports on the message bus, optionally only those at a level or worse
+          let levels: [String: MessageBus.Level] = [
+            "info": .info,
+            "warning": .warning,
+            "error": .error,
+          ]
+          let level = levels[args["level"] as? String ?? "info"] ?? .info
+          let count = numbers(args, "count")?.first.map { Int($0) } ?? 50
+
+          MessageBus.shared.collectUSD()
+
+          return MessageBus.shared.reports.filter { $0.level >= level }.suffix(count).map
+          {
+            [
+              "topic": $0.topic.rawValue,
+              "level": "\($0.level)",
+              "text": $0.text,
+              "count": $0.count,
+            ]
+          }
         default:
           throw Failure("unknown op \(op)")
       }
@@ -640,12 +856,19 @@ extension Kraken
       let info = await onStage
       { stage -> [String] in
         let home = stage.GetDefaultPrim()
-        return [UsdGeom.getUpAxis(for: stage) == .z ? "Z" : "Y", home.isValid ? home.GetPath().string : "",
-                String(UsdGeom.getMetersPerUnit(for: stage))]
+        return [
+          UsdGeom.getUpAxis(for: stage) == .z ? "Z" : "Y",
+          home.isValid ? home.GetPath().string : "",
+          String(UsdGeom.getMetersPerUnit(for: stage)),
+        ]
       }
 
-      return ["upAxis": info[0], "defaultPrim": info[1], "metersPerUnit": Double(info[2]) ?? 1,
-              "path": layout.sceneURL?.path ?? ""]
+      return [
+        "upAxis": info[0],
+        "defaultPrim": info[1],
+        "metersPerUnit": Double(info[2]) ?? 1,
+        "path": layout.sceneURL?.path ?? "",
+      ]
     }
 
     /// file new with the starter prims removed
@@ -685,7 +908,17 @@ extension Kraken
         let parts = placed.map
         { p -> [Double] in
           let (t, r, s) = Inspector.euler(p.local)
-          return [t.x, t.y, t.z, r.x, r.y, r.z, s.x, s.y, s.z]
+          return [
+            t.x,
+            t.y,
+            t.z,
+            r.x,
+            r.y,
+            r.z,
+            s.x,
+            s.y,
+            s.z,
+          ]
         }
 
         let material = Kraken.SceneEdit.boundMaterial(prim).map { $0.GetPrim().GetPath().string } ?? ""
@@ -693,13 +926,30 @@ extension Kraken
         return (prim.typeName.string, parts, material, children)
       }
 
-      var info: [String: Any] = ["path": path, "type": read.0, "material": read.2, "children": read.3]
+      var info: [String: Any] = [
+        "path": path,
+        "type": read.0,
+        "material": read.2,
+        "children": read.3,
+      ]
       if let p = read.1
       {
         let u = layout.unit
-        info["location"] = [p[0] / u, p[1] / u, p[2] / u]
-        info["rotation"] = [p[3], p[4], p[5]]
-        info["scale"] = [p[6], p[7], p[8]]
+        info["location"] = [
+          p[0] / u,
+          p[1] / u,
+          p[2] / u,
+        ]
+        info["rotation"] = [
+          p[3],
+          p[4],
+          p[5],
+        ]
+        info["scale"] = [
+          p[6],
+          p[7],
+          p[8],
+        ]
       }
 
       return info
@@ -709,7 +959,8 @@ extension Kraken
     private func add(_ args: [String: Any]) async throws -> Any
     {
       let word = try string(args, "kind").lowercased()
-      guard let kind = AddKind.allCases.first(where: { $0.rawValue == word || $0.name.lowercased() == word }) else
+      guard let kind = AddKind.allCases.first(where: { $0.rawValue == word || $0.name.lowercased() == word })
+      else
       {
         throw Failure("unknown kind \(word), one of \(AddKind.allCases.map(\.rawValue).joined(separator: ", "))")
       }
@@ -717,8 +968,14 @@ extension Kraken
       var options = AddOptions()
       if let o = args["options"] as? [String: Any]
       {
-        func f(_ key: String) -> Float? { (o[key] as? Double).map(Float.init) ?? (o[key] as? Int).map(Float.init) }
-        func i(_ key: String) -> Int? { (o[key] as? Int) ?? (o[key] as? Double).flatMap { Int(exactly: $0.rounded()) } }
+        func f(_ key: String) -> Float?
+        {
+          (o[key] as? Double).map(Float.init) ?? (o[key] as? Int).map(Float.init)
+        }
+        func i(_ key: String) -> Int?
+        {
+          (o[key] as? Int) ?? (o[key] as? Double).flatMap { Int(exactly: $0.rounded()) }
+        }
         options.radius = f("radius") ?? options.radius
         options.depth = f("depth") ?? options.depth
         options.size = f("size") ?? options.size
@@ -734,14 +991,20 @@ extension Kraken
 
       // sizes are meters but the stage units may not be
       let u = Float(layout.unit)
-      options.radius *= u; options.depth *= u; options.size *= u; options.majorRadius *= u; options.minorRadius *= u
+      options.radius *= u
+      options.depth *= u
+      options.size *= u
+      options.majorRadius *= u
+      options.minorRadius *= u
       let parent = args["parent"] as? String
-      if let parent, parent != "/", !(await exists(parent)) { throw Failure("\(parent) isn't on the stage") }
+      if let parent, parent != "/", await !exists(parent) { throw Failure("\(parent) isn't on the stage") }
       let saved = layout.cursor
       if let at = try optionalVector(args, "location") { layout.cursor = at * layout.unit }
       defer { layout.cursor = saved }
       let before = layout.active
-      layout.add(kind, options: options, under: parent)
+      layout.add(kind,
+                 options: options,
+                 under: parent)
       await settle()
       guard var path = layout.active, path != before else { throw Failure("couldn't add \(word)") }
       if let name = args["name"] as? String, !name.isEmpty, !path.hasSuffix("/" + name)
@@ -753,10 +1016,14 @@ extension Kraken
       await settle()
       let made = path
       let type = await onStage { $0.GetPrimAtPath(Sdf.Path(made)).typeName.string }
-      return ["path": made, "type": type]
+      return [
+        "path": made,
+        "type": type,
+      ]
     }
 
-    private func rename(_ path: String, _ name: String) async throws -> String
+    private func rename(_ path: String,
+                        _ name: String) async throws -> String
     {
       let renamed = await withCheckedContinuation
       { (done: CheckedContinuation<String?, Never>) in
@@ -784,9 +1051,10 @@ extension Kraken
       return renamed
     }
 
-    private func reparent(_ paths: [String], _ parent: String) async throws -> [String]
+    private func reparent(_ paths: [String],
+                          _ parent: String) async throws -> [String]
     {
-      if parent != "/", !(await exists(parent)) { throw Failure("\(parent) isn't on the stage") }
+      if parent != "/", await !exists(parent) { throw Failure("\(parent) isn't on the stage") }
       if layout.mode == .edit { layout.exitEdit() }
       layout.select(paths)
       await settle()
@@ -801,7 +1069,8 @@ extension Kraken
     }
 
     /// sets location in meters, rotation in degrees and scale, keeping any left out
-    private func transform(_ path: String, _ args: [String: Any]) async throws -> Any
+    private func transform(_ path: String,
+                           _ args: [String: Any]) async throws -> Any
     {
       if layout.mode == .edit { layout.exitEdit() }
       let time = layout.hydra.currentTimeCode
@@ -810,19 +1079,24 @@ extension Kraken
       if let v = try optionalVector(args, "location") { t = v * layout.unit }
       if let v = try optionalVector(args, "rotation") { r = v }
       if let v = try optionalVector(args, "scale") { s = v }
-      layout.checkpoint()
+      layout.checkpoint("Transform")
       layout.setLocals([path: Inspector.compose(t, r, s)])
       await settle()
       layout.inspector.reload()
       return try await describe(path)
     }
 
-    private func setAttribute(_ path: String, _ args: [String: Any]) async throws -> Any
+    private func setAttribute(_ path: String,
+                              _ args: [String: Any]) async throws -> Any
     {
-      let name = Tf.Token(try string(args, "name"))
+      let name = try Tf.Token(string(args, "name"))
       let triple: Bool
       let values: [Double]
-      if let flag = args["value"] as? Bool { values = [flag ? 1 : 0]; triple = false }
+      if let flag = args["value"] as? Bool
+      {
+        values = [flag ? 1 : 0]
+        triple = false
+      }
       else
       {
         guard let v = numbers(args, "value"), !v.isEmpty else { throw Failure("needs a value") }
@@ -830,10 +1104,14 @@ extension Kraken
         triple = v.count == 3
       }
 
-      layout.checkpoint()
+      layout.checkpoint("Set \(name.string)")
       let wrote = await onStage
       {
-        Kraken.SceneEdit.setValue($0, path, name, values, type: Sdf.getValueType(for: triple ? .float3 : .float))
+        Kraken.SceneEdit.setValue($0,
+                                  path,
+                                  name,
+                                  values,
+                                  type: Sdf.getValueType(for: triple ? .float3 : .float))
       }
 
       if !wrote { throw Failure("couldn't set \(name.string) on \(path)") }
@@ -846,12 +1124,15 @@ extension Kraken
       let name = args["name"] as? String ?? "Material"
       let scope = args["scope"] as? String ?? ""
       let bind = args["bind"] as? String
-      if let bind, !(await exists(bind)) { throw Failure("\(bind) isn't on the stage") }
-      layout.checkpoint()
+      if let bind, await !exists(bind) { throw Failure("\(bind) isn't on the stage") }
+      layout.checkpoint("New Material")
       let made = await onStage
       { stage -> String in
         let target = bind.map { stage.GetPrimAtPath(Sdf.Path($0)) }
-        return Kraken.SceneEdit.newMaterial(stage, binding: target, named: name, in: scope)
+        return Kraken.SceneEdit.newMaterial(stage,
+                                            binding: target,
+                                            named: name,
+                                            in: scope)
       }
 
       guard !made.isEmpty else { throw Failure("couldn't make the material \(name)") }
@@ -868,11 +1149,15 @@ extension Kraken
       let name = Tf.Token(input.hasPrefix("inputs:") ? input : "inputs:" + input)
       guard let values = numbers(args, "value"), !values.isEmpty else { throw Failure("needs a value") }
       let color = values.count == 3
-      layout.checkpoint()
+      layout.checkpoint("Set \(name.string)")
       let wrote = await onStage
       { stage -> Bool in
         let shader = material + "/" + UsdShade.Shader.ShaderId.pxrSurface.getToken().string
-        return Kraken.SceneEdit.setValue(stage, shader, name, values, type: Sdf.getValueType(for: color ? .color3f : .float))
+        return Kraken.SceneEdit.setValue(stage,
+                                         shader,
+                                         name,
+                                         values,
+                                         type: Sdf.getValueType(for: color ? .color3f : .float))
       }
 
       if !wrote { throw Failure("couldn't set \(input) on \(material)") }
@@ -884,20 +1169,24 @@ extension Kraken
     {
       await onStage { Kraken.SceneEdit.variantSets($0, path) }.map
       {
-        ["name": $0.name, "selection": $0.selection, "variants": $0.variants]
+        [
+          "name": $0.name,
+          "selection": $0.selection,
+          "variants": $0.variants,
+        ]
       }
     }
 
     private func beginEdit(_ path: String) async throws -> Any
     {
-      if layout.mode == .edit, layout.mesh?.path == path { return snapshot(try needsMesh()) }
+      if layout.mode == .edit, layout.mesh?.path == path { return try snapshot(needsMesh()) }
       if layout.mode == .edit { layout.exitEdit() }
       layout.select([path])
       await settle()
       layout.enterEdit()
       await settle()
       guard layout.mode == .edit, layout.mesh?.path == path else { throw Failure("\(path) isn't a mesh") }
-      return snapshot(try needsMesh())
+      return try snapshot(needsMesh())
     }
 
     /// the edit mesh in world space and meters
@@ -909,19 +1198,32 @@ extension Kraken
       func place(_ p: SIMD3<Float>) -> [Double]
       {
         let w = world * SIMD4(SIMD3<Double>(p), 1)
-        return [w.x / u, w.y / u, w.z / u]
+        return [
+          w.x / u,
+          w.y / u,
+          w.z / u,
+        ]
       }
 
       let faces = mesh.faces.map
       { face -> [String: Any] in
         let n4 = normals * SIMD4(SIMD3<Double>(mesh.normal(face)), 0)
         let n = simd_normalize(SIMD3(n4.x, n4.y, n4.z))
-        return ["verts": face, "center": place(mesh.center(face)), "normal": [n.x, n.y, n.z]]
+        return [
+          "verts": face,
+          "center": place(mesh.center(face)),
+          "normal": [n.x, n.y, n.z],
+        ]
       }
 
-      return ["path": mesh.path, "points": mesh.points.map(place), "faces": faces,
-              "edges": mesh.allEdges.map { [$0.a, $0.b] },
-              "selectedFaces": mesh.selectedFaceList, "selectedVerts": mesh.verts.sorted()]
+      return [
+        "path": mesh.path,
+        "points": mesh.points.map(place),
+        "faces": faces,
+        "edges": mesh.allEdges.map { [$0.a, $0.b] },
+        "selectedFaces": mesh.selectedFaceList,
+        "selectedVerts": mesh.verts.sorted(),
+      ]
     }
 
     private func selectElements(_ args: [String: Any]) throws -> Any
@@ -964,7 +1266,8 @@ extension Kraken
     }
 
     /// applies a world space change to the selected verts about a pivot
-    private func change(_ d: simd_double4x4, about pivot: SIMD3<Double>?) throws
+    private func change(_ d: simd_double4x4,
+                        about pivot: SIMD3<Double>?) throws
     {
       guard let pivot = pivot ?? layout.pivot else { throw Failure("nothing selected") }
       let m = Self.translation(pivot) * d * Self.translation(-pivot)
@@ -979,7 +1282,8 @@ extension Kraken
       }
     }
 
-    private func meshOp(_ op: String, _ args: [String: Any]) async throws -> Any
+    private func meshOp(_ op: String,
+                        _ args: [String: Any]) async throws -> Any
     {
       let mesh = try needsMesh()
       let u = layout.unit
@@ -987,12 +1291,13 @@ extension Kraken
       switch op
       {
         case "move":
-          try change(Self.translation(try vector(args, "by") * u), about: .zero)
+          try change(Self.translation(vector(args, "by") * u), about: .zero)
         case "resize":
-          try change(simd_double4x4(diagonal: SIMD4(try vector(args, "by"), 1)), about: pivot)
+          try change(simd_double4x4(diagonal: SIMD4(vector(args, "by"), 1)), about: pivot)
         case "rotate":
           let degrees = numbers(args, "degrees")?.first ?? 0
-          try change(simd_double4x4(simd_quatd(angle: degrees * .pi / 180, axis: simd_normalize(try vector(args, "axis")))),
+          try change(simd_double4x4(simd_quatd(angle: degrees * .pi / 180,
+                                               axis: simd_normalize(vector(args, "axis")))),
                      about: pivot)
         case "extrude":
           guard !mesh.verts.isEmpty else { throw Failure("nothing selected to extrude") }
@@ -1016,7 +1321,9 @@ extension Kraken
           let local = SIMD3<Float>(SIMD3(local4.x, local4.y, local4.z))
           func along(_ e: Kraken.Edge) -> Float
           {
-            let a = mesh.points[e.a], b = mesh.points[e.b], d = b - a
+            let a = mesh.points[e.a]
+            let b = mesh.points[e.b]
+            let d = b - a
             let length = simd_length_squared(d)
             return length > 0 ? min(max(simd_dot(local - a, d) / length, 0), 1) : 0.5
           }
@@ -1042,7 +1349,10 @@ extension Kraken
             let local = world.inverse
             for (v, p) in zip(verts, points)
             {
-              let q = local * SIMD4(p[0] * u, p[1] * u, p[2] * u, 1)
+              let q = local * SIMD4(p[0] * u,
+                                    p[1] * u,
+                                    p[2] * u,
+                                    1)
               mesh.points[v] = SIMD3<Float>(SIMD3(q.x, q.y, q.z))
             }
           }
@@ -1074,7 +1384,11 @@ extension Kraken
           layout.editMesh { mesh, _ in made = mesh.duplicate() }
           if !made { throw Failure("no faces selected to duplicate") }
         case "delete":
-          let kinds: [String: EditMesh.Removal] = ["verts": .vertices, "edges": .edges, "faces": .faces]
+          let kinds: [String: EditMesh.Removal] = [
+            "verts": .vertices,
+            "edges": .edges,
+            "faces": .faces,
+          ]
           guard let kind = kinds[args["what"] as? String ?? "faces"] else { throw Failure("delete verts, edges or faces") }
           layout.editMesh { mesh, _ in mesh.delete(kind) }
         case "merge":
@@ -1096,7 +1410,11 @@ extension Kraken
               throw Failure("merge at center, cursor or distance")
           }
         case "mode":
-          let modes: [String: SelectMode] = ["vertex": .vertex, "edge": .edge, "face": .face]
+          let modes: [String: SelectMode] = [
+            "vertex": .vertex,
+            "edge": .edge,
+            "face": .face,
+          ]
           guard let mode = modes[args["mode"] as? String ?? ""] else { throw Failure("mode is vertex, edge or face") }
           layout.setSelectMode(mode)
         case "add":
@@ -1112,7 +1430,7 @@ extension Kraken
       }
 
       await settle(1)
-      return snapshot(try needsMesh())
+      return try snapshot(needsMesh())
     }
 
     /// aims the view camera and answers where it ends up
@@ -1121,7 +1439,8 @@ extension Kraken
       let u = layout.unit
       let focus = try optionalVector(args, "focus").map { $0 * u }
       let distance = numbers(args, "distance")?.first.map { $0 * u }
-      let pitch = numbers(args, "pitch")?.first, yaw = numbers(args, "yaw")?.first
+      let pitch = numbers(args, "pitch")?.first
+      let yaw = numbers(args, "yaw")?.first
       let hydra = layout.hydra
       let placed = await onStage
       { _ -> [Double] in
@@ -1135,14 +1454,37 @@ extension Kraken
         }
 
         let m = hydra.viewCamera.getTransform()
-        let eye = m.Transform(Pixar.GfVec3d(0, 0, 0)), ahead = m.TransformDir(Pixar.GfVec3d(0, 0, -1))
+        let eye = m.Transform(Pixar.GfVec3d(0, 0, 0))
+        let ahead = m.TransformDir(Pixar.GfVec3d(0, 0, -1))
         let at = hydra.viewCamera.focus
-        return [eye[0], eye[1], eye[2], ahead[0], ahead[1], ahead[2], at[0], at[1], at[2]]
+        return [
+          eye[0],
+          eye[1],
+          eye[2],
+          ahead[0],
+          ahead[1],
+          ahead[2],
+          at[0],
+          at[1],
+          at[2],
+        ]
       }
 
       let p = placed.map { $0 / u }
       let ahead = simd_normalize(SIMD3(placed[3], placed[4], placed[5]))
-      return ["eye": [p[0], p[1], p[2]], "forward": [ahead.x, ahead.y, ahead.z], "focus": [p[6], p[7], p[8]]]
+      return [
+        "eye": [
+          p[0],
+          p[1],
+          p[2],
+        ],
+        "forward": [ahead.x, ahead.y, ahead.z],
+        "focus": [
+          p[6],
+          p[7],
+          p[8],
+        ],
+      ]
     }
 
     /// sets view depth of field on a prim or a distance
@@ -1159,7 +1501,10 @@ extension Kraken
         point = await onStage
         { stage -> SIMD3<Double> in
           var p = [0.0, 0.0, 0.0]
-          _ = Pixar.HdAkariPrimLocalCenter(stage, std.string(focus), time, &p)
+          _ = Pixar.HdAkariPrimLocalCenter(stage,
+                                           std.string(focus),
+                                           time,
+                                           &p)
           return SIMD3(p[0], p[1], p[2])
         }
       }

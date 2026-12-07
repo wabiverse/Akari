@@ -79,8 +79,10 @@ public struct OutputSettings: Sendable, Equatable
   public var frameEnd: Int = 250
   /// renders every n-th frame.
   public var frameStep: Int = 1
-  /// playback rate written into movies, in frames per second.
+  /// frames each second of animation is cut into, written into movies.
   public var frameRate: Double = 24
+  /// the stage's time codes in a second, which set how fast its animation runs whatever the frame rate
+  public var timeCodesPerSecond: Double = 24
   /// the camera prim rendered through, `nil` renders the viewport's view.
   public var cameraPath: String?
   /// output path, `#` runs are replaced with the zero padded frame number.
@@ -108,11 +110,25 @@ public struct OutputSettings: Sendable, Equatable
             max(Int((Double(resolutionY) * scale).rounded()), 1))
   }
 
-  /// the frames an animation render visits, in order.
+  /// the frames an animation render visits, in order, counted up from the first frame at the frame rate.
   public var frames: [Int]
   {
     guard frameEnd >= frameStart else { return [frameStart] }
-    return Array(stride(from: frameStart, through: frameEnd, by: max(frameStep, 1)))
+
+    let last = frameStart + Int((Double(frameEnd - frameStart) / timeCodesPerFrame + 1e-6).rounded(.down))
+    return Array(stride(from: frameStart, through: last, by: max(frameStep, 1)))
+  }
+
+  /// time codes from one frame to the next, one when the frame rate matches the stage's time code rate
+  public var timeCodesPerFrame: Double
+  {
+    frameRate > 0 && timeCodesPerSecond > 0 ? timeCodesPerSecond / frameRate : 1
+  }
+
+  /// the time code an animation frame shows
+  public func timeCode(frame: Int) -> Double
+  {
+    Double(frameStart) + Double(frame - frameStart) * timeCodesPerFrame
   }
 
   /// the file a frame is written to, the path's hash run filled with the frame or four digits added, with the format's extension

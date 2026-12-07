@@ -62,7 +62,7 @@ extension Akari.RenderGraph
       Uniforms.volumeParams
       Uniforms.volumeAlbedo
       Uniforms.volumeSun
-      Uniforms.sunOverride
+      Uniforms.sunIrradiance
       Uniforms.iblEnabled
       Uniforms.zUp
       Uniforms.atmosphere
@@ -86,7 +86,7 @@ extension Akari.RenderGraph
         ivec2 px = ivec2(gl_FragCoord.xy);
         float tMax = texelFetch(u_normal_texture, px, 0).a >= 0.5 ? length(texelFetch(u_position_texture, px, 0).xyz - startEye) : 1e30;
         float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * float(frameIndex % 64), vec2(0.06711056, 0.00583715))));
-        vec3 sun = mix(vec3(3.0), u_sunOverride.rgb, u_sunOverride.w);
+        vec3 sun = u_sunIrradiance.rgb;
         vec3 up = mix(vec3(0.0, 1.0, 0.0), vec3(0.0, 0.0, 1.0), u_zUp);
         vec3 sky = texture(u_irradiance_texture, mix(up, vec3(up.x, up.z, -up.y), u_zUp)).rgb * u_iblTint.rgb * u_iblEnabled;
         vec4 r = volumeMarch(u_volumeDensity, u_volumeShadow_texture, u_volumeTextureFromWorld, eye, dir, tMax, noise,
@@ -117,7 +117,7 @@ extension Akari.RenderGraph
         uint2 px = uint2(gl_FragCoord.xy);
         float tMax = u_normal_texture.read(px).a >= 0.5 ? length(u_position_texture.read(px).xyz - startEye) : 1e30;
         float noise = fract(volumeHash(int3(int2(gl_FragCoord.xy), 0)) + 0.6180339887 * float(frameIndex % 1024));
-        float3 sun = mix(float3(3.0), u_sunOverride.rgb, u_sunOverride.w);
+        float3 sun = u_sunIrradiance.rgb;
         float3 up = mix(float3(0.0, 1.0, 0.0), float3(0.0, 0.0, 1.0), u_zUp);
         float3 sky = texture(u_irradiance_texture, mix(up, float3(up.x, up.z, -up.y), u_zUp)).rgb * u_iblTint.rgb * u_iblEnabled;
         float tFirst;

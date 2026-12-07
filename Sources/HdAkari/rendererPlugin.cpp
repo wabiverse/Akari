@@ -46,6 +46,9 @@
 # include <Hd/legacyDisplayStyleSchema.h>
 # include <Hd/materialBindingsSchema.h>
 # include <Hd/meshSchema.h>
+# include <Hd/renderSettingDescriptorSchema.h>
+# include <Hd/retainedDataSource.h>
+# include <Hd/sceneIndexCreateArgsSchema.h>
 # include <Tf/registryManager.h>
 # include <Tf/type.h>
 #else
@@ -57,6 +60,9 @@
 # include <pxr/imaging/hd/legacyDisplayStyleSchema.h>
 # include <pxr/imaging/hd/materialBindingsSchema.h>
 # include <pxr/imaging/hd/meshSchema.h>
+# include <pxr/imaging/hd/renderSettingDescriptorSchema.h>
+# include <pxr/imaging/hd/retainedDataSource.h>
+# include <pxr/imaging/hd/sceneIndexCreateArgsSchema.h>
 # include <pxr/base/tf/registryManager.h>
 # include <pxr/base/tf/type.h>
 #endif
@@ -228,6 +234,31 @@ void
 HdAkariRendererPlugin::DeleteRenderDelegate(HdRenderDelegate *renderDelegate)
 {
   delete renderDelegate;
+}
+
+HdContainerDataSourceHandle
+HdAkariRendererPlugin::GetSceneIndexCreateArgs() const
+{
+  // the engine the next delegate draws with, its live values are the defaults
+  AkariHydraEnsureRenderer();
+  const HdRenderSettingDescriptorList descriptors = HdAkariRenderSettingDescriptors(AkariHydraGetRenderEngine());
+  if (descriptors.empty()) return {};
+
+  std::vector<TfToken> names;
+  std::vector<HdDataSourceBaseHandle> values;
+  names.reserve(descriptors.size());
+  values.reserve(descriptors.size());
+  for (HdRenderSettingDescriptor const &descriptor : descriptors) {
+    names.push_back(descriptor.key);
+    values.push_back(HdRenderSettingDescriptorSchema::Builder()
+                       .SetName(HdRetainedTypedSampledDataSource<std::string>::New(descriptor.name))
+                       .SetDefaultValue(HdRetainedSampledDataSource::New(descriptor.defaultValue))
+                       .Build());
+  }
+
+  return HdSceneIndexCreateArgsSchema::Builder()
+    .SetRenderSettingDescriptors(HdRetainedContainerDataSource::New(names.size(), names.data(), values.data()))
+    .Build();
 }
 
 bool

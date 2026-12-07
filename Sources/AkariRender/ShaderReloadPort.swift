@@ -65,7 +65,7 @@ extension Akari
       guard let socket = listen(on: port)
       else
       {
-        print("[akari/shaders] can't listen on port \(port) for shader reloads: \(String(cString: strerror(errno)))")
+        Akari.Log.error("shaders", "can't listen on port \(port) for shader reloads: \(String(cString: strerror(errno)))")
         return
       }
 

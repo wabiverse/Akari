@@ -90,6 +90,7 @@ extension Kraken
       var focalLength: Double
       var horizontalAperture: Double
       var verticalAperture: Double
+      var orthographic = false
     }
 
     struct Placement
@@ -169,7 +170,27 @@ extension Kraken
     var placements: [String: Placement] = [:]
     var mesh: EditMesh?
     var meshWorld = matrix_identity_double4x4
+
+    /// the message the viewport shows at the bottom. every message is also posted to the info log, and failures post as errors
     var status = ""
+    {
+      didSet
+      {
+        statusSerial += 1
+        MessageBus.shared.post(.status, status, level: MessageBus.level(of: status))
+      }
+    }
+
+    /// counts up with every status message, so the viewport shows a repeated message again
+    private(set) var statusSerial = 0
+
+    /// the live numbers shown while a transform or a light handle is dragged. they replace the status message but never go to the log
+    var readout = ""
+    {
+      didSet { readoutSince = Date() }
+    }
+
+    private(set) var readoutSince = Date.distantPast
 
     let hydra: Hydra.RenderEngine
     let engine: Akari.RenderEngine
@@ -177,6 +198,9 @@ extension Kraken
 
     /// keyframe editing for the properties, viewport and dope sheet
     lazy var keyframes = Keyframes(layout: self)
+
+    /// the sky and fog the world tab edits and keys
+    lazy var world = WorldState(layout: self)
 
     /// the sculpting session the sculpting tab works in
     lazy var sculpt: Sculpt =
@@ -224,22 +248,16 @@ extension Kraken
     var rescan = true
     var refreshing = false
 
-    /// an undo step, where the layer journal stood and what was selected
-    struct Step: Sendable
-    {
-      var text: String
-      var selection: [String]
-      var verts: Set<Int>
-      var edges: Set<Edge>
-      var faces: Set<Int>
-    }
+    /// the undo history. it only changes on the frame queue, in order with the edits it records
+    let history = History()
 
-    var undoStack: [Step] = []
-    var redoStack: [Step] = []
+    /// returns the frame range and rate that a save writes into the scene, or nil when the user hasn't changed them
+    var timelineToSave: (@MainActor () -> Authoring.Timeline?)?
 
-    private var step: (selection: [String], verts: Set<Int>, edges: Set<Edge>, faces: Set<Int>)
+    /// the current selection. each action stores it so undo and redo can select it again
+    private var step: Selection
     {
-      (selection, mesh?.verts ?? [], mesh?.edges ?? [], mesh?.selectedFaces ?? [])
+      Selection(prims: selection, verts: mesh?.verts ?? [], edges: mesh?.edges ?? [], faces: mesh?.selectedFaces ?? [])
     }
 
     var tabShading: [Tab: ViewportShading] = [.layout: .solid, .assets: .rendered, .modeling: .solid, .shading: .materialPreview, .sculpting: .solid]
@@ -264,11 +282,23 @@ extension Kraken
       applyOverlays()
       inspector.layout = self
 
+      // every action, undo and redo goes to the message bus, so the info log reads like the history
+      history.onChange =
+      { event, _ in
+        guard !event.isEmpty else { return }
+
+        let undoing = event.hasPrefix("Undo ") || event.hasPrefix("Redo ")
+        MessageBus.shared.post(undoing ? .history : .edit, event)
+      }
+
+      MessageBus.shared.listenToUSD()
+
       let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
         MainActor.assumeIsolated
         {
           self?.refresh()
           self?.followBake()
+          MessageBus.shared.collectUSD()
         }
       }
 
@@ -348,26 +378,25 @@ extension Kraken
       hydra.performOnFrameQueue { work(hydra.stage) }
     }
 
-    /// marks where the layer journal stands before an edit, for undo
-    func checkpoint()
+    /// starts a named undoable action. every stage edit asked for after this call belongs to it until the next action starts.
+    /// the action starts on the frame queue in order with the edits, so the history always matches what the journal recorded
+    func checkpoint(_ name: String = "Edit")
     {
       edited = true
-      let kept = step
+      let selection = step
+      let history = history
       onStage
-      { [self] stage in
+      { stage in
         Authoring.watch(stage)
-        let text = String(Pixar.HdAkariJournalPosition())
-
-        DispatchQueue.main.async
-        { [weak self] in
-          guard let self else { return }
-
-          self.undoStack.append(Step(text: text, selection: kept.selection, verts: kept.verts, edges: kept.edges,
-                                     faces: kept.faces))
-          if self.undoStack.count > 64 { self.undoStack.removeFirst() }
-          self.redoStack.removeAll()
-        }
+        history.begin(name, selection: selection)
       }
+    }
+
+    /// throws away the open action and reverts what it changed, for an interaction that was cancelled
+    func cancelAction()
+    {
+      let history = history
+      onStage { _ in history.cancel() }
     }
 
     func undo()
@@ -378,13 +407,10 @@ extension Kraken
         return
       }
 
-      guard let target = undoStack.popLast() else
-      {
-        status = "Nothing to undo"
-        return
-      }
+      let now = step
+      let history = history
 
-      restore(target) { [weak self] current in self?.redoStack.append(current) }
+      restore(else: "Nothing to undo") { history.undo(selection: now).map { ($0, $0.before) } }
     }
 
     func redo()
@@ -395,31 +421,31 @@ extension Kraken
         return
       }
 
-      guard let target = redoStack.popLast() else
-      {
-        status = "Nothing to redo"
-        return
-      }
+      let history = history
 
-      restore(target) { [weak self] current in self?.undoStack.append(current) }
+      restore(else: "Nothing to redo") { history.redo().map { ($0, $0.after ?? $0.before) } }
     }
 
-    private func restore(_ target: Step, keep: @escaping @MainActor @Sendable (Step) -> Void)
+    /// moves through the history on the frame queue, then restores the selection, the edit mesh and the panels to match
+    private func restore(else empty: String, _ move: @escaping @Sendable () -> (action: Action, selection: Selection)?)
     {
       let editing = mode == .edit ? mesh?.path : nil
       let time = hydra.currentTimeCode
-      let now = step
+
       onStage
       { [self] stage in
-        let current = String(Pixar.HdAkariJournalPosition())
-        Pixar.HdAkariJournalSeek(Int(target.text) ?? 0)
-        let reloaded = editing.map { Self.readMesh(stage, $0, time) } ?? nil
+        let moved = move()
+        let reloaded = moved == nil ? nil : editing.map { Self.readMesh(stage, $0, time) } ?? nil
 
         DispatchQueue.main.async
         { [weak self] in
           guard let self else { return }
 
-          keep(Step(text: current, selection: now.selection, verts: now.verts, edges: now.edges, faces: now.faces))
+          guard let target = moved?.selection else
+          {
+            self.status = empty
+            return
+          }
 
           if editing != nil
           {
@@ -439,7 +465,7 @@ extension Kraken
           }
 
           self.primsChanged()
-          self.select(target.selection)
+          self.select(target.prims)
 
           // undo restores the keys too so refresh them
           self.inspector.reload()
@@ -461,24 +487,31 @@ extension Kraken
       if tab == .sculpting { sculpt.flush(now: true) }
 
       let time = hydra.currentTimeCode
+      let timeline = timelineToSave?()
+      let history = history
+      let name = path.map { URL(fileURLWithPath: $0).lastPathComponent } ?? sceneURL?.lastPathComponent ?? "scene"
+      status = "Saving \(name)"
+
       onStage
       { [self] stage in
+        // close the last interaction's action first, so the save never lands in the middle of one
+        history.settle()
+
         // applying a modifier only reaches the shot here, everything else it does stays in the session layer
         Modifiers.flush(stage, Modifiers.stacked(stage), time)
 
         // the sculpt volumes written so far are what the saved surfaces hash to, so they stay cached
         SculptCache.claimPending()
-        let saved = Authoring.save(stage, as: path)
+        let result = Authoring.save(stage, as: path, timeline: timeline)
 
         DispatchQueue.main.async
         { [weak self] in
           guard let self else { return }
-          self.status = !saved ? "Couldn't save" : path.map { "Saved \(URL(fileURLWithPath: $0).lastPathComponent)" } ?? "Saved"
-          guard saved else { return }
+
+          self.status = result.saved ? "Saved \(name)" : "Couldn't save \(result.failed.joined(separator: ", "))"
+          guard result.saved else { return }
 
           self.edited = false
-          self.undoStack.removeAll()
-          self.redoStack.removeAll()
 
           // saved under another name, so that file is the scene from now on
           if let path { self.replaceStage(with: URL(fileURLWithPath: path), asking: false, keepView: true, then: done) }
@@ -494,11 +527,11 @@ extension Kraken
     // MARK: edit mode
 
     /// runs `body` on the edit mesh as one undoable edit, then writes it
-    func editMesh(_ body: (inout EditMesh, simd_double4x4) -> Void)
+    func editMesh(_ name: String = "Edit Mesh", _ body: (inout EditMesh, simd_double4x4) -> Void)
     {
       guard var current = mesh else { return }
 
-      checkpoint()
+      checkpoint(name)
       body(&current, meshWorld)
       mesh = current
       writeMesh()

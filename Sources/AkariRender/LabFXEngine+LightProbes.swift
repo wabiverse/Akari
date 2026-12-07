@@ -43,7 +43,6 @@ import Foundation
 import HdAkari
 import LabGL
 import OpenUSDKit
-import simd
 
 public extension Akari.LabFXEngine
 {
@@ -119,7 +118,7 @@ public extension Akari.LabFXEngine
     var probeSettings = settings.probes
     let frameBudget = 1 / Double(max(settings.targetFrameRate, 1))
     let gpuTime = labgl.lastFrameGPUTime()
-    let hasRoom = gpuTime > 0 && gpuTime < frameBudget * 0.6
+    let hasRoom = gpuTime > 0 && gpuTime < frameBudget * 0.6 && renderScaleAtCeiling
     if loadsInBackground
     {
       let limit = max(isPlaying ? probeSettings.captureViewsPerFrame / 4 : probeSettings.captureViewsPerFrame, 4)
@@ -128,13 +127,16 @@ public extension Akari.LabFXEngine
 
     // sun directions the animation needs are only baked ahead while the view is idle
     lightProbes.bakesAhead = !loadsInBackground || (!isPlaying && hasRoom)
+    lightProbes.allowsOnDemandSunBakes = !isPlaying || isFinalRender
 
     var lighting = Akari.LightProbes.Lighting(
       sunDirection: worldSpaceSunDirection(settings.light),
-      sunHeight: effectiveSunHeight(settings.light),
+      // only the default sky relights the probes, a stage sun that moves every frame never does
+      sunHeight: authoredSunDirection == nil && dome == nil && atmosphere.planet == nil ? environment.probeSunHeight : 0,
+      sunAzimuth: authoredSunDirection == nil && dome == nil && atmosphere.planet == nil ? environment.probeSunAzimuth : 0,
       zUp: stageIsZUp,
       iblEnabled: settings.features.contains(.imageBasedLighting),
-      sunColor: sunColor(iblEnabled: settings.features.contains(.imageBasedLighting)),
+      sunColor: sunColor(settings.light, iblEnabled: settings.features.contains(.imageBasedLighting)),
       environment: environment.bakedRevision,
       // intensity rounded to an eighth of a stop so flicker doesn't relight every probe
       lights: pointLights.shadowed.filter(\.probes).flatMap
@@ -153,6 +155,12 @@ public extension Akari.LabFXEngine
                                    environment: runtime.texture(.envCube, named: .envCube),
                                    lighting: lighting,
                                    settings: probeSettings)
+
+    if !isPlaying || isFinalRender
+    {
+      environment.probeSunHeight = environment.bakedSunHeight
+      environment.probeSunAzimuth = environment.bakedSunAzimuth
+    }
 
     // until the first bake finishes the resolve lights the scene by the sky alone
     guard ready

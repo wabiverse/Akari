@@ -71,6 +71,10 @@ public:
   HDAKARI_API
   void DeleteRenderDelegate(HdRenderDelegate *renderDelegate) override;
 
+  /// the settings hydra 2.0 hosts like usdview list, asked of the plugin before any delegate exists
+  HDAKARI_API
+  HdContainerDataSourceHandle GetSceneIndexCreateArgs() const override;
+
   HDAKARI_API
   bool IsSupported(const HdRendererCreateArgsSchema &rendererCreateArgs,
                    std::string *reasonWhyNot = nullptr) const override;

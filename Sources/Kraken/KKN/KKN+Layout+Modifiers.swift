@@ -52,7 +52,7 @@ extension Kraken.Layout
     let paths = selection
     guard !paths.isEmpty else { return }
 
-    checkpoint()
+    checkpoint(level <= 0 ? "Subdivision Off" : "Subdivision Level \(level)")
     let time = hydra.currentTimeCode
     onStage
     { [self] stage in
@@ -92,7 +92,7 @@ extension Kraken.Layout
     let paths = selection
     guard !paths.isEmpty else { return }
 
-    checkpoint()
+    checkpoint(smooth ? "Shade Smooth" : "Shade Flat")
     let time = hydra.currentTimeCode
     onStage
     { [self] stage in

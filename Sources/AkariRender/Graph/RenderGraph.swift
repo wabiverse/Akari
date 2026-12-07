@@ -160,7 +160,7 @@ extension Akari.RenderGraph
   /// vertex attribute semantics.
   enum Semantic: String, Sendable
   {
-    case position, color, normal, texcoord, pad
+    case position, color, normal, texcoord, tangent
   }
 
   /// sampler types, spelled the way the graph spells them.

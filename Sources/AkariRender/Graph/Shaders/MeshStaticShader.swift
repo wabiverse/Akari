@@ -87,7 +87,7 @@ extension Akari.RenderGraph
         Attribute<SIMD4<Float>>("a_color", .color)
         Attribute<SIMD3<Float>>("a_normal", .normal)
         Attribute<SIMD2<Float>>("a_uv", .texcoord)
-        Attribute<Float>("a_pad", .pad)
+        Attribute<SIMD4<Float>>("a_tangent", .tangent)
       }
       Stage(.fragment, glsl: layer == .back ? ShaderLibrary.metalOnly : fragmentGLSL, msl: fragmentMSL)
     }

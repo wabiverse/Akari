@@ -62,7 +62,8 @@ public func AkariHydraEnsureRenderer()
 {
   guard AkariHydraGetRenderEngine() == nil else { return }
 
-  registerAkariRenderer(engine: Akari.RenderEngine())
+  let engine = Akari.RenderEngine()
+  registerAkariRenderer(engine: engine)
 }
 
 /// runs `body` with `engine` as the engine new akari render delegates draw with, so a second hydra engine gets its own, `engine` must outlive what `body` makes

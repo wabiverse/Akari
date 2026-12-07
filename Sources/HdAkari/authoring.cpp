@@ -48,6 +48,7 @@
 # include <Sdf/assetPath.h>
 # include <Sdf/changeBlock.h>
 # include <Sdf/layerStateDelegate.h>
+# include <Tf/diagnosticMgr.h>
 # include <Tf/stringUtils.h>
 #else
 # include <pxr/pxr.h>
@@ -59,6 +60,7 @@
 # include <pxr/usd/sdf/assetPath.h>
 # include <pxr/usd/sdf/changeBlock.h>
 # include <pxr/usd/sdf/layerStateDelegate.h>
+# include <pxr/base/tf/diagnosticMgr.h>
 # include <pxr/base/tf/stringUtils.h>
 #endif
 
@@ -66,8 +68,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <deque>
 #include <functional>
 #include <mutex>
+#include <utility>
 #include <vector>
 
 PXR_NAMESPACE_OPEN_SCOPE
@@ -88,6 +93,7 @@ std::recursive_mutex journalMutex;
 std::vector<Change> changes;
 size_t position = 0;
 bool replaying = false;
+bool suspended = false;
 
 // records each change before the layer makes it, while its old value is still there.
 class Journal : public SdfLayerStateDelegateBase
@@ -204,7 +210,7 @@ private:
   {
     _dirty = true;
     std::lock_guard<std::recursive_mutex> lock(journalMutex);
-    if (replaying) return;
+    if (replaying || suspended) return;
     changes.resize(position);
     changes.push_back({JournalPtr(this), std::move(undo), std::move(redo)});
     position = changes.size();
@@ -249,11 +255,92 @@ HdAkariJournalSeek(size_t target)
 }
 
 void
+HdAkariJournalSuspend(bool suspend)
+{
+  std::lock_guard<std::recursive_mutex> lock(journalMutex);
+  suspended = suspend;
+}
+
+bool
+HdAkariRestoreLayer(SdfLayerHandle const &layer, std::string const &path)
+{
+  if (!layer) return false;
+
+  SdfLayerRefPtr saved = SdfLayer::OpenAsAnonymous(path);
+  if (!saved) return false;
+
+  HdAkariJournalSuspend(true);
+  layer->TransferContent(saved);
+  HdAkariJournalSuspend(false);
+
+  return true;
+}
+
+bool
+HdAkariRestoreOpenedLayer(SdfLayerRefPtr const &layer, std::string const &path)
+{
+  return HdAkariRestoreLayer(SdfLayerHandle(layer), path);
+}
+
+void
 HdAkariJournalClear()
 {
   std::lock_guard<std::recursive_mutex> lock(journalMutex);
   changes.clear();
   position = 0;
+}
+
+namespace {
+
+std::mutex diagnosticsMutex;
+std::deque<std::pair<int, std::string>> diagnostics;
+
+// usd stops printing errors itself once a delegate is installed, so this delegate prints them the same way and keeps a copy for the app
+class Diagnostics : public TfDiagnosticMgr::Delegate
+{
+public:
+  void IssueError(TfError const &error) override { _Keep(2, error); }
+  void IssueWarning(TfWarning const &warning) override { _Keep(1, warning); }
+  void IssueStatus(TfStatus const &) override {}
+
+  // usd prints a fatal error and aborts by itself after the delegates are told
+  void IssueFatalError(TfCallContext const &, std::string const &) override {}
+
+private:
+  void _Keep(int level, TfDiagnosticBase const &diagnostic)
+  {
+    if (diagnostic.GetQuiet()) return;
+
+    std::string text = TfDiagnosticMgr::FormatDiagnostic(diagnostic.GetDiagnosticCode(), diagnostic.GetContext(),
+                                                         diagnostic.GetCommentary(), TfDiagnosticInfo());
+    fputs(text.c_str(), stderr);
+
+    while (!text.empty() && (text.back() == '\n' || text.back() == ' ')) text.pop_back();
+
+    std::lock_guard<std::mutex> lock(diagnosticsMutex);
+    diagnostics.emplace_back(level, std::move(text));
+    if (diagnostics.size() > 500) diagnostics.pop_front();
+  }
+};
+
+} // namespace
+
+void
+HdAkariDiagnosticsInstall()
+{
+  static std::once_flag once;
+  std::call_once(once, [] { TfDiagnosticMgr::GetInstance().AddDelegate(new Diagnostics()); });
+}
+
+std::string
+HdAkariDiagnosticsNext(int *level)
+{
+  std::lock_guard<std::mutex> lock(diagnosticsMutex);
+  if (diagnostics.empty()) return std::string();
+  auto next = std::move(diagnostics.front());
+  diagnostics.pop_front();
+  if (level) *level = next.first;
+  return next.second;
 }
 
 int

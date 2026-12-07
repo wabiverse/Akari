@@ -89,7 +89,10 @@ extension Kraken.LayoutView
     guard hypot(p.x - navigationCenter.x, p.y - navigationCenter.y) < 52 else { return false }
     if let ball = navigationBalls().reversed().first(where: { hypot($0.point.x - p.x, $0.point.y - p.y) < Self.reach + 3 })
     {
-      let views: [Hydra.RenderEngine.StandardView] = ball.sign > 0 ? [.right, .back, .top] : [.left, .front, .bottom]
+      // a ball puts the camera out along its axis looking back at the focus, the up axis is top whichever it is
+      let zUp: [Hydra.RenderEngine.StandardView] = ball.sign > 0 ? [.right, .back, .top] : [.left, .front, .bottom]
+      let yUp: [Hydra.RenderEngine.StandardView] = ball.sign > 0 ? [.right, .top, .front] : [.left, .bottom, .back]
+      let views = layout.isZUp ? zUp : yUp
       layout.view(along: views[ball.index])
     }
 
@@ -198,7 +201,7 @@ extension Kraken.LayoutView
   {
     guard let widget = activeLight, let placement = layout.placements[widget.path], let camera else { return }
     let from = lightHandles(camera).first { $0.0 == handle }?.2 ?? .zero
-    layout.checkpoint()
+    layout.checkpoint("Adjust Light")
     layout.dragging = .light
     lightDrag = (handle, widget, placement, from)
   }
@@ -226,14 +229,14 @@ extension Kraken.LayoutView
         let aimed = simd_double4x4(columns: (SIMD4(x * scale.x, 0), SIMD4(y * scale.y, 0), SIMD4(z * scale.z, 0),
                                              SIMD4(origin, 1)))
         layout.setLocals([widget.path: drag.placement.parent.inverse * aimed])
-        layout.status = "Aim"
+        layout.readout = "Aim"
       case .cone:
         let length = 2 * layout.unit
         let center = origin - axis * length
         guard let hit = Self.hit(center, axis, ray) else { return }
         let angle = min(max(atan(simd_distance(hit, center) / length) * 180 / .pi, 1), 89)
         layout.setLight(widget.path, size: widget.size, size2: widget.size2, angle: angle)
-        layout.status = String(format: "Spot Size: %.1f°", angle * 2)
+        layout.readout = String(format: "Spot Size: %.1f°", angle * 2)
       case .size:
         guard let hit = Self.hit(origin, widget.kind == .sphereLight ? -camera.forward : axis, ray) else { return }
         if widget.kind == .rectLight
@@ -241,14 +244,14 @@ extension Kraken.LayoutView
           let local = Self.apply(widget.world.inverse, hit)
           let w = max(abs(local.x) * 2, 1e-4 * layout.unit), h = max(abs(local.y) * 2, 1e-4 * layout.unit)
           layout.setLight(widget.path, size: w, size2: h, angle: 0)
-          layout.status = String(format: "Size: %.3g m × %.3g m", w / layout.unit, h / layout.unit)
+          layout.readout = String(format: "Size: %.3g m × %.3g m", w / layout.unit, h / layout.unit)
         }
         else
         {
           let local = Self.apply((widget.kind == .diskLight ? widget.world : world).inverse, hit)
           let r = max(widget.kind == .diskLight ? simd_length(SIMD2(local.x, local.y)) : simd_distance(hit, origin), 1e-4 * layout.unit)
           layout.setLight(widget.path, size: r, size2: widget.size2, angle: 0)
-          layout.status = String(format: "Radius: %.3g m", r / layout.unit)
+          layout.readout = String(format: "Radius: %.3g m", r / layout.unit)
         }
     }
   }

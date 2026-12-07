@@ -49,6 +49,7 @@ extension Akari.LabFXEngine
   struct Volumetrics
   {
     var stage: Pixar.HdAkariStageVolume?
+    var world = Akari.StageWorld()
     /// the fog disturbers this frame, eight floats each like `HdAkariFogDisturbersAt` writes
     var disturbers: [Float] = []
     var disturberTexture: GLuint = 0
@@ -86,16 +87,9 @@ extension Akari.LabFXEngine
   private static let volumeAtlasScale = 2
 
   /// turns on froxel volumetrics for this frame.
-  public func setVolumetrics(camera: Akari.Camera, volume settings: VolumeSettings)
+  public func setVolumetrics(camera: Akari.Camera, volume: VolumeSettings)
   {
     volumetrics.simRequest?()
-    var volume = settings
-    if let stage = usdVolume
-    {
-      if stage.hasDensity { volume.density = Float(stage.density) }
-      if stage.hasAnisotropy { volume.anisotropy = Float(stage.anisotropy) }
-      if stage.hasMaxDistance { volume.maxDistance = Float(stage.maxDistance) }
-    }
 
     guard camera.projection[2, 3] < -0.5 else { return }
     let a = camera.projection[2, 2]
@@ -242,11 +236,26 @@ extension Akari.LabFXEngine
     set { volumetrics.disturbers = newValue }
   }
 
-  /// the fog the stage's `/World/RenderSettings` authors this frame, over the render settings own.
+  /// the shape of the fog the stage's render settings prim authors this frame, over the render settings own.
   public var usdVolume: Pixar.HdAkariStageVolume?
   {
     get { volumetrics.stage }
     set { volumetrics.stage = newValue }
+  }
+
+  /// the sky and fog the stage authors this frame, over the render settings own.
+  public var usdWorld: Akari.StageWorld
+  {
+    get { volumetrics.world }
+    set { volumetrics.world = newValue }
+  }
+
+  /// takes the sky and fog the stage authors at `timeCode`
+  public func syncWorld(_ stage: UsdStage, at timeCode: Double)
+  {
+    let settings = Akari.StageWorld.settingsPath(stage)
+    usdWorld = Akari.StageWorld(stage, settings, at: timeCode)
+    usdVolume = Pixar.HdAkariStageVolumeAt(stage, settings ?? Sdf.Path(), timeCode)
   }
 
   func attachVolumetrics()

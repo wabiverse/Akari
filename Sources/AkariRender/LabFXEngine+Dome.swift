@@ -50,6 +50,13 @@ extension Akari.LabFXEngine
   /// the stage sun and image based lighting, and what they were last baked from.
   struct Environment
   {
+    enum PlaybackBakePhase
+    {
+      case idle
+      case prefilter
+      case irradiance
+    }
+
     /// the brightest distant light on the stage, used as the sun instead of the dome or sky sun.
     var distantSun: (direction: SIMD3<Float>, irradiance: SIMD3<Float>, angle: Float)?
     /// how much of the stage dome and sun show through the sun height sky, all of it by day and none after sunset.
@@ -77,6 +84,17 @@ extension Akari.LabFXEngine
     var dfgNeedsBake = true
     /// revision the env cube was last baked at
     var bakedRevision: UInt64 = .max
+    /// the sun height the env cube was last baked at
+    var bakedSunHeight: Float = 0
+    /// the sun azimuth the sky cubemap was last drawn with
+    var bakedSunAzimuth: Float = 0
+    /// the sun direction used to bake the light probe sky layer
+    var probeSunHeight: Float = 0
+    var probeSunAzimuth: Float = 0
+    /// playback rebakes one filtered environment pass per frame
+    var playbackBakePhase = PlaybackBakePhase.idle
+    /// the sky cube follows the animated sun even between filtered environment updates
+    var skyNeedsUpdate = false
   }
 
   /// a dome light environment, uploaded when it changes.
@@ -272,16 +290,11 @@ extension Akari.LabFXEngine
   /// the flat world's grey as a half float, 0.05 linear like an empty world elsewhere
   private static let worldGrey: UInt16 = 0x2A66
 
-  /// what lights the scene as the sun, the sky's sun or the dome's, nothing without ibl or under a dome with no sun in it
-  func sunColor(iblEnabled: Bool) -> SIMD4<Float>
+  /// the sun the light probes bounce, w is 2 so they bake it white and color it afterwards
+  func sunColor(_ light: LightSettings, iblEnabled: Bool) -> SIMD4<Float>
   {
-    if let distantSun = environment.distantSun { return SIMD4(distantSun.irradiance * atmosphere.sunTransmittance, 2) }
-    if atmosphere.planet != nil { return SIMD4(Self.atmosphereDefaultSun * atmosphere.sunTransmittance, 2) }
-
-    guard iblEnabled else { return .zero }
-    guard let dome else { return SIMD4(0, 0, 0, 1) }
-
-    return SIMD4((dome.sun?.irradiance ?? .zero) * dome.color, 2)
+    guard atmosphere.planet != nil else { return SIMD4(sunIrradiance(light, iblEnabled: iblEnabled), 2) }
+    return SIMD4((environment.distantSun?.irradiance ?? Self.atmosphereDefaultSun) * atmosphere.sunTransmittance, 2)
   }
 
   /// picks up the brightest distant light on the stage, the sun every surface sees from one direction.
@@ -368,7 +381,6 @@ extension Akari.LabFXEngine
     setMatrix(.domeFromWorld, fromWorld)
     setMatrix(.domeFromSky, fromWorld * (dome.fromWorld.inverse() * dome.fromSky))
     setVector(.domeColor, SIMD4(dome.color, 1))
-    setVector(.domeSun, SIMD4((dome.sun?.irradiance ?? .zero) * dome.color, 0))
   }
 
   /// whether the environment is baked from the dome instead of the procedural sky.
@@ -397,7 +409,14 @@ extension Akari.LabFXEngine
   /// the passes an ibl bake runs, using the dome instead of the procedural sky when there is one.
   func setIBLPasses(active: Bool)
   {
-    setPasses([.prefilter, .irradiance], active: active)
+    let playback = isPlaying && !isFinalRender
+    if active && playback && environment.iblNeedsBake && environment.playbackBakePhase == .idle
+    {
+      environment.playbackBakePhase = .prefilter
+    }
+    let fullBake = active && !playback
+    setPasses([.prefilter], active: active && (fullBake || environment.playbackBakePhase == .prefilter))
+    setPasses([.irradiance], active: active && (fullBake || environment.playbackBakePhase == .irradiance))
     runtime.setPassActive(.dfg, active: active && environment.dfgNeedsBake)
 
     // the environment bakes from the procedural sky while the dome is handing over to it.

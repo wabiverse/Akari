@@ -95,6 +95,7 @@ extension Kraken
       var focalLength = 0.0
       var horizontalAperture = 0.0
       var verticalAperture = 0.0
+      var orthographic = false
     }
 
     struct Mesh

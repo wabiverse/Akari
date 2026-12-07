@@ -74,7 +74,8 @@ import SwiftCrossUI
       if let metal, window?.firstResponder !== metal { window?.makeFirstResponder(metal) }
     }
 
-    static func find(_ view: NSView, _ match: (NSView) -> Bool) -> NSView?
+    static func find(_ view: NSView,
+                     _ match: (NSView) -> Bool) -> NSView?
     {
       if match(view) { return view }
       for child in view.subviews
@@ -88,8 +89,14 @@ import SwiftCrossUI
     /// the swiftcrossui controls over the viewport, the toolbar and the outline button, take their own clicks
     private func passesThrough(_ p: CGPoint) -> Bool
     {
-      let toolbar = CGRect(x: 8, y: 8, width: 28, height: CGFloat(Kraken.Layout.Tool.allCases.count) * 30)
-      let outline = CGRect(x: bounds.maxX - 72, y: 10, width: 64, height: 32)
+      let toolbar = CGRect(x: 8,
+                           y: 8,
+                           width: 28,
+                           height: CGFloat(Kraken.Layout.Tool.allCases.count) * 30)
+      let outline = CGRect(x: bounds.maxX - 72,
+                           y: 10,
+                           width: 64,
+                           height: 32)
       return (layout.showsToolbar && toolbar.contains(p)) || outline.contains(p)
     }
 
@@ -107,12 +114,29 @@ import SwiftCrossUI
     {
       guard !Kraken.MenuPanel.isOpen, !isMenuOpen() else { return false }
 
+      // undo and redo work wherever the pointer is, only a focused text field keeps them for its own text
+      if event.type == .keyDown,
+         event.window === window,
+         !textEditing,
+         modal == nil,
+         pie == nil,
+         let redo = Self.undoKey(event)
+      {
+        redo ? layout.redo() : layout.undo()
+        return true
+      }
+
       // the sculpt viewport lies over this one and takes its own input
       guard layout.tab != .sculpting else { return false }
-      guard let window, event.window === window || event.type == .keyDown || event.type == .keyUp else { return false }
+      guard let window,
+            event.window === window
+            || event.type == .keyDown
+            || event.type == .keyUp else { return false }
 
       let p = convert(event.locationInWindow, from: nil)
-      let inside = bounds.contains(p) && !isHiddenOrHasHiddenAncestor && (event.type == .keyDown || owns(event))
+      let inside = bounds.contains(p)
+        && !isHiddenOrHasHiddenAncestor
+        && (event.type == .keyDown || owns(event))
 
       switch event.type
       {
@@ -122,13 +146,17 @@ import SwiftCrossUI
           if modal != nil { update() }
           return false
         case .leftMouseDown:
-          return handleLeftDown(event, at: p, inside: inside)
+          return handleLeftDown(event,
+                                at: p,
+                                inside: inside)
         case .leftMouseDragged:
           return handleLeftDrag(event, to: p)
         case .leftMouseUp:
           return handleLeftUp(event)
         case .rightMouseDown:
-          return handleRightDown(event, at: p, inside: inside)
+          return handleRightDown(event,
+                                 at: p,
+                                 inside: inside)
         case .rightMouseUp:
           return inside
         case .otherMouseDown:
@@ -139,7 +167,10 @@ import SwiftCrossUI
           return true
         case .otherMouseDragged:
           guard orbiting else { return false }
-          navigate(dx: Double(event.deltaX), dy: Double(event.deltaY), flags: event.modifierFlags, drag: true)
+          navigate(dx: Double(event.deltaX),
+                   dy: Double(event.deltaY),
+                   flags: event.modifierFlags,
+                   drag: true)
           return true
         case .otherMouseUp:
           defer { orbiting = false }
@@ -147,7 +178,10 @@ import SwiftCrossUI
         case .scrollWheel:
           return handleScroll(event, inside: inside)
         case .keyDown:
-          guard !textEditing, modal != nil || pie != nil || pointerInside() else { return false }
+          guard !textEditing,
+                modal != nil
+                || pie != nil
+                || pointerInside() else { return false }
           return key(event)
         case .keyUp:
           return pieKeyUp(event)
@@ -156,7 +190,8 @@ import SwiftCrossUI
       }
     }
 
-    private func handleMouseMoved(to p: CGPoint, inside: Bool) -> Bool
+    private func handleMouseMoved(to p: CGPoint,
+                                  inside: Bool) -> Bool
     {
       mouse = p
       if pie != nil
@@ -181,7 +216,9 @@ import SwiftCrossUI
     }
 
     /// option picks an edge loop, else a click confirms a modal, cuts an armed loop, grabs a handle or starts a select
-    private func handleLeftDown(_ event: NSEvent, at p: CGPoint, inside: Bool) -> Bool
+    private func handleLeftDown(_ event: NSEvent,
+                                at p: CGPoint,
+                                inside: Bool) -> Bool
     {
       guard inside, !passesThrough(p) else { return false }
 
@@ -205,7 +242,8 @@ import SwiftCrossUI
       return pressBegan(at: p, extend: event.modifierFlags.contains(.shift))
     }
 
-    private func handleLeftDrag(_ event: NSEvent, to p: CGPoint) -> Bool
+    private func handleLeftDrag(_ event: NSEvent,
+                                to p: CGPoint) -> Bool
     {
       mouse = p
 
@@ -214,7 +252,10 @@ import SwiftCrossUI
         if hypot(p.x - start.x, p.y - start.y) > 4 || loopOrbiting
         {
           loopOrbiting = true
-          navigate(dx: Double(event.deltaX), dy: Double(event.deltaY), flags: [], drag: true)
+          navigate(dx: Double(event.deltaX),
+                   dy: Double(event.deltaY),
+                   flags: [],
+                   drag: true)
         }
 
         return true
@@ -237,7 +278,9 @@ import SwiftCrossUI
     }
 
     /// cancels a modal or an armed loop cut, shift places the 3d cursor, otherwise opens the context menu
-    private func handleRightDown(_ event: NSEvent, at p: CGPoint, inside: Bool) -> Bool
+    private func handleRightDown(_ event: NSEvent,
+                                 at p: CGPoint,
+                                 inside: Bool) -> Bool
     {
       guard inside else { return false }
 
@@ -271,15 +314,18 @@ import SwiftCrossUI
       return true
     }
 
-    private func handleScroll(_ event: NSEvent, inside: Bool) -> Bool
+    private func handleScroll(_ event: NSEvent,
+                              inside: Bool) -> Bool
     {
       guard inside else { return false }
 
       if event.hasPreciseScrollingDeltas
       {
         let sign: CGFloat = event.isDirectionInvertedFromDevice ? 1 : -1
-        navigate(dx: Double(event.scrollingDeltaX * sign), dy: Double(event.scrollingDeltaY * sign),
-                 flags: event.modifierFlags, drag: false)
+        navigate(dx: Double(event.scrollingDeltaX * sign),
+                 dy: Double(event.scrollingDeltaY * sign),
+                 flags: event.modifierFlags,
+                 drag: false)
       }
       else
       {
@@ -290,14 +336,19 @@ import SwiftCrossUI
     }
 
     /// a middle drag or a two finger swipe orbits the view, shift pans and ctrl zooms
-    private func navigate(dx: Double, dy: Double, flags: NSEvent.ModifierFlags, drag: Bool)
+    private func navigate(dx: Double,
+                          dy: Double,
+                          flags: NSEvent.ModifierFlags,
+                          drag: Bool)
     {
       let hydra = layout.hydra
       hydra.stopFlick()
 
       if flags.contains(.shift)
       {
-        hydra.pan(deltaX: drag ? dx : -dx, deltaY: drag ? dy : -dy, viewHeight: Double(bounds.height))
+        hydra.pan(deltaX: drag ? dx : -dx,
+                  deltaY: drag ? dy : -dy,
+                  viewHeight: Double(bounds.height))
       }
       else if flags.contains(.control) || flags.contains(.command)
       {
@@ -310,6 +361,19 @@ import SwiftCrossUI
     }
 
     // MARK: keys
+
+    /// reads ctrl z or command z as undo and the same with shift as redo, true for redo and nil for any other key
+    static func undoKey(_ event: NSEvent) -> Bool?
+    {
+      let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+      let held = flags.subtracting(.capsLock)
+      let char = (event.charactersIgnoringModifiers ?? "").lowercased()
+      guard char == "z",
+            held.contains(.control) || held.contains(.command),
+            !held.contains(.option) else { return nil }
+
+      return held.contains(.shift)
+    }
 
     func key(_ event: NSEvent) -> Bool
     {
@@ -337,12 +401,6 @@ import SwiftCrossUI
         return true
       }
 
-      if ctrl, char == "z"
-      {
-        shift ? layout.redo() : layout.undo()
-        return true
-      }
-
       if flags.contains(.command) { return documentKey(char, shift: shift) }
 
       let edit = layout.mode == .edit
@@ -351,11 +409,13 @@ import SwiftCrossUI
       {
         case (48, _):
           layout.toggleEdit()
-        case (51, _), (117, _):
+        case (51, _),
+             (117, _):
           if edit { popUp(.delete, at: mouse) } else { layout.deleteSelected() }
         case (115, _):
           layout.frameAll()
-        case (65, _), (_, "."):
+        case (65, _),
+             (_, "."):
           guard !shift else { fallthrough }
           layout.frameSelected()
         case (83, _):
@@ -366,7 +426,8 @@ import SwiftCrossUI
           layout.view(along: ctrl ? .bottom : .top)
         case (87, _):
           layout.toggleOrthographic()
-        case (82, _), (29, _):
+        case (82, _),
+             (29, _):
           guard !edit || ctrl else { fallthrough }
           if ctrl, alt
           {
@@ -453,7 +514,7 @@ import SwiftCrossUI
           layout.editMesh { mesh, _ in mesh.selectLinked() }
         case (_, "l") where edit:
           linkedUnderMouse()
-        case (_, let c) where !edit && ctrl && c.count == 1 && "0123456".contains(c):
+        case let (_, c) where !edit && ctrl && c.count == 1 && "0123456".contains(c):
           layout.setSubdivision(level: Int(c) ?? 0)
         case (_, "1") where edit:
           layout.setSelectMode(.vertex)
@@ -471,7 +532,8 @@ import SwiftCrossUI
     }
 
     /// command s saves, with shift as a new file, command n starts a scene and command o opens one
-    private func documentKey(_ char: String, shift: Bool) -> Bool
+    private func documentKey(_ char: String,
+                             shift: Bool) -> Bool
     {
       switch char
       {
@@ -484,7 +546,9 @@ import SwiftCrossUI
       return true
     }
 
-    private func modalKey(_ code: Int, _ char: String, shift: Bool) -> Bool
+    private func modalKey(_ code: Int,
+                          _ char: String,
+                          shift: Bool) -> Bool
     {
       guard var modal else { return false }
 
@@ -493,12 +557,15 @@ import SwiftCrossUI
         case (53, _):
           cancel()
           return true
-        case (36, _), (76, _):
+        case (36, _),
+             (76, _):
           confirm()
           return true
         case (51, _):
           if !modal.numeric.isEmpty { modal.numeric.removeLast() }
-        case (_, "x"), (_, "y"), (_, "z"):
+        case (_, "x"),
+             (_, "y"),
+             (_, "z"):
           guard modal.kind != .inset, modal.kind != .crease, modal.along == nil else { return true }
 
           let axis = char == "x" ? 0 : char == "y" ? 1 : 2
@@ -515,7 +582,7 @@ import SwiftCrossUI
           }
         case (_, "-"):
           modal.numeric = modal.numeric.hasPrefix("-") ? String(modal.numeric.dropFirst()) : "-" + modal.numeric
-        case (_, let c) where c.count == 1 && "0123456789.".contains(c):
+        case let (_, c) where c.count == 1 && "0123456789.".contains(c):
           modal.numeric += c
         default:
           return true

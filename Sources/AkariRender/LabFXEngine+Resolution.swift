@@ -97,6 +97,21 @@ extension Akari.LabFXEngine
     /// when each scale was last given up for running over budget, so it isn't tried again right away
     var leftForLoad: [Float: Double] = [:]
 
+    /// the share of a full size frame that costs the same at any scale, fit from times measured at scales far apart
+    var fixedShare: Double?
+
+    /// when a frame last took long enough to be a load or compile stall rather than drawing
+    var lastStall: Double = -.infinity
+
+    /// when the render scale last changed, the frames after it rebuild buffers and restart the temporal effects
+    var scaleChangedAt: Double = -.infinity
+
+    /// seconds the gpu has run late in a row, instance detail only gives way to lateness that lasts
+    var geometryLate: Double = 0
+
+    /// the last frame refined a still view at the ceiling instead of drawing at the moving scale
+    var refining = false
+
     /// how much finer or coarser than recorded the instances pick their levels, following shown frames toward the budget
     var geometryScale: Float = 1
 
@@ -107,6 +122,27 @@ extension Akari.LabFXEngine
     var frameTime: Double = 0
   }
 
+  /// whether dynamic resolution renders at its ceiling, background work only takes spare gpu time once the pixels are back
+  var renderScaleAtCeiling: Bool
+  {
+    dynamicResolution.scales.isEmpty || dynamicResolution.step == 0
+  }
+
+  /// the finest render scale the settings allow, and the metalfx supersampling that goes with it
+  func scaleCeiling(settings: RenderSettings) -> Float
+  {
+    // metalfx only counts where its scaler fits in memory beside the scene, elsewhere the taa pass upscales
+    let capabilities = Akari.GPU.Capabilities.current
+    let step = RenderSettings.supersamplingStep(settings.supersampling)
+    let chained = step > 1 &&
+      settings.upscaler == .metalFX &&
+      settings.features.contains(.temporalAA) &&
+      !upscaling.failed && capabilities.temporalUpscalingFits
+
+    supersampleScale = chained ? step : 1
+    return min(chained ? 1 : step, capabilities.renderScaleCeiling)
+  }
+
   /// picks this frame's render scale, the supersampling ceiling while dynamic resolution is off with metalfx temporal on
   func updateRenderScale(settings: RenderSettings)
   {
@@ -114,32 +150,62 @@ extension Akari.LabFXEngine
     defer { dynamicResolution = res }
 
     let now = ProcessInfo.processInfo.systemUptime
-    let dt = res.lastUpdate.map { min(now - $0, 0.25) } ?? 0
-    res.lastUpdate = now
 
-    let sample = labgl.lastFrameGPUTime()
+    // a still view refines at the ceiling, the moving scale and all it learned wait untouched until the view moves
+    if viewStill, settings.features.contains(.dynamicResolution)
+    {
+      res.lastUpdate = nil
+      res.refining = true
+      renderScale = scaleCeiling(settings: settings)
+      return
+    }
+
+    // the first frame back from refining reports the full resolution frame before it, so it teaches nothing
+    let resumed = res.refining
+    if resumed
+    {
+      res.refining = false
+      res.sinceChange = 0
+      res.scaleChangedAt = now
+    }
+
+    let dt = res.lastUpdate.map { min(now - $0, 0.25) } ?? 0
+
+    let sample = resumed ? 0 : labgl.lastFrameGPUTime()
+
+    // a long frame the gpu spent little of is loading, uploading or compiling rather than drawing
+    if let last = res.lastUpdate, now - last > 0.25, sample < (now - last) * 0.5 { res.lastStall = now }
     if sample > 0
     {
       res.gpuTime = res.gpuTime == 0 ? sample : res.gpuTime + (sample - res.gpuTime) * 0.1
     }
+    res.lastUpdate = now
+    let loading = now - res.lastStall < 2
 
     // instance detail follows shown frames, coarser while they come late, finer only while well early, held in between
     let frameBudget = 1 / Double(max(settings.targetFrameRate, 1))
     res.budget = frameBudget
 
-    if dt > 0, dt < 0.25
+    if dt > 0, dt < 0.25, !loading
     {
       res.frameTime = res.frameTime == 0 ? dt : res.frameTime + (dt - res.frameTime) * 0.1
     }
 
-    if res.frameTime > 0
+    if res.frameTime > 0, !loading
     {
       let frame = Float(min(dt, 0.033))
 
       // a display synced frame is never early, so on time with the gpu well under budget counts as room too
-      let room = res.frameTime < frameBudget * 0.8
-        || (res.frameTime < frameBudget * 1.1 && res.gpuTime > 0 && res.gpuTime < frameBudget * 0.6)
-      let clampedStepFactor: Float = res.frameTime > frameBudget * 1.1
+      // pixels come back before extra instance detail, or the detail eats the room the render scale needs to climb
+      let atCeiling = !settings.features.contains(.dynamicResolution) || res.scales.isEmpty || res.step == 0
+      let room = atCeiling && (res.frameTime < frameBudget * 0.8
+        || (res.frameTime < frameBudget * 1.1 && res.gpuTime > 0 && res.gpuTime < frameBudget * 0.6))
+
+      // instance detail only costs gpu time, so frames late from a hitch or the cpu leave it alone
+      let gpuLate = res.gpuTime == 0 || res.gpuTime > frameBudget * 0.9
+      let late = res.frameTime > frameBudget * 1.1 && gpuLate && now - res.scaleChangedAt > 1
+      res.geometryLate = late ? res.geometryLate + dt : 0
+      let clampedStepFactor: Float = res.geometryLate > 0.5
         ? max(Float(frameBudget / res.frameTime), 1 - 3 * frame)
         : room ? 1 + 0.5 * frame : 1
       res.geometryTarget = res.geometryTarget * clampedStepFactor
@@ -155,22 +221,14 @@ extension Akari.LabFXEngine
       }
     }
 
-    // metalfx only counts where its scaler fits in memory beside the scene, elsewhere the taa pass upscales
     let capabilities = Akari.GPU.Capabilities.current
-    let step = RenderSettings.supersamplingStep(settings.supersampling)
-    let chained = step > 1 &&
-      settings.upscaler == .metalFX &&
-      settings.features.contains(.temporalAA) &&
-      !upscaling.failed && capabilities.temporalUpscalingFits
-
-    supersampleScale = chained ? step : 1
-
-    let ceiling = min(chained ? 1 : step, capabilities.renderScaleCeiling)
+    let ceiling = scaleCeiling(settings: settings)
     guard settings.features.contains(.dynamicResolution)
     else
     {
-      res = DynamicResolution(gpuTime: res.gpuTime, lastUpdate: now, geometryScale: res.geometryScale,
-                              geometryTarget: res.geometryTarget, frameTime: res.frameTime)
+      res = DynamicResolution(gpuTime: res.gpuTime, lastUpdate: now, fixedShare: res.fixedShare, lastStall: res.lastStall,
+                              scaleChangedAt: res.scaleChangedAt, geometryLate: res.geometryLate,
+                              geometryScale: res.geometryScale, geometryTarget: res.geometryTarget, frameTime: res.frameTime)
       res.measured = [:]
       renderScale = ceiling
       return
@@ -189,41 +247,64 @@ extension Akari.LabFXEngine
     res.sinceChange += dt
 
     let budget = 1 / Double(max(settings.targetFrameRate, 1))
-    if res.sinceChange > 0.5
+
+    // frames right after a stall, a scale change or while the view is still loading would teach the wrong cost
+    if res.sinceChange > 1.5, !loading, !isSettling
     {
       res.measured[scales[res.step]] = (res.gpuTime, now)
+
+      // scales measured far enough apart split the frame into a fixed part and a part that follows the pixel count
+      let points = res.measured.filter { now - $0.value.at < 30 }.map { (x: Double($0.key * $0.key), y: $0.value.gpuTime) }
+      if let low = points.map(\.x).min(), let high = points.map(\.x).max(), high - low >= 0.2
+      {
+        let n = Double(points.count)
+        let meanX = points.reduce(0) { $0 + $1.x } / n
+        let meanY = points.reduce(0) { $0 + $1.y } / n
+        let spread = points.reduce(0) { $0 + ($1.x - meanX) * ($1.x - meanX) }
+        let perPixel = max(points.reduce(0) { $0 + ($1.x - meanX) * ($1.y - meanY) } / spread, 0)
+        let fixed = max(meanY - perPixel * meanX, 0)
+        if fixed + perPixel > 0 { res.fixedShare = min(fixed / (fixed + perPixel), 0.95) }
+      }
     }
 
-    // shadows, probes and the metalfx output cost the same at any scale, so only half the frame follows the pixel count
+    // shadows, probes and the metalfx output cost the same at any scale, half the frame is assumed fixed until scales far enough apart are measured
+    let share = res.fixedShare ?? 0.5
+    func cost(_ scale: Float) -> Double { share + (1 - share) * Double(scale * scale) }
     func predicted(_ step: Int) -> Double
     {
       if let known = res.measured[scales[step]], now - known.at < 30 { return known.gpuTime }
-      let ratio = Double(scales[step] / scales[res.step])
-      return res.gpuTime * (0.5 + 0.5 * ratio * ratio)
+      return res.gpuTime * cost(scales[step]) / cost(scales[res.step])
     }
 
     // every change rebuilds buffers and restarts the temporal effects, so the scale only moves after sustained misses with a wide band and a cooldown
-    res.overBudget = res.gpuTime > budget * 0.98 ? res.overBudget + dt : 0
-    let finer = res.step - 1
-    let finerFits = finer >= 0 && predicted(finer) < budget * 0.75
-      && !(res.leftForLoad[scales[finer]].map { now - $0 < 15 } ?? false)
-    res.underBudget = finerFits ? res.underBudget + dt : 0
+    // the first second after a change spends gpu time rebuilding and isn't held against the new scale
+    res.overBudget = res.sinceChange > 1 && res.gpuTime > budget * 0.98 ? res.overBudget + dt : 0
+
+    // the finest scale predicted to fit with room to spare, one step at a time until the split is learned
+    func fits(_ step: Int) -> Bool
+    {
+      predicted(step) < budget * 0.9 && !(res.leftForLoad[scales[step]].map { now - $0 < 15 } ?? false)
+    }
+    let reach = res.fixedShare == nil ? max(res.step - 1, 0) : 0
+    let finer = (reach ..< res.step).first { fits($0) }
+    res.underBudget = finer != nil ? res.underBudget + dt : 0
 
     var next = res.step
-    if res.overBudget > 1, res.sinceChange > 1, res.step < scales.count - 1
+    if res.overBudget > 1, res.step < scales.count - 1
     {
       next = (res.step + 1 ..< scales.count).first { predicted($0) < budget * 0.85 } ?? scales.count - 1
       res.leftForLoad[scales[res.step]] = now
     }
-    else if res.underBudget > 3, res.sinceChange > 4
+    else if res.underBudget > 3, res.sinceChange > 4, let finer
     {
       next = finer
     }
 
     if next != res.step
     {
-      if next > res.step { res.gpuTime = predicted(next) }
+      res.gpuTime = predicted(next)
       res.step = next
+      res.scaleChangedAt = now
       res.overBudget = 0
       res.underBudget = 0
       res.sinceChange = 0

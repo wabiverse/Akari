@@ -96,17 +96,41 @@ extension Akari.LabFXEngine
     prepareUpscale()
     syncPtex()
 
-    if environment.iblNeedsBake { setIBLPasses(active: true) }
+    if environment.iblNeedsBake || environment.skyNeedsUpdate { setIBLPasses(active: true) }
     runtime.render()
     finishAtmosphereFrame()
 
     // the ibl only needs to bake once
-    if environment.iblNeedsBake
+    if environment.iblNeedsBake || environment.skyNeedsUpdate
     {
       setIBLPasses(active: false)
-      environment.dfgNeedsBake = false
-      environment.iblNeedsBake = false
-      environment.bakedRevision = environment.revision
+      environment.skyNeedsUpdate = false
+      if environment.iblNeedsBake && isPlaying && !isFinalRender
+      {
+        switch environment.playbackBakePhase
+        {
+          case .prefilter:
+            environment.playbackBakePhase = .irradiance
+          case .irradiance:
+            environment.playbackBakePhase = .idle
+            environment.iblNeedsBake = false
+            environment.bakedRevision = environment.revision
+            environment.bakedSunHeight = lastSunHeight
+            environment.bakedSunAzimuth = lastSunAzimuth
+          case .idle:
+            break
+        }
+      }
+      else if environment.iblNeedsBake
+      {
+        environment.dfgNeedsBake = false
+        environment.iblNeedsBake = false
+        environment.playbackBakePhase = .idle
+        environment.bakedRevision = environment.revision
+        environment.bakedSunHeight = lastSunHeight
+        environment.bakedSunAzimuth = lastSunAzimuth
+      }
+      if environment.dfgNeedsBake { environment.dfgNeedsBake = false }
     }
 
     labgl.present(windowHandle)

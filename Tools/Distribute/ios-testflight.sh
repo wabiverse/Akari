@@ -49,7 +49,7 @@ security cms -D -i "$profile" > "$work/profile.plist"
 [[ "$(/usr/libexec/PlistBuddy -c "Print :Entitlements:com.apple.developer.kernel.increased-memory-limit" "$work/profile.plist" 2>/dev/null)" == "true" ]] \
   || echo "warning: $profile lacks Increased Memory Limit, turn it on for foundation.wabi.usd at developer.apple.com and download the profile again" >&2
 
-export SWIFT_COLLECTIVE_DYNAMIC_LIBRARIES=1 SWIFTUSD_BUILD_FROM_SOURCE=1
+export SWIFT_COLLECTIVE_DYNAMIC_LIBRARIES=1 WITH_APPLE_SWIFTUSD=0
 swift-bundler bundle -c "$config" -p iOS --codesign --identity "$identity" --provisioning-profile "$profile" \
   --entitlements "$work/entitlements.plist" "$name"
 

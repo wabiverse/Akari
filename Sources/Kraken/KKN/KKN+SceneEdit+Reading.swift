@@ -132,6 +132,10 @@ extension Kraken.SceneEdit
         o.focalLength = float(camera.GetFocalLengthAttr(), t) ?? 0
         o.horizontalAperture = float(camera.GetHorizontalApertureAttr(), t) ?? 0
         o.verticalAperture = float(camera.GetVerticalApertureAttr(), t) ?? 0
+
+        var projection = Tf.Token.perspective
+        _ = camera.GetProjectionAttr().Get(&projection, t)
+        o.orthographic = projection == .orthographic
       }
       else if prim.isA(.distantLight)
       {

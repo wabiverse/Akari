@@ -1,4 +1,4 @@
-.PHONY: install bundle plugin apple_plugin plugin-zip apple_plugin-zip usdview run signer all dmg testflight universe
+.PHONY: install bundle plugin apple_plugin plugin-zip apple_plugin-zip usdview run signer all dmg testflight universe format format-lint xcode
 
 # Default target
 all: bundle
@@ -25,7 +25,7 @@ IS_SKIP_TRUE = $(filter-out 0,$(SKIP_BUILD))
 
 # make universe picks where each dependency comes from, cloned into ../AkariUniverse, saved in universe.json
 UNIVERSE = swift run -c release --quiet --package-path Tools/Universe universe
-SOURCE_ENV = SWIFT_COLLECTIVE_DYNAMIC_LIBRARIES=1 SWIFTUSD_BUILD_FROM_SOURCE=1
+SOURCE_ENV = SWIFT_COLLECTIVE_DYNAMIC_LIBRARIES=1 WITH_APPLE_SWIFTUSD=0
 # swiftpm opens every openusd package at once, more files than the 256 a mac shell allows by default
 OPEN_FILES = ulimit -Sn 10240 2>/dev/null || true;
 # runs swift package update, with the folders universe.json names in place of their packages
@@ -60,7 +60,7 @@ plugin: install
 	$(OPEN_FILES) Tools/Distribute/usd-plugin.sh "$$($(PLUGIN_ENV) swift build -c $(BUILD_CONFIG) --show-bin-path)" $(PLUGIN_DIR) "$(USD_ROOT)" "$(MAC_IDENTITY)"
 
 # builds the plugin with apple/SwiftUsd, for an openusd built with --no-onetbb
-apple_plugin apple_plugin-zip: PLUGIN_ENV = SWIFT_COLLECTIVE_DYNAMIC_LIBRARIES=1 SWIFTUSD_BUILD_FROM_SOURCE=0 AKARI_PLUGIN=1
+apple_plugin apple_plugin-zip: PLUGIN_ENV = SWIFT_COLLECTIVE_DYNAMIC_LIBRARIES=1 WITH_APPLE_SWIFTUSD=1 AKARI_PLUGIN=1
 apple_plugin apple_plugin-zip: PLUGIN_DIR = .build/apple_plugin/Akari
 apple_plugin: plugin
 
@@ -106,11 +106,19 @@ usdview: install
 		echo "not notarized, a downloaded copy is blocked the first time it opens, NOTARIZE=1 to notarize"; \
 	fi
 
+# openusd's libraries are libusd_*.dylib in kraken and in every openusd install, and dyld looks in DYLD_LIBRARY_PATH
+# first, so a shell set up for an openusd build would load that build's openusd into kraken
+# the hardened runtime makes dyld ignore DYLD_* variables, like the notarized release does
+APP_BUNDLE = .build/bundler/apps/$(APP_NAME)/$(APP_NAME).app
+IS_MAC_BUILD = $(if $(CODESIGN_IDENTITY),,$(if $(filter-out macOS,$(PLATFORM)),,mac))
+HARDEN = codesign --force --sign - --options runtime --entitlements Tools/Distribute/hardened.entitlements $(APP_BUNDLE)
+
 bundle: install
 	@echo "📦 Bundling $(APP_NAME)..."
 	$(UPDATE)
 	@$(call WITHOUT,$(USDVIEW_RESOURCES))
 	$(OPEN_FILES) $(SOURCE_ENV) swift-bundler bundle -c $(BUILD_CONFIG) $(if $(PLATFORM),-p $(PLATFORM)) $(if $(DEVICE_ID),--device $(DEVICE_ID)) $(if $(CODESIGN_IDENTITY),--identity $(CODESIGN_IDENTITY) --codesign) $(DEVICE_SIGNING) $(APP_NAME)
+	$(if $(IS_MAC_BUILD),$(HARDEN))
 
 run: install
 	@echo "▶️  Running $(APP_NAME)..."
@@ -119,8 +127,8 @@ run: install
 		$(UPDATE); \
 		$(OPEN_FILES) $(SOURCE_ENV) swift-bundler run $(if $(IS_SKIP_TRUE),--skip-build) -c $(BUILD_CONFIG) $(if $(PLATFORM),-p $(PLATFORM)) $(if $(DEVICE_ID),--device $(DEVICE_ID)) $(if $(CODESIGN_IDENTITY),--identity $(CODESIGN_IDENTITY) --codesign) $(DEVICE_SIGNING) $(APP_NAME); \
 	else \
-		$(UPDATE); \
-		$(OPEN_FILES) $(SOURCE_ENV) swift-bundler run $(if $(IS_SKIP_TRUE),--skip-build) -c $(BUILD_CONFIG) $(APP_NAME) $(if $(USD_SCENE),-- --usd $(USD_SCENE)); \
+		$(if $(IS_SKIP_TRUE),,$(UPDATE); $(OPEN_FILES) $(SOURCE_ENV) swift-bundler bundle -c $(BUILD_CONFIG) $(APP_NAME) || exit 1; $(HARDEN) || exit 1;) \
+		$(APP_BUNDLE)/Contents/MacOS/$(APP_NAME) $(if $(USD_SCENE),--usd $(USD_SCENE)); \
 	fi
 
 # Distribution builds, the one time certificate and account setup is at the top of each script.
@@ -146,6 +154,24 @@ testflight: install
 
 universe:
 	@$(UNIVERSE)
+
+# readies the package for xcode, Kraken opens as the scheme on a release build, metal api validation off, match run destination
+xcode: install
+	@echo "🛠️  Generating Xcode support..."
+	$(UPDATE)
+	$(OPEN_FILES) $(SOURCE_ENV) swift-bundler generate-xcode-support
+	@swift Tools/xcode-support.swift $(APP_NAME)
+
+# swiftformat plus one item per line, make format FILES="Sources/Kraken/KUI/KUI+PrimIcons.swift Sources/Kraken/KED"
+FILES ?=
+FORMAT = swift run -c release --quiet --package-path Tools/KrakenFormat kraken-format
+
+format:
+	@$(FORMAT) $(FILES)
+
+# lists the files make format would change and leaves them alone
+format-lint:
+	@$(FORMAT) --lint $(FILES)
 
 # The shader signer for hot reload, Tools/ShaderSign/.build/release/akari-sign once built
 signer:

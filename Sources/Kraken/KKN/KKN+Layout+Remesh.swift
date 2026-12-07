@@ -91,7 +91,7 @@ extension Kraken.Layout
             return
           }
 
-          checkpoint()
+          checkpoint("Remesh")
           onStage
           { [self] stage in
             for (path, result) in results

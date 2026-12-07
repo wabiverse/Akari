@@ -58,6 +58,7 @@ public extension Akari
     private var direction = 0.0
     private var _range: ClosedRange<Double>
     private var _frameRate: Double
+    private var _timeCodesPerSecond: Double
     private var _muted = false
     private var pendingSeek: Double?
     private var epoch = 0
@@ -73,7 +74,8 @@ public extension Akari
       let info = Pixar.HdAkariInspectStage(hydra.stage)
       let timeCodesPerSecond = info.timeCodesPerSecond > 0 ? info.timeCodesPerSecond : 24
       _range = info.startTimeCode ... max(info.endTimeCode, info.startTimeCode)
-      _frameRate = timeCodesPerSecond
+      _frameRate = info.framesPerSecond > 0 ? info.framesPerSecond : timeCodesPerSecond
+      _timeCodesPerSecond = timeCodesPerSecond
       let path = String(info.soundtrack)
       soundtrack = path.isEmpty ? nil : Soundtrack(url: URL(fileURLWithPath: path),
                                                    startTimeCode: info.soundtrackStartTimeCode,
@@ -100,7 +102,8 @@ public extension Akari
       {
         direction = 0
         _range = info.startTimeCode ... max(info.endTimeCode, info.startTimeCode)
-        _frameRate = timeCodesPerSecond
+        _frameRate = info.framesPerSecond > 0 ? info.framesPerSecond : timeCodesPerSecond
+        _timeCodesPerSecond = timeCodesPerSecond
         epoch += 1
       }
 
@@ -132,11 +135,17 @@ public extension Akari
       set { lock.withLock { _range = newValue } }
     }
 
-    /// frames per second.
+    /// frames each second is cut into, more of them play the same animation smoother.
     public var frameRate: Double
     {
       get { lock.withLock { _frameRate } }
       set { lock.withLock { _frameRate = newValue; epoch += 1 } }
+    }
+
+    /// the stage's time codes in a second, how fast its animation runs.
+    public var timeCodesPerSecond: Double
+    {
+      lock.withLock { _timeCodesPerSecond }
     }
 
     public var isMuted: Bool
@@ -212,10 +221,40 @@ public extension Akari
       {
         Int(Pixar.HdAkariSunDirections(stage, $0.baseAddress!, Int32(capacity), Akari.LightProbes.sunSpacingDegrees))
       }
-      akari?.labfx.lightProbes.plannedSunDirections = (0 ..< count).map
+      let suns = (0 ..< count).map
       {
         SIMD3(directions[$0 * 3], directions[$0 * 3 + 1], directions[$0 * 3 + 2])
       }
+      akari?.labfx.lightProbes.plannedSunDirections = suns.isEmpty ? skySuns(stage, capacity: capacity) : suns
+    }
+
+    /// where the default sky's sun and moon stand along its keyed heights and azimuths
+    private func skySuns(_ stage: UsdStage, capacity: Int) -> [SIMD3<Float>]
+    {
+      guard let settings = Akari.StageWorld.settingsPath(stage) else { return [] }
+
+      let prim = stage.GetPrimAtPath(settings)
+      let sun = prim.attributes.akari.sun
+      let keys = Set(sun.height.timeSamples + sun.azimuth.timeSamples).sorted()
+      guard keys.count > 1, let first = keys.first, let last = keys.last else { return [] }
+
+      let zUp = UsdGeom.getUpAxis(for: stage) == .z
+      let spacing = cos(Float(Akari.LightProbes.sunSpacingDegrees) * .pi / 180)
+      var light = LightSettings()
+      var suns: [SIMD3<Float>] = []
+
+      for time in stride(from: first, through: last, by: 1) where suns.count < capacity
+      {
+        let world = prim.at(time).akari.sun
+        light.sunHeight = world.height ?? light.sunHeight
+        light.sunAzimuth = world.azimuth.map { $0 * .pi / 180 } ?? light.sunAzimuth
+
+        let sky = light.moonIsUp ? light.moonDirection : light.sunDirection
+        let sun = zUp ? SIMD3(sky.x, -sky.z, sky.y) : sky
+        if !suns.contains(where: { Akari.Math.dot($0, sun) > spacing }) { suns.append(sun) }
+      }
+
+      return suns
     }
 
     /// bakes the light probes at `times` as the stage loads, then comes back, so playback never waits on a bake.
@@ -254,16 +293,16 @@ public extension Akari
     func advance()
     {
       guard let hydra else { return }
-      let (direction, range, rate, muted, seek, epoch) = lock.withLock
+      let (direction, range, frameRate, rate, muted, seek, epoch) = lock.withLock
       {
         defer { pendingSeek = nil }
-        return (self.direction, _range, _frameRate, _muted, pendingSeek, self.epoch)
+        return (self.direction, _range, _frameRate, _timeCodesPerSecond, _muted, pendingSeek, self.epoch)
       }
 
       if let seek { hydra.currentTimeCode = seek }
       akari?.labfx.isPlaying = direction != 0
 
-      guard direction != 0, rate > 0
+      guard direction != 0, rate > 0, frameRate > 0
       else
       {
         anchor = nil
@@ -271,29 +310,34 @@ public extension Akari
         return
       }
 
+      // time codes run at the stage's own rate and the frame rate only decides how many frames show along the way, like a render
+      let step = rate / frameRate
+      let end = range.upperBound + step
+
       let now = ProcessInfo.processInfo.systemUptime
       if anchor?.epoch != epoch
       {
         var start = hydra.currentTimeCode
-        if start < range.lowerBound || start >= range.upperBound + 1 { start = direction > 0 ? range.lowerBound : range.upperBound }
+        if start < range.lowerBound || start >= end { start = direction > 0 ? range.lowerBound : range.upperBound }
         restart(at: start, now: now, epoch: epoch, forward: direction > 0, rate: rate, muted: muted)
       }
 
       guard let anchor else { return }
 
       var t = anchor.timeCode + direction * (now - anchor.uptime) * rate
-      if t >= range.upperBound + 1
+      if t >= end
       {
-        t = range.lowerBound + (t - range.upperBound - 1).truncatingRemainder(dividingBy: range.upperBound + 1 - range.lowerBound)
+        t = range.lowerBound + (t - end).truncatingRemainder(dividingBy: end - range.lowerBound)
         restart(at: t, now: now, epoch: epoch, forward: true, rate: rate, muted: muted)
       }
       else if t < range.lowerBound
       {
-        t = range.upperBound - (range.lowerBound - t).truncatingRemainder(dividingBy: range.upperBound + 1 - range.lowerBound)
+        t = range.upperBound - (range.lowerBound - t).truncatingRemainder(dividingBy: end - range.lowerBound)
         restart(at: t, now: now, epoch: epoch, forward: false, rate: rate, muted: muted)
       }
 
-      hydra.currentTimeCode = min(t, range.upperBound)
+      let frame = range.lowerBound + ((t - range.lowerBound) / step + 1e-6).rounded(.down) * step
+      hydra.currentTimeCode = min(frame, range.upperBound)
     }
 
     private func restart(at timeCode: Double, now: Double, epoch: Int, forward: Bool, rate: Double, muted: Bool)

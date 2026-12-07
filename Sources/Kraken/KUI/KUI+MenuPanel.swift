@@ -70,7 +70,9 @@ import Foundation
       static let pad: CGFloat = 4
 
       /// opens `menu` with its top left at `point` in `view`.
-      static func show(_ menu: NSMenu, at point: CGPoint, in view: NSView)
+      static func show(_ menu: NSMenu,
+                       at point: CGPoint,
+                       in view: NSView)
       {
         closeAll()
         guard let window = view.window else { return }
@@ -79,7 +81,12 @@ import Foundation
         panel.place(topLeft: CGPoint(x: screenPoint.x - 12, y: screenPoint.y + 10))
         open = [panel]
         panel.orderFront(nil)
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown])
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [
+          .keyDown,
+          .leftMouseDown,
+          .rightMouseDown,
+          .otherMouseDown,
+        ])
         { event in
           let consumed = MainActor.assumeIsolated { handle(event) }
           return consumed ? nil : event
@@ -88,7 +95,10 @@ import Foundation
 
       static func closeAll()
       {
-        for panel in open { panel.orderOut(nil) }
+        for panel in open
+        {
+          panel.orderOut(nil)
+        }
         open = []
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
@@ -111,7 +121,8 @@ import Foundation
                 open.removeLast().orderOut(nil)
                 open.last?.content.needsDisplay = true
               }
-            case 36, 76: if let i = panel.hovered { panel.activate(i, highlightFirst: true) }
+            case 36,
+                 76: if let i = panel.hovered { panel.activate(i, highlightFirst: true) }
             default: break
           }
 
@@ -127,7 +138,10 @@ import Foundation
       {
         self.items = items
         content = MenuView()
-        super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        super.init(contentRect: .zero,
+                   styleMask: [.borderless, .nonactivatingPanel],
+                   backing: .buffered,
+                   defer: true)
         isOpaque = false
         backgroundColor = .clear
         hasShadow = true
@@ -139,7 +153,15 @@ import Foundation
 
       fileprivate func isHeader(_ item: NSMenuItem) -> Bool
       {
-        !item.isEnabled && item.submenu == nil && !item.isSeparatorItem
+        !item.isEnabled
+          && item.submenu == nil
+          && !item.isSeparatorItem
+      }
+
+      /// the inset titles start at, which grows when an item has an icon
+      fileprivate var titleInset: CGFloat
+      {
+        items.contains { $0.image != nil } ? 25 : 20
       }
 
       fileprivate func height(_ item: NSMenuItem) -> CGFloat
@@ -163,14 +185,15 @@ import Foundation
       private func place(topLeft: CGPoint)
       {
         let attributes: [NSAttributedString.Key: Any] = [.font: Self.font]
-        var titles: CGFloat = 0, keys: CGFloat = 0
+        var titles: CGFloat = 0
+        var keys: CGFloat = 0
         for item in items
         {
           titles = max(titles, (item.title as NSString).size(withAttributes: attributes).width)
           keys = max(keys, (shortcut(item) as NSString).size(withAttributes: attributes).width)
         }
 
-        let width = max(150, 26 + titles + (keys > 0 ? keys + 28 : 0) + (items.contains { $0.submenu != nil } ? 18 : 0))
+        let width = max(150, titleInset + 6 + titles + (keys > 0 ? keys + 28 : 0) + (items.contains { $0.submenu != nil } ? 18 : 0))
         let height = items.reduce(0) { $0 + height($1) } + Self.pad * 2
         var origin = CGPoint(x: topLeft.x, y: topLeft.y - height)
         if let screen = NSScreen.screens.first(where: { $0.frame.contains(topLeft) }) ?? NSScreen.main
@@ -186,8 +209,14 @@ import Foundation
       fileprivate func rowRect(_ i: Int) -> CGRect
       {
         var y = Self.pad
-        for k in 0 ..< i { y += height(items[k]) }
-        return CGRect(x: Self.pad, y: y, width: frame.width - Self.pad * 2, height: height(items[i]))
+        for k in 0 ..< i
+        {
+          y += height(items[k])
+        }
+        return CGRect(x: Self.pad,
+                      y: y,
+                      width: frame.width - Self.pad * 2,
+                      height: height(items[i]))
       }
 
       fileprivate func row(at p: CGPoint) -> Int?
@@ -203,21 +232,26 @@ import Foundation
         hover(selectable[(at + direction + selectable.count) % selectable.count], opensChild: false)
       }
 
-      fileprivate func hover(_ i: Int?, opensChild: Bool = true)
+      fileprivate func hover(_ i: Int?,
+                             opensChild: Bool = true)
       {
         guard i != hovered else { return }
         hovered = i
         content.needsDisplay = true
         if let index = MenuPanel.open.firstIndex(where: { $0 === self }), index + 1 < MenuPanel.open.count
         {
-          for panel in MenuPanel.open[(index + 1)...] { panel.orderOut(nil) }
+          for panel in MenuPanel.open[(index + 1)...]
+          {
+            panel.orderOut(nil)
+          }
           MenuPanel.open.removeSubrange((index + 1)...)
         }
 
         if opensChild, let i, items[i].submenu != nil { openChild(i, highlightFirst: false) }
       }
 
-      private func openChild(_ i: Int, highlightFirst: Bool)
+      private func openChild(_ i: Int,
+                             highlightFirst: Bool)
       {
         guard let submenu = items[i].submenu, MenuPanel.open.last === self else { return }
         let child = MenuPanel(items: submenu.items)
@@ -228,7 +262,8 @@ import Foundation
         if highlightFirst { child.step(1) }
       }
 
-      fileprivate func activate(_ i: Int, highlightFirst: Bool = false)
+      fileprivate func activate(_ i: Int,
+                                highlightFirst: Bool = false)
       {
         let item = items[i]
         if item.submenu != nil
@@ -238,7 +273,12 @@ import Foundation
         }
 
         MenuPanel.closeAll()
-        if let action = item.action { NSApp.sendAction(action, to: item.target, from: item) }
+        if let action = item.action
+        {
+          NSApp.sendAction(action,
+                           to: item.target,
+                           from: item)
+        }
       }
     }
 
@@ -256,8 +296,14 @@ import Foundation
       {
         super.updateTrackingAreas()
         if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: bounds, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways],
-                                  owner: self, userInfo: nil)
+        let area = NSTrackingArea(rect: bounds,
+                                  options: [
+                                    .mouseMoved,
+                                    .mouseEnteredAndExited,
+                                    .activeAlways,
+                                  ],
+                                  owner: self,
+                                  userInfo: nil)
         addTrackingArea(area)
         tracking = area
       }
@@ -278,21 +324,32 @@ import Foundation
       override func draw(_: NSRect)
       {
         guard let panel else { return }
-        let frame = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 5, yRadius: 5)
+        let frame = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5),
+                                 xRadius: 5,
+                                 yRadius: 5)
         MenuPanel.background.setFill()
         frame.fill()
         MenuPanel.outline.setStroke()
         frame.lineWidth = 1
         frame.stroke()
-        let text: [NSAttributedString.Key: Any] = [.font: MenuPanel.font, .foregroundColor: MenuPanel.text]
-        let dim: [NSAttributedString.Key: Any] = [.font: MenuPanel.font, .foregroundColor: MenuPanel.dim]
+        let text: [NSAttributedString.Key: Any] = [
+          .font: MenuPanel.font,
+          .foregroundColor: MenuPanel.text,
+        ]
+        let dim: [NSAttributedString.Key: Any] = [
+          .font: MenuPanel.font,
+          .foregroundColor: MenuPanel.dim,
+        ]
         for (i, item) in panel.items.enumerated()
         {
           let r = panel.rowRect(i)
           if item.isSeparatorItem
           {
             MenuPanel.outline.setFill()
-            CGRect(x: r.minX + 6, y: r.midY, width: r.width - 12, height: 1).fill()
+            CGRect(x: r.minX + 6,
+                   y: r.midY,
+                   width: r.width - 12,
+                   height: 1).fill()
             continue
           }
 
@@ -301,7 +358,10 @@ import Foundation
           {
             (item.title as NSString).draw(at: CGPoint(x: r.minX + 8, y: y), withAttributes: dim)
             MenuPanel.outline.setFill()
-            CGRect(x: r.minX + 6, y: r.maxY - 1, width: r.width - 12, height: 1).fill()
+            CGRect(x: r.minX + 6,
+                   y: r.maxY - 1,
+                   width: r.width - 12,
+                   height: 1).fill()
             continue
           }
 
@@ -309,17 +369,34 @@ import Foundation
           if hot
           {
             MenuPanel.highlight.setFill()
-            NSBezierPath(roundedRect: r, xRadius: 3, yRadius: 3).fill()
+            NSBezierPath(roundedRect: r,
+                         xRadius: 3,
+                         yRadius: 3).fill()
           }
 
           if item.state == .on
           {
-            let dot = NSBezierPath(ovalIn: CGRect(x: r.minX + 7, y: r.midY - 3, width: 6, height: 6))
+            let dot = NSBezierPath(ovalIn: CGRect(x: r.minX + 7,
+                                                  y: r.midY - 3,
+                                                  width: 6,
+                                                  height: 6))
             MenuPanel.text.setFill()
             dot.fill()
           }
+          else if let image = item.image
+          {
+            image.draw(in: CGRect(x: r.minX + 5,
+                                  y: r.midY - 7,
+                                  width: 14,
+                                  height: 14),
+                       from: .zero,
+                       operation: .sourceOver,
+                       fraction: 1,
+                       respectFlipped: true,
+                       hints: nil)
+          }
 
-          (item.title as NSString).draw(at: CGPoint(x: r.minX + 20, y: y), withAttributes: text)
+          (item.title as NSString).draw(at: CGPoint(x: r.minX + panel.titleInset, y: y), withAttributes: text)
           let key = panel.shortcut(item) as NSString
           let keyWidth = key.size(withAttributes: dim).width
           key.draw(at: CGPoint(x: r.maxX - keyWidth - 10, y: y), withAttributes: hot ? text : dim)
