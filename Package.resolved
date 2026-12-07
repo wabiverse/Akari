@@ -1,5 +1,5 @@
 {
-  "originHash" : "e5f54f6f05348e53c84748da82f95421cc909db244134ce6bec13b518f05b75b",
+  "originHash" : "4243e0c7c414616ddf82c83fcf9c4e49626e9b738ce3d9654b44bf53cde9c50f",
   "pins" : [
     {
       "identity" : "androidkit",
@@ -22,10 +22,10 @@
     {
       "identity" : "labcamera",
       "kind" : "remoteSourceControl",
-      "location" : "https://codeberg.org/furbytm/LabCamera.git",
+      "location" : "https://github.com/wabiverse/LabCamera.git",
       "state" : {
-        "revision" : "0318985f646292969116af397ace372b688911fb",
-        "version" : "1.0.1"
+        "revision" : "2f5413fc6a47c586ab8a8a4486f1a7b9d7684f1a",
+        "version" : "1.0.0"
       }
     },
     {
