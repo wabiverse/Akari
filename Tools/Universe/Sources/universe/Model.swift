@@ -1,6 +1,46 @@
+/* -----------------------------------------------------------------
+ * :: :  A  K  A  R  I  :                                         ::
+ * -----------------------------------------------------------------
+ * Redistribution  and  use  in  source  and  binary  forms, with or
+ * without  modification,  are permitted provided that the following
+ * conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions  in  binary  form  must  reproduce  the  above
+ *    copyright  notice,  this  list of conditions and the following
+ *    disclaimer   in   the  documentation  and/or  other  materials
+ *    provided with the distribution.
+ *
+ * 3. Neither the name of  the copyright holder nor the names of its
+ *    contributors  may  be  used  to  endorse  or  promote products
+ *    derived  from  this  software  without  specific prior written
+ *    permission.
+ *
+ * THIS   SOFTWARE   IS   PROVIDED  BY  THE  COPYRIGHT  HOLDERS  AND
+ * CONTRIBUTORS  "AS  IS"  AND  ANY  EXPRESS  OR IMPLIED WARRANTIES,
+ * INCLUDING,   BUT  NOT  LIMITED  TO,  THE  IMPLIED  WARRANTIES  OF
+ * MERCHANTABILITY   AND   FITNESS  FOR  A  PARTICULAR  PURPOSE  ARE
+ * DISCLAIMED.   IN   NO   EVENT   SHALL  THE  COPYRIGHT  HOLDER  OR
+ * CONTRIBUTORS  BE  LIABLE  FOR  ANY  DIRECT, INDIRECT, INCIDENTAL,
+ * SPECIAL,  EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+ * LIMITED  TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF
+ * USE,  DATA,  OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED
+ * AND  ON  ANY  THEORY  OF  LIABILITY,  WHETHER IN CONTRACT, STRICT
+ * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
+ * ANY  WAY  OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
+ *
+ *                               Copyright (C) 2026 Wabi Foundation.
+ *                                              All rights reserved.
+ * -----------------------------------------------------------------
+ *  . x x x . o o o . x x x . : : : .    o  x  o    . : : : .
+ * ----------------------------------------------------------------- */
+
 import Foundation
 
-// a package akari builds with, as akari or swift-usd asks for it
+/// a package akari builds with, as akari or swift-usd asks for it
 struct Dependency
 {
   let name: String
@@ -8,10 +48,13 @@ struct Dependency
   let requirement: String
   let via: String
 
-  var identity: String { name.lowercased() }
+  var identity: String
+  {
+    name.lowercased()
+  }
 }
 
-// a dependency built from a folder beside akari, cloned from url at ref when it is not there yet
+/// a dependency built from a folder beside akari, cloned from url at ref when it is not there yet
 struct Entry: Codable, Equatable
 {
   var name: String
@@ -20,7 +63,7 @@ struct Entry: Codable, Equatable
   var path: String
 }
 
-// an openusd fork or build that swift-usd's sources are converted from
+/// an openusd fork or build that swift-usd's sources are converted from
 struct OpenUSD: Codable, Equatable
 {
   var url: String
@@ -29,32 +72,56 @@ struct OpenUSD: Codable, Equatable
   static let pixar = "https://github.com/PixarAnimationStudios/OpenUSD.git"
 }
 
-// universe.json, what make universe saves and make bundle builds with
+/// universe.json, what make universe saves and make bundle builds with
 struct Universe: Codable, Equatable
 {
   var openusd: OpenUSD?
   var dependencies: [String: Entry] = [:]
 }
 
-// akari's checkout, what it asks for and where make universe keeps its own state
+/// akari's checkout, what it asks for and where make universe keeps its own state
 struct Workspace
 {
   let root: URL
 
-  var manifest: URL { root.appendingPathComponent("Package.swift") }
-  var file: URL { root.appendingPathComponent("universe.json") }
-  var state: URL { root.appendingPathComponent(".build/universe") }
-  var checkouts: URL { root.appendingPathComponent(".build/checkouts") }
+  var manifest: URL
+  {
+    root.appendingPathComponent("Package.swift")
+  }
+
+  var file: URL
+  {
+    root.appendingPathComponent("universe.json")
+  }
+
+  var state: URL
+  {
+    root.appendingPathComponent(".build/universe")
+  }
+
+  var checkouts: URL
+  {
+    root.appendingPathComponent(".build/checkouts")
+  }
 
   // everything make universe clones lives here, beside akari
   static let folderName = "AkariUniverse"
-  var universeFolder: URL { root.deletingLastPathComponent().appendingPathComponent(Workspace.folderName) }
-  static func defaultPath(_ name: String) -> String { "../\(folderName)/\(name)" }
+  var universeFolder: URL
+  {
+    root.deletingLastPathComponent().appendingPathComponent(Workspace.folderName)
+  }
+
+  static func defaultPath(_ name: String) -> String
+  {
+    "../\(folderName)/\(name)"
+  }
 
   init?(_ folder: URL)
   {
     root = folder.standardizedFileURL
-    guard let text = try? String(contentsOf: manifest, encoding: .utf8), text.contains("Kraken") else { return nil }
+    guard let text = try? String(contentsOf: manifest,
+                                 encoding: .utf8),
+      text.contains("Kraken") else { return nil }
   }
 
   func load() -> Universe
@@ -64,7 +131,7 @@ struct Workspace
     return (try? JSONDecoder().decode(Universe.self, from: data)) ?? Universe()
   }
 
-  // an empty universe leaves no file, so akari builds as its manifest says
+  /// an empty universe leaves no file, so akari builds as its manifest says
   func save(_ universe: Universe) throws
   {
     guard universe.openusd != nil || !universe.dependencies.isEmpty
@@ -75,7 +142,11 @@ struct Workspace
     }
 
     let encoder = JSONEncoder()
-    encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+    encoder.outputFormatting = [
+      .prettyPrinted,
+      .sortedKeys,
+      .withoutEscapingSlashes,
+    ]
     try (encoder.encode(universe) + Data("\n".utf8)).write(to: file)
   }
 
@@ -85,7 +156,7 @@ struct Workspace
     return expanded.hasPrefix("/") ? URL(fileURLWithPath: expanded) : root.appendingPathComponent(expanded).standardizedFileURL
   }
 
-  // what akari asks for, then whatever swift-usd asks for that akari does not
+  /// what akari asks for, then whatever swift-usd asks for that akari does not
   func dependencies(_ universe: Universe) -> [Dependency]
   {
     var found = Workspace.parse(manifest, via: "akari")
@@ -103,12 +174,16 @@ struct Workspace
     let listed = Set(found.map(\.identity))
     for (key, entry) in universe.dependencies.sorted(by: { $0.key < $1.key }) where !listed.contains(key)
     {
-      found.append(Dependency(name: entry.name, url: entry.url, requirement: "", via: "universe"))
+      found.append(Dependency(name: entry.name,
+                              url: entry.url,
+                              requirement: "",
+                              via: "universe"))
     }
     return found
   }
 
-  static func parse(_ manifest: URL, via: String) -> [Dependency]
+  static func parse(_ manifest: URL,
+                    via: String) -> [Dependency]
   {
     guard let text = try? String(contentsOf: manifest, encoding: .utf8) else { return [] }
 
@@ -146,19 +221,28 @@ struct Workspace
       let name = repositoryName(url)
       guard !url.isEmpty, seen.insert(name.lowercased()).inserted else { continue }
 
-      found.append(Dependency(name: name, url: url, requirement: requirement(rule), via: via))
+      found.append(Dependency(name: name,
+                              url: url,
+                              requirement: requirement(rule),
+                              via: via))
     }
     return found
   }
 
-  // what a helper in a manifest writes where the package name goes
+  /// what a helper in a manifest writes where the package name goes
   private static let placeholder = #"\(name)"#
 
-  private static func groups(_ pattern: NSRegularExpression, _ line: String) -> [String]?
+  private static func groups(_ pattern: NSRegularExpression,
+                             _ line: String) -> [String]?
   {
-    guard let match = pattern.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) else { return nil }
+    guard let match = pattern.firstMatch(in: line,
+                                         range: NSRange(line.startIndex..., in: line)) else { return nil }
 
-    return (1 ..< match.numberOfRanges).map { Range(match.range(at: $0), in: line).map { String(line[$0]) } ?? "" }
+    return (1 ..< match.numberOfRanges).map
+    {
+      Range(match.range(at: $0),
+            in: line).map { String(line[$0]) } ?? ""
+    }
   }
 
   static func repositoryName(_ url: String) -> String
@@ -167,21 +251,27 @@ struct Workspace
     return last.hasSuffix(".git") ? String(last.dropLast(4)) : last
   }
 
-  // the version a manifest asks for, 1.0.0 and up reads as from 1.0.0 and up to next minor as minor 1.2.0
+  /// the version a manifest asks for, 1.0.0 and up reads as from 1.0.0 and up to next minor as minor 1.2.0
   static func requirement(_ rule: String) -> String
   {
-    let values = rule.split(separator: "\"", omittingEmptySubsequences: false).enumerated().filter { $0.offset % 2 == 1 }.map { String($0.element) }
+    let values = rule.split(separator: "\"",
+                            omittingEmptySubsequences: false).enumerated().filter { $0.offset % 2 == 1 }.map { String($0.element) }
     let first = values.first ?? ""
     if rule.contains("..<") || rule.contains("...") { return values.joined(separator: " to ") }
     if rule.contains("upToNextMinor") { return "minor " + first }
-    for word in ["from", "exact", "branch", "revision"] where rule.contains(word + ":")
+    for word in [
+      "from",
+      "exact",
+      "branch",
+      "revision",
+    ] where rule.contains(word + ":")
     {
       return word + " " + (word == "revision" ? String(first.prefix(10)) : first)
     }
     return first
   }
 
-  // the version, branch or commit Package.resolved settled on, by identity
+  /// the version, branch or commit Package.resolved settled on, by identity
   func resolved() -> [String: String]
   {
     guard
@@ -202,7 +292,7 @@ struct Workspace
     return result
   }
 
-  // the folders make universe cloned itself, the only ones it runs git in
+  /// the folders make universe cloned itself, the only ones it runs git in
   var owned: Set<String>
   {
     get
@@ -217,10 +307,13 @@ struct Workspace
     }
   }
 
-  func owns(_ folder: URL) -> Bool { owned.contains(folder.standardizedFileURL.path) }
+  func owns(_ folder: URL) -> Bool
+  {
+    owned.contains(folder.standardizedFileURL.path)
+  }
 }
 
-// a branch or tag a remote offers
+/// a branch or tag a remote offers
 struct Ref: Equatable
 {
   enum Kind { case tag, branch }
@@ -229,11 +322,12 @@ struct Ref: Equatable
   let kind: Kind
 }
 
-// runs git without asking for credentials, so a private url fails instead of hanging
+/// runs git without asking for credentials, so a private url fails instead of hanging
 enum Git
 {
   @discardableResult
-  static func run(_ arguments: [String], in folder: URL? = nil) -> (ok: Bool, output: String)
+  static func run(_ arguments: [String],
+                  in folder: URL? = nil) -> (ok: Bool, output: String)
   {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
@@ -255,10 +349,16 @@ enum Git
     return (process.terminationStatus == 0, output)
   }
 
-  // tags newest version first, then branches with main and dev on top
+  /// tags newest version first, then branches with main and dev on top
   static func refs(_ url: String) -> (refs: [Ref], error: String?)
   {
-    let result = run(["ls-remote", "--tags", "--heads", "--refs", url])
+    let result = run([
+      "ls-remote",
+      "--tags",
+      "--heads",
+      "--refs",
+      url,
+    ])
     guard result.ok else { return ([], result.output.split(separator: "\n").last.map(String.init) ?? "ls-remote failed") }
 
     var tags = [Ref]()
@@ -267,12 +367,25 @@ enum Git
     {
       guard let reference = line.split(separator: "\t").last else { continue }
 
-      if reference.hasPrefix("refs/tags/") { tags.append(Ref(name: String(reference.dropFirst(10)), kind: .tag)) }
-      if reference.hasPrefix("refs/heads/") { branches.append(Ref(name: String(reference.dropFirst(11)), kind: .branch)) }
+      if reference.hasPrefix("refs/tags/")
+      {
+        tags.append(Ref(name: String(reference.dropFirst(10)),
+                        kind: .tag))
+      }
+      if reference.hasPrefix("refs/heads/")
+      {
+        branches.append(Ref(name: String(reference.dropFirst(11)),
+                            kind: .branch))
+      }
     }
 
     tags.sort { newer($0.name, than: $1.name) }
-    let favorite = ["main", "master", "dev", "release"]
+    let favorite = [
+      "main",
+      "master",
+      "dev",
+      "release",
+    ]
     branches.sort
     {
       let left = favorite.firstIndex(of: $0.name) ?? favorite.count
@@ -282,7 +395,27 @@ enum Git
     return (tags + branches, nil)
   }
 
-  static func newer(_ left: String, than right: String) -> Bool
+  /// the commit a branch or tag points at now, a ref no remote name matches is taken as a commit, nil when unreachable
+  static func remoteCommit(_ url: String,
+                           _ ref: String) -> String?
+  {
+    let name = ref.isEmpty ? "HEAD" : ref
+    let result = run([
+      "ls-remote",
+      url,
+      name,
+      "refs/tags/\(name)^{}",
+    ])
+    guard result.ok else { return nil }
+
+    // a peeled annotated tag names the commit itself, so it wins over the tag object
+    let lines = result.output.split(separator: "\n")
+    let line = lines.first { $0.hasSuffix("^{}") } ?? lines.first
+    return line.flatMap { $0.split(separator: "\t").first.map(String.init) } ?? ref
+  }
+
+  static func newer(_ left: String,
+                    than right: String) -> Bool
   {
     func numbers(_ name: String) -> [Int]
     {
@@ -295,20 +428,37 @@ enum Git
     return left > right
   }
 
-  // the branch a folder is on, else its tag, else its commit
+  /// the branch a folder is on, else its tag, else its commit
   static func describe(_ folder: URL) -> String
   {
-    let branch = run(["symbolic-ref", "--short", "-q", "HEAD"], in: folder)
+    let branch = run([
+      "symbolic-ref",
+      "--short",
+      "-q",
+      "HEAD",
+    ], in: folder)
     if branch.ok, !branch.output.isEmpty { return branch.output }
 
-    let tag = run(["describe", "--tags", "--exact-match"], in: folder)
+    let tag = run([
+      "describe",
+      "--tags",
+      "--exact-match",
+    ], in: folder)
     if tag.ok, !tag.output.isEmpty { return tag.output }
 
-    return run(["rev-parse", "--short", "HEAD"], in: folder).output
+    return run([
+      "rev-parse",
+      "--short",
+      "HEAD",
+    ], in: folder).output
   }
 
   static func dirty(_ folder: URL) -> Bool
   {
-    !run(["status", "--porcelain", "--untracked-files=no"], in: folder).output.isEmpty
+    !run([
+      "status",
+      "--porcelain",
+      "--untracked-files=no",
+    ], in: folder).output.isEmpty
   }
 }

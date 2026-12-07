@@ -63,8 +63,7 @@ struct Operations
 
   /// clones a missing folder and moves one make universe cloned to its ref, any other is left alone
   @discardableResult
-  func sync(_ entry: Entry,
-            convertedIsClean: Bool = false) -> Bool
+  func sync(_ entry: Entry) -> Bool
   {
     let folder = workspace.absolute(entry.path)
 
@@ -95,23 +94,8 @@ struct Operations
 
     if Git.dirty(folder)
     {
-      guard convertedIsClean
-      else
-      {
-        log(note("kept", "\(entry.name) has local edits, left on \(Git.describe(folder))"))
-        return hasManifest(folder, entry)
-      }
-
-      // only the openusd conversion edited this folder and it runs again right after
-      Git.run([
-        "reset",
-        "--hard",
-        "--quiet",
-      ], in: folder)
-      Git.run([
-        "clean",
-        "-fdq",
-      ], in: folder)
+      log(note("kept", "\(entry.name) has local edits, left on \(Git.describe(folder))"))
+      return hasManifest(folder, entry)
     }
     return checkout(entry, in: folder)
   }
@@ -212,7 +196,8 @@ struct Operations
   }
 
   /// every folder universe.json names, then swift-usd converted from the openusd it asks for
-  func syncAll(_ universe: Universe) -> Bool
+  func syncAll(_ universe: Universe,
+               reconvert: Bool = false) -> Bool
   {
     var ok = true
     for (key, entry) in universe.dependencies.sorted(by: { $0.key < $1.key })
@@ -222,14 +207,17 @@ struct Operations
     }
     if let openusd = universe.openusd
     {
-      ok = convert(openusd, universe) && ok
+      ok = convert(openusd,
+                   universe,
+                   reconvert: reconvert) && ok
     }
     return ok
   }
 
   /// regenerates swift-usd from an openusd fork or branch with its own ousd tool
   func convert(_ openusd: OpenUSD,
-               _ universe: Universe) -> Bool
+               _ universe: Universe,
+               reconvert: Bool = false) -> Bool
   {
     guard let entry = universe.dependencies["swift-usd"]
     else { return failed("a custom openusd needs swift-usd taken from a folder, mark swift-usd local first", "") }
@@ -241,19 +229,53 @@ struct Operations
                     "point swift-usd at \(Workspace.defaultPath("swift-usd")) instead")
     }
 
-    let stamp = "\(openusd.url) \(openusd.ref) \(entry.url) \(entry.ref)"
-    if fileManager.fileExists(atPath: folder.path),
-       fileManager.fileExists(atPath: packagesFile.path),
-       (try? String(contentsOf: openusdStamp, encoding: .utf8)) == stamp
+    // a branch moves under the same name, so a conversion is only reused for the exact commits and converter it came from
+    let converted = fileManager.fileExists(atPath: folder.path)
+      && fileManager.fileExists(atPath: packagesFile.path)
+    let openusdCommit = Git.remoteCommit(openusd.url, openusd.ref)
+    let swiftUsdCommit = Git.remoteCommit(entry.url, entry.ref)
+    let converter = Git.run([
+      "log",
+      "-1",
+      "--format=%H",
+      "--",
+      "Tools/Universe",
+    ], in: workspace.root).output
+
+    guard let openusdCommit, let swiftUsdCommit
+    else
+    {
+      guard converted, !reconvert
+      else { return failed("could not reach \(openusd.url) or \(entry.url)", "a custom openusd is converted from them") }
+
+      log(note("kept", "could not check openusd \(openusd.ref) for changes, the last conversion stays"))
+      return true
+    }
+
+    let stamp = [
+      openusd.url,
+      openusdCommit,
+      entry.url,
+      swiftUsdCommit,
+      converter,
+    ]
+    .joined(separator: " ")
+
+    if !reconvert, converted, (try? String(contentsOf: openusdStamp, encoding: .utf8)) == stamp
     {
       log(note("ready", "swift-usd already converted from openusd \(openusd.ref)"))
       return true
     }
 
-    guard sync(entry, convertedIsClean: true) else { return false }
-
     try? fileManager.removeItem(at: openusdStamp)
     try? fileManager.removeItem(at: packagesFile)
+
+    // anything left from an earlier conversion goes, ignored files like ousd's openusd clone included
+    log(note("openusd", "clearing the last conversion out of \(Workspace.folderName)"))
+    try? fileManager.removeItem(at: folder)
+    try? fileManager.removeItem(at: openusdPackages)
+
+    guard sync(entry) else { return false }
 
     // openusd lives in the usd_* packages, so their sources go back into swift-usd for ousd and out again after
     guard let packages = fetchOpenUSDPackages(for: folder),
@@ -327,6 +349,10 @@ struct Operations
     {
       ok = sync(entry) && ok
     }
+
+    // released swift-usd may not ask for the local usd_* packages, so swiftpm edits it before the update and from github
+    ok = link(universe,
+              fromGitHub: true) && ok
     if !universe.dependencies.isEmpty
     {
       log(note("universe", "\(universe.dependencies.count) dependencies from local folders, make universe to change them"))
@@ -335,7 +361,8 @@ struct Operations
   }
 
   /// swiftpm edits each dependency to build from its folder, a path in the manifest would conflict with its url
-  func link(_ universe: Universe) -> Bool
+  func link(_ universe: Universe,
+            fromGitHub: Bool = false) -> Bool
   {
     var links = links
     var ok = true
@@ -352,7 +379,8 @@ struct Operations
           key,
           "--path",
           folder.path,
-        ])
+        ],
+        fromGitHub: fromGitHub)
         guard edit.ok
         else
         {
@@ -426,7 +454,9 @@ struct Operations
   }
 
   /// a swift package command in akari's folder, with the environment make resolved it with
-  private func package(_ arguments: [String]) -> (ok: Bool, output: String)
+  /// from github every usd_* package resolves as released, before swiftpm can know swift-usd builds from a folder
+  private func package(_ arguments: [String],
+                       fromGitHub: Bool = false) -> (ok: Bool, output: String)
   {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
@@ -435,6 +465,13 @@ struct Operations
       "package",
     ] + arguments
     process.currentDirectoryURL = workspace.root
+
+    if fromGitHub
+    {
+      var environment = ProcessInfo.processInfo.environment
+      environment["SWIFTUSD_PACKAGES"] = nil
+      process.environment = environment
+    }
 
     let pipe = Pipe()
     process.standardOutput = pipe
