@@ -43,26 +43,81 @@
 #if AKARI_VANILLA_OPENUSD && __APPLE__ && __has_include(<pxr/pxrns.h>)
 # include <pxr/pxrns.h>
 
-# define AKARI_STRING_(text) #text
-# define AKARI_STRING(text) AKARI_STRING_(text)
+# include <vector>
 
-// the mangled name of the openusd namespace, which starts with its length
-# if PXR_PATCH_VERSION < 10
-#  define AKARI_PXR "__ZN34" AKARI_STRING(PXR_INTERNAL_NS)
-# else
-#  define AKARI_PXR "__ZN35" AKARI_STRING(PXR_INTERNAL_NS)
-# endif
+// the compiler mangles these into whatever namespace pxrns.h names, a custom openusd keeps the released one
+// a member mangles like a function in a namespace of its class name and return types are not part of the name
+# define AKARI_WEAK __attribute__((weak_import))
+
+PXR_NAMESPACE_OPEN_SCOPE
+
+class HdDriver;
+class SdfPath;
+class SdfValueTypeNameType;
+class TfToken;
+class UsdStage;
+class UsdStageCache;
+
+template <class T>
+class TfRefPtr;
+
+AKARI_WEAK void SdfGetValueTypeName(SdfValueTypeNameType type);
+
+namespace UsdStageCacheContext
+{
+  AKARI_WEAK void Create(UsdStageCache &cache);
+}
+
+namespace ExecUsdSystem
+{
+  AKARI_WEAK void Create(TfRefPtr<UsdStage> const &stage);
+}
+
+namespace HgiGL
+{
+  AKARI_WEAK void Create();
+}
+
+namespace HgiMetal
+{
+  AKARI_WEAK void Create();
+}
+
+namespace UsdImagingGLEngine
+{
+  AKARI_WEAK void SetViewportRenderOutput(TfToken const &name);
+
+  AKARI_WEAK void Create(SdfPath const &rootPath,
+                         std::vector<SdfPath> const &excludedPaths,
+                         std::vector<SdfPath> const &invisedPaths,
+                         SdfPath const &sceneDelegateID,
+                         HdDriver const &driver,
+                         TfToken const &rendererPluginId,
+                         bool gpuEnabled,
+                         bool displayUnloadedPrimsWithBounds,
+                         bool allowAsynchronousSceneProcessing,
+                         bool enableUsdDrawModes);
+}
 
 // the linker only counts a weak reference that something uses
-# define AKARI_WEAK(function, name) \
-   extern "C" void function() __asm__(AKARI_PXR name) __attribute__((weak_import)); \
-   __attribute__((used)) static void (*const function##Reference)() = function
+__attribute__((used)) static void const *const akariWeakReferences[] = {
+  reinterpret_cast<void const *>(&SdfGetValueTypeName),
+  reinterpret_cast<void const *>(&UsdStageCacheContext::Create),
+  reinterpret_cast<void const *>(&ExecUsdSystem::Create),
+  reinterpret_cast<void const *>(&HgiGL::Create),
+  reinterpret_cast<void const *>(&HgiMetal::Create),
+  reinterpret_cast<void const *>(&UsdImagingGLEngine::SetViewportRenderOutput),
+  reinterpret_cast<void const *>(static_cast<void (*)(SdfPath const &,
+                                                      std::vector<SdfPath> const &,
+                                                      std::vector<SdfPath> const &,
+                                                      SdfPath const &,
+                                                      HdDriver const &,
+                                                      TfToken const &,
+                                                      bool,
+                                                      bool,
+                                                      bool,
+                                                      bool)>(&UsdImagingGLEngine::Create)),
+};
 
-AKARI_WEAK(sdfGetValueTypeName, "19SdfGetValueTypeNameENS_20SdfValueTypeNameTypeE");
-AKARI_WEAK(stageCacheContextCreate, "20UsdStageCacheContext6CreateERNS_13UsdStageCacheE");
-AKARI_WEAK(execUsdSystemCreate, "13ExecUsdSystem6CreateERKNS_8TfRefPtrINS_8UsdStageEEE");
-AKARI_WEAK(hgiGLCreate, "5HgiGL6CreateEv");
-AKARI_WEAK(hgiMetalCreate, "8HgiMetal6CreateEv");
-AKARI_WEAK(engineSetViewportRenderOutput, "18UsdImagingGLEngine23SetViewportRenderOutputERKNS_7TfTokenE");
-AKARI_WEAK(engineCreate, "18UsdImagingGLEngine6CreateERKNS_7SdfPathERKNSt3__16vectorIS1_NS4_9allocatorIS1_EEEESA_S3_RKNS_8HdDriverERKNS_7TfTokenEbbbb");
+PXR_NAMESPACE_CLOSE_SCOPE
 #endif
