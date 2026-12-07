@@ -278,8 +278,10 @@ struct Operations
     guard sync(entry) else { return false }
 
     // openusd lives in the usd_* packages, so their sources go back into swift-usd for ousd and out again after
-    guard let packages = fetchOpenUSDPackages(for: folder),
-          unsplit(packages,
+    guard let packages = fetchOpenUSDPackages(for: folder) else { return false }
+
+    let released = Self.includes(of: packages)
+    guard unsplit(packages,
                   into: folder) else { return false }
 
     log(note("openusd", "converting swift-usd from \(openusd.url) at \(openusd.ref), this takes a while"))
@@ -313,7 +315,9 @@ struct Operations
       else { return failed("vanilla header paths failed", "") }
     }
 
-    guard split(packages, from: folder) else { return false }
+    guard split(packages, from: folder),
+          addIncludedPackages(packages,
+                              released: released) else { return false }
 
     try? fileManager.createDirectory(at: workspace.state, withIntermediateDirectories: true)
     try? stamp.write(to: openusdStamp,

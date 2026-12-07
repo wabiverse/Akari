@@ -172,6 +172,124 @@ extension Operations
     return true
   }
 
+  /// the header folders each package's targets include, by package and target
+  static func includes(of packages: [URL]) -> [String: Set<String>]
+  {
+    var includes: [String: Set<String>] = [:]
+    for package in packages
+    {
+      for target in sourceFolders(of: package)
+      {
+        includes["\(package.lastPathComponent)/\(target)"] = includedFolders(in: package.appendingPathComponent("Sources/\(target)"))
+      }
+    }
+    return includes
+  }
+
+  /// a custom openusd can include a library the released package never asked for, each one found goes into its manifest
+  /// only includes the released sources did not have count, a released manifest leaves some out on purpose
+  func addIncludedPackages(_ packages: [URL],
+                           released: [String: Set<String>]) -> Bool
+  {
+    // pxr is the namespace folder every package reaches already
+    var owners: [String: String] = [:]
+    for package in packages
+    {
+      for target in Self.sourceFolders(of: package) where target != "pxr"
+      {
+        owners[target] = package.lastPathComponent
+      }
+    }
+
+    for package in packages
+    {
+      let name = package.lastPathComponent
+      let file = package.appendingPathComponent("Package.swift")
+      guard var manifest = try? String(contentsOf: file, encoding: .utf8) else { continue }
+
+      let asked = Set(Self.packageNames(in: manifest))
+      var added: Set<String> = []
+
+      for target in Self.sourceFolders(of: package)
+      {
+        let included = Self.includedFolders(in: package.appendingPathComponent("Sources/\(target)"))
+          .subtracting(released["\(name)/\(target)"] ?? [])
+        let products = Set(Self.matches(#"\.product\(name: "(usd_[A-Za-z0-9_]+)""#,
+                                        in: Self.targetBlock(target, in: manifest)))
+        let missing = Set(included.compactMap { owners[$0] })
+          .subtracting(products)
+          .subtracting([name])
+          .sorted()
+        guard !missing.isEmpty else { continue }
+
+        let opening = "name: \"\(target)\",\n      dependencies: [\n"
+        guard let range = manifest.range(of: opening)
+        else { return failed("\(name) needs \(missing.joined(separator: ", ")) but its manifest has no dependencies for \(target)", "") }
+
+        let lines = missing.map { "        .product(name: \"\($0)\", package: \"\($0)\"),\n" }.joined()
+        manifest.insert(contentsOf: lines, at: range.upperBound)
+        added.formUnion(missing)
+      }
+
+      let newPackages = added.subtracting(asked).sorted()
+      if !newPackages.isEmpty
+      {
+        guard let range = manifest.range(of: "\n  dependencies: [\n")
+        else { return failed("\(name) has no package dependencies to add \(newPackages.joined(separator: ", ")) to", "") }
+
+        manifest.insert(contentsOf: newPackages.map { "    usd(\"\($0)\"),\n" }.joined(),
+                        at: range.upperBound)
+      }
+      guard !added.isEmpty else { continue }
+
+      do
+      {
+        try manifest.write(to: file,
+                           atomically: true,
+                           encoding: .utf8)
+      }
+      catch { return failed("could not add \(added.sorted().joined(separator: ", ")) to \(name)", "\(error)") }
+
+      log(note("openusd", "\(name) now includes \(added.sorted().joined(separator: ", "))"))
+    }
+    return true
+  }
+
+  /// the first folder of every header a target's sources include
+  private static func includedFolders(in folder: URL) -> Set<String>
+  {
+    let kinds: Set = [
+      "h",
+      "hpp",
+      "inl",
+      "c",
+      "cpp",
+      "mm",
+    ]
+    var folders: Set<String> = []
+
+    let files = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil)
+    while let file = files?.nextObject() as? URL
+    {
+      guard kinds.contains(file.pathExtension),
+            let text = try? String(contentsOf: file, encoding: .utf8) else { continue }
+
+      folders.formUnion(matches(#"#\s*include\s*[<"]([A-Za-z0-9_]+)/"#, in: text))
+    }
+    return folders
+  }
+
+  /// a target's part of a manifest, from its name to the next target
+  private static func targetBlock(_ target: String,
+                                  in manifest: String) -> String
+  {
+    guard let start = manifest.range(of: "name: \"\(target)\",\n      dependencies: [") else { return "" }
+
+    let rest = manifest[start.upperBound...]
+    let end = rest.range(of: "\n      ]")?.lowerBound ?? rest.endIndex
+    return String(rest[..<end])
+  }
+
   /// clones a package at its tag, or puts a clone made earlier back on it without the last conversion
   private func fetchPackage(_ name: String,
                             _ version: String) -> String?
