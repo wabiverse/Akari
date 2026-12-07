@@ -305,11 +305,21 @@ struct Operations
     let headers = folder.appendingPathComponent("Tools/vanilla-headers.py")
     if fileManager.fileExists(atPath: headers.path)
     {
+      // ousd moves the headers out of its openusd clone, the vanilla paths are read from the whole tree
+      let vanilla = folder.appendingPathComponent(".build/OpenUSD")
+      let restore = Git.run([
+        "checkout",
+        "--quiet",
+        "--",
+        ".",
+      ], in: vanilla)
+      guard restore.ok else { return failed("could not restore the openusd clone ousd converted", restore.output) }
+
       guard stream([
         "python3",
         headers.path,
         "--vanilla",
-        folder.appendingPathComponent(".build/OpenUSD").path,
+        vanilla.path,
       ],
       in: folder)
       else { return failed("vanilla header paths failed", "") }
