@@ -78,7 +78,9 @@ extension Operations
     try? FileManager.default.createDirectory(at: openusdPackages, withIntermediateDirectories: true)
 
     var seen: Set<String> = []
-    var wave = Self.packageNames(in: manifest)
+    // akari asks for the storm and embree packages itself
+    let akari = (try? String(contentsOf: workspace.manifest, encoding: .utf8)) ?? ""
+    var wave = Self.packageNames(in: manifest) + Self.packageNames(in: akari)
     var folders: [URL] = []
 
     while !wave.isEmpty

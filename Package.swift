@@ -225,8 +225,8 @@ let package = Package(
     package.dependencies += [
       .package(url: "https://github.com/wabiverse/MetaversePythonFramework.git", from: "3.11.10"),
       .package(url: "https://github.com/wabiverse/MetaPySide.git", from: "6.10.3"),
-      .package(url: "https://github.com/wabiverse/usd_hdStorm.git", from: "26.11.10"),
-      .package(url: "https://github.com/wabiverse/usd_hdEmbree.git", from: "26.11.10"),
+      usd("usd_hdStorm"),
+      usd("usd_hdEmbree"),
     ]
 
     package.targets.append(
@@ -293,4 +293,14 @@ var pluginLinkerSettings: [LinkerSetting]
 var sourceOpenUSDLinkerSettings: [LinkerSetting]
 {
   [.unsafeFlags(["-Xlinker", "-weak_reference_mismatches", "-Xlinker", "weak"])]
+}
+
+/// an openusd library package, from github or from the usd_* packages make universe converted from a custom openusd
+func usd(_ name: String) -> Package.Dependency
+{
+  if let root = ProcessInfo.processInfo.environment["SWIFTUSD_PACKAGES"]
+  {
+    return .package(path: "\(root)/\(name)")
+  }
+  return .package(url: "https://github.com/wabiverse/\(name).git", from: "26.11.10")
 }
