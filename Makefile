@@ -25,7 +25,9 @@ IS_SKIP_TRUE = $(filter-out 0,$(SKIP_BUILD))
 
 # make universe picks where each dependency comes from, cloned into ../AkariUniverse, saved in universe.json
 UNIVERSE = swift run -c release --quiet --package-path Tools/Universe universe
-SOURCE_ENV = SWIFT_COLLECTIVE_DYNAMIC_LIBRARIES=1 WITH_APPLE_SWIFTUSD=0
+# a custom openusd from make universe builds from the usd_* packages it converted
+UNIVERSE_PACKAGES = $(if $(wildcard universe.json),$(shell cat .build/universe/packages 2>/dev/null))
+SOURCE_ENV = SWIFT_COLLECTIVE_DYNAMIC_LIBRARIES=1 WITH_APPLE_SWIFTUSD=0$(if $(UNIVERSE_PACKAGES), SWIFTUSD_PACKAGES=$(UNIVERSE_PACKAGES))
 # swiftpm opens every openusd package at once, more files than the 256 a mac shell allows by default
 OPEN_FILES = ulimit -Sn 10240 2>/dev/null || true;
 # runs swift package update, with the folders universe.json names in place of their packages

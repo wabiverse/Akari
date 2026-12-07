@@ -1,27 +1,85 @@
+/* -----------------------------------------------------------------
+ * :: :  A  K  A  R  I  :                                         ::
+ * -----------------------------------------------------------------
+ * Redistribution  and  use  in  source  and  binary  forms, with or
+ * without  modification,  are permitted provided that the following
+ * conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions  in  binary  form  must  reproduce  the  above
+ *    copyright  notice,  this  list of conditions and the following
+ *    disclaimer   in   the  documentation  and/or  other  materials
+ *    provided with the distribution.
+ *
+ * 3. Neither the name of  the copyright holder nor the names of its
+ *    contributors  may  be  used  to  endorse  or  promote products
+ *    derived  from  this  software  without  specific prior written
+ *    permission.
+ *
+ * THIS   SOFTWARE   IS   PROVIDED  BY  THE  COPYRIGHT  HOLDERS  AND
+ * CONTRIBUTORS  "AS  IS"  AND  ANY  EXPRESS  OR IMPLIED WARRANTIES,
+ * INCLUDING,   BUT  NOT  LIMITED  TO,  THE  IMPLIED  WARRANTIES  OF
+ * MERCHANTABILITY   AND   FITNESS  FOR  A  PARTICULAR  PURPOSE  ARE
+ * DISCLAIMED.   IN   NO   EVENT   SHALL  THE  COPYRIGHT  HOLDER  OR
+ * CONTRIBUTORS  BE  LIABLE  FOR  ANY  DIRECT, INDIRECT, INCIDENTAL,
+ * SPECIAL,  EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+ * LIMITED  TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF
+ * USE,  DATA,  OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED
+ * AND  ON  ANY  THEORY  OF  LIABILITY,  WHETHER IN CONTRACT, STRICT
+ * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
+ * ANY  WAY  OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
+ *
+ *                               Copyright (C) 2026 Wabi Foundation.
+ *                                              All rights reserved.
+ * -----------------------------------------------------------------
+ *  . x x x . o o o . x x x . : : : .    o  x  o    . : : : .
+ * ----------------------------------------------------------------- */
+
 import Foundation
 
-// clones, checkouts, the openusd conversion and the swiftpm edits, nothing is ever pushed
+/// clones, checkouts, the openusd conversion and the swiftpm edits, nothing is ever pushed
 struct Operations
 {
   let workspace: Workspace
   var log: (String) -> Void = { print($0) }
 
-  private var fileManager: FileManager { .default }
-  private var linksFile: URL { workspace.state.appendingPathComponent("links.json") }
-  private var openusdStamp: URL { workspace.state.appendingPathComponent("openusd.json") }
+  private var fileManager: FileManager
+  {
+    .default
+  }
 
-  // clones a missing folder and moves one make universe cloned to its ref, any other is left alone
+  private var linksFile: URL
+  {
+    workspace.state.appendingPathComponent("links.json")
+  }
+
+  private var openusdStamp: URL
+  {
+    workspace.state.appendingPathComponent("openusd.json")
+  }
+
+  /// clones a missing folder and moves one make universe cloned to its ref, any other is left alone
   @discardableResult
-  func sync(_ entry: Entry, convertedIsClean: Bool = false) -> Bool
+  func sync(_ entry: Entry,
+            convertedIsClean: Bool = false) -> Bool
   {
     let folder = workspace.absolute(entry.path)
 
     if !fileManager.fileExists(atPath: folder.path)
     {
       log(note("cloning", "\(entry.name) from \(entry.url)"))
-      try? fileManager.createDirectory(at: folder.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try? fileManager.createDirectory(at: folder.deletingLastPathComponent(),
+                                       withIntermediateDirectories: true)
 
-      let clone = Git.run(["clone", "--quiet", entry.url, folder.path])
+      let clone = Git.run([
+        "clone",
+        "--quiet",
+        entry.url,
+        folder.path,
+      ])
       guard clone.ok else { return failed("could not clone \(entry.name)", clone.output) }
 
       workspace.owned = workspace.owned.union([folder.standardizedFileURL.path])
@@ -45,44 +103,93 @@ struct Operations
       }
 
       // only the openusd conversion edited this folder and it runs again right after
-      Git.run(["reset", "--hard", "--quiet"], in: folder)
-      Git.run(["clean", "-fdq"], in: folder)
+      Git.run([
+        "reset",
+        "--hard",
+        "--quiet",
+      ], in: folder)
+      Git.run([
+        "clean",
+        "-fdq",
+      ], in: folder)
     }
     return checkout(entry, in: folder)
   }
 
-  private func checkout(_ entry: Entry, in folder: URL) -> Bool
+  private func checkout(_ entry: Entry,
+                        in folder: URL) -> Bool
   {
-    Git.run(["remote", "set-url", "origin", entry.url], in: folder)
-    let fetch = Git.run(["fetch", "--quiet", "--tags", "--force", "origin"], in: folder)
+    Git.run([
+      "remote",
+      "set-url",
+      "origin",
+      entry.url,
+    ], in: folder)
+    let fetch = Git.run([
+      "fetch",
+      "--quiet",
+      "--tags",
+      "--force",
+      "origin",
+    ], in: folder)
     guard fetch.ok else { return failed("could not fetch \(entry.name)", fetch.output) }
 
     var ref = entry.ref
     if ref.isEmpty
     {
-      Git.run(["remote", "set-head", "origin", "--auto"], in: folder)
-      let head = Git.run(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], in: folder).output
+      Git.run([
+        "remote",
+        "set-head",
+        "origin",
+        "--auto",
+      ], in: folder)
+      let head = Git.run([
+        "symbolic-ref",
+        "--short",
+        "refs/remotes/origin/HEAD",
+      ], in: folder).output
       ref = head.hasPrefix("origin/") ? String(head.dropFirst(7)) : "main"
     }
 
     func exists(_ name: String) -> Bool
     {
-      Git.run(["rev-parse", "--verify", "--quiet", name + "^{commit}"], in: folder).ok
+      Git.run([
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        name + "^{commit}",
+      ], in: folder).ok
     }
 
     let result: (ok: Bool, output: String)
     if exists("refs/remotes/origin/" + ref)
     {
-      result = Git.run(["checkout", "--quiet", "-B", ref, "origin/" + ref], in: folder)
+      result = Git.run([
+        "checkout",
+        "--quiet",
+        "-B",
+        ref,
+        "origin/" + ref,
+      ], in: folder)
     }
     else if exists(ref)
     {
-      result = Git.run(["checkout", "--quiet", "--detach", ref], in: folder)
+      result = Git.run([
+        "checkout",
+        "--quiet",
+        "--detach",
+        ref,
+      ], in: folder)
     }
     // a version from a manifest is often tagged with a leading v
     else if exists("v" + ref)
     {
-      result = Git.run(["checkout", "--quiet", "--detach", "v" + ref], in: folder)
+      result = Git.run([
+        "checkout",
+        "--quiet",
+        "--detach",
+        "v" + ref,
+      ], in: folder)
     }
     else
     {
@@ -95,7 +202,8 @@ struct Operations
     return hasManifest(folder, entry)
   }
 
-  private func hasManifest(_ folder: URL, _ entry: Entry) -> Bool
+  private func hasManifest(_ folder: URL,
+                           _ entry: Entry) -> Bool
   {
     guard fileManager.fileExists(atPath: folder.appendingPathComponent("Package.swift").path)
     else { return failed("\(entry.path) has no Package.swift", "") }
@@ -103,7 +211,7 @@ struct Operations
     return true
   }
 
-  // every folder universe.json names, then swift-usd converted from the openusd it asks for
+  /// every folder universe.json names, then swift-usd converted from the openusd it asks for
   func syncAll(_ universe: Universe) -> Bool
   {
     var ok = true
@@ -119,8 +227,9 @@ struct Operations
     return ok
   }
 
-  // regenerates swift-usd from an openusd fork or branch with its own ousd tool
-  func convert(_ openusd: OpenUSD, _ universe: Universe) -> Bool
+  /// regenerates swift-usd from an openusd fork or branch with its own ousd tool
+  func convert(_ openusd: OpenUSD,
+               _ universe: Universe) -> Bool
   {
     guard let entry = universe.dependencies["swift-usd"]
     else { return failed("a custom openusd needs swift-usd taken from a folder, mark swift-usd local first", "") }
@@ -134,6 +243,7 @@ struct Operations
 
     let stamp = "\(openusd.url) \(openusd.ref) \(entry.url) \(entry.ref)"
     if fileManager.fileExists(atPath: folder.path),
+       fileManager.fileExists(atPath: packagesFile.path),
        (try? String(contentsOf: openusdStamp, encoding: .utf8)) == stamp
     {
       log(note("ready", "swift-usd already converted from openusd \(openusd.ref)"))
@@ -142,30 +252,76 @@ struct Operations
 
     guard sync(entry, convertedIsClean: true) else { return false }
 
-    log(note("openusd", "converting swift-usd from \(openusd.url) at \(openusd.ref), this takes a while"))
     try? fileManager.removeItem(at: openusdStamp)
+    try? fileManager.removeItem(at: packagesFile)
 
-    let update = stream(["swift", "run", "-c", "release", "ousd", "update", openusd.ref, "--url", openusd.url, "-d", "."], in: folder)
+    // openusd lives in the usd_* packages, so their sources go back into swift-usd for ousd and out again after
+    guard let packages = fetchOpenUSDPackages(for: folder),
+          unsplit(packages,
+                  into: folder) else { return false }
+
+    log(note("openusd", "converting swift-usd from \(openusd.url) at \(openusd.ref), this takes a while"))
+
+    let update = stream([
+      "swift",
+      "run",
+      "-c",
+      "release",
+      "ousd",
+      "update",
+      openusd.ref,
+      "--url",
+      openusd.url,
+      "-d",
+      ".",
+    ],
+    in: folder)
     guard update else { return failed("ousd update failed", "") }
 
     let headers = folder.appendingPathComponent("Tools/vanilla-headers.py")
     if fileManager.fileExists(atPath: headers.path)
     {
-      guard stream(["python3", headers.path, "--vanilla", folder.appendingPathComponent(".build/OpenUSD").path], in: folder)
+      guard stream([
+        "python3",
+        headers.path,
+        "--vanilla",
+        folder.appendingPathComponent(".build/OpenUSD").path,
+      ],
+      in: folder)
       else { return failed("vanilla header paths failed", "") }
     }
 
+    guard split(packages, from: folder) else { return false }
+
     try? fileManager.createDirectory(at: workspace.state, withIntermediateDirectories: true)
-    try? stamp.write(to: openusdStamp, atomically: true, encoding: .utf8)
-    log(note("ready", "swift-usd converted from openusd \(openusd.ref)"))
+    try? stamp.write(to: openusdStamp,
+                     atomically: true,
+                     encoding: .utf8)
+    try? openusdPackages.path.write(to: packagesFile,
+                                    atomically: true,
+                                    encoding: .utf8)
+    log(note("ready", "swift-usd and \(packages.count) usd packages converted from openusd \(openusd.ref)"))
     return true
   }
 
-  // returns dependencies universe.json no longer names to swiftpm and clones folders that are missing
+  /// returns dependencies universe.json no longer names to swiftpm and clones folders that are missing
   func prepare(_ universe: Universe) -> Bool
   {
     let wanted = Dictionary(uniqueKeysWithValues: universe.dependencies.values.map { ($0.name, workspace.absolute($0.path).path) })
     var ok = unlink(except: wanted)
+
+    // without a custom openusd swift-usd asks github for the usd_* packages again
+    if let openusd = universe.openusd
+    {
+      if !fileManager.fileExists(atPath: packagesFile.path)
+      {
+        log(note("openusd", "\(openusd.ref) is not converted yet, universe sync converts it"))
+      }
+    }
+    else
+    {
+      try? fileManager.removeItem(at: packagesFile)
+    }
 
     for entry in universe.dependencies.values where !fileManager.fileExists(atPath: workspace.absolute(entry.path).path)
     {
@@ -178,10 +334,10 @@ struct Operations
     return ok
   }
 
-  // swiftpm edits each dependency to build from its folder, a path in the manifest would conflict with its url
+  /// swiftpm edits each dependency to build from its folder, a path in the manifest would conflict with its url
   func link(_ universe: Universe) -> Bool
   {
-    var links = self.links
+    var links = links
     var ok = true
 
     for (key, entry) in universe.dependencies.sorted(by: { $0.key < $1.key })
@@ -191,7 +347,12 @@ struct Operations
 
       if links[entry.name] != folder.path
       {
-        let edit = package(["edit", key, "--path", folder.path])
+        let edit = package([
+          "edit",
+          key,
+          "--path",
+          folder.path,
+        ])
         guard edit.ok
         else
         {
@@ -214,11 +375,11 @@ struct Operations
     return ok
   }
 
-  // returns edited dependencies to swiftpm, the folders stay
+  /// returns edited dependencies to swiftpm, the folders stay
   @discardableResult
   func unlink(except wanted: [String: String] = [:]) -> Bool
   {
-    var links = self.links
+    var links = links
     var ok = true
 
     for (name, folder) in links.sorted(by: { $0.key < $1.key }) where wanted[name] != folder
@@ -227,7 +388,11 @@ struct Operations
       if isLink(checkout) { try? fileManager.removeItem(at: checkout) }
 
       // without force swiftpm refuses while the folder has edits, the folder stays either way
-      let unedit = package(["unedit", "--force", name.lowercased()])
+      let unedit = package([
+        "unedit",
+        "--force",
+        name.lowercased(),
+      ])
       if !unedit.ok, !unedit.output.contains("not in edit mode")
       {
         ok = failed("swiftpm could not take \(name) back", unedit.output)
@@ -239,7 +404,7 @@ struct Operations
     return ok
   }
 
-  // the folder each edited dependency builds from, by repository name
+  /// the folder each edited dependency builds from, by repository name
   private var links: [String: String]
   {
     get
@@ -260,12 +425,15 @@ struct Operations
     }
   }
 
-  // a swift package command in akari's folder, with the environment make resolved it with
+  /// a swift package command in akari's folder, with the environment make resolved it with
   private func package(_ arguments: [String]) -> (ok: Bool, output: String)
   {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-    process.arguments = ["swift", "package"] + arguments
+    process.arguments = [
+      "swift",
+      "package",
+    ] + arguments
     process.currentDirectoryURL = workspace.root
 
     let pipe = Pipe()
@@ -275,7 +443,8 @@ struct Operations
 
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
     process.waitUntilExit()
-    return (process.terminationStatus == 0, String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
+    return (process.terminationStatus == 0, String(decoding: data,
+                                                   as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
   }
 
   private func isLink(_ url: URL) -> Bool
@@ -283,8 +452,9 @@ struct Operations
     (try? fileManager.destinationOfSymbolicLink(atPath: url.path)) != nil
   }
 
-  // a command whose output goes straight to the terminal
-  func stream(_ arguments: [String], in folder: URL) -> Bool
+  /// a command whose output goes straight to the terminal
+  func stream(_ arguments: [String],
+              in folder: URL) -> Bool
   {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
@@ -296,13 +466,18 @@ struct Operations
     return process.terminationStatus == 0
   }
 
-  private func note(_ label: String, _ text: String) -> String
+  func note(_ label: String,
+            _ text: String) -> String
   {
     let color = label == "yours" ? Style.sky : label == "kept" ? Style.gold : label == "ready" ? Style.mint : Style.violet
-    return "  " + color + Style.bold + label.padding(toLength: 9, withPad: " ", startingAt: 0) + Style.reset + Style.text + text + Style.reset
+    return "  " + color + Style.bold + label.padding(toLength: 9,
+                                                     withPad: " ",
+                                                     startingAt: 0) + Style.reset + Style.text + text + Style.reset
   }
 
-  private func failed(_ text: String, _ detail: String) -> Bool
+  @discardableResult
+  func failed(_ text: String,
+              _ detail: String) -> Bool
   {
     log("  " + Style.red + Style.bold + "error    " + Style.reset + Style.text + text + Style.reset)
     if !detail.isEmpty { log("           " + Style.muted + detail + Style.reset) }
