@@ -58,6 +58,12 @@ else
   exit(1)
 }
 
+// each line shows as it is printed, also when make or tee sends it to a file
+setvbuf(stdout,
+        nil,
+        _IOLBF,
+        0)
+
 let operations = Operations(workspace: workspace)
 let universe = workspace.load()
 

@@ -329,6 +329,23 @@ struct Operations
           addIncludedPackages(packages,
                               released: released) else { return false }
 
+    // swift-usd's swift api follows the schemas the custom openusd has, not the released ones
+    log(note("openusd", "generating the swift api of the converted schemas"))
+    guard stream([
+      "swift",
+      "run",
+      "-c",
+      "release",
+      "ousd",
+      "schemas",
+      "--packages",
+      openusdPackages.path,
+      "-d",
+      ".",
+    ],
+    in: folder)
+    else { return failed("ousd schemas failed", "") }
+
     try? fileManager.createDirectory(at: workspace.state, withIntermediateDirectories: true)
     try? stamp.write(to: openusdStamp,
                      atomically: true,

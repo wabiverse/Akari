@@ -1,5 +1,5 @@
 {
-  "originHash" : "e63278d709779d733806fc2a908145461bec0f9d7fa109fefc38963aefdaf9e8",
+  "originHash" : "d190b6cb5f3a612553fbe658dfb171f12988f5f39515769f6613f7ce8984296d",
   "pins" : [
     {
       "identity" : "androidkit",
@@ -492,8 +492,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/wabiverse/swift-usd.git",
       "state" : {
-        "revision" : "6c1986e146605ceb3e9d9555c5ec3953bd1e6dba",
-        "version" : "26.11.11"
+        "revision" : "1bc6c563c03f364f3cf90e8a32963262a4eefdec",
+        "version" : "26.11.12"
       }
     },
     {
