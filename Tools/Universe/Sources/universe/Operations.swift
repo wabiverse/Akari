@@ -272,8 +272,10 @@ struct Operations
 
     // anything left from an earlier conversion goes, ignored files like ousd's openusd clone included
     log(note("openusd", "clearing the last conversion out of \(Workspace.folderName)"))
-    try? fileManager.removeItem(at: folder)
     try? fileManager.removeItem(at: openusdPackages)
+
+    guard fileManager.clear(folder)
+    else { return failed("could not clear \(entry.path), close anything that has it open and run sync again", "") }
 
     guard sync(entry) else { return false }
 

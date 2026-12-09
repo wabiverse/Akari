@@ -29,7 +29,7 @@ let package = Package(
     .executable(name: "Kraken", targets: ["Kraken"])
   ],
   dependencies: [
-    .package(url: "https://github.com/wabiverse/swift-usd.git", from: "26.11.13"),
+    .package(url: "https://github.com/wabiverse/swift-usd.git", from: "26.11.14"),
     .package(url: "https://github.com/moreSwift/swift-cross-ui.git", from: "0.11.0"),
     .package(url: "https://github.com/wabiverse/MetaOneTBB.git", from: "2.0.5"),
     .package(url: "https://github.com/wabiverse/MetaOpenVDB.git", from: "1.1.3"),

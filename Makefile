@@ -1,4 +1,4 @@
-.PHONY: install bundle plugin apple_plugin plugin-zip apple_plugin-zip usdview run signer all dmg testflight universe format format-lint xcode
+.PHONY: install bundle dev plugin apple_plugin plugin-zip apple_plugin-zip usdview run signer all dmg testflight universe format format-lint xcode
 
 # Default target
 all: bundle
@@ -35,6 +35,10 @@ UPDATE_WITH = $(OPEN_FILES) $(if $(wildcard universe.json .build/universe/links.
 UPDATE = $(call UPDATE_WITH,$(SOURCE_ENV))
 
 install:
+	@if command -v swift-bundler >/dev/null 2>&1 && swift-bundler --version 2>/dev/null | grep -q '^v[0-2]\.'; then \
+		echo "swift-bundler $$(swift-bundler --version) is older than 3.0 and links without header padding, update it with: mint install moreSwift/swift-bundler@main"; \
+		exit 1; \
+	fi
 	@if ! command -v swift-bundler >/dev/null 2>&1; then \
 		echo "🍺 Installing mint via Homebrew..."; \
 		brew install mint; \
@@ -121,6 +125,30 @@ bundle: install
 	@$(call WITHOUT,$(USDVIEW_RESOURCES))
 	$(OPEN_FILES) $(SOURCE_ENV) swift-bundler bundle -c $(BUILD_CONFIG) $(if $(PLATFORM),-p $(PLATFORM)) $(if $(DEVICE_ID),--device $(DEVICE_ID)) $(if $(CODESIGN_IDENTITY),--identity $(CODESIGN_IDENTITY) --codesign) $(DEVICE_SIGNING) $(APP_NAME)
 	$(if $(IS_MAC_BUILD),$(HARDEN))
+
+# swift-bundler writes its metadata library again every run and links it into every product, which relinks every dylib
+# a dev build passes its flags with the library left as it is, so only what changed builds, then swaps it into the bundle
+DEV_METADATA = $(CURDIR)/.build/bundler/apps/$(APP_NAME)/metadata
+DEV_BUILD = swift build -c $(BUILD_CONFIG) --product $(APP_NAME) --arch arm64 -Xlinker -headerpad_max_install_names --scratch-path $(CURDIR)/.build \
+	-Xlinker -lmetadata -Xlinker -L$(DEV_METADATA) -Xswiftc -DSWIFT_BUNDLER_METADATA -Xcc -DSWIFT_BUNDLER_METADATA
+DEV_PRODUCTS = .build/out/Products/$(if $(filter release,$(BUILD_CONFIG)),Release,Debug)
+
+# rebuilds akari into the bundle make bundle made, new packages or resources still need make bundle
+dev: install
+	@test -f $(DEV_METADATA)/libmetadata.a -a -d $(APP_BUNDLE) || { echo "make bundle once first"; exit 1; }
+	@$(call WITHOUT,$(USDVIEW_RESOURCES))
+	$(OPEN_FILES) $(SOURCE_ENV) $(DEV_BUILD)
+	@for lib in $(DEV_PRODUCTS)/*.dylib; do \
+		into=$(APP_BUNDLE)/Contents/Libraries/$$(basename $$lib); \
+		if [ -f $$into ] && [ $$lib -nt $$into ]; then cp $$lib $$into && codesign --force --sign - $$into 2>/dev/null && echo "updated $$(basename $$lib)"; fi; \
+	done
+	@if [ $(DEV_PRODUCTS)/$(APP_NAME) -nt $(APP_BUNDLE)/Contents/MacOS/$(APP_NAME) ]; then \
+		cp $(DEV_PRODUCTS)/$(APP_NAME) $(APP_BUNDLE)/Contents/MacOS/$(APP_NAME) && \
+		install_name_tool -add_rpath @executable_path/../Frameworks -add_rpath @executable_path/../Libraries \
+			$(APP_BUNDLE)/Contents/MacOS/$(APP_NAME) 2>/dev/null; \
+		echo "updated $(APP_NAME)"; \
+	fi
+	$(HARDEN)
 
 run: install
 	@echo "▶️  Running $(APP_NAME)..."
