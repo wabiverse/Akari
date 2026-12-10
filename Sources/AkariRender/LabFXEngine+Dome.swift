@@ -186,6 +186,11 @@ extension Akari.LabFXEngine
         domeChanged()
       }
 
+      // the environment now bakes from the sky, so the bake key forgets the dome. Otherwise the same dome coming back would
+      // match the old key and keep the sky's lighting in the environment cube and the light probes.
+      environment.domeBakeKey = ("\u{0}", false, [])
+      environment.domeColorBand = []
+
       return
     }
 
