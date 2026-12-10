@@ -101,6 +101,8 @@ public extension Akari
       public var lodMax: Int32 = 0
       /// level bias the shading pick must add.
       public var lodBias: Float = 0
+      /// the camera view the levels were fit around. It turns a world point into the eye space that `eyeToLightRotation` reads.
+      public var view: Matrix4 = .identity
     }
 
     public struct ShadowSunPayload
@@ -184,6 +186,13 @@ public extension Akari
     public var glassSun = false
     /// the punctual slots whose lights shadow the glass through their glass maps, a bit a slot.
     public var glassSlots: UInt32 = 0
+    /// counts the frames that drew any of the sun's pages. Light traced against those pages watches this count to know when to look
+    /// again.
+    public internal(set) var sunPageRevision: UInt64 = 0
+    /// the same count for each punctual slot's pages.
+    public internal(set) var punctualPageRevisions = [UInt64](repeating: 0, count: maxPunctualLights)
+    /// counts the frames that restored pages from the store. Those pages hold what an earlier run drew for the same scene.
+    public internal(set) var restoredPageRevision: UInt64 = 0
 
     public init()
     {}
@@ -395,7 +404,8 @@ public extension Akari
                 isClipmap: fit.isClipmap,
                 lodMin: directional.first?.absoluteLevel ?? 0,
                 lodMax: directional.last?.absoluteLevel ?? 0,
-                lodBias: 0)
+                lodBias: 0,
+                view: camera.view)
 
       let directionalSlots = directionalHistory.assignSlots(directional, technique: .clipmap)
 
@@ -479,10 +489,41 @@ public extension Akari
                             forced: forceDirectional ? Set(directionalSlots) : [])
 
       retireDrawn(views: drawn)
+      countPageRevisions(drawn: drawn)
       if !drawn.isEmpty { dispatchPageTable() }
       dispatchStoreCapture()
 
       return directional.map { View(matrix: $0.viewProjection, splitFar: $0.splitFar) }
+    }
+
+    /// bumps the revision of every light whose pages were drawn this frame.
+    func countPageRevisions(drawn: [Int])
+    {
+      var sun = false
+      var lights = Set<Int>()
+      for view in drawn
+      {
+        if view < Self.punctualViewBase
+        {
+          sun = true
+        }
+        else
+        {
+          lights.insert((view - Self.punctualViewBase) / Self.lodCount / Self.facesPerLight)
+        }
+      }
+      if sun { sunPageRevision &+= 1 }
+      for light in lights where light < punctualPageRevisions.count
+      {
+        punctualPageRevisions[light] &+= 1
+      }
+    }
+
+    /// pages restored from the store changed what some light's pages hold, though only back to what was drawn for this scene
+    /// before.
+    func countRestoredPages()
+    {
+      restoredPageRevision &+= 1
     }
   }
 }

@@ -1257,6 +1257,7 @@ extension Akari.ShadowAtlas
     store.stats.restoresShow = !hasDynamicCasters
     if store.stagedCount > 0
     {
+      countRestoredPages()
       // with nothing dynamic to draw over it, a restored page shows this frame without waiting on its view's draw
       let restore = kernels[.storeRestore]
       restore.set(.params, SIMD4<Int32>(Int32(store.stagedCount),
