@@ -78,9 +78,13 @@ struct HdAkariDomeImage
 };
 
 /// reads `path`, null when it can't, free it with `HdAkariFreeDomeImage`
+/// an acescg image turns to the rec.709 primaries akari shades in
 HDAKARI_API
-HdAkariDomeImage *HdAkariLoadDomeImage(std::string const &path, int smallWidth, float sunThreshold,
-                                       float *progress);
+HdAkariDomeImage *HdAkariLoadDomeImage(std::string const &path,
+                                       int smallWidth,
+                                       float sunThreshold,
+                                       float *progress,
+                                       bool acesCg = false);
 
 HDAKARI_API
 void HdAkariFreeDomeImage(HdAkariDomeImage *image);
@@ -91,7 +95,10 @@ constexpr float HdAkariDomeSunThreshold = 10.0f;
 
 /// starts reading `path` in the background for the next `HdAkariLoadDomeImage` of it
 HDAKARI_API
-void HdAkariPrefetchDomeImage(std::string const &path, int smallWidth, float sunThreshold);
+void HdAkariPrefetchDomeImage(std::string const &path,
+                              int smallWidth,
+                              float sunThreshold,
+                              bool acesCg = false);
 
 inline int HdAkariDomeImageWidth(HdAkariDomeImage const *image) { return image->width; }
 inline int HdAkariDomeImageHeight(HdAkariDomeImage const *image) { return image->height; }

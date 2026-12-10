@@ -59,6 +59,7 @@
 #include <thread>
 
 #include "HdAkari/domeImage.h"
+#include "HdAkari/textureAtlas.h"
 
 PXR_NAMESPACE_OPEN_SCOPE
 
@@ -76,14 +77,24 @@ float Component(uint8_t const *p, HioType type, int c)
   }
 }
 
-HdAkariDomeImage *Load(std::string const &path, int smallWidth, float sunThreshold, float *progress);
+HdAkariDomeImage *Load(std::string const &path,
+                       int smallWidth,
+                       float sunThreshold,
+                       float *progress,
+                       bool acesCg);
 
 struct Prefetch
 {
   std::string path;
   int smallWidth = 0;
   float sunThreshold = 0.0f;
+  bool acesCg = false;
   std::shared_future<HdAkariDomeImage *> image;
+
+  bool Matches(std::string const &p, int w, float threshold, bool aces) const
+  {
+    return path == p && smallWidth == w && sunThreshold == threshold && acesCg == aces;
+  }
 };
 
 std::mutex prefetchMutex;
@@ -92,34 +103,34 @@ Prefetch prefetch;
 } // namespace
 
 void
-HdAkariPrefetchDomeImage(std::string const &path, int smallWidth, float sunThreshold)
+HdAkariPrefetchDomeImage(std::string const &path, int smallWidth, float sunThreshold, bool acesCg)
 {
   std::lock_guard<std::mutex> lock(prefetchMutex);
-  if (path.empty() || (prefetch.path == path && prefetch.smallWidth == smallWidth && prefetch.sunThreshold == sunThreshold)) return;
+  if (path.empty() || prefetch.Matches(path, smallWidth, sunThreshold, acesCg)) return;
   if (prefetch.image.valid()) std::thread([image = prefetch.image] { HdAkariFreeDomeImage(image.get()); }).detach();
-  prefetch = {path, smallWidth, sunThreshold,
-              std::async(std::launch::async, [=] { return Load(path, smallWidth, sunThreshold, nullptr); }).share()};
+  prefetch = {path, smallWidth, sunThreshold, acesCg,
+              std::async(std::launch::async, [=] { return Load(path, smallWidth, sunThreshold, nullptr, acesCg); }).share()};
 }
 
 HdAkariDomeImage *
-HdAkariLoadDomeImage(std::string const &path, int smallWidth, float sunThreshold, float *progress)
+HdAkariLoadDomeImage(std::string const &path, int smallWidth, float sunThreshold, float *progress, bool acesCg)
 {
   std::shared_future<HdAkariDomeImage *> image;
   {
     std::lock_guard<std::mutex> lock(prefetchMutex);
-    if (prefetch.path == path && prefetch.smallWidth == smallWidth && prefetch.sunThreshold == sunThreshold) {
+    if (prefetch.Matches(path, smallWidth, sunThreshold, acesCg)) {
       image = std::move(prefetch.image);
       prefetch = {};
     }
   }
 
-  return image.valid() ? image.get() : Load(path, smallWidth, sunThreshold, progress);
+  return image.valid() ? image.get() : Load(path, smallWidth, sunThreshold, progress, acesCg);
 }
 
 namespace {
 
 HdAkariDomeImage *
-Load(std::string const &path, int smallWidth, float sunThreshold, float *progress)
+Load(std::string const &path, int smallWidth, float sunThreshold, float *progress, bool acesCg)
 {
   HioImageSharedPtr image = HioImage::OpenForReading(path, 0, 0, HioImage::SourceColorSpace::Raw);
   if (!image) return nullptr;
@@ -169,15 +180,24 @@ Load(std::string const &path, int smallWidth, float sunThreshold, float *progres
     d[2] = std::sin(theta) * std::sin(a);
   };
 
+  // the linear rec.709 color of a texel, an acescg map turns to the primaries akari shades in
+  auto texel = [&](uint8_t const *p, float rgb[3]) {
+    for (int c = 0; c < 3; ++c) rgb[c] = Component(p, type, std::min(c, comps - 1));
+    if (!acesCg) return;
+
+    const GfVec3f converted = HdAkariAcesCgToRec709(GfVec3f(rgb[0], rgb[1], rgb[2]));
+    for (int c = 0; c < 3; ++c) rgb[c] = converted[c];
+  };
+
   // only the brightest source is the sun, other bright sources like a studio's second softbox stay in the map
   double peak[3] = {0, 1, 0};
   if (sunThreshold > 0.0f) {
     float brightest = 0.0f;
     for (int y = 0; y < h; ++y) {
       for (int x = 0; x < w; ++x) {
-        uint8_t const *p = raw.data() + (size_t(y) * w + x) * texelBytes;
-        const float lum = 0.2126f * Component(p, type, 0) + 0.7152f * Component(p, type, std::min(1, comps - 1))
-                        + 0.0722f * Component(p, type, std::min(2, comps - 1));
+        float rgb[3];
+        texel(raw.data() + (size_t(y) * w + x) * texelBytes, rgb);
+        const float lum = 0.2126f * rgb[0] + 0.7152f * rgb[1] + 0.0722f * rgb[2];
         if (lum > brightest) {
           brightest = lum;
           direction(x, y, w, h, peak);
@@ -194,9 +214,8 @@ Load(std::string const &path, int smallWidth, float sunThreshold, float *progres
     const double omega = (2.0 * pi / w) * (pi / h) * std::sin(theta);
     for (int x = 0; x < w; ++x)
     {
-      uint8_t const *p = raw.data() + (size_t(y) * w + x) * texelBytes;
       float rgb[3];
-      for (int c = 0; c < 3; ++c) rgb[c] = Component(p, type, std::min(c, comps - 1));
+      texel(raw.data() + (size_t(y) * w + x) * texelBytes, rgb);
       if (x / f < ow)
       {
         for (int c = 0; c < 3; ++c) row[size_t(x / f) * 3 + c] += rgb[c];

@@ -40,21 +40,27 @@
 #if __has_include(<pxr/pxrns.h>)
 # include <pxr/pxrns.h>
 # include <Tf/staticTokens.h>
+# include <Tf/stringUtils.h>
 # include <Hd/changeTracker.h>
 # include <Hd/light.h>
+# include <Hd/material.h>
 # include <Hd/sceneDelegate.h>
 # include <Hd/tokens.h>
 # include <Sdf/assetPath.h>
+# include <UsdLux/blackbody.h>
 # include <Vt/array.h>
 # include <Vt/value.h>
 #else
 # include <pxr/pxr.h>
 # include <pxr/base/tf/staticTokens.h>
+# include <pxr/base/tf/stringUtils.h>
 # include <pxr/imaging/hd/changeTracker.h>
 # include <pxr/imaging/hd/light.h>
+# include <pxr/imaging/hd/material.h>
 # include <pxr/imaging/hd/sceneDelegate.h>
 # include <pxr/imaging/hd/tokens.h>
 # include <pxr/usd/sdf/assetPath.h>
+# include <pxr/usd/usdLux/blackbody.h>
 # include <pxr/base/vt/array.h>
 # include <pxr/base/vt/value.h>
 #endif
@@ -67,28 +73,87 @@
 #include "HdAkari/domeImage.h"
 #include "HdAkari/renderParam.h"
 #include "HdAkari/scene.h"
+#include "HdAkari/textureAtlas.h"
 
 PXR_NAMESPACE_OPEN_SCOPE
 
 TF_DEFINE_PRIVATE_TOKENS(_tokens,
   ((hero, "akari:hero"))
+  ((karmaContribs, "karma:light:contribs"))
   ((lightCameraVisible, "akari:light:cameraVisible"))
   ((lightProbes, "akari:light:probes"))
+  ((lightRefractionVisible, "akari:light:refractionVisible"))
   ((primvarsLightCameraVisible, "primvars:akari:light:cameraVisible"))
   ((primvarsLightProbes, "primvars:akari:light:probes"))
+  ((primvarsLightRefractionVisible, "primvars:akari:light:refractionVisible"))
+  ((primvarsRiVisibilityCamera, "primvars:ri:attributes:visibility:camera"))
+  ((riVisibleInRefractionPath, "ri:light:visibleInRefractionPath"))
+  ((textureColorSpace, "colorSpace:texture:file"))
   ((userPropertiesAkariHero, "userProperties:akari_hero"))
 );
 
 namespace {
 
-/// whether the camera sees a light, its `akari:light:cameraVisible` or that primvar, true when neither is authored
+/// returns whether the camera sees a light from the akari or renderman visibility, true when neither is authored
 bool CameraVisible(HdSceneDelegate *sceneDelegate, SdfPath const &id)
 {
-  for (TfToken const &name : {_tokens->primvarsLightCameraVisible, _tokens->lightCameraVisible}) {
+  for (TfToken const &name : {_tokens->primvarsLightCameraVisible, _tokens->lightCameraVisible,
+                              _tokens->primvarsRiVisibilityCamera}) {
     const VtValue v = sceneDelegate->GetLightParamValue(id, name);
     if (v.IsHolding<bool>()) return v.UncheckedGet<bool>();
     if (v.IsHolding<int>()) return v.UncheckedGet<int>() != 0;
     if (v.IsHolding<VtArray<bool>>() && !v.UncheckedGet<VtArray<bool>>().empty()) return v.UncheckedGet<VtArray<bool>>()[0];
+  }
+
+  return true;
+}
+
+/// returns a light input usdimaging hands over in the light's own network, which holds renderer inputs its params leave out
+VtValue LightNetworkParam(HdSceneDelegate *sceneDelegate,
+                          SdfPath const &id,
+                          TfToken const &name)
+{
+  const VtValue resource = sceneDelegate->GetMaterialResource(id);
+  if (!resource.IsHolding<HdMaterialNetworkMap>()) return VtValue();
+
+  for (auto const &terminal : resource.UncheckedGet<HdMaterialNetworkMap>().map) {
+    for (HdMaterialNode const &node : terminal.second.nodes) {
+      const auto found = node.parameters.find(name);
+      if (found != node.parameters.end()) return found->second;
+    }
+  }
+
+  return VtValue();
+}
+
+/// returns a light input from its params, or from its own network when the params leave it out
+VtValue LightInput(HdSceneDelegate *sceneDelegate,
+                   SdfPath const &id,
+                   TfToken const &name)
+{
+  const VtValue value = sceneDelegate->GetLightParamValue(id, name);
+  return value.IsEmpty() ? LightNetworkParam(sceneDelegate, id, name) : value;
+}
+
+/// returns whether a light shows through glass from the akari, renderman or karma setting, true when none is authored
+bool RefractionVisible(HdSceneDelegate *sceneDelegate,
+                       SdfPath const &id)
+{
+  for (TfToken const &name : {_tokens->primvarsLightRefractionVisible,
+                              _tokens->lightRefractionVisible,
+                              _tokens->riVisibleInRefractionPath}) {
+    const VtValue v = LightInput(sceneDelegate, id, name);
+    if (v.IsHolding<bool>()) return v.UncheckedGet<bool>();
+    if (v.IsHolding<int>()) return v.UncheckedGet<int>() != 0;
+    if (v.IsHolding<VtArray<bool>>() && !v.UncheckedGet<VtArray<bool>>().empty()) return v.UncheckedGet<VtArray<bool>>()[0];
+  }
+
+  // karma lists the paths a light leaves out, a minus refract among them hides it from glass
+  const VtValue contribs = LightInput(sceneDelegate, id, _tokens->karmaContribs);
+  if (contribs.IsHolding<std::string>()) {
+    for (std::string const &word : TfStringTokenize(contribs.UncheckedGet<std::string>())) {
+      if (word == "-refract") return false;
+    }
   }
 
   return true;
@@ -103,6 +168,34 @@ bool ViewerHeadlight(HdSceneDelegate *sceneDelegate, SdfPath const &id)
   static const std::string glf = "GlfSimpleLight";
   const std::string type = params.GetTypeName();
   return type.size() >= glf.size() && type.compare(type.size() - glf.size(), glf.size(), glf) == 0;
+}
+
+/// whether a light's texture is tagged acescg, usdimaging hands the tag over in the light's own network
+bool TextureAcesCg(HdSceneDelegate *sceneDelegate, SdfPath const &id)
+{
+  // light images are read as linear data, so only a linear ap1 space turns its primaries
+  const VtValue value = LightNetworkParam(sceneDelegate, id, _tokens->textureColorSpace);
+  const std::string space = value.IsHolding<TfToken>() ? value.UncheckedGet<TfToken>().GetString()
+                          : value.IsHolding<std::string>() ? value.UncheckedGet<std::string>()
+                                                           : std::string();
+  return HdAkariHasAp1Primaries(space) && !TfStringStartsWith(space, "srgb");
+}
+
+/// a light's color tinted by its blackbody temperature when that is enabled, as usdlux multiplies the two
+GfVec3f LightColor(HdSceneDelegate *sceneDelegate, SdfPath const &id)
+{
+  const VtValue colorVal = sceneDelegate->GetLightParamValue(id, HdLightTokens->color);
+  GfVec3f color = colorVal.IsHolding<GfVec3f>() ? colorVal.UncheckedGet<GfVec3f>() : GfVec3f(1.0f);
+
+  const VtValue enabled = sceneDelegate->GetLightParamValue(id, HdLightTokens->enableColorTemperature);
+  if (enabled.IsHolding<bool>() && enabled.UncheckedGet<bool>())
+  {
+    const VtValue kelvin = sceneDelegate->GetLightParamValue(id, HdLightTokens->colorTemperature);
+    const float temperature = kelvin.IsHolding<float>() ? kelvin.UncheckedGet<float>() : 6500.0f;
+    color = GfCompMult(color, UsdLuxBlackbodyTemperatureAsRgb(temperature));
+  }
+
+  return color;
 }
 
 }
@@ -141,6 +234,7 @@ HdAkariLight::Sync(HdSceneDelegate *sceneDelegate,
     dome.transform = sceneDelegate->GetTransform(id);
     dome.visible = sceneDelegate->GetVisible(id);
     dome.cameraVisible = CameraVisible(sceneDelegate, id);
+    dome.refractionVisible = RefractionVisible(sceneDelegate, id);
 
     const VtValue intensity = sceneDelegate->GetLightParamValue(id, HdLightTokens->intensity);
     if (intensity.IsHolding<float>())
@@ -154,19 +248,18 @@ HdAkariLight::Sync(HdSceneDelegate *sceneDelegate,
       dome.exposure = exposure.UncheckedGet<float>();
     }
 
-    const VtValue color = sceneDelegate->GetLightParamValue(id, HdLightTokens->color);
-    if (color.IsHolding<GfVec3f>())
-    {
-      const GfVec3f c = color.UncheckedGet<GfVec3f>();
-      dome.colorR = c[0]; dome.colorG = c[1]; dome.colorB = c[2];
-    }
+    const GfVec3f domeColor = LightColor(sceneDelegate, id);
+    dome.colorR = domeColor[0];
+    dome.colorG = domeColor[1];
+    dome.colorB = domeColor[2];
 
     const VtValue file = sceneDelegate->GetLightParamValue(id, HdLightTokens->textureFile);
     if (file.IsHolding<SdfAssetPath>())
     {
       const SdfAssetPath &asset = file.UncheckedGet<SdfAssetPath>();
       dome.textureFile = asset.GetResolvedPath().empty() ? asset.GetAssetPath() : asset.GetResolvedPath();
-      HdAkariPrefetchDomeImage(dome.textureFile, HdAkariDomeSmallWidth, HdAkariDomeSunThreshold);
+      dome.textureAcesCg = TextureAcesCg(sceneDelegate, id);
+      HdAkariPrefetchDomeImage(dome.textureFile, HdAkariDomeSmallWidth, HdAkariDomeSunThreshold, dome.textureAcesCg);
     }
     
     scene->UpdateDome(std::move(dome));
@@ -188,18 +281,17 @@ HdAkariLight::Sync(HdSceneDelegate *sceneDelegate,
     distant.id = id;
     distant.transform = sceneDelegate->GetTransform(id);
     distant.visible = sceneDelegate->GetVisible(id);
+    distant.refractionVisible = RefractionVisible(sceneDelegate, id);
     const VtValue intensity = sceneDelegate->GetLightParamValue(id, HdLightTokens->intensity);
     if (intensity.IsHolding<float>()) distant.intensity = intensity.UncheckedGet<float>();
     const VtValue exposure = sceneDelegate->GetLightParamValue(id, HdLightTokens->exposure);
     if (exposure.IsHolding<float>()) distant.exposure = exposure.UncheckedGet<float>();
     const VtValue angle = sceneDelegate->GetLightParamValue(id, HdLightTokens->angle);
     if (angle.IsHolding<float>()) distant.angle = angle.UncheckedGet<float>();
-    const VtValue color = sceneDelegate->GetLightParamValue(id, HdLightTokens->color);
-    if (color.IsHolding<GfVec3f>())
-    {
-      const GfVec3f c = color.UncheckedGet<GfVec3f>();
-      distant.colorR = c[0]; distant.colorG = c[1]; distant.colorB = c[2];
-    }
+    const GfVec3f distantColor = LightColor(sceneDelegate, id);
+    distant.colorR = distantColor[0];
+    distant.colorG = distantColor[1];
+    distant.colorB = distantColor[2];
 
     // intensity is the luminance of its disk, normalized or not, as RenderMan's distant light has no normalize.
     const float halfAngle = std::clamp(distant.angle * float(M_PI) / 360.0f, 0.0f, float(M_PI));
@@ -231,14 +323,10 @@ HdAkariLight::Sync(HdSceneDelegate *sceneDelegate,
     data.exposure = exposureVal.UncheckedGet<float>();
   }
 
-  const VtValue colorVal = sceneDelegate->GetLightParamValue(id, HdLightTokens->color);
-  if (colorVal.IsHolding<GfVec3f>())
-  {
-    const GfVec3f color = colorVal.UncheckedGet<GfVec3f>();
-    data.colorR = color[0];
-    data.colorG = color[1];
-    data.colorB = color[2];
-  }
+  const GfVec3f color = LightColor(sceneDelegate, id);
+  data.colorR = color[0];
+  data.colorG = color[1];
+  data.colorB = color[2];
 
   const VtValue diffuseVal = sceneDelegate->GetLightParamValue(id, HdLightTokens->diffuse);
   if (diffuseVal.IsHolding<float>())
@@ -282,14 +370,67 @@ HdAkariLight::Sync(HdSceneDelegate *sceneDelegate,
     data.width = data.height = data.radius * std::sqrt(float(M_PI));
     data.radius *= 0.5f;
   }
-  else if (_type == HdPrimTypeTokens->rectLight)
+
+  // scales the width and height of a flat light by its transform so a scaled softbox stays large
+  float flatScale = 1.0f;
+  if (_type == HdPrimTypeTokens->diskLight || _type == HdPrimTypeTokens->rectLight)
+  {
+    const GfMatrix4d xf = sceneDelegate->GetTransform(id);
+    flatScale = float(GfVec3d(xf[0][0], xf[0][1], xf[0][2]).GetLength() * GfVec3d(xf[1][0], xf[1][1], xf[1][2]).GetLength());
+    data.radius *= std::sqrt(flatScale);
+    area *= flatScale;
+  }
+  if (_type == HdPrimTypeTokens->rectLight)
   {
     const VtValue widthVal = sceneDelegate->GetLightParamValue(id, HdLightTokens->width);
     const VtValue heightVal = sceneDelegate->GetLightParamValue(id, HdLightTokens->height);
     data.width = widthVal.IsHolding<float>() ? widthVal.UncheckedGet<float>() : 1.0f;
     data.height = heightVal.IsHolding<float>() ? heightVal.UncheckedGet<float>() : 1.0f;
-    area = data.width * data.height;
+    area = data.width * data.height * flatScale;
     data.radius = std::sqrt(area / (4.0f * float(M_PI)));
+
+    // a textured rect emits its color times the texture, akari spreads the texture's mean over the whole rect
+    const VtValue file = sceneDelegate->GetLightParamValue(id, HdLightTokens->textureFile);
+    if (file.IsHolding<SdfAssetPath>())
+    {
+      const SdfAssetPath &asset = file.UncheckedGet<SdfAssetPath>();
+      const std::string path = asset.GetResolvedPath().empty() ? asset.GetAssetPath() : asset.GetResolvedPath();
+      if (!path.empty())
+      {
+        const GfVec3f texture = HdAkariImageMeanColor(path, GfVec3f(1.0f));
+        const GfVec3f mean = TextureAcesCg(sceneDelegate, id) ? HdAkariAcesCgToRec709(texture) : texture;
+        data.colorR *= mean[0];
+        data.colorG *= mean[1];
+        data.colorB *= mean[2];
+      }
+    }
+  }
+
+  // the shaping api only answers when applied, a light without it emits everywhere it otherwise would
+  const VtValue coneVal = sceneDelegate->GetLightParamValue(id, HdLightTokens->shapingConeAngle);
+  if (coneVal.IsHolding<float>()) data.coneAngle = std::clamp(coneVal.UncheckedGet<float>(), 0.0f, 180.0f);
+  const VtValue softnessVal = sceneDelegate->GetLightParamValue(id, HdLightTokens->shapingConeSoftness);
+  if (softnessVal.IsHolding<float>()) data.coneSoftness = std::clamp(softnessVal.UncheckedGet<float>(), 0.0f, 1.0f);
+  const VtValue focusVal = sceneDelegate->GetLightParamValue(id, HdLightTokens->shapingFocus);
+  if (focusVal.IsHolding<float>()) data.focus = std::max(focusVal.UncheckedGet<float>(), 0.0f);
+  const VtValue tintVal = sceneDelegate->GetLightParamValue(id, HdLightTokens->shapingFocusTint);
+  if (tintVal.IsHolding<GfVec3f>())
+  {
+    const GfVec3f tint = tintVal.UncheckedGet<GfVec3f>();
+    data.focusTintR = tint[0];
+    data.focusTintG = tint[1];
+    data.focusTintB = tint[2];
+  }
+
+  const VtValue shadowEnableVal = sceneDelegate->GetLightParamValue(id, HdLightTokens->shadowEnable);
+  if (shadowEnableVal.IsHolding<bool>()) data.shadowEnable = shadowEnableVal.UncheckedGet<bool>();
+  const VtValue shadowColorVal = sceneDelegate->GetLightParamValue(id, HdLightTokens->shadowColor);
+  if (shadowColorVal.IsHolding<GfVec3f>())
+  {
+    const GfVec3f shadowColor = shadowColorVal.UncheckedGet<GfVec3f>();
+    data.shadowColorR = shadowColor[0];
+    data.shadowColorG = shadowColor[1];
+    data.shadowColorB = shadowColor[2];
   }
 
   // a normalized light's intensity is its power, spread over its surface.
@@ -310,6 +451,7 @@ HdAkariLight::Sync(HdSceneDelegate *sceneDelegate,
   }
 
   data.cameraVisible = CameraVisible(sceneDelegate, id);
+  data.refractionVisible = RefractionVisible(sceneDelegate, id);
 
   for (TfToken const &name : {_tokens->primvarsLightProbes, _tokens->lightProbes})
   {
