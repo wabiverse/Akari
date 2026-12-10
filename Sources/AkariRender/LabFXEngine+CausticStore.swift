@@ -1,0 +1,480 @@
+/* -----------------------------------------------------------------
+ * :: :  A  K  A  R  I  :                                         ::
+ * -----------------------------------------------------------------
+ * Redistribution  and  use  in  source  and  binary  forms, with or
+ * without  modification,  are permitted provided that the following
+ * conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions  in  binary  form  must  reproduce  the  above
+ *    copyright  notice,  this  list of conditions and the following
+ *    disclaimer   in   the  documentation  and/or  other  materials
+ *    provided with the distribution.
+ *
+ * 3. Neither the name of  the copyright holder nor the names of its
+ *    contributors  may  be  used  to  endorse  or  promote products
+ *    derived  from  this  software  without  specific prior written
+ *    permission.
+ *
+ * THIS   SOFTWARE   IS   PROVIDED  BY  THE  COPYRIGHT  HOLDERS  AND
+ * CONTRIBUTORS  "AS  IS"  AND  ANY  EXPRESS  OR IMPLIED WARRANTIES,
+ * INCLUDING,   BUT  NOT  LIMITED  TO,  THE  IMPLIED  WARRANTIES  OF
+ * MERCHANTABILITY   AND   FITNESS  FOR  A  PARTICULAR  PURPOSE  ARE
+ * DISCLAIMED.   IN   NO   EVENT   SHALL  THE  COPYRIGHT  HOLDER  OR
+ * CONTRIBUTORS  BE  LIABLE  FOR  ANY  DIRECT, INDIRECT, INCIDENTAL,
+ * SPECIAL,  EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+ * LIMITED  TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF
+ * USE,  DATA,  OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED
+ * AND  ON  ANY  THEORY  OF  LIABILITY,  WHETHER IN CONTRACT, STRICT
+ * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
+ * ANY  WAY  OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
+ *
+ *                               Copyright (C) 2026 Wabi Foundation.
+ *                                              All rights reserved.
+ * -----------------------------------------------------------------
+ *  . x x x . o o o . x x x . : : : .    o  x  o    . : : : .
+ * ----------------------------------------------------------------- */
+
+import AkariCore
+import Foundation
+import LabGL
+
+extension Akari.LabFXEngine
+{
+  /// keeps each glass light's finished caustic tile on disk once a still scene settles, and streams it back through staging buffers
+  /// instead of tracing it again. It uses the same capture and restore path as the glass maps.
+  final class CausticStore
+  {
+    /// bumped whenever the caustics are traced or drawn differently, so that older files are never read.
+    static let version: UInt64 = 1
+    /// the number of frames a tile must stay finished before it is written, so a tile that is traced again every frame never goes
+    /// to disk.
+    static let settleFrames = 2
+    /// the number of frames a capture waits for the gpu to finish before its buffer is read.
+    static let captureDelay = 3
+    /// the most tiles captured in one frame.
+    static let capturesPerFrame = 2
+
+    static var texels: Int
+    {
+      Akari.RenderGraph.GlassAtlas.tile * Akari.RenderGraph.GlassAtlas.tile
+    }
+
+    /// the bytes each texel takes: the caustic as four half floats, then its weighted distance from the light as one float.
+    static let texelBytes = 12
+
+    static var tileBytes: Int
+    {
+      texels * texelBytes
+    }
+
+    fileprivate enum Kernel: Akari.ComputeKernelName
+    {
+      case capture
+      case restore
+
+      static let label = "caustic-store"
+      var glsl: String
+      {
+        ""
+      }
+
+      var msl: String
+      {
+        switch self
+        {
+          case .capture: CausticStore.captureMSL
+          case .restore: CausticStore.restoreMSL
+        }
+      }
+
+      var threadgroup: SIMD3<Int>
+      {
+        SIMD3(16, 16, 1)
+      }
+    }
+
+    /// a tile copied into a buffer that the cpu reads once the gpu is done with it.
+    private final class Write: @unchecked Sendable
+    {
+      let key: UInt64
+      let url: URL
+      let buffer: GLuint
+      let frame: Int
+      var started = false
+      private let lock = NSLock()
+      private var finished = false
+
+      init(key: UInt64,
+           url: URL,
+           buffer: GLuint,
+           frame: Int)
+      {
+        self.key = key
+        self.url = url
+        self.buffer = buffer
+        self.frame = frame
+      }
+
+      var done: Bool
+      {
+        lock.withLock { finished }
+      }
+
+      func finish()
+      {
+        lock.withLock { finished = true }
+      }
+    }
+
+    private struct Bytes: @unchecked Sendable
+    {
+      let pointer: UnsafeMutableRawPointer
+    }
+
+    private var kernels = Akari.ComputeKernels<Kernel>()
+    private var failed = false
+    private var frame = 0
+    private var writes: [Write] = []
+    private let writing = DispatchGroup()
+    private let queue = DispatchQueue(label: "foundation.wabi.akari.caustic-store",
+                                      qos: .utility)
+
+    /// the static scene whose folder the files are written to.
+    private(set) var sceneKey: UInt64 = 0
+    /// the keys whose files are complete on disk. A write is only added once its file has been renamed into place.
+    private var ready: Set<UInt64> = []
+    /// the keys captured once during this run, so a write that failed is not retried every frame.
+    private var attempted: Set<UInt64> = []
+    private var clears = 0
+    /// the tiles that this frame's store pass copies out of the atlas.
+    private(set) var pending: [(key: UInt64, tile: Int)] = []
+    /// the tiles streamed into buffers this frame. The store pass copies them into the atlas before any sample adds to them.
+    private(set) var staged: [(tile: Int, buffer: GLuint)] = []
+    /// the copied buffers, kept until the frames that read them are done.
+    private var retired: [(buffer: GLuint, frame: Int)] = []
+
+    private(set) var loadedTiles = 0
+    private(set) var writtenTiles = 0
+
+    func precompileShaders()
+    {
+      guard kernels.isEmpty, !failed else { return }
+      kernels = .precompile()
+    }
+
+    private func prepare() -> Bool
+    {
+      if failed { return false }
+      precompileShaders()
+      if !kernels.allBuilt
+      {
+        guard kernels.wait().isEmpty
+        else
+        {
+          Akari.Log.error("glass", "caustic store kernel failed to compile, glass caustics are traced every time")
+          failed = true
+          return false
+        }
+      }
+
+      return true
+    }
+
+    static func url(_ key: UInt64,
+                    scene: UInt64) -> URL
+    {
+      Akari.ShadowAtlas.storeFolder(for: scene).appendingPathComponent(String(format: "caustic-%016llx", key))
+    }
+
+    /// starts over for a different static scene.
+    func open(scene: UInt64)
+    {
+      guard scene != sceneKey else { return }
+      sceneKey = scene
+      ready = []
+      attempted = []
+    }
+
+    /// clearing the cache in the preferences removes the open scene's caustic files as well.
+    func clear(requests: Int)
+    {
+      guard requests != clears else { return }
+      clears = requests
+      ready = []
+      attempted = []
+      guard sceneKey != 0 else { return }
+      let folder = Akari.ShadowAtlas.storeFolder(for: sceneKey)
+      for url in (try? FileManager.default.contentsOfDirectory(at: folder,
+                                                               includingPropertiesForKeys: nil)) ?? []
+        where url.lastPathComponent.hasPrefix("caustic-")
+      {
+        try? FileManager.default.removeItem(at: url)
+      }
+    }
+
+    /// whether a key's file is complete on disk, written either during this run or an earlier one.
+    func exists(_ key: UInt64) -> Bool
+    {
+      guard sceneKey != 0 else { return false }
+      if ready.contains(key) { return true }
+      guard FileManager.default.fileExists(atPath: Self.url(key, scene: sceneKey).path) else { return false }
+      ready.insert(key)
+      return true
+    }
+
+    /// streams each tile's file into its own staging buffer. The store pass copies them into the atlas once the gpu has them.
+    func load(_ tiles: [(key: UInt64, tile: Int)]) -> Bool
+    {
+      guard !tiles.isEmpty, prepare() else { return false }
+
+      var files: [GLuint] = []
+      var buffers: [(tile: Int, buffer: GLuint)] = []
+      defer { files.forEach { gl.closeIOFile($0) } }
+      let discard = { buffers.forEach { gl.deleteBuffer($0.buffer) } }
+      for (key, tile) in tiles
+      {
+        let url = Self.url(key, scene: sceneKey)
+        let file = gl.openIOFile(url.path)
+        guard file != 0
+        else
+        {
+          discard()
+          return false
+        }
+        files.append(file)
+
+        let buffer = gl.createBuffer(usage: LGL_BUFFER_COMPUTE_READ,
+                                     sizeBytes: GLsizei(Self.tileBytes))
+        guard buffer != 0
+        else
+        {
+          discard()
+          return false
+        }
+        buffers.append((tile, buffer))
+
+        gl.ioLoad(file: file,
+                  offset: 0,
+                  buffer: buffer,
+                  bufferOffset: 0,
+                  size: UInt64(Self.tileBytes))
+        Akari.CacheFolder.touch(url)
+      }
+
+      let ticket = gl.ioCommit()
+      guard ticket != 0
+      else
+      {
+        discard()
+        return false
+      }
+      gl.ioWaitGPU(ticket)
+      staged += buffers
+      loadedTiles += tiles.count
+      return true
+    }
+
+    /// copies the tiles streamed in this frame into the caustic atlas. The store pass runs this before any sample adds to them.
+    func restore(_ caustic: (color: GLuint, depth: GLuint))
+    {
+      defer { staged = [] }
+      guard !staged.isEmpty else { return }
+      guard caustic.color != 0, caustic.depth != 0, prepare()
+      else
+      {
+        staged.forEach { gl.deleteBuffer($0.buffer) }
+        return
+      }
+
+      let kernel = kernels[.restore]
+      for (tile, buffer) in staged
+      {
+        let origin = Akari.RenderGraph.GlassAtlas.origin(tile)
+        kernel.set(.params, SIMD4<Int32>(Int32(origin.x),
+                                         Int32(origin.y),
+                                         0,
+                                         0))
+        kernel.bind(buffer)
+        kernel.image(caustic.color,
+                     at: 0,
+                     format: GLenum(GL_RGBA16F))
+        kernel.image(caustic.depth,
+                     at: 1,
+                     format: GLenum(GL_R32F))
+        let groups = Akari.RenderGraph.GlassAtlas.tile / 16
+        kernel.dispatch(groups, groups)
+        retired.append((buffer, frame))
+      }
+    }
+
+    /// picks the finished tiles that this frame's store pass copies out, which are the ones with no file yet.
+    func queue(_ tiles: [(key: UInt64, tile: Int)])
+    {
+      pending = []
+      let busy = Set(writes.map(\.key))
+      for (key, tile) in tiles where key != 0
+        && !attempted.contains(key)
+        && !busy.contains(key)
+        && !exists(key)
+      {
+        attempted.insert(key)
+        pending.append((key, tile))
+        if pending.count == Self.capturesPerFrame { break }
+      }
+    }
+
+    /// copies the pending tiles into buffers. The store pass runs this while the atlas still holds them finished.
+    func capture(_ caustic: (color: GLuint, depth: GLuint))
+    {
+      defer { pending = [] }
+      guard !pending.isEmpty, sceneKey != 0, caustic.color != 0, caustic.depth != 0, prepare() else { return }
+
+      let kernel = kernels[.capture]
+      for (key, tile) in pending
+      {
+        let buffer = gl.createBuffer(usage: LGL_BUFFER_COMPUTE_WRITE | LGL_BUFFER_MAP_READ,
+                                     sizeBytes: GLsizei(Self.tileBytes))
+        guard buffer != 0 else { return }
+
+        let origin = Akari.RenderGraph.GlassAtlas.origin(tile)
+        kernel.set(.params, SIMD4<Int32>(Int32(origin.x),
+                                         Int32(origin.y),
+                                         0,
+                                         0))
+        kernel.bind(buffer)
+        kernel.sample(caustic.color, at: 0)
+        kernel.sample(caustic.depth, at: 1)
+        let groups = Akari.RenderGraph.GlassAtlas.tile / 16
+        kernel.dispatch(groups, groups)
+
+        writes.append(Write(key: key,
+                            url: Self.url(key, scene: sceneKey),
+                            buffer: buffer,
+                            frame: frame))
+      }
+    }
+
+    /// hands the captures the gpu has finished to the disk, and frees the buffers that were already written.
+    func flush()
+    {
+      frame += 1
+      retired.removeAll
+      { old in
+        guard frame - old.frame >= Self.captureDelay else { return false }
+        gl.deleteBuffer(old.buffer)
+        return true
+      }
+      writes.removeAll
+      { write in
+        // the file is only renamed into place once it is complete, so it streams in from the next frame on.
+        if write.done
+        {
+          gl.unmapBuffer(write.buffer)
+          gl.deleteBuffer(write.buffer)
+          if exists(write.key) { writtenTiles += 1 }
+          return true
+        }
+
+        guard !write.started, frame - write.frame >= Self.captureDelay else { return false }
+        guard let pointer = gl.mapBuffer(write.buffer)
+        else
+        {
+          gl.deleteBuffer(write.buffer)
+          return true
+        }
+
+        write.started = true
+        let bytes = Bytes(pointer: pointer)
+        writing.enter()
+        queue.async
+        { [writing] in
+          defer
+          {
+            write.finish()
+            writing.leave()
+          }
+
+          let folder = write.url.deletingLastPathComponent()
+          try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+          let temporary = write.url.appendingPathExtension("partial")
+          let data = Data(bytesNoCopy: bytes.pointer,
+                          count: Self.tileBytes,
+                          deallocator: .none)
+          guard (try? data.write(to: temporary)) != nil else { return }
+          _ = rename(temporary.path, write.url.path)
+        }
+        return false
+      }
+    }
+
+    func release()
+    {
+      writing.wait()
+      for write in writes
+      {
+        if write.started { gl.unmapBuffer(write.buffer) }
+        gl.deleteBuffer(write.buffer)
+      }
+      writes = []
+      pending = []
+      for buffer in staged.map(\.buffer) + retired.map(\.buffer)
+      {
+        gl.deleteBuffer(buffer)
+      }
+      staged = []
+      retired = []
+      kernels.release()
+    }
+
+    /// copies one tile of the caustic atlas into a buffer, with the caustic's half floats first and then its distances, in tightly
+    /// packed rows.
+    private static let captureMSL = #"""
+      #include <metal_stdlib>
+      using namespace metal;
+      struct U { int4 params; };
+
+      kernel void compute_main(constant U& u [[buffer(0)]],
+                               device uchar* out [[buffer(1)]],
+                               texture2d<float> caustic [[texture(0)]],
+                               texture2d<float> depth [[texture(1)]],
+                               uint2 gid [[thread_position_in_grid]])
+      {
+        const uint side = \#(Akari.RenderGraph.GlassAtlas.tile);
+        if (gid.x >= side || gid.y >= side) return;
+        const uint n = side * side;
+        uint i = gid.y * side + gid.x;
+        uint2 t = uint2(u.params.xy) + gid;
+
+        ((device half4*)(out))[i] = half4(caustic.read(t));
+        ((device float*)(out + n * 8))[i] = depth.read(t).x;
+      }
+      """#
+
+    /// writes one tile of the caustic atlas back from a buffer laid out the same way as a capture.
+    private static let restoreMSL = #"""
+      #include <metal_stdlib>
+      using namespace metal;
+      struct U { int4 params; };
+
+      kernel void compute_main(constant U& u [[buffer(0)]],
+                               const device uchar* in [[buffer(1)]],
+                               texture2d<float, access::write> caustic [[texture(0)]],
+                               texture2d<float, access::write> depth [[texture(1)]],
+                               uint2 gid [[thread_position_in_grid]])
+      {
+        const uint side = \#(Akari.RenderGraph.GlassAtlas.tile);
+        if (gid.x >= side || gid.y >= side) return;
+        const uint n = side * side;
+        uint i = gid.y * side + gid.x;
+        uint2 t = uint2(u.params.xy) + gid;
+
+        caustic.write(float4(((const device half4*)(in))[i]), t);
+        depth.write(float4(((const device float*)(in + n * 8))[i]), t);
+      }
+      """#
+  }
+}

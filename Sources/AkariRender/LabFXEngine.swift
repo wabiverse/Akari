@@ -130,12 +130,8 @@ public extension Akari
       .transparentBehind,
     ]
 
-    /// the caustics are splatted over the frame and read back through a wide disc, so finer than half size is lost in the blur anyway
+    /// the traces whose results are read back through a blur run at half size, since finer detail would be lost in the blur anyway.
     private static let halfRenderBuffers: [Buffer] = [
-      .glassSunCaustic,
-      .glassLocalCaustic,
-      .glassCausticAccum,
-      .glassCausticHistory,
       .ssgiPrep,
       .ssgiPyramid,
       .ssgi,
@@ -218,6 +214,7 @@ public extension Akari
     let glassMaps = GlassMaps()
     let glassCaustics = GlassCaustics()
     let glassStore = GlassStore()
+    let causticStore = CausticStore()
     let waterCaustics = WaterCaustics()
     let ocean = Ocean()
     /// whether the open sea's waves are on, how steep, and their slope variance, as the water shaders read it
@@ -594,6 +591,7 @@ public extension Akari
       glassMaps.precompileShaders()
       glassCaustics.precompileShaders()
       glassStore.precompileShaders()
+      causticStore.precompileShaders()
       waterCaustics.precompileShaders()
       ocean.precompileShaders()
 
@@ -616,6 +614,7 @@ public extension Akari
       glassMaps.release()
       glassCaustics.release()
       glassStore.release()
+      causticStore.release()
       waterCaustics.release()
       ocean.release()
       if transparency.glassLights != 0 { gl.deleteTextures(count: 1, textures: &transparency.glassLights) }
