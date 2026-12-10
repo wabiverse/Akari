@@ -44,7 +44,7 @@ import simd
 extension Kraken
 {
   /// the sculpting brushes, each with its icon and key
-  enum SculptBrush: String, CaseIterable, Sendable
+  enum SculptBrush: String, CaseIterable
   {
     case draw = "Draw"
     case clay = "Clay"
@@ -112,9 +112,14 @@ extension Kraken
     {
       switch self
       {
-        case .grab, .snake, .blob, .tube: 1
+        case .grab,
+             .snake,
+             .blob,
+             .tube: 1
         case .smooth: 0.6
-        case .paint, .mask, .pencil: 0.8
+        case .paint,
+             .mask,
+             .pencil: 0.8
         default: 0.5
       }
     }
@@ -130,7 +135,8 @@ extension Kraken
     {
       switch self
       {
-        case .tube, .snake: 0.05
+        case .tube,
+             .snake: 0.05
         case .blob: 0.35
         default: 0.12
       }
@@ -141,7 +147,11 @@ extension Kraken
     {
       switch self
       {
-        case .draw, .clay, .blob, .inflate, .tube: true
+        case .draw,
+             .clay,
+             .blob,
+             .inflate,
+             .tube: true
         default: false
       }
     }
@@ -149,14 +159,20 @@ extension Kraken
     /// the groups the tool shelf shows them in
     static let groups: [[SculptBrush]] = [
       [.draw, .clay, .blob, .inflate],
-      [.smooth, .crease, .pinch, .flatten, .scrape],
+      [
+        .smooth,
+        .crease,
+        .pinch,
+        .flatten,
+        .scrape,
+      ],
       [.grab, .snake, .tube],
       [.paint, .mask, .pencil],
     ]
   }
 
   /// how a brush fades from its center to its rim
-  enum SculptFalloff: String, CaseIterable, Sendable
+  enum SculptFalloff: String, CaseIterable
   {
     case smooth = "Smooth"
     case sphere = "Sphere"
@@ -183,7 +199,7 @@ extension Kraken
   }
 
   /// the primitive shapes that can be put into a sculpt
-  enum SculptShape: String, CaseIterable, Sendable
+  enum SculptShape: String, CaseIterable
   {
     case sphere = "Sphere"
     case box = "Box"
@@ -205,7 +221,8 @@ extension Kraken
 
     /// the signed distance to the shape in its own frame, unit sized with `size` stretching it
     @inline(__always)
-    func distance(_ p: SIMD3<Float>, _ size: SIMD3<Float>) -> Float
+    func distance(_ p: SIMD3<Float>,
+                  _ size: SIMD3<Float>) -> Float
     {
       switch self
       {
@@ -234,7 +251,7 @@ extension Kraken
   }
 
   /// how a shape combines with the sculpt
-  enum SculptCombine: String, CaseIterable, Sendable
+  enum SculptCombine: String, CaseIterable
   {
     case add = "Add"
     case subtract = "Subtract"
@@ -242,7 +259,7 @@ extension Kraken
   }
 
   /// one dab of a brush, everything a kernel needs to change the voxels it reaches
-  struct SculptDab: Sendable
+  struct SculptDab
   {
     var brush: SculptBrush
     var center: SIMD3<Float>
@@ -290,7 +307,9 @@ extension Kraken
       let values: UnsafeMutableBufferPointer<Float>
 
       @inline(__always)
-      static func index(_ x: Int32, _ y: Int32, _ z: Int32) -> Int
+      static func index(_ x: Int32,
+                        _ y: Int32,
+                        _ z: Int32) -> Int
       {
         Int(x) + span * (Int(y) + span * Int(z))
       }
@@ -302,9 +321,12 @@ extension Kraken
         case fill(Float)
       }
 
-      init(_ copies: [(SIMD3<Int32>, [Float])], states: [SIMD3<Int32>: SculptBrickState], volume: SculptVolume)
+      init(_ copies: [(SIMD3<Int32>, [Float])],
+           states: [SIMD3<Int32>: SculptBrickState],
+           volume: SculptVolume)
       {
-        var lo = copies.first?.0 ?? .zero, hi = lo
+        var lo = copies.first?.0 ?? .zero
+        var hi = lo
         for (k, _) in copies
         {
           lo = simd_min(lo, k)
@@ -327,7 +349,9 @@ extension Kraken
         let band = volume.band
         let bricks = volume.bricks
         let inside = volume.inside
-        let cells = table, store = values, low = lo
+        let cells = table
+        let store = values
+        let low = lo
         func beside(_ k: SIMD3<Int32>) -> Beside
         {
           let o = k &- low
@@ -351,10 +375,17 @@ extension Kraken
           return .fill(inside.contains(k) ? -band : band)
         }
 
-        let steps: [SIMD3<Int32>] = [SIMD3(1, 0, 0), SIMD3(0, 1, 0), SIMD3(1, 1, 0), SIMD3(0, 0, 1), SIMD3(1, 0, 1),
-                                     SIMD3(0, 1, 1), SIMD3(1, 1, 1)]
+        let steps: [SIMD3<Int32>] = [
+          SIMD3(1, 0, 0),
+          SIMD3(0, 1, 0),
+          SIMD3(1, 1, 0),
+          SIMD3(0, 0, 1),
+          SIMD3(1, 0, 1),
+          SIMD3(0, 1, 1),
+          SIMD3(1, 1, 1),
+        ]
         let side = SculptBrick.side
-        DispatchQueue.concurrentPerform(iterations: copies.count)
+        Kraken.concurrently(copies.count)
         { n in
           let (k, own) = copies[n]
           let out = store.baseAddress! + n * Self.size
@@ -364,7 +395,8 @@ extension Kraken
             {
               for y in 0 ..< side
               {
-                (out + Self.index(0, y, z)).update(from: own.baseAddress! + SculptBrick.index(0, y, z), count: Int(side))
+                (out + Self.index(0, y, z)).update(from: own.baseAddress! + SculptBrick.index(0, y, z),
+                                                   count: Int(side))
               }
             }
           }
@@ -384,7 +416,10 @@ extension Kraken
                   {
                     for y in ys
                     {
-                      for x in xs { out[Self.index(x, y, z)] = theirs[SculptBrick.index(x & 7, y & 7, z & 7)] }
+                      for x in xs
+                      {
+                        out[Self.index(x, y, z)] = theirs[SculptBrick.index(x & 7, y & 7, z & 7)]
+                      }
                     }
                   }
                 }
@@ -393,7 +428,10 @@ extension Kraken
                 {
                   for y in ys
                   {
-                    for x in xs { out[Self.index(x, y, z)] = value }
+                    for x in xs
+                    {
+                      out[Self.index(x, y, z)] = value
+                    }
                   }
                 }
             }
@@ -422,12 +460,20 @@ extension Kraken
     let states: [SIMD3<Int32>: SculptBrickState]
     let volume: SculptVolume
 
-    init(copies: [SIMD3<Int32>: [Float]], states: [SIMD3<Int32>: SculptBrickState], volume: SculptVolume)
+    init(copies: [SIMD3<Int32>: [Float]],
+         states: [SIMD3<Int32>: SculptBrickState],
+         volume: SculptVolume)
     {
-      self.init(Copies(copies.map { ($0.key, $0.value) }, states: states, volume: volume), states: states, volume: volume)
+      self.init(Copies(copies.map { ($0.key, $0.value) },
+                       states: states,
+                       volume: volume),
+                states: states,
+                volume: volume)
     }
 
-    init(_ copies: Copies, states: [SIMD3<Int32>: SculptBrickState], volume: SculptVolume)
+    init(_ copies: Copies,
+         states: [SIMD3<Int32>: SculptBrickState],
+         volume: SculptVolume)
     {
       self.copies = copies
       self.states = states
@@ -467,13 +513,17 @@ extension Kraken
 {
   /// the eight grid points around a point from one brick's distances, nil when they straddle a brick edge
   @inline(__always)
-  nonisolated static func blendedInside(_ distance: [Float], _ l: SIMD3<Int32>, _ t: SIMD3<Float>) -> Float
+  nonisolated static func blendedInside(_ distance: [Float],
+                                        _ l: SIMD3<Int32>,
+                                        _ t: SIMD3<Float>) -> Float
   {
     distance.withUnsafeBufferPointer { blendedInside($0.baseAddress!, l, t) }
   }
 
   @inline(__always)
-  nonisolated static func blendedInside(_ distance: UnsafePointer<Float>, _ l: SIMD3<Int32>, _ t: SIMD3<Float>) -> Float
+  nonisolated static func blendedInside(_ distance: UnsafePointer<Float>,
+                                        _ l: SIMD3<Int32>,
+                                        _ t: SIMD3<Float>) -> Float
   {
     let i = SculptBrick.index(l.x, l.y, l.z)
     let x00 = distance[i] + (distance[i + 1] - distance[i]) * t.x
@@ -498,7 +548,8 @@ extension Kraken.SculptSnapshot
     if let copy = copies.copy(Kraken.SculptVolume.key(g))
     {
       // the same blend as the slow path, in the padded copy's layout
-      let l = Kraken.SculptVolume.local(g), t = q - f
+      let l = Kraken.SculptVolume.local(g)
+      let t = q - f
       let s = Copies.span
       let i = Copies.index(l.x, l.y, l.z)
       let x00 = copy[i] + (copy[i + 1] - copy[i]) * t.x
@@ -514,7 +565,8 @@ extension Kraken.SculptSnapshot
   }
 
   /// the eight grid points around a point one at a time, where they straddle bricks
-  private func slowBlended(_ g: SIMD3<Int32>, _ t: SIMD3<Float>) -> Float
+  private func slowBlended(_ g: SIMD3<Int32>,
+                           _ t: SIMD3<Float>) -> Float
   {
     let c000 = distance(g)
     let c100 = distance(g &+ SIMD3(1, 0, 0))
@@ -587,10 +639,13 @@ extension Kraken.SculptField
 extension Kraken.SculptField
 {
   /// where a ray first meets the surface inside a box, for fields other than the live volume
-  func raycast(origin: SIMD3<Float>, direction: SIMD3<Float>, within box: (lo: SIMD3<Float>, hi: SIMD3<Float>)) -> SIMD3<Float>?
+  func raycast(origin: SIMD3<Float>,
+               direction: SIMD3<Float>,
+               within box: (lo: SIMD3<Float>, hi: SIMD3<Float>)) -> SIMD3<Float>?
   {
     let inv = 1 / direction
-    let t0 = (box.lo - origin) * inv, t1 = (box.hi - origin) * inv
+    let t0 = (box.lo - origin) * inv
+    let t1 = (box.hi - origin) * inv
     var t = max(simd_reduce_max(simd_min(t0, t1)), 0)
     let far = simd_reduce_min(simd_max(t0, t1))
     guard far > t else { return nil }
@@ -599,13 +654,14 @@ extension Kraken.SculptField
     guard previous >= 0 else { return nil }
 
     let minimum = voxel * 0.35
-    for _ in 0 ..< 20_000 where t < far
+    for _ in 0 ..< 20000 where t < far
     {
       let next = t + max(previous * 0.9, minimum)
       let d = blended(origin + direction * next)
       if d < 0
       {
-        var a = t, b = next
+        var a = t
+        var b = next
         for _ in 0 ..< 8
         {
           let m = (a + b) * 0.5
@@ -639,7 +695,8 @@ extension Kraken.SculptVolume
 
   /// whether any grid point is nearer the surface than a limit, sixteen points at a time
   @inline(__always)
-  static func holdsSurface(_ distance: [Float], within limit: Float) -> Bool
+  static func holdsSurface(_ distance: [Float],
+                           within limit: Float) -> Bool
   {
     distance.withUnsafeBufferPointer
     { p in
@@ -664,7 +721,8 @@ extension Kraken.SculptVolume
 
   /// whether every grid point holds exactly one value
   @inline(__always)
-  static func holdsOnly(_ distance: [Float], _ value: Float) -> Bool
+  static func holdsOnly(_ distance: [Float],
+                        _ value: Float) -> Bool
   {
     distance.withUnsafeBufferPointer
     { p in
@@ -689,7 +747,8 @@ extension Kraken.SculptVolume
 
   /// whether any grid point lies as far from the surface as a limit or further
   @inline(__always)
-  static func holdsClamped(_ distance: [Float], at limit: Float) -> Bool
+  static func holdsClamped(_ distance: [Float],
+                           at limit: Float) -> Bool
   {
     distance.withUnsafeBufferPointer
     { p in
@@ -713,7 +772,9 @@ extension Kraken.SculptVolume
   }
 
   /// readies the bricks in a world box for writing, keeping each one's earlier state with `record` first
-  func prepare(from lo: SIMD3<Float>, to hi: SIMD3<Float>, record: Kraken.SculptRecorder)
+  func prepare(from lo: SIMD3<Float>,
+               to hi: SIMD3<Float>,
+               record: Kraken.SculptRecorder)
     -> [SIMD3<Int32>]
   {
     let keys = keys(from: lo, to: hi)
@@ -727,19 +788,28 @@ extension Kraken.SculptVolume
   }
 
   /// copies of the distances in some bricks, for kernels that read around the voxel they write
-  func snapshot(_ keys: [SIMD3<Int32>], states: [SIMD3<Int32>: Kraken.SculptBrickState] = [:]) -> Snapshot
+  func snapshot(_ keys: [SIMD3<Int32>],
+                states: [SIMD3<Int32>: Kraken.SculptBrickState] = [:]) -> Snapshot
   {
     let copies = keys.compactMap { k in bricks[k].map { (k, $0.distance) } }
-    return Snapshot(Snapshot.Copies(copies, states: states, volume: self), states: states, volume: self)
+    return Snapshot(Snapshot.Copies(copies,
+                                    states: states,
+                                    volume: self),
+                    states: states,
+                    volume: self)
   }
 
   /// runs a kernel over many dense bricks at once, `skip` passing over bricks it wouldn't change, `reach` and `gate` limiting which voxels run it
   @inline(__always)
-  func edit(_ keys: [SIMD3<Int32>], skip: ((SIMD3<Int32>, Kraken.SculptBrick) -> Bool)? = nil,
-            reach: (center: SIMD3<Float>, squared: Float)? = nil, gate: Float? = nil, _ kernel: (inout Voxel) -> Void)
+  func edit(_ keys: [SIMD3<Int32>],
+            skip: ((SIMD3<Int32>, Kraken.SculptBrick) -> Bool)? = nil,
+            reach: (center: SIMD3<Float>, squared: Float)? = nil,
+            gate: Float? = nil,
+            _ kernel: (inout Voxel) -> Void)
   {
     let side = Kraken.SculptBrick.side
-    let band = band, voxel = voxel
+    let band = band
+    let voxel = voxel
 
     // which bricks to pass over is told before anything is written, on every core
     let dense = keys.compactMap { k in bricks[k].map { (k, $0) } }
@@ -748,7 +818,7 @@ extension Kraken.SculptVolume
     {
       passes.withUnsafeMutableBufferPointer
       { passes in
-        DispatchQueue.concurrentPerform(iterations: dense.count) { i in passes[i] = skip(dense[i].0, dense[i].1) }
+        Kraken.concurrently(dense.count) { i in passes[i] = skip(dense[i].0, dense[i].1) }
       }
     }
 
@@ -759,7 +829,7 @@ extension Kraken.SculptVolume
     let spare = voxel * voxel * 3
     moved.withUnsafeMutableBufferPointer
     { moved in
-      DispatchQueue.concurrentPerform(iterations: targets.count)
+      Kraken.concurrently(targets.count)
       { i in
         let (k, brick) = targets[i]
         let origin = k &* side
@@ -771,7 +841,10 @@ extension Kraken.SculptVolume
           { color in
             brick.mask.withUnsafeMutableBufferPointer
             { mask in
-              @inline(__always) func clamp(_ index: Int, _ x: Int32, _ y: Int32, _ z: Int32)
+              @inline(__always) func clamp(_ index: Int,
+                                           _ x: Int32,
+                                           _ y: Int32,
+                                           _ z: Int32)
               {
                 let d = distance[index]
                 let clamped = max(min(d, band), -band)
@@ -786,7 +859,8 @@ extension Kraken.SculptVolume
               {
                 for y in 0 ..< side
                 {
-                  var first: Int32 = 0, last: Int32 = side - 1
+                  var first: Int32 = 0
+                  var last: Int32 = side - 1
                   if let reach
                   {
                     let py = Float(origin.y + y) * voxel - reach.center.y
@@ -811,21 +885,33 @@ extension Kraken.SculptVolume
                     let index = Kraken.SculptBrick.index(x, y, z)
                     if x < first || x > last
                     {
-                      clamp(index, x, y, z)
+                      clamp(index,
+                            x,
+                            y,
+                            z)
                       continue
                     }
 
                     if let gate, !(abs(distance[index]) < gate)
                     {
-                      clamp(index, x, y, z)
+                      clamp(index,
+                            x,
+                            y,
+                            z)
                       continue
                     }
 
                     let g = origin &+ SIMD3(x, y, z)
-                    var v = Voxel(g: g, p: SIMD3<Float>(g) * voxel, d: distance[index], color: color[index], mask: mask[index])
+                    var v = Voxel(g: g,
+                                  p: SIMD3<Float>(g) * voxel,
+                                  d: distance[index],
+                                  color: color[index],
+                                  mask: mask[index])
                     kernel(&v)
                     let d = max(min(v.d, band), -band)
-                    if d != distance[index] || v.color != color[index] || v.mask != mask[index]
+                    if d != distance[index]
+                      || v.color != color[index]
+                      || v.mask != mask[index]
                     {
                       faces |= Self.faces(x, y, z) | 0x80
                     }
@@ -852,20 +938,26 @@ extension Kraken.SculptVolume
   }
 
   /// whether a brick and the points within `margin` of it hold one clamped distance, so a blending kernel leaves it alone
-  func isQuiet(_ k: SIMD3<Int32>, _ brick: Kraken.SculptBrick, margin: Int32) -> Bool
+  func isQuiet(_ k: SIMD3<Int32>,
+               _ brick: Kraken.SculptBrick,
+               margin: Int32) -> Bool
   {
     let c = brick.distance[0]
     guard c == band || c == -band, Self.holdsOnly(brick.distance, c) else { return false }
 
-    let side = Kraken.SculptBrick.side, w = min(margin, side)
+    let side = Kraken.SculptBrick.side
+    let w = min(margin, side)
     for dz: Int32 in -1 ... 1
     {
       for dy: Int32 in -1 ... 1
       {
-        for dx: Int32 in -1 ... 1 where dx != 0 || dy != 0 || dz != 0
+        for dx: Int32 in -1 ... 1 where dx != 0
+          || dy != 0
+          || dz != 0
         {
           let n = k &+ SIMD3(dx, dy, dz)
-          guard let theirs = bricks[n]?.distance else
+          guard let theirs = bricks[n]?.distance
+          else
           {
             if (inside.contains(n) ? -band : band) != c { return false }
             continue
@@ -880,7 +972,10 @@ extension Kraken.SculptVolume
           {
             for y in span(dy)
             {
-              for x in span(dx) where theirs[Kraken.SculptBrick.index(x, y, z)] != c { return false }
+              for x in span(dx) where theirs[Kraken.SculptBrick.index(x, y, z)] != c
+              {
+                return false
+              }
             }
           }
         }
@@ -894,7 +989,8 @@ extension Kraken.SculptVolume
   func reach(_ dab: Kraken.SculptDab) -> (lo: SIMD3<Float>, hi: SIMD3<Float>)
   {
     let pad = SIMD3<Float>(repeating: dab.radius + band + voxel)
-    var lo = dab.center - pad, hi = dab.center + pad
+    var lo = dab.center - pad
+    var hi = dab.center + pad
     switch dab.brush
     {
       case .grab:
@@ -913,12 +1009,17 @@ extension Kraken.SculptVolume
   /// clay, flatten and scrape work to a plane through the surface under the whole brush, other brushes take the dab's center
   func brushPlane(_ dab: Kraken.SculptDab) -> SIMD3<Float>
   {
-    let c = dab.center, n = dab.normal, r = dab.radius
-    guard dab.brush == .clay || dab.brush == .flatten || dab.brush == .scrape else { return c }
+    let c = dab.center
+    let n = dab.normal
+    let r = dab.radius
+    guard dab.brush == .clay
+      || dab.brush == .flatten
+      || dab.brush == .scrape else { return c }
 
     let a = simd_normalize(abs(n.x) < 0.9 ? simd_cross(n, SIMD3(1, 0, 0)) : simd_cross(n, SIMD3(0, 1, 0)))
     let b = simd_cross(n, a)
-    var height: Float = 0, weight: Float = 0
+    var height: Float = 0
+    var weight: Float = 0
     for ring in 0 ... 4
     {
       let out = r * Float(ring) / 5
@@ -938,20 +1039,27 @@ extension Kraken.SculptVolume
   }
 
   /// runs one dab, `origin` gives the volume as the stroke found it for grab
-  func apply(_ dab: Kraken.SculptDab, origin makeOrigin: (() -> Snapshot)?, record: Kraken.SculptRecorder)
+  func apply(_ dab: Kraken.SculptDab,
+             origin makeOrigin: (() -> Snapshot)?,
+             record: Kraken.SculptRecorder)
     -> [SIMD3<Int32>]
   {
     // moves the surface at most half the band in a dab so big brushes don't blend from clamped values into ledges
     let reach = abs(dab.strength) * dab.radius * 0.055 * (dab.brush == .clay ? 1.6 : 1)
-    let steps: Bool = switch dab.brush
+    let steps = switch dab.brush
     {
-      case .draw, .inflate, .clay, .crease: true
+      case .draw,
+           .inflate,
+           .clay,
+           .crease: true
       default: false
     }
 
-    let shapes: Bool = switch dab.brush
+    let shapes = switch dab.brush
     {
-      case .paint, .mask, .pencil: false
+      case .paint,
+           .mask,
+           .pencil: false
       default: true
     }
 
@@ -963,19 +1071,37 @@ extension Kraken.SculptVolume
       if scaled { used.strength = dab.strength * (band * 0.5 / reach) }
 
       let box = self.reach(used)
-      let local: Bool = switch used.brush
+      let local = switch used.brush
       {
-        case .grab, .snake, .blob, .tube: false
+        case .grab,
+             .snake,
+             .blob,
+             .tube: false
         default: true
       }
 
-      let keys = local ? prepareSurface(from: box.lo, to: box.hi, record: record) : prepare(from: box.lo, to: box.hi, record: record)
-      if gpu.run(self, used, keys: keys, box: box, plane: brushPlane(used), rebands: scaled || shapes) { return keys }
+      let keys = local ? prepareSurface(from: box.lo,
+                                        to: box.hi,
+                                        record: record) : prepare(from: box.lo,
+                                                                  to: box.hi,
+                                                                  record: record)
+      if gpu.run(self,
+                 used,
+                 keys: keys,
+                 box: box,
+                 plane: brushPlane(used),
+                 rebands: scaled || shapes)
+      {
+        return keys
+      }
     }
 
-    guard steps, reach > band * 0.5 else
+    guard steps, reach > band * 0.5
+    else
     {
-      let keys = applyOnce(dab, origin: makeOrigin, record: record)
+      let keys = applyOnce(dab,
+                           origin: makeOrigin,
+                           record: record)
       if shapes { reband(keys) }
       return keys
     }
@@ -983,16 +1109,21 @@ extension Kraken.SculptVolume
     // a big brush moves the surface as far as one pass carries it rather than slicing into terraced passes
     var part = dab
     part.strength = dab.strength * (band * 0.5 / reach)
-    let keys = applyOnce(part, origin: makeOrigin, record: record)
+    let keys = applyOnce(part,
+                         origin: makeOrigin,
+                         record: record)
     reband(keys)
     return keys
   }
 
   /// readies only the bricks in a box that hold the surface and their neighbors, recording each one's earlier state first
-  func prepareSurface(from lo: SIMD3<Float>, to hi: SIMD3<Float>, record: Kraken.SculptRecorder) -> [SIMD3<Int32>]
+  func prepareSurface(from lo: SIMD3<Float>,
+                      to hi: SIMD3<Float>,
+                      record: Kraken.SculptRecorder) -> [SIMD3<Int32>]
   {
     let size = Float(Kraken.SculptBrick.side) * voxel
-    let a = Self.whole(floor(lo / size)), b = Self.whole(floor(hi / size))
+    let a = Self.whole(floor(lo / size))
+    let b = Self.whole(floor(hi / size))
     let limit = band * 0.99
 
     // the box's bricks as a flat grid, marking them costs an array write where a hashed set costs a hash each time
@@ -1010,7 +1141,7 @@ extension Kraken.SculptVolume
       var slabs = [[SIMD3<Int32>]](repeating: [], count: Int(around.z))
       slabs.withUnsafeMutableBufferPointer
       { slabs in
-        DispatchQueue.concurrentPerform(iterations: slabs.count)
+        Kraken.concurrently(slabs.count)
         { i in
           let z = a.z - 1 + Int32(i)
           var found: [SIMD3<Int32>] = []
@@ -1026,19 +1157,24 @@ extension Kraken.SculptVolume
         }
       }
 
-      surface = slabs.flatMap { $0 }
+      surface = slabs.flatMap(\.self)
     }
     else
     {
       let candidates = bricks.filter
       { k, _ in
-        k.x >= a.x - 1 && k.y >= a.y - 1 && k.z >= a.z - 1 && k.x <= b.x + 1 && k.y <= b.y + 1 && k.z <= b.z + 1
+        k.x >= a.x - 1
+          && k.y >= a.y - 1
+          && k.z >= a.z - 1
+          && k.x <= b.x + 1
+          && k.y <= b.y + 1
+          && k.z <= b.z + 1
       }.map { ($0.key, $0.value) }
 
       var holds = [Bool](repeating: false, count: candidates.count)
       holds.withUnsafeMutableBufferPointer
       { holds in
-        DispatchQueue.concurrentPerform(iterations: candidates.count)
+        Kraken.concurrently(candidates.count)
         { i in holds[i] = Self.holdsSurface(candidates[i].1.distance, within: limit) }
       }
 
@@ -1047,7 +1183,8 @@ extension Kraken.SculptVolume
 
     for k in surface
     {
-      let from = simd_max(k &- 1, a), to = simd_min(k &+ 1, b)
+      let from = simd_max(k &- 1, a)
+      let to = simd_min(k &+ 1, b)
       guard from.x <= to.x, from.y <= to.y, from.z <= to.z else { continue }
       for z in from.z ... to.z
       {
@@ -1064,7 +1201,9 @@ extension Kraken.SculptVolume
     var keys: [SIMD3<Int32>] = []
     for (i, marked) in near.enumerated() where marked
     {
-      let x = Int32(i % Int(size3.x)), y = Int32((i / Int(size3.x)) % Int(size3.y)), z = Int32(i / (Int(size3.x) * Int(size3.y)))
+      let x = Int32(i % Int(size3.x))
+      let y = Int32((i / Int(size3.x)) % Int(size3.y))
+      let z = Int32(i / (Int(size3.x) * Int(size3.y)))
       keys.append(a &+ SIMD3(x, y, z))
     }
 
@@ -1080,13 +1219,15 @@ extension Kraken.SculptVolume
   /// gives clamped points next to a moved surface their distance back, one voxel past their nearest neighbor
   func reband(_ keys: [SIMD3<Int32>])
   {
-    let band = band, voxel = voxel
+    let band = band
+    let voxel = voxel
     let limit = band * 0.99
 
     guard let first = keys.first else { return }
 
     // the keys' box, one brick wider, as a flat grid so marks and lookups are array reads instead of hashes
-    var lo = first, hi = first
+    var lo = first
+    var hi = first
     for k in keys
     {
       lo = simd_min(lo, k)
@@ -1124,7 +1265,10 @@ extension Kraken.SculptVolume
       {
         for y: Int32 in -1 ... 1
         {
-          for x: Int32 in -1 ... 1 { near[slot(k &+ SIMD3(x, y, z))] = true }
+          for x: Int32 in -1 ... 1
+          {
+            near[slot(k &+ SIMD3(x, y, z))] = true
+          }
         }
       }
     }
@@ -1135,8 +1279,16 @@ extension Kraken.SculptVolume
     guard !work.isEmpty else { return }
 
     // each brick reads itself and the facing slabs of its six neighbors into one padded grid
-    let side = Kraken.SculptBrick.side, span = Int(side) + 2
-    let steps: [SIMD3<Int32>] = [SIMD3(-1, 0, 0), SIMD3(1, 0, 0), SIMD3(0, -1, 0), SIMD3(0, 1, 0), SIMD3(0, 0, -1), SIMD3(0, 0, 1)]
+    let side = Kraken.SculptBrick.side
+    let span = Int(side) + 2
+    let steps: [SIMD3<Int32>] = [
+      SIMD3(-1, 0, 0),
+      SIMD3(1, 0, 0),
+      SIMD3(0, -1, 0),
+      SIMD3(0, 1, 0),
+      SIMD3(0, 0, -1),
+      SIMD3(0, 0, 1),
+    ]
 
     // neighbors sit six to a brick in flat lists to avoid a heap allocation per brick
     var owners: [(key: SIMD3<Int32>, brick: Kraken.SculptBrick)] = []
@@ -1158,8 +1310,12 @@ extension Kraken.SculptVolume
       }
     }
 
-    let sides = owners, beside = neighbors, fills = edges
-    @Sendable @inline(__always) func cell(_ x: Int32, _ y: Int32, _ z: Int32) -> Int
+    let sides = owners
+    let beside = neighbors
+    let fills = edges
+    @Sendable @inline(__always) func cell(_ x: Int32,
+                                          _ y: Int32,
+                                          _ z: Int32) -> Int
     {
       Int(x + 1) + span * (Int(y + 1) + span * Int(z + 1))
     }
@@ -1172,7 +1328,7 @@ extension Kraken.SculptVolume
       { out in
         faced.withUnsafeMutableBufferPointer
         { faced in
-          DispatchQueue.concurrentPerform(iterations: sides.count)
+          Kraken.concurrently(sides.count)
           { i in
             let brick = sides[i].brick
             let own = brick.distance
@@ -1189,7 +1345,8 @@ extension Kraken.SculptVolume
               for f in 0 ..< 6
               {
                 guard let theirs = beside[i * 6 + f]?.distance else { continue }
-                let axis = f / 2, inner: Int32 = f % 2 == 0 ? side - 1 : 0
+                let axis = f / 2
+                let inner: Int32 = f % 2 == 0 ? side - 1 : 0
                 for b in 0 ..< side where !reads
                 {
                   for a in 0 ..< side where !reads
@@ -1214,15 +1371,20 @@ extension Kraken.SculptVolume
                 {
                   for y in 0 ..< side
                   {
-                    for x in 0 ..< side { grid[cell(x, y, z)] = own[Kraken.SculptBrick.index(x, y, z)] }
+                    for x in 0 ..< side
+                    {
+                      grid[cell(x, y, z)] = own[Kraken.SculptBrick.index(x, y, z)]
+                    }
                   }
                 }
               }
 
               for f in 0 ..< 6
               {
-                let axis = f / 2, low = f % 2 == 0
-                let inner: Int32 = low ? side - 1 : 0, outer: Int32 = low ? -1 : side
+                let axis = f / 2
+                let low = f % 2 == 0
+                let inner: Int32 = low ? side - 1 : 0
+                let outer: Int32 = low ? -1 : side
                 let theirs = beside[i * 6 + f]?.distance
                 let fill = fills[i * 6 + f]
                 for b in 0 ..< side
@@ -1246,8 +1408,12 @@ extension Kraken.SculptVolume
                     let d = grid[c]
                     guard abs(d) >= limit else { continue }
 
-                    let nearest = min(abs(grid[c - 1]), abs(grid[c + 1]), abs(grid[c - span]), abs(grid[c + span]),
-                                      abs(grid[c - span * span]), abs(grid[c + span * span]))
+                    let nearest = min(abs(grid[c - 1]),
+                                      abs(grid[c + 1]),
+                                      abs(grid[c - span]),
+                                      abs(grid[c + span]),
+                                      abs(grid[c - span * span]),
+                                      abs(grid[c + span * span]))
                     let reached = nearest + voxel
                     guard reached < abs(d) else { continue }
                     if next == nil { next = own }
@@ -1271,39 +1437,60 @@ extension Kraken.SculptVolume
           side.brick.distance = distance
           noteChange(side.key, faced[i])
           side.brick.settled = 0
-          for f in 0 ..< 6 { beside[i * 6 + f]?.settled = 0 }
+          for f in 0 ..< 6
+          {
+            beside[i * 6 + f]?.settled = 0
+          }
         }
       }
     }
   }
 
-  private func applyOnce(_ dab: Kraken.SculptDab, origin makeOrigin: (() -> Snapshot)?, record: Kraken.SculptRecorder)
+  private func applyOnce(_ dab: Kraken.SculptDab,
+                         origin makeOrigin: (() -> Snapshot)?,
+                         record: Kraken.SculptRecorder)
     -> [SIMD3<Int32>]
   {
     // most brushes only change bricks holding the surface and their neighbors in one dab
     let box = reach(dab)
-    let local: Bool = switch dab.brush
+    let local = switch dab.brush
     {
-      case .grab, .snake, .blob, .tube: false
+      case .grab,
+           .snake,
+           .blob,
+           .tube: false
       default: true
     }
 
-    let keys = local ? prepareSurface(from: box.lo, to: box.hi, record: record) : prepare(from: box.lo, to: box.hi, record: record)
+    let keys = local ? prepareSurface(from: box.lo,
+                                      to: box.hi,
+                                      record: record) : prepare(from: box.lo,
+                                                                to: box.hi,
+                                                                record: record)
     let origin = makeOrigin?()
-    let reads: Bool = switch dab.brush
+    let reads = switch dab.brush
     {
-      case .draw, .smooth, .crease, .pinch, .snake: true
+      case .draw,
+           .smooth,
+           .crease,
+           .pinch,
+           .snake: true
       default: false
     }
 
     let source = reads ? snapshot(keys) : nil
-    let band = band, voxel = voxel
-    let c = dab.center, n = dab.normal, r = dab.radius
+    let band = band
+    let voxel = voxel
+    let c = dab.center
+    let n = dab.normal
+    let r = dab.radius
     let reachSquared = (r + band) * (r + band)
     let amount = dab.strength * r * 0.055
     let paint = SIMD4<Float>(dab.color)
 
-    func smin(_ a: Float, _ b: Float, _ k: Float) -> Float
+    func smin(_ a: Float,
+              _ b: Float,
+              _ k: Float) -> Float
     {
       let h = max(k - abs(a - b), 0) / k
       return min(a, b) - h * h * k * 0.25
@@ -1311,7 +1498,8 @@ extension Kraken.SculptVolume
 
     let planeOrigin = brushPlane(dab)
 
-    func blend(_ color: SIMD4<UInt8>, _ w: Float) -> SIMD4<UInt8>
+    func blend(_ color: SIMD4<UInt8>,
+               _ w: Float) -> SIMD4<UInt8>
     {
       let w = min(max(w, 0), 1)
       return SIMD4<UInt8>((SIMD4<Float>(color) * (1 - w) + paint * w).rounded(.toNearestOrAwayFromZero))
@@ -1327,8 +1515,11 @@ extension Kraken.SculptVolume
     let everywhere = dab.brush == .grab || dab.brush == .tube
     let surfaceOnly: Float? = switch dab.brush
     {
-      case .clay, .inflate, .crease: band * 0.99
-      case .paint, .mask: band
+      case .clay,
+           .inflate,
+           .crease: band * 0.99
+      case .paint,
+           .mask: band
       default: nil
     }
 
@@ -1351,17 +1542,31 @@ extension Kraken.SculptVolume
     }
 
     // brushes with a falloff leave voxels past the radius alone, the rest reach the band beyond it
-    let fades: Bool = switch dab.brush
+    let fades = switch dab.brush
     {
-      case .draw, .inflate, .smooth, .crease, .pinch, .flatten, .scrape, .snake, .paint, .mask: true
+      case .draw,
+           .inflate,
+           .smooth,
+           .crease,
+           .pinch,
+           .flatten,
+           .scrape,
+           .snake,
+           .paint,
+           .mask: true
       default: false
     }
 
     // the kernel leaves voxels past the reach alone except for grab and tube, surface brushes leave those past their gate alone
-    edit(keys, skip: skip, reach: everywhere ? nil : (c, fades ? r * r : reachSquared), gate: surfaceOnly)
+    edit(keys,
+         skip: skip,
+         reach: everywhere ? nil : (c, fades ? r * r : reachSquared),
+         gate: surfaceOnly)
     { v in
       let local = v.p - c
-      let near = dab.brush == .grab || dab.brush == .tube || simd_length_squared(local) < reachSquared
+      let near = dab.brush == .grab
+        || dab.brush == .tube
+        || simd_length_squared(local) < reachSquared
       guard near else { return }
 
       let free = dab.ignoresMask ? 1 : 1 - Float(v.mask) / 255
@@ -1423,7 +1628,8 @@ extension Kraken.SculptVolume
           let pull = tangent(-local) * f * 0.35 * dab.strength
           v.d = source.blended(v.p - pull)
 
-        case .flatten, .scrape:
+        case .flatten,
+             .scrape:
           // solid above the plane is cut however deep it sits, while filling only happens near the surface
           let plane = simd_dot(v.p - planeOrigin, n)
           guard f > 0, abs(plane) < r, abs(v.d) < band * 0.99 || (v.d < 0 && plane > 0) else { return }
@@ -1451,7 +1657,8 @@ extension Kraken.SculptVolume
 
         case .tube:
           // a capsule from the last dab to this one, the wire a stroke lays down
-          let a = dab.previous, ba = c - a
+          let a = dab.previous
+          let ba = c - a
           let t = min(max(simd_dot(v.p - a, ba) / max(simd_length_squared(ba), 1e-12), 0), 1)
           let s = simd_length(v.p - a - ba * t) - r
           guard s < band else { return }
@@ -1484,8 +1691,14 @@ extension Kraken.SculptVolume
   }
 
   /// puts a shape into the volume around a transform, `world` takes the shape's frame into the volume
-  func insert(_ shape: Kraken.SculptShape, size: SIMD3<Float>, world: simd_float4x4, combine: Kraken.SculptCombine,
-              color: SIMD4<UInt8>, paints: Bool, blend: Float = 0, record: Kraken.SculptRecorder) -> [SIMD3<Int32>]
+  func insert(_ shape: Kraken.SculptShape,
+              size: SIMD3<Float>,
+              world: simd_float4x4,
+              combine: Kraken.SculptCombine,
+              color: SIMD4<UInt8>,
+              paints: Bool,
+              blend: Float = 0,
+              record: Kraken.SculptRecorder) -> [SIMD3<Int32>]
   {
     // a blend wider than the band would read distances the band never kept
     let k = min(blend, band * 0.95)
@@ -1493,9 +1706,12 @@ extension Kraken.SculptVolume
     let center = SIMD3(world.columns.3.x, world.columns.3.y, world.columns.3.z)
     let scale = simd_length(SIMD3(world.columns.0.x, world.columns.0.y, world.columns.0.z))
     let pad = SIMD3<Float>(repeating: reach * max(scale, 1e-6))
-    let keys = prepare(from: center - pad, to: center + pad, record: record)
+    let keys = prepare(from: center - pad,
+                       to: center + pad,
+                       record: record)
     let inverse = world.inverse
-    let band = band, voxel = voxel
+    let band = band
+    let voxel = voxel
     let paint = SIMD4<Float>(color)
 
     edit(keys)
@@ -1527,7 +1743,9 @@ extension Kraken.SculptVolume
 
   /// a union that rounds into a fillet `k` wide where the two meet
   @inline(__always)
-  func smin(_ a: Float, _ b: Float, _ k: Float) -> Float
+  func smin(_ a: Float,
+            _ b: Float,
+            _ k: Float) -> Float
   {
     let h = max(k - abs(a - b), 0) / k
     return min(a, b) - h * h * k * 0.25
@@ -1537,15 +1755,21 @@ extension Kraken.SculptVolume
   func renormalize(_ keys: [SIMD3<Int32>])
   {
     let source = snapshot(keys)
-    let band = band, voxel = voxel
+    let band = band
+    let voxel = voxel
 
     edit(keys)
     { v in
       guard abs(v.d) < band * 0.9 else { return }
       let g = v.g
-      let around = [source.distance(g &+ SIMD3(1, 0, 0)), source.distance(g &- SIMD3(1, 0, 0)),
-                    source.distance(g &+ SIMD3(0, 1, 0)), source.distance(g &- SIMD3(0, 1, 0)),
-                    source.distance(g &+ SIMD3(0, 0, 1)), source.distance(g &- SIMD3(0, 0, 1))]
+      let around = [
+        source.distance(g &+ SIMD3(1, 0, 0)),
+        source.distance(g &- SIMD3(1, 0, 0)),
+        source.distance(g &+ SIMD3(0, 1, 0)),
+        source.distance(g &- SIMD3(0, 1, 0)),
+        source.distance(g &+ SIMD3(0, 0, 1)),
+        source.distance(g &- SIMD3(0, 0, 1)),
+      ]
 
       // a neighbor past the band was clamped, so the slope it gives is too shallow and would bend the normals
       guard around.allSatisfy({ abs($0) < band * 0.999 }) else { return }

@@ -80,7 +80,15 @@ extension Kraken.Remesh
     var colors: [[Int32]] = []
     var spacing: Float = 0
 
-    init(count: Int, p: [V], n: [V], area: [Float], kind: [UInt8], dir: [V], anchor: [V], flags: [UInt8], root: [Int32])
+    init(count: Int,
+         p: [V],
+         n: [V],
+         area: [Float],
+         kind: [UInt8],
+         dir: [V],
+         anchor: [V],
+         flags: [UInt8],
+         root: [Int32])
     {
       self.count = count
       self.p = p
@@ -103,9 +111,10 @@ extension Kraken.Remesh
       { sb in
         counts.withUnsafeMutableBufferPointer
         { cb in
-          DispatchQueue.concurrentPerform(iterations: 64)
+          Kraken.concurrently(64)
           { c in
-            var s: Double = 0, k = 0
+            var s: Double = 0
+            var k = 0
             for i in min(c * chunk, count) ..< min(count, (c + 1) * chunk)
             {
               for e in Int(offset[i]) ..< Int(offset[i + 1])
@@ -150,9 +159,18 @@ extension Kraken.Remesh
   }
 
   /// builds coarser and coarser levels by merging neighbors with matching normals
-  static func hierarchy(_ s: Surface, scale: Float, clock: Clock) -> [Level]
+  static func hierarchy(_ s: Surface,
+                        scale: Float,
+                        clock _: Clock) -> [Level]
   {
-    let base = Level(count: s.count, p: s.p, n: s.n, area: s.area, kind: s.kind, dir: s.dir, anchor: s.p, flags: s.flags,
+    let base = Level(count: s.count,
+                     p: s.p,
+                     n: s.n,
+                     area: s.area,
+                     kind: s.kind,
+                     dir: s.dir,
+                     anchor: s.p,
+                     flags: s.flags,
                      root: Array(0 ..< Int32(s.count)))
     base.offset = s.offset
     base.nbr = s.nbr
@@ -166,13 +184,20 @@ extension Kraken.Remesh
 
       next.measure()
       levels.append(next)
-      if ProcessInfo.processInfo.environment["REMESH_DEBUG"] != nil { print("  level", levels.count - 1, next.count, next.spacing) }
+      if ProcessInfo.processInfo.environment["REMESH_DEBUG"] != nil
+      {
+        print("  level",
+              levels.count - 1,
+              next.count,
+              next.spacing)
+      }
     }
 
     return levels
   }
 
-  static func coarsen(_ f: Level, near: Float) -> Level
+  static func coarsen(_ f: Level,
+                      near: Float) -> Level
   {
     let n = f.count
     var mate = [Int32](repeating: -1, count: n)
@@ -192,7 +217,8 @@ extension Kraken.Remesh
               pb[i] = -1
               guard mb[i] < 0 else { continue }
 
-              var best: Int32 = -1, score = -Float.infinity
+              var best: Int32 = -1
+              var score = -Float.infinity
               for e in Int(f.offset[i]) ..< Int(f.offset[i + 1])
               {
                 let j = Int(f.nbr[e])
@@ -202,10 +228,11 @@ extension Kraken.Remesh
                 guard d > 0 else { continue }
 
                 // the same score seen from both ends, with a tiny hash so ties break the same way too
-                let lo = UInt32(min(i, j)), hi = UInt32(max(i, j))
-                var h = lo &* 0x9e37_79b1 ^ hi &* 0x85eb_ca6b
+                let lo = UInt32(min(i, j))
+                let hi = UInt32(max(i, j))
+                var h = lo &* 0x9E37_79B1 ^ hi &* 0x85EB_CA6B
                 h ^= h >> 15
-                let s = d / max(f.area[i] + f.area[j], 1e-30) * (1 + Float(h & 0xffff) * 1e-7)
+                let s = d / max(f.area[i] + f.area[j], 1e-30) * (1 + Float(h & 0xFFFF) * 1e-7)
                 if s > score
                 {
                   score = s
@@ -229,7 +256,8 @@ extension Kraken.Remesh
     }
 
     var parent = [Int32](repeating: -1, count: n)
-    var c0: [Int32] = [], c1: [Int32] = []
+    var c0: [Int32] = []
+    var c1: [Int32] = []
     c0.reserveCapacity(n / 2 + 1)
     c1.reserveCapacity(n / 2 + 1)
     for i in 0 ..< n where parent[i] < 0
@@ -251,10 +279,13 @@ extension Kraken.Remesh
 
     f.parent = parent
     let m = c0.count
-    var p = [V](repeating: .zero, count: m), nn = [V](repeating: .zero, count: m)
+    var p = [V](repeating: .zero, count: m)
+    var nn = [V](repeating: .zero, count: m)
     var area = [Float](repeating: 0, count: m)
-    var kind = [UInt8](repeating: 0, count: m), dir = [V](repeating: .zero, count: m)
-    var anchor = [V](repeating: .zero, count: m), flags = [UInt8](repeating: 0, count: m)
+    var kind = [UInt8](repeating: 0, count: m)
+    var dir = [V](repeating: .zero, count: m)
+    var anchor = [V](repeating: .zero, count: m)
+    var flags = [UInt8](repeating: 0, count: m)
     var root = [Int32](repeating: 0, count: m)
 
     p.withUnsafeMutableBufferPointer
@@ -277,9 +308,11 @@ extension Kraken.Remesh
                     { range in
                       for c in range
                       {
-                        let a = Int(c0[c]), b = Int(c1[c])
+                        let a = Int(c0[c])
+                        let b = Int(c1[c])
                         rb[c] = f.root[a]
-                        guard b >= 0 else
+                        guard b >= 0
+                        else
                         {
                           pb[c] = f.p[a]
                           nb[c] = f.n[a]
@@ -291,14 +324,16 @@ extension Kraken.Remesh
                           continue
                         }
 
-                        let wa = max(f.area[a], 1e-30), wb = max(f.area[b], 1e-30)
+                        let wa = max(f.area[a], 1e-30)
+                        let wb = max(f.area[b], 1e-30)
                         ab[c] = f.area[a] + f.area[b]
                         pb[c] = (f.p[a] * wa + f.p[b] * wb) / (wa + wb)
                         nb[c] = normalized(f.n[a] * wa + f.n[b] * wb, f.n[a])
                         fb[c] = f.flags[a] | f.flags[b]
 
                         // constraints that disagree at this scale are dropped here, the finer levels still hold them
-                        let ka = f.kind[a], kb2 = f.kind[b]
+                        let ka = f.kind[a]
+                        let kb2 = f.kind[b]
                         let apart = simd_length(f.anchor[a] - f.anchor[b]) > near
                         if ka == 2 && kb2 == 2
                         {
@@ -315,7 +350,7 @@ extension Kraken.Remesh
                           let d = simd_dot(f.dir[a], f.dir[b])
                           anb[c] = (f.anchor[a] + f.anchor[b]) * 0.5
                           let across = simd_length(tangent(f.anchor[b] - f.anchor[a], normalized(f.dir[a], V(1, 0, 0))))
-                          if abs(d) > 0.9 && across < near
+                          if abs(d) > 0.9, across < near
                           {
                             kb[c] = 1
                             db[c] = normalized(tangent(f.dir[a] + (d < 0 ? -f.dir[b] : f.dir[b]), nb[c]), f.dir[a])
@@ -347,7 +382,8 @@ extension Kraken.Remesh
     var bound = [Int32](repeating: 0, count: m + 1)
     for c in 0 ..< m
     {
-      let a = Int(c0[c]), b = Int(c1[c])
+      let a = Int(c0[c])
+      let b = Int(c1[c])
       var d = f.offset[a + 1] - f.offset[a]
       if b >= 0 { d += f.offset[b + 1] - f.offset[b] }
       bound[c + 1] = bound[c] + d
@@ -365,7 +401,10 @@ extension Kraken.Remesh
           {
             let start = Int(bound[c])
             var k = start
-            for child in [c0[c], c1[c]] where child >= 0
+            for child in [
+              c0[c],
+              c1[c],
+            ] where child >= 0
             {
               for e in Int(f.offset[Int(child)]) ..< Int(f.offset[Int(child) + 1])
               {
@@ -385,7 +424,7 @@ extension Kraken.Remesh
               {
                 let x = sb[i]
                 var j = i - 1
-                while j >= start && sb[j] > x
+                while j >= start, sb[j] > x
                 {
                   sb[j + 1] = sb[j]
                   j -= 1
@@ -408,7 +447,10 @@ extension Kraken.Remesh
       }
     }
 
-    for c in 0 ..< m { degree[c + 1] += degree[c] }
+    for c in 0 ..< m
+    {
+      degree[c + 1] += degree[c]
+    }
     var nbr = [Int32](repeating: 0, count: Int(degree[m]))
     nbr.withUnsafeMutableBufferPointer
     { nb in
@@ -416,13 +458,26 @@ extension Kraken.Remesh
       { range in
         for c in range
         {
-          let from = Int(bound[c]), to = Int(degree[c]), k = Int(degree[c + 1] - degree[c])
-          for i in 0 ..< k { nb[to + i] = scratch[from + i] }
+          let from = Int(bound[c])
+          let to = Int(degree[c])
+          let k = Int(degree[c + 1] - degree[c])
+          for i in 0 ..< k
+          {
+            nb[to + i] = scratch[from + i]
+          }
         }
       }
     }
 
-    let level = Level(count: m, p: p, n: nn, area: area, kind: kind, dir: dir, anchor: anchor, flags: flags, root: root)
+    let level = Level(count: m,
+                      p: p,
+                      n: nn,
+                      area: area,
+                      kind: kind,
+                      dir: dir,
+                      anchor: anchor,
+                      flags: flags,
+                      root: root)
     level.offset = degree
     level.nbr = nbr
     level.child0 = c0
@@ -433,11 +488,21 @@ extension Kraken.Remesh
   // MARK: orientation field
 
   /// the representatives of two crosses that line up best
-  @inline(__always) static func compatOrientation(_ q0: V, _ n0: V, _ q1: V, _ n1: V) -> (V, V)
+  @inline(__always) static func compatOrientation(_ q0: V,
+                                                  _ n0: V,
+                                                  _ q1: V,
+                                                  _ n1: V) -> (V, V)
   {
-    let a1 = simd_cross(n0, q0), b1 = simd_cross(n1, q1)
-    let d00 = simd_dot(q0, q1), d01 = simd_dot(q0, b1), d10 = simd_dot(a1, q1), d11 = simd_dot(a1, b1)
-    var best = abs(d00), a = q0, b = q1, d = d00
+    let a1 = simd_cross(n0, q0)
+    let b1 = simd_cross(n1, q1)
+    let d00 = simd_dot(q0, q1)
+    let d01 = simd_dot(q0, b1)
+    let d10 = simd_dot(a1, q1)
+    let d11 = simd_dot(a1, b1)
+    var best = abs(d00)
+    var a = q0
+    var b = q1
+    var d = d00
     if abs(d01) > best + 1e-6
     {
       best = abs(d01)
@@ -464,16 +529,20 @@ extension Kraken.Remesh
   }
 
   /// the representative of q1's cross closest to q0
-  @inline(__always) static func align(_ q0: V, _ q1: V, _ n1: V) -> V
+  @inline(__always) static func align(_ q0: V,
+                                      _ q1: V,
+                                      _ n1: V) -> V
   {
     let t1 = simd_cross(n1, q1)
-    let a = simd_dot(q0, q1), b = simd_dot(q0, t1)
+    let a = simd_dot(q0, q1)
+    let b = simd_dot(q0, t1)
     if abs(a) >= abs(b) { return a >= 0 ? q1 : -q1 }
     return b >= 0 ? t1 : -t1
   }
 
   /// principal bend direction per vert from how the normals turn across its edges, smoothed a little
-  static func bends(_ l: Level, scale: Float)
+  static func bends(_ l: Level,
+                    scale: Float)
   {
     var bend = [SIMD4<Float>](repeating: .zero, count: l.count)
     bend.withUnsafeMutableBufferPointer
@@ -483,14 +552,24 @@ extension Kraken.Remesh
         for i in range
         {
           let n = l.n[i]
-          let x = perpendicular(n), y = simd_cross(n, x)
-          var a00: Float = 0, a01: Float = 0, a11: Float = 0
-          var b00: Float = 0, b01: Float = 0, b10: Float = 0, b11: Float = 0
+          let x = perpendicular(n)
+          let y = simd_cross(n, x)
+          var a00: Float = 0
+          var a01: Float = 0
+          var a11: Float = 0
+          var b00: Float = 0
+          var b01: Float = 0
+          var b10: Float = 0
+          var b11: Float = 0
           for e in Int(l.offset[i]) ..< Int(l.offset[i + 1])
           {
             let j = Int(l.nbr[e])
-            let d = l.p[j] - l.p[i], dn = l.n[j] - n
-            let ex = simd_dot(d, x), ey = simd_dot(d, y), nx = simd_dot(dn, x), ny = simd_dot(dn, y)
+            let d = l.p[j] - l.p[i]
+            let dn = l.n[j] - n
+            let ex = simd_dot(d, x)
+            let ey = simd_dot(d, y)
+            let nx = simd_dot(dn, x)
+            let ny = simd_dot(dn, y)
             a00 += ex * ex
             a01 += ex * ey
             a11 += ey * ey
@@ -504,9 +583,13 @@ extension Kraken.Remesh
           guard det > 1e-30 else { continue }
 
           // the shape operator b times inverse a, made symmetric
-          let i00 = a11 / det, i01 = -a01 / det, i11 = a00 / det
-          let s00 = b00 * i00 + b01 * i01, s01 = b00 * i01 + b01 * i11
-          let s10 = b10 * i00 + b11 * i01, s11 = b10 * i01 + b11 * i11
+          let i00 = a11 / det
+          let i01 = -a01 / det
+          let i11 = a00 / det
+          let s00 = b00 * i00 + b01 * i01
+          let s01 = b00 * i01 + b01 * i11
+          let s10 = b10 * i00 + b11 * i01
+          let s11 = b10 * i01 + b11 * i11
           let sxy = (s01 + s10) * 0.5
           let split = ((s00 - s11) * (s00 - s11) + 4 * sxy * sxy).squareRoot()
           let mean = abs(s00 + s11)
@@ -534,7 +617,8 @@ extension Kraken.Remesh
           for i in range
           {
             let n = l.n[i]
-            var sum = V.zero, w: Float = 0
+            var sum = V.zero
+            var w: Float = 0
             let own = bend[i]
             var reference = V(own.x, own.y, own.z)
             if own.w > 0
@@ -568,10 +652,16 @@ extension Kraken.Remesh
   }
 
   /// solves the cross field from the coarsest level down to the one the grid is pulled from
-  static func orient(_ levels: [Level], bottom: Int, scale: Float, curvature: Float, clock: Clock)
+  static func orient(_ levels: [Level],
+                     bottom: Int,
+                     scale: Float,
+                     curvature: Float,
+                     clock: Clock)
   {
     let top = levels.count - 1
-    for li in stride(from: top, through: bottom, by: -1)
+    for li in stride(from: top,
+                     through: bottom,
+                     by: -1)
     {
       let l = levels[li]
       if li == top
@@ -611,13 +701,14 @@ extension Kraken.Remesh
       let iterations = l.count < 200_000 ? 24 : 12
       for it in 0 ..< iterations
       {
-        if it > 2 && clock.over(0.4) { break }
+        if it > 2, clock.over(0.4) { break }
         smoothOrientation(l, curvature: curvature)
       }
     }
   }
 
-  static func smoothOrientation(_ l: Level, curvature: Float)
+  static func smoothOrientation(_ l: Level,
+                                curvature: Float)
   {
     let useBend = curvature > 0 && l.bend.count == l.count
     l.q.withUnsafeMutableBufferPointer
@@ -625,7 +716,9 @@ extension Kraken.Remesh
       let qb = buffer
       for (gi, group) in l.colors.enumerated()
       {
-        let serial = gi == l.colors.count - 1 && group.count > 0 && l.colorsOverflow
+        let serial = gi == l.colors.count - 1
+          && group.count > 0
+          && l.colorsOverflow
         let body: (Range<Int>) -> Void =
         { range in
           for g in range
@@ -638,11 +731,15 @@ extension Kraken.Remesh
             }
 
             let n = l.n[i]
-            var sum = qb[i], w: Float = 0
+            var sum = qb[i]
+            var w: Float = 0
             for e in Int(l.offset[i]) ..< Int(l.offset[i + 1])
             {
               let j = Int(l.nbr[e])
-              let (a, b) = compatOrientation(sum, n, qb[j], l.n[j])
+              let (a, b) = compatOrientation(sum,
+                                             n,
+                                             qb[j],
+                                             l.n[j])
               sum = tangent(a * w + b, n)
               w += 1
               sum = normalized(sum, a)
@@ -653,7 +750,10 @@ extension Kraken.Remesh
               let bend = l.bend[i]
               if bend.w > 0
               {
-                let (a, b) = compatOrientation(sum, n, V(bend.x, bend.y, bend.z), n)
+                let (a, b) = compatOrientation(sum,
+                                               n,
+                                               V(bend.x, bend.y, bend.z),
+                                               n)
                 sum = normalized(tangent(a * w + b * (bend.w * curvature * max(w, 1)), n), a)
               }
             }
@@ -670,9 +770,15 @@ extension Kraken.Remesh
   // MARK: position field
 
   /// the point between two surface samples where their tangent planes meet best
-  @inline(__always) static func middle(_ p0: V, _ n0: V, _ p1: V, _ n1: V) -> V
+  @inline(__always) static func middle(_ p0: V,
+                                       _ n0: V,
+                                       _ p1: V,
+                                       _ n1: V) -> V
   {
-    let n0p0 = simd_dot(n0, p0), n0p1 = simd_dot(n0, p1), n1p0 = simd_dot(n1, p0), n1p1 = simd_dot(n1, p1)
+    let n0p0 = simd_dot(n0, p0)
+    let n0p1 = simd_dot(n0, p1)
+    let n1p0 = simd_dot(n1, p0)
+    let n1p1 = simd_dot(n1, p1)
     let n0n1 = simd_dot(n0, n1)
     let denom = 1 / (1 - n0n1 * n0n1 + 1e-4)
     let l0 = 2 * (n0p1 - n0p0 - n0n1 * (n1p0 - n1p1)) * denom
@@ -680,25 +786,45 @@ extension Kraken.Remesh
     return 0.5 * (p0 + p1) - 0.25 * (n0 * l0 + n1 * l1)
   }
 
-  @inline(__always) static func roundGrid(_ o: V, _ q: V, _ t: V, _ p: V, _ s: Float, _ inv: Float) -> V
+  @inline(__always) static func roundGrid(_ o: V,
+                                          _ q: V,
+                                          _ t: V,
+                                          _ p: V,
+                                          _ s: Float,
+                                          _ inv: Float) -> V
   {
     let d = p - o
     return o + q * ((simd_dot(q, d) * inv).rounded() * s) + t * ((simd_dot(t, d) * inv).rounded() * s)
   }
 
   /// the grid points of two verts' lattices that land closest together, with their steps from each vert's own point
-  @inline(__always) static func compatPosition(_ p0: V, _ n0: V, _ q0: V, _ o0: V, _ p1: V, _ n1: V, _ q1: V, _ o1: V,
-                                               _ s: Float, _ inv: Float) -> (V, V, SIMD2<Int32>, SIMD2<Int32>, Float)
+  @inline(__always) static func compatPosition(_ p0: V,
+                                               _ n0: V,
+                                               _ q0: V,
+                                               _ o0: V,
+                                               _ p1: V,
+                                               _ n1: V,
+                                               _ q1: V,
+                                               _ o1: V,
+                                               _ s: Float,
+                                               _ inv: Float) -> (V, V, SIMD2<Int32>, SIMD2<Int32>, Float)
   {
-    let t0 = simd_cross(n0, q0), t1 = simd_cross(n1, q1)
-    let m = middle(p0, n0, p1, n1)
-    let d0 = m - o0, d1 = m - o1
+    let t0 = simd_cross(n0, q0)
+    let t1 = simd_cross(n1, q1)
+    let m = middle(p0,
+                   n0,
+                   p1,
+                   n1)
+    let d0 = m - o0
+    let d1 = m - o1
     let i0 = SIMD2<Float>((simd_dot(q0, d0) * inv).rounded(.down), (simd_dot(t0, d0) * inv).rounded(.down))
     let i1 = SIMD2<Float>((simd_dot(q1, d1) * inv).rounded(.down), (simd_dot(t1, d1) * inv).rounded(.down))
     let base0 = o0 + q0 * (i0.x * s) + t0 * (i0.y * s)
     let base1 = o1 + q1 * (i1.x * s) + t1 * (i1.y * s)
 
-    var best = Float.infinity, bi = 0, bj = 0
+    var best = Float.infinity
+    var bi = 0
+    var bj = 0
     for i in 0 ..< 4
     {
       let a = base0 + q0 * (Float(i & 1) * s) + t0 * (Float(i >> 1) * s)
@@ -722,7 +848,9 @@ extension Kraken.Remesh
     return (a, b, s0, s1, best)
   }
 
-  @inline(__always) static func constrain(_ o: V, _ l: Level, _ i: Int) -> V
+  @inline(__always) static func constrain(_ o: V,
+                                          _ l: Level,
+                                          _ i: Int) -> V
   {
     switch l.kind[i]
     {
@@ -737,7 +865,10 @@ extension Kraken.Remesh
   }
 
   /// solves the position field from the coarsest level down to the one the grid is pulled from
-  static func position(_ levels: [Level], bottom: Int, scale: Float, clock: Clock)
+  static func position(_ levels: [Level],
+                       bottom: Int,
+                       scale: Float,
+                       clock: Clock)
   {
     let top = levels.count - 1
     let inv = 1 / scale
@@ -747,7 +878,8 @@ extension Kraken.Remesh
     {
       for li in bottom + 1 ... top
       {
-        let l = levels[li], down = levels[li - 1]
+        let l = levels[li]
+        let down = levels[li - 1]
         l.q = (0 ..< l.count).map
         { c in
           if l.kind[c] == 1 { return l.dir[c] }
@@ -756,7 +888,9 @@ extension Kraken.Remesh
       }
     }
 
-    for li in stride(from: top, through: bottom, by: -1)
+    for li in stride(from: top,
+                     through: bottom,
+                     by: -1)
     {
       let l = levels[li]
       if li == top
@@ -768,10 +902,16 @@ extension Kraken.Remesh
         let up = levels[li + 1]
         l.o = (0 ..< l.count).map
         { i in
-          let n = l.n[i], q = l.q[i]
+          let n = l.n[i]
+          let q = l.q[i]
           var o = up.o[Int(l.parent[i])]
           o -= n * simd_dot(n, o - l.p[i])
-          o = roundGrid(o, q, simd_cross(n, q), l.p[i], scale, inv)
+          o = roundGrid(o,
+                        q,
+                        simd_cross(n, q),
+                        l.p[i],
+                        scale,
+                        inv)
           return constrain(o, l, i)
         }
       }
@@ -779,13 +919,14 @@ extension Kraken.Remesh
       let iterations = l.count < 200_000 ? 16 : 10
       for it in 0 ..< iterations
       {
-        if it > 2 && clock.over(0.75) { break }
+        if it > 2, clock.over(0.75) { break }
         smoothPosition(l, scale: scale)
       }
     }
   }
 
-  static func smoothPosition(_ l: Level, scale: Float)
+  static func smoothPosition(_ l: Level,
+                             scale: Float)
   {
     let inv = 1 / scale
     l.o.withUnsafeMutableBufferPointer
@@ -805,18 +946,35 @@ extension Kraken.Remesh
               continue
             }
 
-            let p = l.p[i], n = l.n[i], q = l.q[i]
-            var sum = ob[i], w: Float = 0
+            let p = l.p[i]
+            let n = l.n[i]
+            let q = l.q[i]
+            var sum = ob[i]
+            var w: Float = 0
             for e in Int(l.offset[i]) ..< Int(l.offset[i + 1])
             {
               let j = Int(l.nbr[e])
-              let (a, b, _, _, _) = compatPosition(p, n, q, sum, l.p[j], l.n[j], l.q[j], ob[j], scale, inv)
+              let (a, b, _, _, _) = compatPosition(p,
+                                                   n,
+                                                   q,
+                                                   sum,
+                                                   l.p[j],
+                                                   l.n[j],
+                                                   l.q[j],
+                                                   ob[j],
+                                                   scale,
+                                                   inv)
               sum = (a * w + b) / (w + 1)
               w += 1
               sum -= n * simd_dot(n, sum - p)
             }
 
-            sum = roundGrid(sum, q, simd_cross(n, q), p, scale, inv)
+            sum = roundGrid(sum,
+                            q,
+                            simd_cross(n, q),
+                            p,
+                            scale,
+                            inv)
             ob[i] = constrain(sum, l, i)
           }
         }
@@ -830,5 +988,8 @@ extension Kraken.Remesh
 extension Kraken.Remesh.Level
 {
   /// whether the last color group holds the verts that ran out of colors
-  var colorsOverflow: Bool { colors.count == 64 }
+  var colorsOverflow: Bool
+  {
+    colors.count == 64
+  }
 }

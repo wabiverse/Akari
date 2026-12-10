@@ -46,32 +46,50 @@ import SwiftCrossUI
 
 extension Kraken.SculptFalloff: CustomStringConvertible
 {
-  var description: String { rawValue }
+  var description: String
+  {
+    rawValue
+  }
 }
 
 extension Kraken.SculptShape: CustomStringConvertible
 {
-  var description: String { rawValue }
+  var description: String
+  {
+    rawValue
+  }
 }
 
 extension Kraken.SculptCombine: CustomStringConvertible
 {
-  var description: String { rawValue }
+  var description: String
+  {
+    rawValue
+  }
 }
 
 extension Kraken.SculptDetail: CustomStringConvertible
 {
-  var description: String { rawValue }
+  var description: String
+  {
+    rawValue
+  }
 }
 
 extension Kraken.SculptShading: CustomStringConvertible
 {
-  var description: String { rawValue }
+  var description: String
+  {
+    rawValue
+  }
 }
 
 extension Kraken.SculptPlacement: CustomStringConvertible
 {
-  var description: String { rawValue }
+  var description: String
+  {
+    rawValue
+  }
 }
 
 extension Kraken
@@ -82,14 +100,20 @@ extension Kraken
   {
     let title: String
     var accent = false
+    /// how wide it draws, the control column unless told
+    var width: Double?
     let action: () -> Void
 
     @State private var hovered = false
 
-    init(_ title: String, accent: Bool = false, action: @escaping () -> Void)
+    init(_ title: String,
+         accent: Bool = false,
+         width: Double? = nil,
+         action: @escaping () -> Void)
     {
       self.title = title
       self.accent = accent
+      self.width = width
       self.action = action
     }
 
@@ -98,7 +122,7 @@ extension Kraken
       Text(title)
         .font(Properties.font)
         .foregroundColor(Properties.text)
-        .frame(width: Double(Properties.controlWidth), height: Double(Properties.rowHeight))
+        .frame(width: width ?? Double(Properties.controlWidth), height: Double(Properties.rowHeight))
         .background(RoundedRectangle(cornerRadius: 4)
           .fill(accent ? Properties.accent : hovered ? Properties.fieldHover : Properties.field))
         .onHover { hovered = $0 }
@@ -115,7 +139,10 @@ extension Kraken
     let on: Bool
     let action: () -> Void
 
-    init(_ symbol: String, label: String = "", on: Bool, action: @escaping () -> Void)
+    init(_ symbol: String,
+         label: String = "",
+         on: Bool,
+         action: @escaping () -> Void)
     {
       self.symbol = symbol
       self.label = label
@@ -127,7 +154,12 @@ extension Kraken
     {
       HStack(spacing: 3)
       {
-        if !symbol.isEmpty { SymbolIcon(symbol, size: FormFactor.isTouch ? 14 : 10, white: on ? 1 : 0.8) }
+        if !symbol.isEmpty
+        {
+          SymbolIcon(symbol,
+                     size: FormFactor.isTouch ? 14 : 10,
+                     white: on ? 1 : 0.8)
+        }
         if !label.isEmpty
         {
           Text(label)
@@ -165,7 +197,13 @@ extension Kraken
       {
         super.updateTrackingAreas()
         if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow], owner: self, userInfo: nil)
+        let area = NSTrackingArea(rect: bounds,
+                                  options: [
+                                    .mouseEnteredAndExited,
+                                    .activeInKeyWindow,
+                                  ],
+                                  owner: self,
+                                  userInfo: nil)
         addTrackingArea(area)
         tracking = area
       }
@@ -184,36 +222,52 @@ extension Kraken
 
       override func mouseDown(with _: NSEvent)
       {
-        MenuPanel.show(MenuEntry.menu(entries()), at: CGPoint(x: bounds.minX + 12, y: bounds.maxY + 12), in: self)
+        MenuPanel.show(MenuEntry.menu(entries()),
+                       at: CGPoint(x: bounds.minX + 12, y: bounds.maxY + 12),
+                       in: self)
       }
 
       override func draw(_: NSRect)
       {
         let r = bounds.insetBy(dx: 0, dy: 1)
         (hovered ? Self.button.highlight(withLevel: 0.1) ?? Self.button : Self.button).setFill()
-        NSBezierPath(roundedRect: r, xRadius: 4, yRadius: 4).fill()
+        NSBezierPath(roundedRect: r,
+                     xRadius: 4,
+                     yRadius: 4).fill()
 
         var x = r.minX + 7
-        if let symbol, let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
-          .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 11, weight: .regular)
-            .applying(NSImage.SymbolConfiguration(paletteColors: [Self.ink])))
+        if let symbol,
+           let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+           .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 11, weight: .regular)
+             .applying(NSImage.SymbolConfiguration(paletteColors: [Self.ink])))
         {
           let side: CGFloat = 13
           let scale = min(side / image.size.width, side / image.size.height, 1)
           let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
-          image.draw(in: CGRect(x: x + (side - size.width) / 2, y: r.midY - size.height / 2, width: size.width, height: size.height),
-                     from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+          image.draw(in: CGRect(x: x + (side - size.width) / 2,
+                                y: r.midY - size.height / 2,
+                                width: size.width,
+                                height: size.height),
+                     from: .zero,
+                     operation: .sourceOver,
+                     fraction: 1,
+                     respectFlipped: true,
+                     hints: nil)
           x += side + 6
         }
 
-        let attributes: [NSAttributedString.Key: Any] = [.font: Self.font, .foregroundColor: Self.ink]
+        let attributes: [NSAttributedString.Key: Any] = [
+          .font: Self.font,
+          .foregroundColor: Self.ink,
+        ]
         let text = title as NSString
         let size = text.size(withAttributes: attributes)
         text.draw(at: CGPoint(x: x, y: r.midY - size.height / 2), withAttributes: attributes)
 
         let arrow = "▾" as NSString
         let arrowSize = arrow.size(withAttributes: attributes)
-        arrow.draw(at: CGPoint(x: r.maxX - arrowSize.width - 6, y: r.midY - arrowSize.height / 2), withAttributes: attributes)
+        arrow.draw(at: CGPoint(x: r.maxX - arrowSize.width - 6, y: r.midY - arrowSize.height / 2),
+                   withAttributes: attributes)
       }
     }
   #endif
@@ -227,7 +281,10 @@ extension Kraken
     let width: Double
     let entries: () -> [MenuEntry]
 
-    init(_ title: String, symbol: String? = nil, width: Double, entries: @escaping () -> [MenuEntry])
+    init(_ title: String,
+         symbol: String? = nil,
+         width: Double,
+         entries: @escaping () -> [MenuEntry])
     {
       self.title = title
       self.symbol = symbol
@@ -283,7 +340,9 @@ extension Kraken
             { g in
               ForEach(SculptBrush.groups[g], id: \.self)
               { brush in
-                SymbolIcon(brush.symbol, size: Self.cell * 0.42, white: sculpt.brush == brush ? 1 : 0.82)
+                SymbolIcon(brush.symbol,
+                           size: Self.cell * 0.42,
+                           white: sculpt.brush == brush ? 1 : 0.82)
                   .frame(width: Self.cell, height: Self.cell)
                   .background(RoundedRectangle(cornerRadius: FormFactor.isTouch ? 10 : 4)
                     .fill(sculpt.brush == brush ? Properties.accent : Color(white: 0.16, opacity: 0.92)))
@@ -352,16 +411,23 @@ extension Kraken
       _sculpt = State(wrappedValue: sculpt)
     }
 
-    static let groupNames = ["Build", "Shape", "Move", "Paint"]
+    static let groupNames = [
+      "Build",
+      "Shape",
+      "Move",
+      "Paint",
+    ]
 
-    private func tab(_ title: String, _ index: Int) -> some View
+    private func tab(_ title: String,
+                     _ index: Int) -> some View
     {
       Text(title)
         .font(Properties.font)
         .foregroundColor(group == index ? Properties.text : Properties.label)
         .padding(.horizontal, 8)
         .frame(height: 20)
-        .background(RoundedRectangle(cornerRadius: 4).fill(group == index ? Properties.field : Color(white: 0, opacity: 0)))
+        .background(RoundedRectangle(cornerRadius: 4).fill(group == index ? Properties.field : Color(white: 0,
+                                                                                                     opacity: 0)))
         .onTapGesture { group = index }
     }
 
@@ -369,7 +435,7 @@ extension Kraken
     {
       if sculpt.showsShelf
       {
-        let brushes = group < 0 ? SculptBrush.groups.flatMap { $0 } : SculptBrush.groups[group]
+        let brushes = group < 0 ? SculptBrush.groups.flatMap(\.self) : SculptBrush.groups[group]
         VStack(alignment: .leading, spacing: 0)
         {
           Rectangle()
@@ -384,7 +450,9 @@ extension Kraken
               { brush in
                 VStack(spacing: 3)
                 {
-                  SymbolIcon(brush.symbol, size: 22, white: sculpt.brush == brush ? 1 : 0.85)
+                  SymbolIcon(brush.symbol,
+                             size: 22,
+                             white: sculpt.brush == brush ? 1 : 0.85)
                     .frame(width: 58, height: 38)
                   Text(brush.rawValue)
                     .font(.system(size: 10))
@@ -426,7 +494,8 @@ extension Kraken
       _sculpt = State(wrappedValue: sculpt)
     }
 
-    private func label(_ text: String, _ width: Double) -> some View
+    private func label(_ text: String,
+                       _ width: Double) -> some View
     {
       Text(text)
         .font(Properties.font)
@@ -440,7 +509,8 @@ extension Kraken
       return SculptBrush.groups.enumerated().flatMap
       { i, group in
         (i > 0 ? [MenuEntry.separator] : [])
-          + group.map { brush in MenuEntry(title: brush.rawValue, checked: sculpt.brush == brush) { sculpt.brush = brush } }
+          + group.map { brush in MenuEntry(title: brush.rawValue,
+                                           checked: sculpt.brush == brush) { sculpt.brush = brush } }
       }
     }
 
@@ -449,15 +519,23 @@ extension Kraken
       let sculpt = sculpt
       HStack(spacing: 6)
       {
-        HeaderMenu(sculpt.brush.rawValue, symbol: sculpt.brush.symbol, width: 124) { brushes }
+        HeaderMenu(sculpt.brush.rawValue,
+                   symbol: sculpt.brush.symbol,
+                   width: 124) { brushes }
 
         // labels and sliders hold their widths so a tight bar doesn't squeeze the text
         label("Size", 28)
-        SliderField(value: sculpt.$radius, range: 2 ... 400, step: 1, width: 96) { "\(Int($0)) px" }
+        SliderField(value: sculpt.$radius,
+                    range: 2 ... 400,
+                    step: 1,
+                    width: 96) { "\(Int($0)) px" }
           .frame(width: 96)
         BarToggle("hand.draw", on: sculpt.pressureSize) { sculpt.pressureSize.toggle() }
         label("Strength", 50)
-        SliderField(value: sculpt.$strength, range: 0 ... 1, step: 0.01, width: 86) { String(format: "%.3f", $0) }
+        SliderField(value: sculpt.$strength,
+                    range: 0 ... 1,
+                    step: 0.01,
+                    width: 86) { String(format: "%.3f", $0) }
           .frame(width: 86)
         BarToggle("hand.draw", on: sculpt.pressureStrength) { sculpt.pressureStrength.toggle() }
 
@@ -469,28 +547,45 @@ extension Kraken
 
         HeaderMenu("Falloff", width: 74)
         {
-          SculptFalloff.allCases.map { falloff in MenuEntry(title: falloff.rawValue, checked: sculpt.falloff == falloff) { sculpt.falloff = falloff } }
+          SculptFalloff.allCases.map { falloff in MenuEntry(title: falloff.rawValue,
+                                                            checked: sculpt.falloff == falloff) { sculpt.falloff = falloff } }
         }
 
         HeaderMenu("Stroke", width: 70)
         {
-          [("Off", 0.0), ("Light", 0.3), ("Medium", 0.5), ("Strong", 0.8)].map
+          [
+            ("Off", 0.0),
+            ("Light", 0.3),
+            ("Medium", 0.5),
+            ("Strong", 0.8),
+          ].map
           { name, amount in
-            MenuEntry(title: "Stabilizer \(name)", checked: abs(sculpt.lazy - amount) < 0.05) { sculpt.lazy = amount }
+            MenuEntry(title: "Stabilizer \(name)",
+                      checked: abs(sculpt.lazy - amount) < 0.05) { sculpt.lazy = amount }
           }
         }
 
         Spacer()
 
-        SymbolIcon("arrow.left.and.right.righttriangle.left.righttriangle.right", size: 11, white: 0.8)
+        SymbolIcon("arrow.left.and.right.righttriangle.left.righttriangle.right",
+                   size: 11,
+                   white: 0.8)
         HStack(spacing: 1)
         {
-          BarToggle("", label: "X", on: sculpt.mirror[0]) { sculpt.mirror[0].toggle() }
-          BarToggle("", label: "Y", on: sculpt.mirror[1]) { sculpt.mirror[1].toggle() }
-          BarToggle("", label: "Z", on: sculpt.mirror[2]) { sculpt.mirror[2].toggle() }
+          BarToggle("",
+                    label: "X",
+                    on: sculpt.mirror[0]) { sculpt.mirror[0].toggle() }
+          BarToggle("",
+                    label: "Y",
+                    on: sculpt.mirror[1]) { sculpt.mirror[1].toggle() }
+          BarToggle("",
+                    label: "Z",
+                    on: sculpt.mirror[2]) { sculpt.mirror[2].toggle() }
         }
 
-        HeaderMenu(sculpt.isRemeshing ? "Remeshing..." : "Remesh: \(sculpt.detailName)", symbol: "point.3.connected.trianglepath.dotted", width: 132)
+        HeaderMenu(sculpt.isRemeshing ? "Remeshing..." : "Remesh: \(sculpt.detailName)",
+                   symbol: "point.3.connected.trianglepath.dotted",
+                   width: 132)
         {
           sculpt.remeshEntries
         }
@@ -529,7 +624,8 @@ extension Kraken
     @State private var sculpt: Sculpt
     let width: Double
 
-    init(sculpt: Sculpt, width: Double)
+    init(sculpt: Sculpt,
+         width: Double)
     {
       _sculpt = State(wrappedValue: sculpt)
       self.width = width
@@ -553,8 +649,13 @@ extension Kraken
     {
       HStack(spacing: Int(Self.spacing))
       {
-        SymbolIcon("circle.dashed", size: Self.icon, white: 0.9)
-        SliderField(value: sculpt.$radius, range: 4 ... 400, step: 1, width: width) { "\(Int($0))" }
+        SymbolIcon("circle.dashed",
+                   size: Self.icon,
+                   white: 0.9)
+        SliderField(value: sculpt.$radius,
+                    range: 4 ... 400,
+                    step: 1,
+                    width: width) { "\(Int($0))" }
           .frame(width: width)
         BarToggle("minus.circle", on: sculpt.invert) { sculpt.invert.toggle() }
       }
@@ -564,10 +665,16 @@ extension Kraken
     {
       HStack(spacing: Int(Self.spacing))
       {
-        SymbolIcon("bolt.fill", size: Self.icon, white: 0.9)
-        SliderField(value: sculpt.$strength, range: 0 ... 1, step: 0.01, width: width) { String(format: "%.2f", $0) }
+        SymbolIcon("bolt.fill",
+                   size: Self.icon,
+                   white: 0.9)
+        SliderField(value: sculpt.$strength,
+                    range: 0 ... 1,
+                    step: 0.01,
+                    width: width) { String(format: "%.2f", $0) }
           .frame(width: width)
-        BarToggle("arrow.left.and.right.righttriangle.left.righttriangle.right", on: sculpt.mirror[0]) { sculpt.mirror[0].toggle() }
+        BarToggle("arrow.left.and.right.righttriangle.left.righttriangle.right",
+                  on: sculpt.mirror[0]) { sculpt.mirror[0].toggle() }
       }
     }
 
@@ -614,7 +721,10 @@ extension Kraken
     /// the editor's tabs, top to bottom, split the way the render editor splits its own
     enum Tab: CaseIterable, Hashable
     {
-      case tool, paint, sculpt, look
+      case tool
+      case paint
+      case sculpt
+      case look
 
       var title: String
       {
@@ -640,7 +750,8 @@ extension Kraken
     }
 
     /// `width` is what the sidebar gives the panels after the tab column, controls stretch to fill it
-    init(layout: Layout, width: Int = Properties.width)
+    init(layout: Layout,
+         width: Int = Properties.width)
     {
       Properties.panelWidth = max(width, Properties.width)
       self.layout = layout
@@ -648,25 +759,31 @@ extension Kraken
     }
 
     /// colors kept as rgb numbers, shown through the same swatch every other panel uses
-    private func color(_ get: @escaping () -> SIMD3<Double>, _ set: @escaping (SIMD3<Double>) -> Void) -> Binding<SIMD3<Float>>
+    private func color(_ get: @escaping () -> SIMD3<Double>,
+                       _ set: @escaping (SIMD3<Double>) -> Void) -> Binding<SIMD3<Float>>
     {
       Binding(get: { SIMD3<Float>(get()) }, set: { set(SIMD3<Double>($0)) })
     }
 
-    private func swatch(_ label: String, _ binding: Binding<SIMD3<Float>>) -> some View
+    private func swatch(_ label: String,
+                        _ binding: Binding<SIMD3<Float>>) -> some View
     {
       Properties.row(label) { ColorField(color: binding) }
     }
 
-    private func slider(_ label: String, _ value: Binding<Double>, _ range: ClosedRange<Double>, _ step: Double,
+    private func slider(_ label: String,
+                        _ value: Binding<Double>,
+                        _ range: ClosedRange<Double>,
+                        _ step: Double,
                         format: @escaping (Double) -> String = { String(format: "%.2f", $0) }) -> some View
     {
       Properties.row(label) { SliderField(value: value, range: range, step: step, format: format) }
     }
 
-    private func choice<Value: Equatable & CustomStringConvertible>(_ label: String, _ options: [Value],
-                                                                     _ get: @escaping () -> Value,
-                                                                     _ set: @escaping (Value) -> Void) -> some View
+    private func choice<Value: Equatable & CustomStringConvertible>(_ label: String,
+                                                                    _ options: [Value],
+                                                                    _ get: @escaping () -> Value,
+                                                                    _ set: @escaping (Value) -> Void) -> some View
     {
       Properties.row(label)
       {
@@ -674,19 +791,24 @@ extension Kraken
       }
     }
 
-    private func button(_ title: String, accent: Bool = false, _ action: @escaping () -> Void) -> some View
+    private func button(_ title: String,
+                        accent: Bool = false,
+                        _ action: @escaping () -> Void) -> some View
     {
       Properties.row("") { PanelButton(title, accent: accent, action: action) }
     }
 
     /// a checkbox under a label that names what it belongs to, the way the output panel lays them out
-    private func check(_ label: String, _ title: String, _ isOn: Binding<Bool>) -> some View
+    private func check(_ label: String,
+                       _ title: String,
+                       _ isOn: Binding<Bool>) -> some View
     {
       Properties.row(label) { Checkbox(label: title, isOn: isOn) }
     }
 
     /// switches side by side across the control column, each on or off by itself
-    private func toggles(_ label: String, _ items: [(String, Binding<Bool>)]) -> some View
+    private func toggles(_ label: String,
+                         _ items: [(String, Binding<Bool>)]) -> some View
     {
       let width = Double(Properties.controlWidth - (items.count - 1)) / Double(max(items.count, 1))
       return Properties.row(label)
@@ -695,7 +817,9 @@ extension Kraken
         {
           ForEach(Array(items.indices), id: \.self)
           { i in
-            Segment(title: items[i].0, selected: items[i].1.wrappedValue, width: width)
+            Segment(title: items[i].0,
+                    selected: items[i].1.wrappedValue,
+                    width: width)
               .onTapGesture { items[i].1.wrappedValue.toggle() }
           }
         }
@@ -705,8 +829,14 @@ extension Kraken
 
     /// paints that reach the painting's palette, bone, rose, ink, crimson, gunmetal and umber
     static let swatches: [SIMD3<Double>] = [
-      SIMD3(0.93, 0.89, 0.86), SIMD3(0.78, 0.62, 0.58), SIMD3(0.55, 0.22, 0.27), SIMD3(0.62, 0.04, 0.09),
-      SIMD3(0.06, 0.06, 0.07), SIMD3(0.22, 0.23, 0.25), SIMD3(0.42, 0.33, 0.24), SIMD3(0.72, 0.66, 0.55),
+      SIMD3(0.93, 0.89, 0.86),
+      SIMD3(0.78, 0.62, 0.58),
+      SIMD3(0.55, 0.22, 0.27),
+      SIMD3(0.62, 0.04, 0.09),
+      SIMD3(0.06, 0.06, 0.07),
+      SIMD3(0.22, 0.23, 0.25),
+      SIMD3(0.42, 0.33, 0.24),
+      SIMD3(0.72, 0.66, 0.55),
     ]
 
     var body: some View
@@ -717,7 +847,8 @@ extension Kraken
         {
           ForEach(Tab.allCases, id: \.self)
           { t in
-            TabIcon(kind: t.icon, background: tab == t ? Properties.tabActiveWhite : Properties.tabButtonWhite)
+            TabIcon(kind: t.icon,
+                    background: tab == t ? Properties.tabActiveWhite : Properties.tabButtonWhite)
               .frame(width: 24, height: 24)
               .background(RoundedRectangle(cornerRadius: 4).fill(tab == t ? Properties.tabActive : Properties.tabButton))
               .onTapGesture { tab = t }
@@ -785,13 +916,17 @@ extension Kraken
         {
           VStack(alignment: .leading, spacing: 0)
           {
-            SymbolIcon(sculpt.brush.symbol, size: 44, white: 0.92)
+            SymbolIcon(sculpt.brush.symbol,
+                       size: 44,
+                       white: 0.92)
               .frame(width: Double(Properties.controlWidth), height: 84)
             Text(sculpt.brush.rawValue)
               .font(Properties.font)
               .foregroundColor(Properties.text)
               .padding(.horizontal, 8)
-              .frame(width: Double(Properties.controlWidth), height: 22, alignment: .leading)
+              .frame(width: Double(Properties.controlWidth),
+                     height: 22,
+                     alignment: .leading)
               .background(Color(white: 0.12))
           }
           .background(RoundedRectangle(cornerRadius: 5).fill(Color(white: 0.2)))
@@ -806,16 +941,32 @@ extension Kraken
 
       PropertiesPanel("Brush Settings")
       {
-        slider("Size", sculpt.$radius, 2 ... 400, 1) { "\(Int($0)) px" }
-        slider("Strength", sculpt.$strength, 0 ... 1, 0.001) { String(format: "%.3f", $0) }
+        slider("Size",
+               sculpt.$radius,
+               2 ... 400,
+               1) { "\(Int($0)) px" }
+        slider("Strength",
+               sculpt.$strength,
+               0 ... 1,
+               0.001) { String(format: "%.3f", $0) }
         Properties.row("Direction")
         {
-          Segmented(options: ["Add", "Subtract"],
-                    selection: Binding(get: { sculpt.invert ? "Subtract" : "Add" }, set: { sculpt.invert = $0 == "Subtract" }))
+          Segmented(options: [
+            "Add",
+            "Subtract",
+          ],
+          selection: Binding(get: { sculpt.invert ? "Subtract" : "Add" },
+                             set: { sculpt.invert = $0 == "Subtract" }))
         }
         choice("Falloff", SculptFalloff.allCases, { sculpt.falloff }) { sculpt.falloff = $0 }
-        slider("Stabilizer", sculpt.$lazy, 0 ... 1, 0.01)
-        toggles("Pressure", [("Size", sculpt.$pressureSize), ("Strength", sculpt.$pressureStrength)])
+        slider("Stabilizer",
+               sculpt.$lazy,
+               0 ... 1,
+               0.01)
+        toggles("Pressure", [
+          ("Size", sculpt.$pressureSize),
+          ("Strength", sculpt.$pressureStrength),
+        ])
         check("Paint", "While Sculpting", sculpt.$paintsWhileSculpting)
         #if !os(macOS)
           check("Fingers", "Sculpt", sculpt.$fingersSculpt)
@@ -824,16 +975,24 @@ extension Kraken
 
       PropertiesPanel("Symmetry")
       {
-        toggles("Mirror", [("X", Binding(get: { sculpt.mirror[0] }, set: { sculpt.mirror[0] = $0 })),
-                           ("Y", Binding(get: { sculpt.mirror[1] }, set: { sculpt.mirror[1] = $0 })),
-                           ("Z", Binding(get: { sculpt.mirror[2] }, set: { sculpt.mirror[2] = $0 }))])
+        toggles("Mirror", [
+          ("X", Binding(get: { sculpt.mirror[0] }, set: { sculpt.mirror[0] = $0 })),
+          ("Y", Binding(get: { sculpt.mirror[1] }, set: { sculpt.mirror[1] = $0 })),
+          ("Z", Binding(get: { sculpt.mirror[2] }, set: { sculpt.mirror[2] = $0 })),
+        ])
       }
 
       PropertiesPanel("Pencil")
       {
         swatch("Color", color({ sculpt.pencilColor }) { sculpt.pencilColor = $0 })
-        slider("Width", sculpt.$pencilWidth, 1 ... 60, 0.5) { "\(Int($0)) pt" }
-        slider("Opacity", sculpt.$pencilOpacity, 0.05 ... 1, 0.01)
+        slider("Width",
+               sculpt.$pencilWidth,
+               1 ... 60,
+               0.5) { "\(Int($0)) pt" }
+        slider("Opacity",
+               sculpt.$pencilOpacity,
+               0.05 ... 1,
+               0.01)
         choice("Placement", SculptPlacement.allCases, { sculpt.placement }) { sculpt.placement = $0 }
         button("Clear Strokes") { sculpt.clearPencil() }
       }
@@ -861,7 +1020,10 @@ extension Kraken
       PropertiesPanel("Paint")
       {
         swatch("Color", color({ sculpt.paint }) { sculpt.paint = $0 })
-        slider("Gloss", sculpt.$gloss, 0 ... 1, 0.01)
+        slider("Gloss",
+               sculpt.$gloss,
+               0 ... 1,
+               0.01)
         Properties.row("Swatches")
         {
           let side = Double(Properties.controlWidth - 3 * (Self.swatches.count - 1)) / Double(Self.swatches.count)
@@ -871,7 +1033,9 @@ extension Kraken
             { i in
               let c = Self.swatches[i]
               RoundedRectangle(cornerRadius: 3)
-                .fill(Color(red: c.x, green: c.y, blue: c.z))
+                .fill(Color(red: c.x,
+                            green: c.y,
+                            blue: c.z))
                 .frame(width: side, height: Double(Properties.rowHeight))
                 .onTapGesture { sculpt.paint = c }
             }
@@ -886,7 +1050,10 @@ extension Kraken
         Properties.row("Image") { Readout(sculpt.reference?.url.lastPathComponent ?? "None") }
         button("Load Image…") { sculpt.chooseReference() }
         check("Overlay", "Show Over Sculpt", sculpt.$showsReference)
-        slider("Opacity", sculpt.$referenceOpacity, 0 ... 1, 0.01)
+        slider("Opacity",
+               sculpt.$referenceOpacity,
+               0 ... 1,
+               0.01)
         button("Project Paint From View", accent: true) { sculpt.projectReferenceFromView() }
         button("Remove Image") { sculpt.clearReference() }
       }
@@ -899,7 +1066,10 @@ extension Kraken
       PropertiesPanel("Remesh")
       {
         let range = sculpt.voxelRange
-        slider("Voxel Size", sculpt.$remeshVoxel, range, (range.upperBound - range.lowerBound) / 1000)
+        slider("Voxel Size",
+               sculpt.$remeshVoxel,
+               range,
+               (range.upperBound - range.lowerBound) / 1000)
         { Sculpt.format(voxel: $0) }
         button(sculpt.isRemeshing ? "Remeshing..." : "Remesh", accent: true) { sculpt.remeshAtPanelSize() }
         button("Add Detail") { sculpt.addDetail() }
@@ -924,13 +1094,34 @@ extension Kraken
       PropertiesPanel("Look")
       {
         choice("Shading", SculptShading.allCases, { sculpt.shading }) { sculpt.shading = $0 }
-        slider("Lighting", sculpt.$lighting, 0 ... 1, 0.01)
-        slider("Light Angle", sculpt.$lightAngle, -180 ... 180, 1) { "\(Int($0))°" }
-        slider("Light Height", sculpt.$lightHeight, -10 ... 90, 1) { "\(Int($0))°" }
-        slider("Warmth", sculpt.$warmth, 0 ... 1, 0.01)
-        slider("Ambient", sculpt.$ambient, 0 ... 1, 0.01)
-        slider("Rim", sculpt.$rim, 0 ... 2, 0.01)
-        slider("Cavity", sculpt.$cavity, 0 ... 1, 0.01)
+        slider("Lighting",
+               sculpt.$lighting,
+               0 ... 1,
+               0.01)
+        slider("Light Angle",
+               sculpt.$lightAngle,
+               -180 ... 180,
+               1) { "\(Int($0))°" }
+        slider("Light Height",
+               sculpt.$lightHeight,
+               -10 ... 90,
+               1) { "\(Int($0))°" }
+        slider("Warmth",
+               sculpt.$warmth,
+               0 ... 1,
+               0.01)
+        slider("Ambient",
+               sculpt.$ambient,
+               0 ... 1,
+               0.01)
+        slider("Rim",
+               sculpt.$rim,
+               0 ... 2,
+               0.01)
+        slider("Cavity",
+               sculpt.$cavity,
+               0 ... 1,
+               0.01)
         swatch("Clay", color({ sculpt.clayColor }) { sculpt.clayColor = $0 })
         swatch("Backdrop Top", color({ sculpt.backgroundTop }) { sculpt.backgroundTop = $0 })
         swatch("Backdrop Bottom", color({ sculpt.backgroundBottom }) { sculpt.backgroundBottom = $0 })
@@ -938,13 +1129,34 @@ extension Kraken
 
       PropertiesPanel("Painterly")
       {
-        slider("Stroke Size", sculpt.$strokeSize, 2 ... 40, 0.5) { "\(Int($0)) pt" }
-        slider("Stroke Length", sculpt.$strokeLength, 1 ... 6, 0.1)
-        slider("Density", sculpt.$strokeDensity, 0 ... 1, 0.01)
-        slider("Abstraction", sculpt.$abstraction, 1 ... 12, 0.5)
-        slider("Value Bands", sculpt.$bands, 1 ... 10, 1) { "\(Int($0))" }
-        slider("Canvas", sculpt.$canvasGrain, 0 ... 1, 0.01)
-        slider("Lost Edges", sculpt.$lostEdges, 0 ... 1, 0.01)
+        slider("Stroke Size",
+               sculpt.$strokeSize,
+               2 ... 40,
+               0.5) { "\(Int($0)) pt" }
+        slider("Stroke Length",
+               sculpt.$strokeLength,
+               1 ... 6,
+               0.1)
+        slider("Density",
+               sculpt.$strokeDensity,
+               0 ... 1,
+               0.01)
+        slider("Abstraction",
+               sculpt.$abstraction,
+               1 ... 12,
+               0.5)
+        slider("Value Bands",
+               sculpt.$bands,
+               1 ... 10,
+               1) { "\(Int($0))" }
+        slider("Canvas",
+               sculpt.$canvasGrain,
+               0 ... 1,
+               0.01)
+        slider("Lost Edges",
+               sculpt.$lostEdges,
+               0 ... 1,
+               0.01)
         check("Splats", "Write to USD", sculpt.$writesSplats)
       }
     }
@@ -958,10 +1170,12 @@ extension Kraken.Sculpt
   {
     typealias Entry = Kraken.MenuEntry
     let voxel = Self.format(voxel: Double(volume.voxel))
-    var entries = [Entry.header("\(detailName) Detail, voxel \(voxel), \(surfaceFaces.formatted()) faces"),
-                   Entry("Add Detail", "r", [.control]) { self.addDetail() },
-                   Entry("Reduce Detail", "r", [.control, .shift]) { self.reduceDetail() },
-                   Entry.separator]
+    var entries = [
+      Entry.header("\(detailName) Detail, voxel \(voxel), \(surfaceFaces.formatted()) faces"),
+      Entry("Add Detail", "r", [.control]) { self.addDetail() },
+      Entry("Reduce Detail", "r", [.control, .shift]) { self.reduceDetail() },
+      Entry.separator,
+    ]
 
     for level in Kraken.SculptDetail.allCases
     {
