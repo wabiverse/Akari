@@ -85,6 +85,7 @@ public extension Akari
     {
       lock.withLock { _lookedThrough }
     }
+
     private var saved: FinalRender.ViewState?
     private var posed: [Double]?
     private var transition: (from: Shot, start: Double)?
@@ -109,7 +110,8 @@ public extension Akari
       }
     }
 
-    public init(hydra: Hydra.RenderEngine, akari: Akari.RenderEngine)
+    public init(hydra: Hydra.RenderEngine,
+                akari: Akari.RenderEngine)
     {
       self.hydra = hydra
       self.akari = akari
@@ -135,7 +137,8 @@ public extension Akari
     }
 
     /// the fraction of the viewport height the render frame fills, leaving a margin around it
-    public static func frameHeight(viewAspect: Double, aspect: Double) -> Double
+    public static func frameHeight(viewAspect: Double,
+                                   aspect: Double) -> Double
     {
       0.9 * min(1, viewAspect / max(aspect, 0.001))
     }
@@ -190,11 +193,20 @@ public extension Akari
       let fps = Pixar.HdAkariTimeCodesPerSecond(hydra.stage)
       akari.labfx.waterTime = time / (fps > 0 ? fps : 24) * FinalRender.waterTimeScale(hydra.stage, time)
       akari.labfx.sceneFrameRate = fps > 0 ? fps : 24
-      akari.labfx.fogSimRequest = { [hydra] in
-        FinalRender.advanceFogSim(fogSim, stage: hydra.stage, to: time, zUp: zUp, framesPerSecond: fps, preview: true)
+      akari.labfx.fogSimRequest =
+      { [hydra] in
+        FinalRender.advanceFogSim(fogSim,
+                                  stage: hydra.stage,
+                                  to: time,
+                                  zUp: zUp,
+                                  framesPerSecond: fps,
+                                  preview: true)
       }
 
-      akari.labfx.focusObjectDistance = Self.focusDistance(view, settings: akari.settings.depthOfField, stage: hydra.stage, time: time)
+      akari.labfx.focusObjectDistance = Self.focusDistance(view,
+                                                           settings: akari.settings.depthOfField,
+                                                           stage: hydra.stage,
+                                                           time: time)
 
       guard camera != nil || transition != nil else { return }
 
@@ -205,8 +217,10 @@ public extension Akari
       {
         let viewAspect = Double(size.width) / Double(size.height)
         let path = std.string(camera.GetPrim().GetPath().string)
-        FinalRender.pose(view, from: camera.GetCamera(Usd.TimeCode(hydra.currentTimeCode)),
-                         aspect: aspect * Self.frameHeight(viewAspect: viewAspect, aspect: aspect), isZUp: isZUp)
+        FinalRender.pose(view,
+                         from: camera.GetCamera(Usd.TimeCode(hydra.currentTimeCode)),
+                         aspect: aspect * Self.frameHeight(viewAspect: viewAspect, aspect: aspect),
+                         isZUp: isZUp)
 
         let shutter = Pixar.HdAkariCameraShutter(hydra.stage, path, hydra.currentTimeCode)
         akari.labfx.usdCameraShutter = SIMD2(Float(shutter.open), Float(shutter.close))
@@ -243,12 +257,23 @@ public extension Akari
     }
 
     /// how far ahead of the view the focus object's point sits along its view direction
-    private static func focusDistance(_ view: Hydra.Camera, settings: DepthOfFieldSettings, stage: UsdStage, time: Double) -> Double?
+    private static func focusDistance(_ view: Hydra.Camera,
+                                      settings: DepthOfFieldSettings,
+                                      stage: UsdStage,
+                                      time: Double) -> Double?
     {
       guard !settings.focusObject.isEmpty else { return nil }
 
-      var p = [settings.focusPoint.x, settings.focusPoint.y, settings.focusPoint.z]
-      _ = Pixar.HdAkariPrimTransformPoint(stage, std.string(settings.focusObject), time, false, &p)
+      var p = [
+        settings.focusPoint.x,
+        settings.focusPoint.y,
+        settings.focusPoint.z,
+      ]
+      _ = Pixar.HdAkariPrimTransformPoint(stage,
+                                          std.string(settings.focusObject),
+                                          time,
+                                          false,
+                                          &p)
 
       let transform = view.getTransform()
       let eye = transform.ExtractTranslation()
@@ -259,7 +284,9 @@ public extension Akari
       return along > 0 ? along : nil
     }
 
-    private static func blend(_ a: Shot, _ b: Shot, _ t: Double) -> Shot
+    private static func blend(_ a: Shot,
+                              _ b: Shot,
+                              _ t: Double) -> Shot
     {
       var shot = b
       shot.eye = Pixar.GfVec3d(a.eye[0] + (b.eye[0] - a.eye[0]) * t,
@@ -272,7 +299,8 @@ public extension Akari
       return shot
     }
 
-    private func apply(_ shot: Shot, to view: Hydra.Camera)
+    private func apply(_ shot: Shot,
+                       to view: Hydra.Camera)
     {
       var transform = Pixar.GfMatrix4d(1.0)
       _ = transform.SetRotate(shot.rotation)
@@ -283,7 +311,10 @@ public extension Akari
       lens.focalLength = 50
       lens.horizontalAperture = Float(100 * tan(shot.fov / 2))
 
-      FinalRender.pose(view, from: lens, aspect: 1, isZUp: isZUp)
+      FinalRender.pose(view,
+                       from: lens,
+                       aspect: 1,
+                       isZUp: isZUp)
       view.nearClipOverride = shot.near
       view.farClipOverride = shot.far
     }
@@ -328,8 +359,15 @@ public extension Akari
 
     private static func placement(_ view: Hydra.Camera) -> [Double]
     {
-      [view.rotation[0], view.rotation[1], view.rotation[2],
-       view.focus[0], view.focus[1], view.focus[2], view.distance]
+      [
+        view.rotation[0],
+        view.rotation[1],
+        view.rotation[2],
+        view.focus[0],
+        view.focus[1],
+        view.focus[2],
+        view.distance,
+      ]
     }
   }
 }

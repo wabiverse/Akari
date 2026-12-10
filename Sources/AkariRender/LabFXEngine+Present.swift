@@ -46,14 +46,14 @@ import LabFX
 import LabGL
 import simd
 
-extension Akari.LabFXEngine
+public extension Akari.LabFXEngine
 {
   /// sets the tonemap state, exposure, gamma, view transform and the dithering frame seed
-  public func setTonemap(exposure: Float,
-                         gamma: Float,
-                         viewTransform: Akari.Color.ViewTransform,
-                         look: Akari.Color.Look,
-                         frameIndex: UInt64)
+  func setTonemap(exposure: Float,
+                  gamma: Float,
+                  viewTransform: Akari.Color.ViewTransform,
+                  look: Akari.Color.Look,
+                  frameIndex: UInt64)
   {
     setFloat(.exposure, exposure)
     setFloat(.gamma, gamma)
@@ -64,11 +64,18 @@ extension Akari.LabFXEngine
     {
       lastTonemap = viewTransform.uniform
       runtime.setPassTonemap(.tonemap, tonemap: viewTransform.uniform)
+
+      // aces runs the reference rrt and odt in its own pass, the labgl one is only a fit of it
+      let aces = viewTransform == .aces
+      runtime.setPassActive(.tonemap, active: !aces)
+      runtime.setPassActive(.tonemapAces, active: aces)
     }
   }
 
   /// runs the deferred graph, outlines the selection, presents and wraps the color, prim id and depth into the aovs hydra uses
-  public func present(target: Akari.GPU.HydraTarget, projection: Akari.Matrix4, hgi: Pixar.HgiMetal)
+  func present(target: Akari.GPU.HydraTarget,
+               projection: Akari.Matrix4,
+               hgi _: Pixar.HgiMetal)
   {
     guard let windowHandle else { return }
 
@@ -86,18 +93,30 @@ extension Akari.LabFXEngine
       ssr.passesActive = ssr.thisFrame
     }
 
+    // the shade pass only reads the point shadows of shadowed lights, without any they'd be drawn for nothing
+    let pointShadows = !pointLights.shadowed.isEmpty
+    if pointShadows != pointLights.passesActive
+    {
+      setPasses(Self.pointShadowPassNames, active: pointShadows)
+      pointLights.passesActive = pointShadows
+    }
+
     runtime.setPassActive(.ssgiPrep, active: ssgi.thisFrame || ssr.thisFrame)
 
     syncVolumetrics()
     syncMotionBlur()
     syncPost()
-    setVector(.aovProjection, SIMD4(projection[2, 2], projection[3, 2], 0, 0))
+    setVector(.aovProjection, SIMD4(projection[2, 2],
+                                    projection[3, 2],
+                                    0,
+                                    0))
 
     prepareUpscale()
     syncPtex()
 
     if environment.iblNeedsBake || environment.skyNeedsUpdate { setIBLPasses(active: true) }
     runtime.render()
+    gbufferView = frameView
     finishAtmosphereFrame()
 
     // the ibl only needs to bake once
@@ -105,7 +124,7 @@ extension Akari.LabFXEngine
     {
       setIBLPasses(active: false)
       environment.skyNeedsUpdate = false
-      if environment.iblNeedsBake && isPlaying && !isFinalRender
+      if environment.iblNeedsBake, isPlaying, !isFinalRender
       {
         switch environment.playbackBakePhase
         {
@@ -140,7 +159,7 @@ extension Akari.LabFXEngine
       (target.color, outlinedTexture),
       (target.primId, runtime.texture(.aov, named: .aovPrimId)),
       (target.instanceId, runtime.texture(.aov, named: .aovInstanceId)),
-      (target.depth, runtime.texture(.aov, named: .aovDepth))
+      (target.depth, runtime.texture(.aov, named: .aovDepth)),
     ]
 
     for case let (renderBuffer?, texture) in outputs where texture != 0
