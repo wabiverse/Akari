@@ -74,13 +74,57 @@ public extension Akari
       public var moved: Float = 0
       /// false when its glow shouldn't show to the camera, it still lights.
       public var cameraVisible = true
+      /// false hides the light itself from what is seen through glass, it still lights what lies behind the glass.
+      public var refractionVisible = true
       /// false leaves it out of the light probes bounce.
       public var probes = true
       /// the irradiance under which its shadow no longer shows.
       public var shadowFloor: Float = 1e-3
 
-      public init(position: SIMD3<Float>, color: SIMD3<Float>, intensity: Float, radius: Float,
-                  diffuse: Float = 1, specular: Float = 1, halfAxis: SIMD3<Float> = .zero, tubeRadius: Float = 0)
+      /// the world direction the light emits along
+      public var axis: SIMD3<Float> = SIMD3(0, 0, -1)
+
+      /// the cone cutoff angle in radians
+      public var coneCutoff: Float = .pi
+
+      /// the angle in radians where the soft cone edge starts
+      public var coneSmoothStart: Float = .pi
+
+      /// the power of the axis cosine that scales the emission
+      public var focus: Float = 0
+
+      /// the color the emission fades toward off axis
+      public var focusTint: SIMD3<Float> = .zero
+
+      /// the light casts shadows unless usdlux turns them off
+      public var castsShadow = true
+
+      /// the color the shadowed light fades to
+      public var shadowColor: SIMD3<Float> = .zero
+
+      /// the focus taken around the axis, renderman narrows each point of a lamp around its own normal
+      /// so a sphere's surface spreads its focus evenly in every direction and only a point, tube or rect keeps it
+      public var axisFocus: Float
+      {
+        radius > 0
+          && halfWidth == .zero
+          && halfAxis == .zero ? 0 : focus
+      }
+
+      /// the light is shaped when a cone or focus limits its emission
+      public var shaped: Bool
+      {
+        coneCutoff < .pi || axisFocus > 0
+      }
+
+      public init(position: SIMD3<Float>,
+                  color: SIMD3<Float>,
+                  intensity: Float,
+                  radius: Float,
+                  diffuse: Float = 1,
+                  specular: Float = 1,
+                  halfAxis: SIMD3<Float> = .zero,
+                  tubeRadius: Float = 0)
       {
         self.position = position
         self.color = color

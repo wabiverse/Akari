@@ -78,8 +78,15 @@ public enum ViewportShading: Int, Sendable, CaseIterable
   {
     switch self
     {
-      case .wireframe, .solid: [.temporalAA, .dynamicResolution]
-      case .materialPreview: [.imageBasedLighting, .temporalAA, .dynamicResolution, .screenSpaceReflections]
+      case .wireframe,
+           .solid: [.temporalAA, .dynamicResolution]
+      case .materialPreview: [
+          .imageBasedLighting,
+          .temporalAA,
+          .dynamicResolution,
+          .hardwareRayTracing,
+          .screenSpaceReflections,
+        ]
       case .rendered: RenderFeatures(rawValue: ~0)
     }
   }
@@ -110,6 +117,12 @@ public struct RenderSettings: Sendable
   public var targetFrameRate: Int = 60
   /// viewport samples, 16 by default
   public var samples: Int = 16
+  /// frames the viewport renders a new shot ahead after a camera cut so it opens converged, 0 shows the cut at once
+  public var cutWarmFrames: Int = 0
+  /// local lights whose glass caustics are traced while playback runs, the ones lighting the view most, a stopped view traces them all
+  public var playbackCausticLights: Int = 2
+  /// keeps drawn point light shadow pages in a file and streams them back in through the gpu's io queue instead of redrawing them
+  public var streamsShadowPages: Bool = true
   /// final render samples, 64 by default
   public var renderSamples: Int = 64
   /// how far subdivision surfaces refine in the viewport.
@@ -122,6 +135,7 @@ public struct RenderSettings: Sendable
   {
     1 + Float(min(max(level, 0), 8)) / 10
   }
+
   /// maximum cloud ray-march steps in the interactive viewport.
   public var planetCloudMarchSteps: Int = 32
   /// maximum cloud ray-march steps in final renders.
@@ -184,7 +198,12 @@ public struct RenderSettings: Sendable
     switch quality
     {
       case .low:
-        [.imageBasedLighting, .shadowMaps, .temporalAA, .dynamicResolution]
+        [
+          .imageBasedLighting,
+          .shadowMaps,
+          .temporalAA,
+          .dynamicResolution,
+        ]
       case .medium:
         .game60fps
       case .high:

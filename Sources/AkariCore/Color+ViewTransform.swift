@@ -230,8 +230,13 @@ public extension Akari.Color.ViewTransform
       case "AgX": self = .agx
       case "Standard": self = .clamping
       case "Filmic": self = .filmic
+      case "ACES",
+           "ACES 1.0 - SDR Video",
+           "ACES 1.0 SDR-video",
+           "ACES 1.0 - SDR Cinema": self = .aces
       case "Khronos PBR Neutral": self = .khronosPBRNeutral
-      case "sRGB", "Standard (sRGB)": self = .sRGB
+      case "sRGB",
+           "Standard (sRGB)": self = .sRGB
       default: return nil
     }
   }

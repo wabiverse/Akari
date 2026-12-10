@@ -65,26 +65,46 @@ public struct RenderFeatures: OptionSet, Sendable
   public static let depthOfField = RenderFeatures(rawValue: 1 << 9)
   /// participating media through froxel volumetrics
   public static let volumetrics = RenderFeatures(rawValue: 1 << 10)
-  /// hardware ray tracing for reflections, shadows and one bounce of gi where screen space falls short
+  /// ray tracing, the switch over the traced screen space reflections and gi, off they fall back to the light probes
   public static let hardwareRayTracing = RenderFeatures(rawValue: 1 << 11)
   /// moves the scene's render resolution with whatever the gpu hardware can support.
   public static let dynamicResolution = RenderFeatures(rawValue: 1 << 13)
   /// motion blur over the camera's shutter open and close
   public static let motionBlur = RenderFeatures(rawValue: 1 << 14)
 
-  /// the whole realtime stack without ray tracing, bloom only when the camera or the user asks for it
+  /// the whole realtime stack, bloom only when the camera or the user asks for it
   public static let fullFidelity: RenderFeatures = [
-    .imageBasedLighting, .lightProbes, .shadowMaps,
-    .screenSpaceReflections, .screenSpaceGI,
-    .temporalAA, .depthOfField,
-    .dynamicResolution, .motionBlur
+    .imageBasedLighting,
+    .lightProbes,
+    .shadowMaps,
+    .hardwareRayTracing,
+    .screenSpaceReflections,
+    .screenSpaceGI,
+    .temporalAA,
+    .depthOfField,
+    .dynamicResolution,
+    .motionBlur,
   ]
 
   /// a leaner set tuned to high fps in an interactive viewport.
   public static let game60fps: RenderFeatures = [
-    .imageBasedLighting, .shadowMaps,
+    .imageBasedLighting,
+    .shadowMaps,
+    .hardwareRayTracing,
     .screenSpaceReflections,
     .temporalAA,
-    .dynamicResolution
+    .dynamicResolution,
   ]
+
+  /// whether reflections are traced, ray tracing on with screen space reflections under it
+  public var tracesReflections: Bool
+  {
+    contains(.hardwareRayTracing) && contains(.screenSpaceReflections)
+  }
+
+  /// whether indirect light is traced, ray tracing on with screen space gi under it
+  public var tracesGI: Bool
+  {
+    contains(.hardwareRayTracing) && contains(.screenSpaceGI)
+  }
 }
