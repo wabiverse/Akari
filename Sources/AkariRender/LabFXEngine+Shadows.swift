@@ -60,6 +60,9 @@ public extension Akari.LabFXEngine
 
     /// the shadow sun glided toward the animated one this frame, as the viewport does and final renders do not
     var glidesSun = false
+
+    /// how many of the sun's levels the atlas drew. The glass caustics land their sun rays on these levels.
+    var sunLevels = 0
   }
 
   /// fits the shadow views to this frame and marks the pages it uses, final renders snap the sun instead of gliding
@@ -225,6 +228,7 @@ public extension Akari.LabFXEngine
     setSampler(.shadowData, shadowAtlas.data)
 
     setFloat(.shadowLevelCount, Float(views.count))
+    shadows.sunLevels = views.count
     setVector(.shadowBias, SIMD4(0,
                                  settings.normalBias,
                                  0,
