@@ -126,8 +126,9 @@ extension Akari.RenderGraph
       Sampler(SsrAccumBuffer.ssrAccum)
       Sampler(SsrBuffer.ssrGuide)
       Sampler(SunShadowSoftBuffer.sunShadowSoft)
-      Sampler(GlassCausticAccumBuffer.glassSunCausticAccum)
-      Sampler(GlassCausticAccumBuffer.glassLocalCausticAccum)
+      Sampler(GlassCausticBuffer.glassCaustic)
+      Sampler(GlassCausticBuffer.glassCausticDepth)
+      Samplers.glassLights
       Sampler(WaterCausticBuffer.waterCaustic)
       Sampler(GlassFrontBuffer.glassFront)
       Uniforms.glass
@@ -650,6 +651,7 @@ extension Akari.RenderGraph
       \#(ShaderLibrary.cameraMSL)
       \#(ShaderLibrary.lightShapingMSL)
       \#(ShaderLibrary.waterMSL)
+      \#(ShaderLibrary.glassCausticMSL)
       \#(ShaderLibrary.atmosphereMSL)
       \#(ShaderLibrary.styleMSL)
       \#(ShaderLibrary.skyDiskMSL)
@@ -1406,28 +1408,20 @@ extension Akari.RenderGraph
           float sinSigmaSqr = max(sinSigma * sinSigma, 1e-7);
           float sunIrradiance = sphereIrradiance(cosTheta, sinSigmaSqr) / (PI * sinSigmaSqr);
 
-          // the caustics come back up to this pixel from the four nearest at its depth, softened and blended at their own size
+          // the caustics are read from each glass light's tile of the caustic atlas, through that light's view, the same way its
+          // shadows are read.
           float3 sunCaustic = float3(0.0), localCaustic = float3(0.0);
           bool wantSunCaustic = u_glass.x > 0.5 && sunIrradiance > 0.0;
-          if (wantSunCaustic || u_glass.y > 0.5) {
-            float2 causticSize = float2(u_glassSunCausticAccum_texture.get_width(), u_glassSunCausticAccum_texture.get_height());
-            float2 gbufferSize = float2(u_position_texture.get_width(), u_position_texture.get_height());
-            float2 at = (float2(gbufferPixel) + 0.5) * causticSize / gbufferSize - 0.5;
-            int2 base = int2(floor(at));
-            float2 f = at - floor(at);
-            float depth = log2(max(-posEye.z, 1e-4));
-            float total = 0.0;
-            for (int k = 0; k < 4; ++k) {
-              int2 o = int2(k & 1, k >> 1);
-              uint2 q = uint2(clamp(base + o, int2(0), int2(causticSize) - 1));
-              float4 s = u_glassSunCausticAccum_texture.read(q);
-              float w = (o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y) * exp(-abs(s.a - depth) * 40.0) + 1e-6;
-              sunCaustic += s.rgb * w;
-              localCaustic += u_glassLocalCausticAccum_texture.read(q).rgb * w;
-              total += w;
+          if (wantSunCaustic) {
+            sunCaustic = glassCaustic(worldPos, N, \#(GlassAtlas.sunTile), noise, u_glassLights, u_glassCaustic_texture, u_glassCausticDepth_texture);
+          }
+          if (u_glass.y > 0.5) {
+            uint causticTiles = uint(u_glass.w);
+            for (int slot = 0; slot < \#(GlassAtlas.localLights); ++slot) {
+              int tile = \#(GlassAtlas.localTile(slot: 0)) + slot;
+              if (((causticTiles >> uint(tile)) & 1u) == 0u) continue;
+              localCaustic += glassCaustic(worldPos, N, tile, noise, u_glassLights, u_glassCaustic_texture, u_glassCausticDepth_texture);
             }
-            sunCaustic = wantSunCaustic ? sunCaustic / total : float3(0.0);
-            localCaustic = u_glass.y > 0.5 ? localCaustic / total : float3(0.0);
           }
           float3 coatSun = float3(0.0);
           if (sunIrradiance > 0.0) {

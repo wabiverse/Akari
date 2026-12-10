@@ -487,7 +487,9 @@ public extension Akari
         volumetrics.previousViewProjection = nil
         ssgi.needsReset = true
         ssr.needsReset = true
-        forgetGlassViews()
+
+        // the glass maps and caustic tiles live in the light space atlases, which keep their size, so only the screen sized glass views are traced again.
+        transparency.glassViewKey = 0
       }
 
       if environment.iblNeedsBake || environment.skyNeedsUpdate { setIBLPasses(active: true) }

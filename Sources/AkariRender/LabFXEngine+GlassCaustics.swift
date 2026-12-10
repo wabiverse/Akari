@@ -41,10 +41,14 @@
 import AkariCore
 import Foundation
 import LabGL
+import simd
+import LabGL
 
 extension Akari.LabFXEngine
 {
-  /// caustics traced forward from each glass light, rays through its glass map land on the gbuffer and spread their light over the triangles between them
+  /// traces caustics forward from each glass light. Rays leave through the light's glass map and march against the light's own
+  /// shadow pages until they land, whether on screen or off it. Their light is then spread over the triangles between neighboring
+  /// rays in that light's tile of the caustic atlas.
   final class GlassCaustics
   {
     /// rays per side of the grid over each light's glass map, which every glass object shares
@@ -53,11 +57,14 @@ extension Akari.LabFXEngine
     static let bundleBytes = 80
     /// vertices per grid cell, one quad around both its triangles and their sweep
     static let cellVertices = 6
+    /// the brightest value a splat writes, so that a sum over a few samples still fits in a half float.
+    static let brightest: Float = 30000
 
     fileprivate enum Kernel: Akari.ComputeKernelName
     {
       case trace
       case ranges
+      case fade
 
       static let label = "glass"
       var glsl: String
@@ -71,12 +78,34 @@ extension Akari.LabFXEngine
         {
           case .trace: GlassCaustics.traceMSL
           case .ranges: GlassCaustics.rangesMSL
+          case .fade: GlassCaustics.fadeMSL
         }
       }
 
       var threadgroup: SIMD3<Int>
       {
-        SIMD3(64, 1, 1)
+        self == .fade ? SIMD3(16, 16, 1) : SIMD3(64, 1, 1)
+      }
+    }
+
+    /// the shadow pages that a light's rays land on. These are the light's own cube faces for a local light, and the sun's levels
+    /// for the sun.
+    struct Pages
+    {
+      var atlas: GLuint = 0
+      var data: GLuint = 0
+      var table: GLuint = 0
+      /// whether the shadows are drawn at all this frame.
+      var enabled = false
+      /// a local light's shadow slot, which is the same as its glass slot, and the lod its pages start at.
+      var slot = 0
+      var lod: Float = Float(Akari.ShadowAtlas.punctualLevel)
+      var sun = Akari.ShadowAtlas.Sun()
+      var sunLevels = 0
+
+      var ready: Bool
+      {
+        enabled && atlas != 0 && data != 0 && table != 0
       }
     }
 
@@ -86,11 +115,12 @@ extension Akari.LabFXEngine
     private var cells: GLuint = 0
     /// each glass light's rays, by its tile.
     private var bundles: [Int: GLuint] = [:]
-    private var traced: Set<Int> = []
     private var failed = false
-    private var frame: UInt32 = 0
     /// the lowest and highest glass id in either glass layer over each block of the atlas, so a ray skips the blocks with no other glass
     private var ranges: GLuint = 0
+    /// the caustic matrix and tile that a splat draws through, as one view of the amplified draw.
+    private var views: GLuint = 0
+    private var viewports: GLuint = 0
 
     /// texels on a side of each block of the glass id ranges
     static let rangeBlock = 8
@@ -100,6 +130,23 @@ extension Akari.LabFXEngine
     static var bundleCount: Int
     {
       grid * grid
+    }
+
+    /// the glass map's matrix, widened across the light by `causticWidening`. A caustic tile is both drawn and read through this
+    /// matrix.
+    static func causticMatrix(_ glass: Akari.Matrix4) -> Akari.Matrix4
+    {
+      // a glass map is fit tightly around the glass, so it is often much narrower one way than the other. Both of its axes are
+      // scaled to the wider one's texel size, which keeps the tile's texels square and the light that lands to either side on it.
+      let m = glass.simd
+      let across = SIMD3(m.columns.0.x, m.columns.1.x, m.columns.2.x)
+      let up = SIMD3(m.columns.0.y, m.columns.1.y, m.columns.2.y)
+      let wide = min(simd_length(across), simd_length(up))
+      guard wide > 0 else { return glass }
+
+      let target = wide / Akari.RenderGraph.GlassAtlas.causticWidening
+      let scale = SIMD4(target / simd_length(across), target / simd_length(up), 1, 1)
+      return Akari.Matrix4(simd_float4x4(diagonal: scale)) * glass
     }
 
     /// gathers each block's glass id range from the glass maps just drawn, once per redraw of the maps
@@ -125,7 +172,7 @@ extension Akari.LabFXEngine
     {
       guard kernels.isEmpty, !failed else { return }
       kernels = .precompile()
-      meshShader = Akari.ShaderSource.shader("akari-glass-mesh",
+      meshShader = Akari.ShaderSource.shader("akari-glass-caustic-mesh",
                                              msl: Self.meshMSL,
                                              owner: self)
       { owner, fresh in
@@ -134,7 +181,7 @@ extension Akari.LabFXEngine
       }
     }
 
-    /// waits for the kernel the first time, false for good if it failed.
+    /// waits for the kernels the first time it is called. It returns false from then on if any of them failed.
     private func prepare() -> Bool
     {
       if failed { return false }
@@ -150,14 +197,26 @@ extension Akari.LabFXEngine
         }
       }
 
+      if views == 0
+      {
+        views = gl.genInstanceTransforms(count: 1)
+        viewports = gl.genInstanceViewports(count: 1)
+        guard views != 0, viewports != 0
+        else
+        {
+          Akari.Log.error("glass", "caustic tile views failed to allocate, glass casts no caustics")
+          failed = true
+          return false
+        }
+      }
+
       return true
     }
 
-    /// a fresh offset for the grid every frame, which the caustic blend averages
-    func advance()
+    /// whether the caustics can be traced at all. This becomes false once a kernel fails.
+    var usable: Bool
     {
-      traced = []
-      frame &+= 1
+      !failed
     }
 
     /// the water above the glass, its level, meters per unit, index and switch, then its bounds, time and up axis
@@ -173,19 +232,45 @@ extension Akari.LabFXEngine
       var tiles: [GLuint] = []
     }
 
-    /// traces a glass light's rays into its ray buffer
+    /// scales what a light's caustic tile holds by `keep`. A keep of 0 clears the tile for a fresh start, and anything less than 1
+    /// lets new samples take over.
+    func fade(tile: Int,
+              keep: Float,
+              caustic: (color: GLuint, depth: GLuint))
+    {
+      guard prepare(), caustic.color != 0, caustic.depth != 0 else { return }
+
+      let origin = Akari.RenderGraph.GlassAtlas.origin(tile)
+      let kernel = kernels[.fade]
+      kernel.set(.params, SIMD4<Float>(Float(origin.x),
+                                       Float(origin.y),
+                                       keep,
+                                       0))
+      kernel.image(caustic.color,
+                   at: 0,
+                   format: GLenum(GL_RGBA16F))
+      kernel.image(caustic.depth,
+                   at: 1,
+                   format: GLenum(GL_R32F))
+      let groups = Akari.RenderGraph.GlassAtlas.tile / 16
+      kernel.dispatch(groups, groups)
+    }
+
+    /// traces a glass light's rays into its ray buffer. Each ray lands where it passes behind a surface in the light's shadow
+    /// pages.
     func trace(_ glass: GlassFrame,
-               camera: (view: Akari.Matrix4, projection: Akari.Matrix4),
                textures: GlassTextures,
-               screen: SIMD2<Float>,
+               pages: Pages,
                ior: Float,
                sample: (point: SIMD2<Float>, spread: Float)?,
+               jitter: UInt64,
                water: Water)
     {
-      let (near, far, transmit, gbuffer) = (textures.near, textures.far, textures.transmit, textures.gbuffer)
+      let (near, far, transmit) = (textures.near, textures.far, textures.transmit)
       let (behindNear, behindFar) = (textures.behindNear, textures.behindFar)
       guard
         prepare(),
+        pages.ready,
         near.surface != 0,
         near.normal != 0,
         far.surface != 0,
@@ -195,9 +280,7 @@ extension Akari.LabFXEngine
         behindNear.surface != 0,
         behindNear.normal != 0,
         behindFar.surface != 0,
-        behindFar.normal != 0,
-        gbuffer.position != 0,
-        gbuffer.normal != 0
+        behindFar.normal != 0
       else { return }
 
       if bundles[glass.tile] == nil
@@ -210,20 +293,21 @@ extension Akari.LabFXEngine
       let origin = SIMD2<Float>(Akari.RenderGraph.GlassAtlas.origin(glass.tile))
       let tile = Float(Akari.RenderGraph.GlassAtlas.tile)
       let kernel = kernels[.trace]
+      let sun = pages.sun
 
       // labgl lays uniforms out in the order they're first set, the order of `U`
       kernel.set(.glassMatrix, glass.matrix)
-      kernel.set(.view, camera.view)
-      kernel.set(.proj, camera.projection)
+      kernel.set(.view, sun.view)
+      kernel.set(.sunMatrix, sun.eyeToLightRotation)
       kernel.set(.glassLight, glass.light)
       kernel.set(.params, SIMD4<Float>(Float(Self.grid),
                                        ior,
-                                       Float(frame % 4096),
+                                       Float(jitter % 4096),
                                        glass.size))
       kernel.set(.march, SIMD4<Float>(glass.reach,
                                       48,
-                                      screen.x,
-                                      screen.y))
+                                      0,
+                                      0))
       kernel.set(.tile, SIMD4<Float>(origin.x,
                                      origin.y,
                                      tile,
@@ -242,6 +326,18 @@ extension Akari.LabFXEngine
       kernel.set(.glassAxisFocus, glass.emission.axisFocus)
       kernel.set(.glassTintCutoff, glass.emission.tintCutoff)
       kernel.set(.glassEdge, glass.emission.edge)
+      kernel.set(.directionalRefOffset, SIMD4<Float>(sun.refOffset.x,
+                                                     sun.refOffset.y,
+                                                     sun.refOffset.z,
+                                                     sun.lodBias))
+      kernel.set(.lodRange, SIMD4<Float>(Float(sun.lodMin),
+                                         Float(sun.lodMax),
+                                         sun.isClipmap ? 1 : 0,
+                                         Float(pages.sunLevels)))
+      kernel.set(.pages, SIMD4<Float>(Float(pages.slot),
+                                      pages.lod,
+                                      0,
+                                      1))
       kernel.bind(buffer, ranges)
       let maps = [
         near.surface,
@@ -249,21 +345,23 @@ extension Akari.LabFXEngine
         far.surface,
         far.normal,
         transmit.near,
-        gbuffer.position,
-        gbuffer.normal,
         behindNear.surface,
         behindNear.normal,
         behindFar.surface,
         behindFar.normal,
         transmit.behind,
+        pages.data,
+        pages.table,
       ] + water.tiles
       for (index, texture) in maps.enumerated()
       {
         kernel.sample(texture, at: index)
       }
+      kernel.image(pages.atlas,
+                   at: 15,
+                   format: GLenum(GL_R32UI))
 
       kernel.dispatch((Self.bundleCount + 63) / 64)
-      traced.insert(glass.tile)
     }
 
     /// the point on the light a trace starts from and how much of the light's size still softens it
@@ -290,34 +388,59 @@ extension Akari.LabFXEngine
                    1)
     }
 
-    /// draws a glass light's traced grid as triangles into the caustic texture the current pass adds to.
+    /// draws a glass light's traced grid as triangles into its tile of the caustic atlas, which the current pass adds to. Each
+    /// sample is weighted by `weight`, so the tile holds its share of the samples it is meant to sum.
     func splat(_ glass: GlassFrame,
-               camera: (view: Akari.Matrix4, projection: Akari.Matrix4),
-               gbuffer: (position: GLuint, normal: GLuint),
-               size: SIMD2<Float>)
+               weight: Float)
     {
-      // whatever rays this light has, traced this frame or standing by from the frame that last needed to.
-      guard let buffer = bundles[glass.tile], ensureCells() else { return }
+      guard let buffer = bundles[glass.tile], prepare(), ensureCells() else { return }
       gl.useShader(meshShader)
-      gl.setShaderUniform(meshShader, .view, camera.view)
-      gl.setShaderUniform(meshShader, .proj, camera.projection)
       gl.setShaderUniform(meshShader, .glassLight, glass.light)
 
       // a triangle stretched much past the glass's size spans a gap between surfaces rather than lying on one.
-      gl.setShaderUniform(meshShader, .params, SIMD4<Float>(size.x,
-                                                            size.y,
+      gl.setShaderUniform(meshShader, .params, SIMD4<Float>(Float(Akari.RenderGraph.GlassAtlas.tile),
+                                                            Self.brightest,
                                                             glass.reach * 0.15,
                                                             Float(Self.grid)))
       gl.setShaderUniform(meshShader, .strength, glass.strength)
+      gl.setShaderUniform(meshShader, .weight, SIMD4<Float>(weight,
+                                                            0,
+                                                            0,
+                                                            0))
       gl.setShaderVertexBuffer(meshShader,
                                index: 5,
                                buffer: buffer)
-      gl.setShaderImageArgument(meshShader,
-                                bufferIndex: 5,
-                                texture: gbuffer.position)
-      gl.setShaderImageArgument(meshShader,
-                                bufferIndex: 6,
-                                texture: gbuffer.normal)
+
+      // the triangles are drawn through the caustic matrix into the light's own tile, the same way the glass maps are drawn into
+      // theirs.
+      let tile = Int32(Akari.RenderGraph.GlassAtlas.tile)
+      let origin = Akari.RenderGraph.GlassAtlas.origin(glass.tile)
+      var transform: [Float] = []
+      Self.causticMatrix(glass.matrix).withUnsafeFloats { transform.append(contentsOf: $0) }
+      let rect: [Int32] = [
+        Int32(origin.x),
+        Int32(origin.y),
+        tile,
+        tile,
+      ]
+      transform.withUnsafeBufferPointer
+      {
+        gl.instanceTransformsData(handle: views,
+                                  size: GLsizei($0.count * MemoryLayout<Float>.size),
+                                  transforms: $0.baseAddress,
+                                  cullRadius: 0,
+                                  usage: GL_STATIC_DRAW)
+      }
+      rect.withUnsafeBufferPointer
+      {
+        gl.instanceViewportsData(handle: viewports,
+                                 size: GLsizei($0.count * MemoryLayout<Int32>.size),
+                                 viewports: $0.baseAddress,
+                                 usage: GL_STATIC_DRAW)
+      }
+      gl.setVertexAmplification(viewsHandle: views,
+                                viewportsHandle: viewports,
+                                count: 1)
 
       let stride = GLsizei(Akari.Geom.Batch.vertexStride)
       let floatBytes = MemoryLayout<Float>.stride
@@ -349,6 +472,7 @@ extension Akari.LabFXEngine
       gl.disableClientState(GL_COLOR_ARRAY)
       gl.disableClientState(GL_VERTEX_ARRAY)
       gl.bindBuffer(target: GL_ARRAY_BUFFER, buffer: 0)
+      gl.disableVertexAmplification()
       gl.useShader(0)
     }
 
@@ -379,7 +503,6 @@ extension Akari.LabFXEngine
         gl.deleteBuffer(buffer)
       }
       bundles = [:]
-      traced = []
     }
 
     func release()
@@ -394,15 +517,19 @@ extension Akari.LabFXEngine
       {
         gl.deleteBuffer(buffer)
       }
+      if views != 0 { gl.deleteInstanceTransforms(count: 1, handles: &views) }
+      if viewports != 0 { gl.deleteInstanceViewports(count: 1, handles: &viewports) }
+      views = 0
+      viewports = 0
       bundles = [:]
       cells = 0
       ranges = 0
-      traced = []
     }
 
     // MARK: Shaders
 
-    /// one thread per grid corner, traced from the light's center and edges, writing where it lands, the light it carries and how it moves
+    /// runs one thread per grid corner, traced from the light's center and edges. Each thread writes where its ray lands on the
+    /// light's shadow pages, the light it carries and how it moves.
     fileprivate static let traceMSL = #"""
       #include <metal_stdlib>
       using namespace metal;
@@ -412,8 +539,8 @@ extension Akari.LabFXEngine
       struct U
       {
         float4x4 glassMatrix;
-        float4x4 view;
-        float4x4 proj;
+        float4x4 sunView;
+        float4x4 sunRotation;
         float4 light;
         float4 params;
         float4 march;
@@ -430,6 +557,9 @@ extension Akari.LabFXEngine
         float4 axisFocus;
         float4 tintCutoff;
         float4 edge;
+        float4 sunOffset;
+        float4 sunLevels;
+        float4 pages;
       };
 
       struct Bundle
@@ -447,8 +577,6 @@ extension Akari.LabFXEngine
         texture2d<float> nearNormal;
         texture2d<float> farMap;
         texture2d<float> farNormal;
-        texture2d<float> positions;
-        texture2d<float> normals;
         texture2d<float> behindNear;
         texture2d<float> behindNearNormal;
         texture2d<float> behindFar;
@@ -456,6 +584,14 @@ extension Akari.LabFXEngine
         texture2d<float> transmit;
         texture2d<float> transmitBehind;
         const device float2* ranges;
+      };
+
+      // these are the light's shadow pages: the same atlas, page table and level data that the shading reads its shadows from.
+      struct Pages
+      {
+        texture2d_array<uint, access::read> atlas;
+        texture2d<float> data;
+        texture2d<float> table;
       };
 
       // distance from the light, along it for the sun.
@@ -797,10 +933,145 @@ extension Akari.LabFXEngine
         return true;
       }
 
-      // refracts a ray through the glass and marches it across the screen until it passes behind the surface it lands on
-      static bool land(constant U& u, Maps maps, float id, float3 entry, float3 N0, float thickness, float3 incident,
-                       uint2 origin, uint2 mapSize, thread float3 &hit, thread uint2 &landedPixel, thread float &kept, thread float &path,
-                       thread float3 &depth)
+
+      // finds the cube face that a direction from a local light falls in, and the direction in that face's frame, the same way the
+      // point shadows do.
+      static int pageFace(float3 l)
+      {
+        float3 a = abs(l);
+        if (a.x > a.y && a.x > a.z) return l.x > 0.0 ? 1 : 2;
+        if (a.y > a.x && a.y > a.z) return l.y > 0.0 ? 3 : 4;
+        return l.z > 0.0 ? 5 : 0;
+      }
+
+      static float3 pageFaceLocal(int face, float3 l)
+      {
+        if (face == 1) return float3(-l.y, l.z, -l.x);
+        if (face == 2) return float3(l.y, l.z, l.x);
+        if (face == 3) return float3(l.x, l.z, -l.y);
+        if (face == 4) return float3(-l.x, l.z, l.y);
+        if (face == 5) return float3(l.x, -l.y, -l.z);
+        return l;
+      }
+
+      static int pageTileOffset(int2 tile, int lod)
+      {
+        int base = 0, size = 32;
+        for (int l = 0; l < lod; l++) { base += size * size; size >>= 1; }
+        return base + tile.y * size + tile.x;
+      }
+
+      // finds the nearest opaque surface that the light's shadow pages hold on the ray through q, and how wide a page texel is
+      // there. It returns 1 when it finds a surface, 0 when the pages hold nothing on that ray, and -1 when no resident page can
+      // say either way.
+      static int pageSurface(constant U& u, Pages pages, float3 q, thread float3 &surface, thread float &texel)
+      {
+        if (u.pages.w < 0.5) return -1;
+
+        if (u.light.w > 0.5) {
+          float3 l = q - u.light.xyz;
+          if (max(max(abs(l.x), abs(l.y)), abs(l.z)) < 1e-6) return -1;
+          int face = pageFace(l);
+          float3 f = pageFaceLocal(face, l);
+          float z = max(abs(f.z), 1e-6);
+          float2 uv = clamp(f.xy / z * 0.5 + 0.5, 0.0, 0.999999);
+          int tilemap = int(u.pages.x) * 6 + face;
+          float2 nearFar = pages.data.read(uint2(5, tilemap)).xy;
+
+          // when a page is still streaming in, this falls back to a coarser level, just as the point shadows do.
+          for (int lod = min(int(u.pages.y), 5); lod <= 5; ++lod) {
+            int side = 32 >> lod;
+            float2 tileFloat = uv * float(side);
+            int2 tile = min(int2(tileFloat), int2(side - 1));
+            float4 slot = pages.table.read(uint2(pageTileOffset(tile, lod), tilemap));
+            if (slot.z < 0.5) continue;
+
+            float2 frac = tileFloat - float2(tile);
+            uint v = pages.atlas.read(uint2(uint(slot.y) * 256u + uint(frac.x * 256.0), uint(frac.y * 256.0)), uint(slot.x)).r;
+            if (v == 0xFFFFFFFFu) return 0;
+
+            float depth = as_type<float>(v);
+            float linear = nearFar.x * nearFar.y / (nearFar.y - depth * (nearFar.y - nearFar.x));
+            surface = u.light.xyz + l * (linear / z);
+            texel = 2.0 * linear / float(side) / 256.0;
+            return 1;
+          }
+          return -1;
+        }
+
+        // for the sun, coarser levels stand in where a finer level has no page, just like the hard sun shadow tap in the shading.
+        float3 posEye = (u.sunView * float4(q, 1.0)).xyz;
+        float3 lightRel = (u.sunRotation * float4(posEye, 0.0)).xyz;
+        float3 delta = lightRel - u.sunOffset.xyz;
+        int lodMin = int(u.sunLevels.x);
+        float lod = u.sunLevels.z > 0.5
+          ? log2(length(delta) * (32.0 / (32.0 - 1.0001)) * 2.0)
+          : length(delta.xy) * (32.0 / (32.0 - 2.5001)) / exp2(float(lodMin - 1)) + float(lodMin - 1);
+        int levelCount = int(u.sunLevels.w);
+        int first = clamp(int(ceil(lod + u.sunOffset.w)), lodMin, int(u.sunLevels.y)) - lodMin;
+        for (int i = max(min(first, levelCount - 1), 0); i < levelCount; ++i) {
+          float4 slotOffset = pages.data.read(uint2(4, 96 + i));
+          float levelSize = exp2(u.sunLevels.x + float(i));
+          float2 tileFloat = ((lightRel.xy + slotOffset.yz) / (levelSize * 0.5) * 0.5 + 0.5) * 32.0;
+          if (any(tileFloat < float2(0.0)) || any(tileFloat >= float2(32.0))) continue;
+
+          int2 tile = int2(tileFloat);
+          float4 page = pages.table.read(uint2(tile.y * 32 + tile.x, int(slotOffset.x)));
+          if (page.z < 0.5) continue;
+
+          float3 levelDepth = pages.data.read(uint2(5, 96 + i)).xyz;
+          float2 frac = fract(tileFloat);
+          uint v = pages.atlas.read(uint2(uint(page.y) * 256u + uint(frac.x * 256.0), uint(frac.y * 256.0)), uint(page.x)).r;
+          if (v == 0xFFFFFFFFu) return 0;
+
+          // converts the stored depth back to the light's z, then moves back into the world along the light's z axis.
+          float z = ((as_type<float>(v) - 0.5) * 2.0 - levelDepth.z) / levelDepth.y - levelDepth.x;
+          float3 eyeAxis = float3(u.sunRotation[0][2], u.sunRotation[1][2], u.sunRotation[2][2]);
+          float3x3 viewRotation = float3x3(u.sunView[0].xyz, u.sunView[1].xyz, u.sunView[2].xyz);
+          surface = q + transpose(viewRotation) * eyeAxis * (z - lightRel.z);
+          texel = levelSize / 8192.0;
+          return 1;
+        }
+        return -1;
+      }
+
+      // estimates the surface's normal from the pages around p. On each axis it uses the side that doesn't step over an edge, and
+      // it turns the normal to face the light.
+      static float3 pageNormal(constant U& u, Pages pages, float3 p)
+      {
+        float3 toLight = u.light.w > 0.5 ? normalize(u.light.xyz - p) : normalize(u.light.xyz);
+        float3 center;
+        float texel;
+        if (pageSurface(u, pages, p, center, texel) != 1) return toLight;
+
+        float3 ax, ay;
+        across(toLight, ax, ay);
+        float step = 1.5 * texel;
+        float3 tangents[2];
+        for (int a = 0; a < 2; ++a) {
+          float3 side = a == 0 ? ax : ay;
+          float3 plus, minus;
+          float unused;
+          bool hasPlus = pageSurface(u, pages, center + side * step, plus, unused) == 1;
+          bool hasMinus = pageSurface(u, pages, center - side * step, minus, unused) == 1;
+          if (!hasPlus && !hasMinus) return toLight;
+
+          float jumpPlus = hasPlus ? abs(dot(plus - center, toLight)) : 1e30;
+          float jumpMinus = hasMinus ? abs(dot(minus - center, toLight)) : 1e30;
+          tangents[a] = jumpPlus <= jumpMinus ? plus - center : center - minus;
+        }
+
+        float3 n = cross(tangents[0], tangents[1]);
+        if (length_squared(n) < 1e-20) return toLight;
+        n = normalize(n);
+        return dot(n, toLight) < 0.0 ? -n : n;
+      }
+
+      // refracts a ray through the glass and marches it against the light's shadow pages until it passes behind the surface they
+      // hold. This lets it land on surfaces the camera can't see as well as those it can.
+      static bool land(constant U& u, Maps maps, Pages pages, float id, float3 entry, float3 N0, float thickness, float3 incident,
+                       uint2 origin, uint2 mapSize, thread float3 &hit, thread float3 &surfaceNormal, thread float &kept,
+                       thread float &path, thread float3 &depth)
       {
         path = 0.0;
         depth = float3(0.0);
@@ -822,48 +1093,71 @@ extension Akari.LabFXEngine
           depth = abs(maps.nearNormal.read(e).w - other) < 0.5 ? maps.transmit.read(e).rgb : maps.transmitBehind.read(e).rgb;
         }
 
-        float3 eyeStart = (u.view * float4(start, 1.0)).xyz;
-        float3 eyeDirection = normalize((u.view * float4(direction, 0.0)).xyz);
-        float2 screen = u.march.zw;
+        // a ray only lands when it crosses a surface from in front of it. A ray that starts out behind a surface is in shadow.
+        // The shadow pages are only resident where the camera needs them, so a stretch with no page says nothing either way. The
+        // ray keeps whatever it knew before it, rather than being dropped as though it had gone into shadow.
         int steps = int(u.march.y);
         float reach = u.march.x;
         float before = 0.0;
+        bool inFront = true;
+        bool unknown = false;
         for (int k = 1; k <= steps; ++k) {
           float t = reach * float(k * k) / float(steps * steps);
-          float3 q = eyeStart + eyeDirection * t;
-          float4 c = u.proj * float4(q, 1.0);
-          if (c.w <= 1e-4) return false;
-          float2 suv = c.xy / c.w * 0.5 + 0.5;
-          if (any(suv < 0.0) || any(suv >= 1.0)) return false;
-          uint2 pixel = uint2(suv * screen);
-          if (maps.normals.read(pixel).a < 0.5) {
+          float3 q = start + direction * t;
+          float3 surface;
+          float texel;
+          int found = pageSurface(u, pages, q, surface, texel);
+          if (found < 0) {
+            unknown = true;
+            continue;
+          }
+          if (found == 0) {
+            inFront = true;
+            unknown = false;
             before = t;
             continue;
           }
 
-          float sceneZ = maps.positions.read(pixel).z;
-          if (q.z < sceneZ) {
-            // passing behind something far in front isn't landing on it.
-            if (sceneZ - q.z > max(t - before, 0.05 * abs(sceneZ))) return false;
-            float lo = before, hi = t;
-            landedPixel = pixel;
-            for (int b = 0; b < 6; ++b) {
-              float mid = 0.5 * (lo + hi);
-              float3 m = eyeStart + eyeDirection * mid;
-              float4 mc = u.proj * float4(m, 1.0);
-              uint2 mp = uint2(clamp(mc.xy / mc.w * 0.5 + 0.5, 0.0, 0.9999) * screen);
-              if (m.z < maps.positions.read(mp).z) {
-                hi = mid;
-                landedPixel = mp;
-              } else {
-                lo = mid;
-              }
-            }
+          float gap = lightDistance(q, u.light) - lightDistance(surface, u.light);
+          float bias = 2.0 * texel;
+          if (gap <= bias) {
+            inFront = true;
+            unknown = false;
+            before = t;
+            continue;
+          }
 
-            hit = start + direction * hi;
+          // a ray that passes far behind a surface in front of it hasn't landed on it. It has gone into that surface's shadow.
+          if (!inFront || gap > max(2.0 * (t - before), 8.0 * texel)) return false;
+
+          // when some of the stretch since the last known step had no resident page, halving it can't tell where the ray crossed.
+          // The ray lands where it meets the surface that the pages hold in front of it instead.
+          if (unknown) {
+            float3 n = pageNormal(u, pages, surface);
+            float facing = dot(direction, n);
+            if (facing > -1e-3) return false;
+
+            hit = start + direction * clamp(dot(surface - start, n) / facing, before, t);
+            surfaceNormal = n;
             return true;
           }
-          before = t;
+
+          float lo = before, hi = t;
+          for (int b = 0; b < 6; ++b) {
+            float mid = 0.5 * (lo + hi);
+            float3 m = start + direction * mid;
+            float3 ms;
+            float mt;
+            if (pageSurface(u, pages, m, ms, mt) == 1 && lightDistance(m, u.light) - lightDistance(ms, u.light) > 2.0 * mt) {
+              hi = mid;
+            } else {
+              lo = mid;
+            }
+          }
+
+          hit = start + direction * hi;
+          surfaceNormal = pageNormal(u, pages, hit);
+          return true;
         }
         return false;
       }
@@ -876,16 +1170,17 @@ extension Akari.LabFXEngine
                                texture2d<float> farMap [[texture(2)]],
                                texture2d<float> farNormal [[texture(3)]],
                                texture2d<float> transmitMap [[texture(4)]],
-                               texture2d<float> positions [[texture(5)]],
-                               texture2d<float> normals [[texture(6)]],
-                               texture2d<float> behindNear [[texture(7)]],
-                               texture2d<float> behindNearNormal [[texture(8)]],
-                               texture2d<float> behindFar [[texture(9)]],
-                               texture2d<float> behindFarNormal [[texture(10)]],
-                               texture2d<float> transmitBehind [[texture(11)]],
+                               texture2d<float> behindNear [[texture(5)]],
+                               texture2d<float> behindNearNormal [[texture(6)]],
+                               texture2d<float> behindFar [[texture(7)]],
+                               texture2d<float> behindFarNormal [[texture(8)]],
+                               texture2d<float> transmitBehind [[texture(9)]],
+                               texture2d<float> shadowData [[texture(10)]],
+                               texture2d<float> pageTable [[texture(11)]],
                                texture2d<float> ocean0 [[texture(12)]],
                                texture2d<float> ocean1 [[texture(13)]],
                                texture2d<float> ocean2 [[texture(14)]],
+                               texture2d_array<uint, access::read> shadowAtlas [[texture(15)]],
                                uint id [[thread_position_in_grid]])
       {
         uint grid = uint(u.params.x);
@@ -897,7 +1192,8 @@ extension Akari.LabFXEngine
         bundle.acrossX = float4(0.0);
         bundle.acrossY = float4(0.0);
 
-        // the grid shifts by a fresh fraction of a cell each frame and the viewport blends them, so the caustics come from far more rays
+        // the grid shifts by a fresh fraction of a cell on each sample and the tile sums the samples, so the caustics come from far
+        // more rays than one grid holds.
         float2 shift = fract(0.5 + u.params.z * float2(0.7548776662, 0.5698402910));
         uint2 cell = uint2(id % grid, id / grid);
         float2 uv = (float2(cell) + shift) / float(grid);
@@ -915,8 +1211,9 @@ extension Akari.LabFXEngine
         float3 N0 = normalize(n0.xyz);
         float thickness = farMap.read(texel).r - near.w;
         if (thickness <= 1e-4 * max(abs(near.w), 1.0)) thickness = 0.0;
-        Maps maps = { nearMap, nearNormal, farMap, farNormal, positions, normals, behindNear, behindNearNormal, behindFar, behindFarNormal,
+        Maps maps = { nearMap, nearNormal, farMap, farNormal, behindNear, behindNearNormal, behindFar, behindFarNormal,
                       transmitMap, transmitBehind, ranges };
+        Pages pages = { shadowAtlas, shadowData, pageTable };
         float glass = n0.w;
 
         // the light's center and how far its width and height reach across the glass, a square as big as the disc for the sun
@@ -940,7 +1237,7 @@ extension Akari.LabFXEngine
           halfY = ay * u.params.w * 0.886;
         }
 
-        // a final render sample starts from its own point of the light and only softens over its share
+        // each sample starts from its own point on the light, and only softens over its own share of the light's area.
         float3 onLight = halfX * u.lightSample.x + halfY * u.lightSample.y;
         halfX *= u.lightSample.z;
         halfY *= u.lightSample.z;
@@ -949,18 +1246,16 @@ extension Akari.LabFXEngine
 
         float3 incident = u.light.w > 0.5 ? normalize(entry - lamp) : -sunAxis;
         float3 hit;
-        uint2 landedPixel = uint2(0);
+        float3 surface;
         float kept = 1.0;
         float path = 0.0;
         float3 depth = float3(0.0);
-        if (!land(u, maps, glass, entry, N0, thickness, incident, origin, mapSize, hit, landedPixel, kept, path, depth)) {
+        if (!land(u, maps, pages, glass, entry, N0, thickness, incident, origin, mapSize, hit, surface, kept, path, depth)) {
           bundles[id] = bundle;
           return;
         }
 
         // where the ray lands from both edges of the light, which is how far the caustic softens
-        float3x3 rotate = float3x3(u.view[0].xyz, u.view[1].xyz, u.view[2].xyz);
-        float3 surface = normalize(transpose(rotate) * normals.read(landedPixel).xyz);
         for (int axis = 0; axis < 2; ++axis) {
           float3 offset = axis == 0 ? halfX : halfY;
           if (length(offset) < 0.002 * distance) continue;
@@ -1031,8 +1326,28 @@ extension Akari.LabFXEngine
         float water = waterAbove(u, ocean, entry, incident);
         bundle.hit = float4(hit, 1.0);
         bundle.power = float4(tint * emitted * carried * kept * water, 0.0);
-        bundle.normal = float4(normalize(normals.read(landedPixel).xyz), 0.0);
+        bundle.normal = float4(surface, 0.0);
         bundles[id] = bundle;
+      }
+      """#
+
+    /// runs one thread per texel of a caustic tile and scales it by the keep in z. A keep of 0 clears it.
+    fileprivate static let fadeMSL = #"""
+      #include <metal_stdlib>
+      using namespace metal;
+      struct U { float4 params; };
+
+      kernel void compute_main(constant U& u [[buffer(0)]],
+                               texture2d<float, access::read_write> caustic [[texture(0)]],
+                               texture2d<float, access::read_write> depth [[texture(1)]],
+                               uint2 gid [[thread_position_in_grid]])
+      {
+        const uint side = \#(Akari.RenderGraph.GlassAtlas.tile);
+        if (gid.x >= side || gid.y >= side) return;
+        uint2 t = uint2(u.params.xy) + gid;
+        float keep = u.params.z;
+        caustic.write(keep > 0.0 ? caustic.read(t) * keep : float4(0.0), t);
+        depth.write(keep > 0.0 ? depth.read(t) * keep : float4(0.0), t);
       }
       """#
 
@@ -1071,12 +1386,12 @@ extension Akari.LabFXEngine
       }
       """#
 
-    /// draws each grid cell's two triangles between where its corners landed, so gathered rays shrink them brighter and crossings add up into bright lines
-    static let meshMSL = #"""
+    /// draws each grid cell's two triangles between the points where its corners landed, into the light's tile of the caustic atlas
+    /// through the caustic matrix. Rays that gather together shrink the triangles and make them brighter. Each texel keeps how much
+    /// of it the triangles cover and how far they are from the light.
+    fileprivate static let meshMSL = #"""
       #include <metal_stdlib>
       using namespace metal;
-
-      \#(Akari.RenderGraph.ShaderLibrary.cameraMSL)
 
       struct VertIn
       {
@@ -1088,11 +1403,10 @@ extension Akari.LabFXEngine
 
       struct U
       {
-        float4x4 view;
-        float4x4 proj;
         float4 light;
         float4 params;
         float4 strength;
+        float4 weight;
       };
 
       struct Bundle
@@ -1104,7 +1418,8 @@ extension Akari.LabFXEngine
         float4 acrossY;
       };
 
-      // the cell's corners b, c and d from a in the surface's plane through a, each triangle's sweeps and light
+      // the cell's corners b, c and d relative to a in the plane of the surface through a, along with each triangle's sweeps and
+      // light. Everything is in world space.
       struct VertOut
       {
         float4 position [[position]];
@@ -1116,21 +1431,28 @@ extension Akari.LabFXEngine
         float4 sweep1 [[flat]];
         float3 planeX [[flat]];
         float3 planeY [[flat]];
+        float3 normal [[flat]];
         float3 irradiance0 [[flat]];
         float3 irradiance1 [[flat]];
         float2 q;
         float slack [[flat]];
       };
 
-      struct GBufferImage
+      struct Out
       {
-        texture2d<float> image [[id(0)]];
+        float4 caustic [[color(0)]];
+        float depth [[color(1)]];
       };
 
       constant float2 bounds[6] = { float2(0.0, 0.0), float2(1.0, 0.0), float2(1.0, 1.0),
                                     float2(0.0, 0.0), float2(1.0, 1.0), float2(0.0, 1.0) };
 
       static float cross2(float2 a, float2 b) { return a.x * b.y - a.y * b.x; }
+
+      static float lightDistance(float3 p, float4 light)
+      {
+        return light.w > 0.5 ? length(p - light.xyz) : -dot(p, normalize(light.xyz));
+      }
 
       // corners on differently facing surfaces or spread far apart straddle a gap rather than lie on one surface
       static bool onOneSurface(Bundle a, Bundle b, Bundle c, float reach)
@@ -1141,14 +1463,12 @@ extension Akari.LabFXEngine
       }
 
       // only sweeps every corner traced, so the triangle moves as one
-      static float3 sweepOf(float4 a, float4 b, float4 c, float3x3 rotate)
+      static float3 sweepOf(float4 a, float4 b, float4 c)
       {
-        return min(a.w, min(b.w, c.w)) > 0.5 ? rotate * (a.xyz + b.xyz + c.xyz) / 3.0 : float3(0.0);
+        return min(a.w, min(b.w, c.w)) > 0.5 ? (a.xyz + b.xyz + c.xyz) / 3.0 : float3(0.0);
       }
 
-      vertex VertOut vert_main(VertIn in [[stage_in]],
-                               constant U& u [[buffer(2)]],
-                               const device Bundle* bundles [[buffer(5)]])
+      static VertOut cellVertex(VertIn in, constant U& u, const device Bundle* bundles, float4x4 toTile)
       {
         VertOut out = {};
         int grid = int(u.params.w);
@@ -1162,45 +1482,45 @@ extension Akari.LabFXEngine
         Bundle b = bundles[base + 1];
         Bundle c = bundles[base + grid + 1];
         Bundle d = bundles[base + grid];
-        // water cells are as far apart as the grid lands them, so a gap is a few of their own widths
-        float reach = u.strength.w < 0.0 ? u.params.z * max(max(a.power.w, b.power.w), max(c.power.w, d.power.w)) : u.params.z;
+        float reach = u.params.z;
         bool first = onOneSurface(a, b, c, reach);
         bool second = onOneSurface(a, c, d, reach);
         if (!first && !second) return out;
 
-        // everything in eye space, in the plane of the surface the corners landed on
-        float3x3 rotate = float3x3(u.view[0].xyz, u.view[1].xyz, u.view[2].xyz);
-        float3 A = (u.view * float4(a.hit.xyz, 1.0)).xyz;
-        float3 B = (u.view * float4(b.hit.xyz, 1.0)).xyz;
-        float3 C = (u.view * float4(c.hit.xyz, 1.0)).xyz;
-        float3 D = (u.view * float4(d.hit.xyz, 1.0)).xyz;
+        // everything is in world space, in the plane of the surface the corners landed on.
+        float3 A = a.hit.xyz;
         float3 normal = normalize((first ? b.normal.xyz : float3(0.0)) + (second ? d.normal.xyz : float3(0.0)) + a.normal.xyz + c.normal.xyz);
         float3 helper = abs(normal.y) < 0.99 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
         float3 px = normalize(cross(helper, normal));
         float3 py = cross(normal, px);
-        float2 b2 = float2(dot(B - A, px), dot(B - A, py));
-        float2 c2 = float2(dot(C - A, px), dot(C - A, py));
-        float2 d2 = float2(dot(D - A, px), dot(D - A, py));
+        float2 b2 = float2(dot(b.hit.xyz - A, px), dot(b.hit.xyz - A, py));
+        float2 c2 = float2(dot(c.hit.xyz - A, px), dot(c.hit.xyz - A, py));
+        float2 d2 = float2(dot(d.hit.xyz - A, px), dot(d.hit.xyz - A, py));
 
-        float3 sx0 = first ? sweepOf(a.acrossX, b.acrossX, c.acrossX, rotate) : float3(0.0);
-        float3 sy0 = first ? sweepOf(a.acrossY, b.acrossY, c.acrossY, rotate) : float3(0.0);
-        float3 sx1 = second ? sweepOf(a.acrossX, c.acrossX, d.acrossX, rotate) : float3(0.0);
-        float3 sy1 = second ? sweepOf(a.acrossY, c.acrossY, d.acrossY, rotate) : float3(0.0);
+        float3 sx0 = first ? sweepOf(a.acrossX, b.acrossX, c.acrossX) : float3(0.0);
+        float3 sy0 = first ? sweepOf(a.acrossY, b.acrossY, c.acrossY) : float3(0.0);
+        float3 sx1 = second ? sweepOf(a.acrossX, c.acrossX, d.acrossX) : float3(0.0);
+        float3 sy1 = second ? sweepOf(a.acrossY, c.acrossY, d.acrossY) : float3(0.0);
         float4 sweep0 = float4(dot(sx0, px), dot(sx0, py), dot(sy0, px), dot(sy0, py));
         float4 sweep1 = float4(dot(sx1, px), dot(sx1, py), dot(sy1, px), dot(sy1, py));
 
-        // one quad around both triangles at every point of their sweep, a pixel wider so no edge is cut
-        float pixel = pixelSizeAt(abs(A.z), u.proj, u.params.y);
-        float2 spread = 0.5 * max(abs(sweep0.xy) + abs(sweep0.zw), abs(sweep1.xy) + abs(sweep1.zw)) + pixel;
+        // how wide one texel of the tile is at a. The quad is made one texel wider so that no edge gets cut off.
+        float4 centre = toTile * float4(A, 1.0);
+        if (centre.w <= 1e-6) return out;
+        float3 row0 = float3(toTile[0][0], toTile[1][0], toTile[2][0]);
+        float texel = 2.0 / u.params.x * centre.w / max(length(row0), 1e-12);
+
+        // one quad that covers both triangles at every point of their sweep.
+        float2 spread = 0.5 * max(abs(sweep0.xy) + abs(sweep0.zw), abs(sweep1.xy) + abs(sweep1.zw)) + texel;
         float2 lo = float2(0.0), hi = float2(0.0);
         if (first) { lo = min(lo, min(b2, c2)); hi = max(hi, max(b2, c2)); }
         if (second) { lo = min(lo, min(c2, d2)); hi = max(hi, max(c2, d2)); }
         float2 corner = mix(lo - spread, hi + spread, bounds[slot]);
-        float4 clip = u.proj * float4(A + px * corner.x + py * corner.y, 1.0);
-        if (clip.w <= 1e-4) return out;
+        float4 clip = toTile * float4(A + px * corner.x + py * corner.y, 1.0);
+        if (clip.w <= 1e-6) return out;
 
         // half a cell's light over each triangle's area, with a small floor for collapsed triangles
-        float minimum = 0.02 * pixel * pixel;
+        float minimum = 0.02 * texel * texel;
         out.position = clip;
         out.a = A;
         out.b = b2;
@@ -1210,11 +1530,29 @@ extension Akari.LabFXEngine
         out.sweep1 = sweep1;
         out.planeX = px;
         out.planeY = py;
+        out.normal = normal;
         out.irradiance0 = first ? (a.power.rgb + b.power.rgb + c.power.rgb) / 6.0 / max(0.5 * abs(cross2(b2, c2)), minimum) : float3(0.0);
-        out.q = corner;
-        out.slack = 2.0 * pixel;
         out.irradiance1 = second ? (a.power.rgb + c.power.rgb + d.power.rgb) / 6.0 / max(0.5 * abs(cross2(c2, d2)), minimum) : float3(0.0);
+        out.q = corner;
+        out.slack = 2.0 * texel;
         return out;
+      }
+
+      vertex VertOut vert_main(VertIn in [[stage_in]],
+                               constant float4x4* viewsXf [[buffer(1)]],
+                               constant U& u [[buffer(2)]],
+                               const device Bundle* bundles [[buffer(5)]])
+      {
+        return cellVertex(in, u, bundles, viewsXf[0]);
+      }
+
+      vertex VertOut vert_amplified_main(VertIn in [[stage_in]],
+                                         constant float4x4* viewsXf [[buffer(1)]],
+                                         constant U& u [[buffer(2)]],
+                                         const device Bundle* bundles [[buffer(5)]],
+                                         ushort ampId [[amplification_id]])
+      {
+        return cellVertex(in, u, bundles, viewsXf[ampId]);
       }
 
       // narrows a segment's span to the part on the kept side of one line
@@ -1274,6 +1612,7 @@ extension Akari.LabFXEngine
         return squareInside(edge, gx, gy, gz);
       }
 
+
       // whether the swept triangle can reach p at all, widened a little on the surface
       static bool reaches(float2 p, float2 e1, float2 e2, float4 sweep, float slack)
       {
@@ -1296,40 +1635,23 @@ extension Akari.LabFXEngine
         return all(edge + reach + widen >= 0.0);
       }
 
-      fragment float4 frag_main(VertOut in [[stage_in]],
-                                constant U& u [[buffer(2)]],
-                                constant GBufferImage& positions [[buffer(5)]],
-                                constant GBufferImage& normals [[buffer(6)]])
+      // finds the cell's light where the texel's ray meets the cell's plane. This needs no gbuffer, because the tile is drawn from
+      // the light's own view.
+      fragment Out frag_main(VertOut in [[stage_in]],
+                             constant U& u [[buffer(2)]])
       {
-        // the caustic texture has its own size and the gbuffer the render's, the quad's plane rules out most pixels before any gbuffer read
         bool may0 = any(in.irradiance0 > 0.0) && reaches(in.q, in.b, in.c, in.sweep0, in.slack);
         bool may1 = any(in.irradiance1 > 0.0) && reaches(in.q, in.c, in.d, in.sweep1, in.slack);
         if (!may0 && !may1) discard_fragment();
 
-        float2 gbufferSize = float2(positions.image.get_width(), positions.image.get_height());
-        float2 perCausticPixel = gbufferSize / max(u.params.xy, float2(1.0));
-        uint2 pixel = uint2(clamp(in.position.xy * perCausticPixel, float2(0.0), gbufferSize - 1.0));
-        float4 n = normals.image.read(pixel);
-        if (n.a < 0.5) discard_fragment();
-        float3 x = positions.image.read(pixel).xyz;
-        float3 offset = x - in.a;
-
-        // only on the surface the cell lies on, not whatever stands in front of or behind it
-        if (abs(dot(offset, cross(in.planeX, in.planeY))) > 0.01 + 0.02 * abs(x.z)) discard_fragment();
-
-        float2 p = float2(dot(offset, in.planeX), dot(offset, in.planeY));
-        float cover0 = may0 ? coverage(p, in.b, in.c, in.sweep0) : 0.0;
-        float cover1 = may1 ? coverage(p, in.c, in.d, in.sweep1) : 0.0;
+        float cover0 = may0 ? coverage(in.q, in.b, in.c, in.sweep0) : 0.0;
+        float cover1 = may1 ? coverage(in.q, in.c, in.d, in.sweep1) : 0.0;
         float3 irradiance = in.irradiance0 * cover0 + in.irradiance1 * cover1;
-        if (all(irradiance <= 0.0)) discard_fragment();
+        float cover = saturate(cover0 + cover1);
+        if (cover <= 0.0) discard_fragment();
 
-        // water keeps how much of the pixel its cells covered and at what depth, so the shading knows where it has caustics
-        if (u.strength.w < 0.0) {
-          float cover = cover0 + cover1;
-          return float4(irradiance.r, cover, cover * log2(max(-x.z, 1e-4)), 0.0);
-        }
-
-        float3 toLight = u.light.w > 0.5 ? (u.view * float4(u.light.xyz, 1.0)).xyz - x : (u.view * float4(u.light.xyz, 0.0)).xyz;
+        float3 x = in.a + in.planeX * in.q.x + in.planeY * in.q.y;
+        float3 toLight = u.light.w > 0.5 ? u.light.xyz - x : normalize(u.light.xyz);
         float3 light;
         if (u.strength.w > 0.0) {
           // a local light's caustics add up with every other's as irradiance, faded the way the lighting pass fades its light
@@ -1338,9 +1660,16 @@ extension Akari.LabFXEngine
           light = irradiance * u.strength.rgb * window * window;
         } else {
           // the sun's as a share of the light it would bring without the glass
-          light = irradiance / max(dot(normalize(n.xyz), normalize(toLight)), 0.05);
+          light = irradiance / max(dot(in.normal, normalize(toLight)), 0.05);
         }
-        return float4(min(light, float3(60000.0)), 0.0);
+
+        // the tile sums its samples with weights that add up to one. It also keeps how far from the light they landed, so the
+        // shading only uses them at that distance.
+        float weight = u.weight.x;
+        Out out;
+        out.caustic = float4(min(light, float3(u.params.y)) * weight, cover * weight);
+        out.depth = cover * weight * lightDistance(x, u.light);
+        return out;
       }
       """#
   }
@@ -1375,7 +1704,351 @@ extension Akari.LabFXEngine
                                tiles: ocean.tiles)
   }
 
-  /// traces the sun's bundles, or every local light's.
+
+  /// what one glass light's tile of the caustic atlas holds.
+  struct CausticTile
+  {
+    /// a key for everything its rays were traced from: the glass and its maps, the light, how many samples it sums and which ones.
+    var key: UInt64 = 0
+    /// the key of the file a finished tile is kept in, or 0 when the store can't keep it.
+    var storeKey: UInt64 = 0
+    /// the revision of the shadow pages its rays landed on, and the revision of the pages the shadow store restored.
+    var pages: UInt64 = 0
+    var restored: UInt64 = 0
+    /// the samples it holds, each weighted by one over `target`, and how many samples it sums when it is finished.
+    var count: Float = 0
+    var target: Float = 1
+    /// the samples traced since it was cleared. This picks each sample's point on the light and its shift of the ray grid.
+    var steps: UInt64 = 0
+    /// the samples still to trace over a finished tile after its shadow pages changed. Each one replaces a share of the old samples,
+    /// so the tile keeps its full brightness and settles on the new pages without flickering.
+    var refresh = 0
+    /// the frames it has stayed finished, so a tile that is still changing never goes to disk.
+    var settled = 0
+    /// the frames in a row that drew none of its light's shadow pages. While the atlas still owes the light pages, it draws some of
+    /// them every frame.
+    var quiet = 0
+    /// the frames a refresh it owes has waited on those pages.
+    var held = 0
+    /// whether it came finished from the store, in which case its caustics landed on the pages an earlier run drew for the same
+    /// scene.
+    var fromStore = false
+
+    var whole: Bool
+    {
+      count >= target - 1e-3
+    }
+  }
+
+  /// the caustic tiles that one frame clears, fades, traces and adds to.
+  struct CausticWork
+  {
+    struct Trace
+    {
+      var tile: Int
+      var sample: (point: SIMD2<Float>, spread: Float)?
+      var jitter: UInt64
+      var weight: Float
+    }
+
+    var fades: [(tile: Int, keep: Float)] = []
+    var traces: [Trace] = []
+    var pages = GlassCaustics.Pages()
+    var caustic: (color: GLuint, depth: GLuint) = (0, 0)
+  }
+
+  /// the shadow pages this frame's caustics land on, which are the same pages the lighting pass reads its shadows from.
+  private var causticPages: GlassCaustics.Pages
+  {
+    var pages = GlassCaustics.Pages()
+    pages.atlas = shadowAtlas.atlas
+    pages.data = shadowAtlas.data
+    pages.table = shadowAtlas.pageTable
+    pages.enabled = shadows.ready
+    pages.sun = shadowAtlas.sun
+    pages.sunLevels = shadows.sunLevels
+    return pages
+  }
+
+  /// a key for the glass that every light's caustics pass through. It is built the same way the glass store keys its maps, so it
+  /// stays the same across launches.
+  private func glassCausticContent() -> UInt64
+  {
+    var content: [UInt64] = [
+      CausticStore.version,
+      UInt64(Akari.RenderGraph.GlassAtlas.tile),
+      UInt64(GlassCaustics.grid),
+      UInt64(Self.transparencyIOR.bitPattern),
+    ]
+    let deformer = geometry.deformer
+    for (index, bounds) in deformer.glassBounds.enumerated()
+    {
+      for lane in 0 ..< 3
+      {
+        content.append(UInt64(bounds.min[lane].bitPattern))
+        content.append(UInt64(bounds.max[lane].bitPattern))
+      }
+      if index < deformer.glassTints.count
+      {
+        for lane in 0 ..< 4
+        {
+          content.append(UInt64(deformer.glassTints[index][lane].bitPattern))
+        }
+      }
+      if index < deformer.glassRevisions.count { content.append(deformer.glassRevisions[index]) }
+    }
+    return Akari.ShadowAtlas.stableKey(content)
+  }
+
+  /// a key for one light's caustic tile, made from everything it is traced and drawn from that stays the same across launches.
+  private func causticStableKey(_ frame: GlassFrame,
+                                content: UInt64,
+                                target: Float) -> UInt64
+  {
+    var words: [UInt64] = [
+      content,
+      UInt64(frame.tile),
+      UInt64(target.bitPattern),
+      UInt64(frame.size.bitPattern),
+      UInt64(frame.reach.bitPattern),
+    ]
+    func add(_ value: SIMD4<Float>)
+    {
+      for lane in 0 ..< 4
+      {
+        words.append(UInt64(value[lane].bitPattern))
+      }
+    }
+    frame.matrix.withUnsafeFloats
+    {
+      for float in $0
+      {
+        words.append(UInt64(float.bitPattern))
+      }
+    }
+    add(frame.light)
+    add(frame.strength)
+    add(frame.shape.x)
+    add(frame.shape.y)
+    add(frame.emission.axisFocus)
+    add(frame.emission.tintCutoff)
+    add(frame.emission.edge)
+    return Akari.ShadowAtlas.stableKey(words)
+  }
+
+  /// how many tiles' worth of samples a refresh traces over a finished tile, enough that the old samples all but fade away.
+  private static let causticRefreshRounds = 3
+  /// the frames in a row a light's shadow pages must go undrawn before its tile counts them as all in.
+  private static let causticPagesQuiet = 4
+  /// the most frames a refresh waits on a light whose pages keep being drawn, such as one over moving casters.
+  private static let causticRefreshHold = 60
+
+  /// decides which caustic tiles this frame clears, fades, streams in, traces and writes out. A tile is only drawn again when its
+  /// glass maps or the shadow pages its rays land on change. It returns the bits of the tiles that hold caustics, for the resolve.
+  func planGlassCaustics(_ frames: [GlassFrame],
+                         seen: Set<Int>,
+                         mapsChanged: Bool,
+                         cameraMoving: Bool) -> UInt32
+  {
+    typealias Atlas = Akari.RenderGraph.GlassAtlas
+
+    if mapsChanged { transparency.causticGeneration &+= 1 }
+
+    let cache = Akari.ShadowAtlas.pageCache
+    let scene = shadowAtlas.storeScene.key
+    let store = causticStore
+    store.flush()
+    store.open(scene: scene)
+    store.clear(requests: cache.clearRequests)
+
+    // the store only keeps the caustics of a still scene in the viewport. Water moves every frame, and a final render traces each
+    // sample separately.
+    let storable = scene != 0
+      && water == nil
+      && causticLightSample == nil
+
+    var work = CausticWork()
+    work.pages = causticPages
+    work.caustic = (texture(Akari.RenderGraph.GlassCausticBuffer.glassCaustic.ref),
+                    texture(Akari.RenderGraph.GlassCausticBuffer.glassCausticDepth.ref))
+    let target: Float = causticLightSample == nil ? Float(max(viewportCausticSamples, 1)) : 1
+    let content = glassCausticContent()
+    let restored = shadowAtlas.restoredPageRevision
+    if causticLightSample != nil { transparency.causticFrame &+= 1 }
+
+    // a light that is gone this frame keeps its tile as it was. Nothing draws over it until the light comes back.
+    var tiles = transparency.causticTiles
+    var loads: [(key: UInt64, tile: Int)] = []
+    var captures: [(key: UInt64, tile: Int)] = []
+    var bits: UInt32 = 0
+    for frame in frames
+    {
+      let slot = frame.tile - Atlas.localTile(slot: 0)
+      let pages = frame.tile == Atlas.sunTile
+        ? shadowAtlas.sunPageRevision
+        : slot < shadowAtlas.punctualPageRevisions.count ? shadowAtlas.punctualPageRevisions[slot] : 0
+      let stable = causticStableKey(frame,
+                                    content: content,
+                                    target: target)
+
+      // when the maps are drawn again, the water's time changes or a final render moves to a new point on the light, the tile
+      // starts over. The store never sees these tiles.
+      var words: [UInt64] = [
+        stable,
+        transparency.causticGeneration,
+      ]
+      if water != nil { words.append(UInt64(Float(transparency.waterTime).bitPattern)) }
+      if let sample = causticLightSample
+      {
+        words.append(UInt64(sample.point.x.bitPattern))
+        words.append(UInt64(sample.point.y.bitPattern))
+        words.append(UInt64(sample.spread.bitPattern))
+      }
+      let key = Akari.ShadowAtlas.stableKey(words)
+
+      var tile = transparency.causticTiles[frame.tile] ?? CausticTile()
+      if key != tile.key
+      {
+        // if a finished tile is on disk, it streams in over the old one. Otherwise the tile is cleared for its first sample.
+        tile = CausticTile(key: key,
+                           storeKey: storable ? Akari.ShadowAtlas.stableKey([CausticStore.version, scene, stable]) : 0,
+                           pages: pages,
+                           restored: restored,
+                           target: target)
+        if tile.storeKey != 0, store.exists(tile.storeKey)
+        {
+          loads.append((tile.storeKey, frame.tile))
+          tile.count = target
+          tile.fromStore = true
+        }
+        else
+        {
+          work.fades.append((frame.tile, 0))
+        }
+      }
+      else if pages != tile.pages || restored != tile.restored && !tile.fromStore
+      {
+        // the pages its rays landed on have changed. The shadow pages are redrawn and streamed in all the time as the camera moves,
+        // so the tile isn't cleared. Instead it traces new samples over the old ones, a share at a time. Each one only fades the
+        // old samples by one share, so after one tile's worth of samples more than a third of the old light would still be there.
+        // Three tiles' worth leaves about a twentieth of it.
+        tile.refresh = Self.causticRefreshRounds * Int(target)
+        tile.settled = 0
+        tile.fromStore = false
+        tile.quiet = 0
+      }
+      else
+      {
+        tile.quiet = min(tile.quiet + 1, Self.causticPagesQuiet)
+      }
+      tile.pages = pages
+      tile.restored = restored
+
+      // a tile the view can't see keeps what it holds and waits. A tile the view can see takes one sample per frame until it is
+      // finished, and then one per frame while it is refreshing.
+      //
+      // the caustics are traced from the lights, so a moving camera alone never changes them. The shadow pages under the rays stream
+      // in and out with the view, though, so while the camera moves a finished tile holds what it has and refreshes once the view
+      // settles. A change to the glass, a light or the scene starts the tile over, and that is traced right away.
+      //
+      // a ray that crosses only shadow pages the atlas hasn't drawn yet finds no surface and its light is lost. Right after the pages
+      // change, such as when playback stops and the pages are drawn finer again, most of the new pages are still waiting on the atlas,
+      // so a refresh then would trade the finished samples for empty ones and the caustics would fade away. The refresh waits until
+      // the atlas has stopped drawing this light's pages for a few frames. That is told by this light alone, because some other view
+      // can keep stale pages it never gets to draw, and a wait on every view could then hold the tile forever. A light whose pages
+      // are drawn every frame never goes quiet, so its refresh goes ahead after a second or two of waiting.
+      let pagesDrawn = tile.quiet >= Self.causticPagesQuiet
+      let due = tile.whole && tile.refresh > 0 && !cameraMoving
+      tile.held = due && !pagesDrawn ? tile.held + 1 : 0
+      let refreshing = due && (pagesDrawn || tile.held > Self.causticRefreshHold)
+      if !tile.whole || refreshing, seen.contains(frame.tile), work.pages.ready
+      {
+        // a finished tile makes room for the new sample by keeping all but one sample's share of what it holds.
+        if refreshing
+        {
+          work.fades.append((frame.tile, 1 - 1 / target))
+          tile.count -= 1
+          tile.refresh -= 1
+        }
+
+        let sample: (point: SIMD2<Float>, spread: Float)?
+        if let final = causticLightSample
+        {
+          sample = final
+        }
+        else if target > 1
+        {
+          let step = tile.steps + 1
+          sample = (SIMD2(Akari.RenderEngine.halton(step, 5), Akari.RenderEngine.halton(step, 7)), 1 / target.squareRoot())
+        }
+        else
+        {
+          sample = nil
+        }
+        work.traces.append(CausticWork.Trace(tile: frame.tile,
+                                             sample: sample,
+                                             jitter: causticLightSample == nil ? tile.steps : transparency.causticFrame,
+                                             weight: 1 / target))
+        tile.steps &+= 1
+        tile.count = min(tile.count + 1, target)
+        tile.settled = 0
+      }
+      else if tile.whole, tile.refresh == 0
+      {
+        tile.settled += 1
+        if tile.settled >= CausticStore.settleFrames, !tile.fromStore, pagesDrawn
+        {
+          captures.append((tile.storeKey, frame.tile))
+        }
+      }
+
+      if tile.count > 0 { bits |= 1 << UInt32(frame.tile) }
+      tiles[frame.tile] = tile
+    }
+
+    // any tile that can't be streamed in is cleared and traced like any other new tile.
+    if !loads.isEmpty, !store.load(loads)
+    {
+      for (_, index) in loads
+      {
+        guard var tile = tiles[index] else { continue }
+        tile.count = 0
+        tile.fromStore = false
+        tiles[index] = tile
+        work.fades.append((index, 0))
+      }
+      bits = frames.reduce(0) { (tiles[$1.tile]?.count ?? 0) > 0 ? $0 | 1 << UInt32($1.tile) : $0 }
+    }
+    store.queue(storable ? captures : [])
+
+    transparency.causticTiles = tiles
+    transparency.causticWork = work
+    return bits
+  }
+
+  /// forgets what every caustic tile holds, after the atlas is rebuilt or the scene changes.
+  func forgetGlassCaustics()
+  {
+    transparency.causticTiles = [:]
+    transparency.causticWork = CausticWork()
+  }
+
+  /// the store pass. It clears and fades this frame's tiles, streams in the tiles that have files, and copies out the tiles that
+  /// have settled.
+  fileprivate func storeGlassCaustics()
+  {
+    let work = transparency.causticWork
+    for fade in work.fades
+    {
+      glassCaustics.fade(tile: fade.tile,
+                         keep: fade.keep,
+                         caustic: work.caustic)
+    }
+    causticStore.restore(work.caustic)
+    causticStore.capture(work.caustic)
+  }
+
+  /// traces the sun's rays, or the rays of every local light that is due a sample this frame.
   fileprivate func traceGlass(sun: Bool)
   {
     // the id ranges follow the glass maps, gathered once after each redraw before the first trace reads them
@@ -1385,36 +2058,43 @@ extension Akari.LabFXEngine
       transparency.glassRangesStale = false
     }
 
-    for glass in transparency.glass where (glass.tile == Akari.RenderGraph.GlassAtlas.sunTile) == sun
-      && (sun || transparency.tracedTiles.contains(glass.tile))
+    let work = transparency.causticWork
+    for trace in work.traces where (trace.tile == Akari.RenderGraph.GlassAtlas.sunTile) == sun
     {
+      guard let glass = transparency.glass.first(where: { $0.tile == trace.tile }) else { continue }
+      var pages = work.pages
+      if !sun
+      {
+        pages.slot = trace.tile - Akari.RenderGraph.GlassAtlas.localTile(slot: 0)
+        pages.lod = min(Float(Akari.ShadowAtlas.punctualLevel) + shadowAtlas.lodBias(slot: pages.slot), 5)
+      }
       glassCaustics.trace(glass,
-                          camera: (transparency.view, transparency.projection),
                           textures: transparency.glassTextures,
-                          screen: SIMD2(Float(sizes.render.width), Float(sizes.render.height)),
+                          pages: pages,
                           ior: Self.transparencyIOR,
-                          sample: causticLightSample ?? transparency.walkSample,
+                          sample: trace.sample,
+                          jitter: trace.jitter,
                           water: glassWater)
     }
   }
 
-  /// splats the sun's bundles, or every local light's into one caustic texture.
+  /// draws the sun's traced rays, or every local light's, into their tiles of the caustic atlas.
   fileprivate func splatGlass(sun: Bool)
   {
-    for glass in transparency.glass where (glass.tile == Akari.RenderGraph.GlassAtlas.sunTile) == sun
-      && (sun || transparency.splatTiles.contains(glass.tile))
+    let work = transparency.causticWork
+    for trace in work.traces where (trace.tile == Akari.RenderGraph.GlassAtlas.sunTile) == sun
     {
-      // the caustic textures are half the render's size, and the splat works in their pixels.
-      glassCaustics.splat(glass,
-                          camera: (transparency.view, transparency.projection),
-                          gbuffer: transparency.glassTextures.gbuffer,
-                          size: SIMD2(Float(sizes.half.width), Float(sizes.half.height)))
+      guard let glass = transparency.glass.first(where: { $0.tile == trace.tile }) else { continue }
+      glassCaustics.splat(glass, weight: trace.weight)
     }
   }
 
   func attachGlassCaustics()
   {
     let userdata = Unmanaged.passUnretained(self).toOpaque()
+    runtime.setPassCallback(.storeGlassCaustics,
+                            callback: akariStoreGlassCaustics,
+                            userdata: userdata)
     runtime.setPassCallback(.traceGlassSun,
                             callback: akariTraceGlassSun,
                             userdata: userdata)
@@ -1434,6 +2114,13 @@ extension Akari.LabFXEngine
 private func engine(_ userdata: UnsafeMutableRawPointer?) -> Akari.LabFXEngine?
 {
   userdata.map { Unmanaged<Akari.LabFXEngine>.fromOpaque($0).takeUnretainedValue() }
+}
+
+private func akariStoreGlassCaustics(_ userdata: UnsafeMutableRawPointer?,
+                                     _: Int32,
+                                     _: Int32)
+{
+  engine(userdata)?.storeGlassCaustics()
 }
 
 private func akariTraceGlassSun(_ userdata: UnsafeMutableRawPointer?,

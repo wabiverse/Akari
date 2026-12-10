@@ -127,10 +127,7 @@ extension Akari.RenderGraph
         GlassBehindFrontBuffer.self,
         GlassBehindBackBuffer.self,
         TransparentBehindBuffer.self,
-        GlassSunCausticBuffer.self,
-        GlassLocalCausticBuffer.self,
-        GlassCausticAccumBuffer.self,
-        GlassCausticHistoryBuffer.self,
+        GlassCausticBuffer.self,
         GlassStillBuffer.self,
         GlassStillHistoryBuffer.self,
         WaterCausticBuffer.self
@@ -548,7 +545,13 @@ extension Akari.RenderGraph
         Output(SunShadowSoftBuffer.sunShadowSoft)
       }
 
-      // each glass light's rays trace through the glass and splat as caustics, the sun's apart since the shading colors it
+      // first, each glass light's caustic tile is cleared, faded or streamed in from disk. Then its rays trace through the glass
+      // against the light's shadow pages and splat into its tile, adding to what earlier samples left there.
+      Pass(.glassCausticStore)
+      {
+        Callback(.storeGlassCaustics)
+      }
+
       Pass(.glassSunTrace)
       {
         Callback(.traceGlassSun)
@@ -557,9 +560,8 @@ extension Akari.RenderGraph
       Pass(.glassSunCaustics)
       {
         Callback(.splatGlassSun)
-        ClearOutputs()
         Blend(.additive)
-        Output(GlassSunCausticBuffer.glassSunCaustic)
+        Output(GlassCausticBuffer.self)
       }
 
       Pass(.glassLocalTrace)
@@ -570,31 +572,8 @@ extension Akari.RenderGraph
       Pass(.glassLocalCaustics)
       {
         Callback(.splatGlassLocal)
-        ClearOutputs()
         Blend(.additive)
-        Output(GlassLocalCausticBuffer.glassLocalCaustic)
-      }
-
-      Pass(.glassCausticTemporal)
-      {
-        Quad()
-        Shader(GlassCausticTemporalShader())
-        Inputs(GlassSunCausticBuffer.glassSunCaustic,
-               GlassLocalCausticBuffer.glassLocalCaustic,
-               GlassCausticHistoryBuffer.glassSunCausticHistory,
-               GlassCausticHistoryBuffer.glassLocalCausticHistory,
-               GBuffer.position,
-               GBuffer.normal,
-               GBuffer.velocity)
-        Output(GlassCausticAccumBuffer.self)
-      }
-
-      Pass(.glassCausticHistory)
-      {
-        Quad()
-        Shader(GlassCausticCopyShader())
-        Inputs(GlassCausticAccumBuffer.glassSunCausticAccum, GlassCausticAccumBuffer.glassLocalCausticAccum)
-        Output(GlassCausticHistoryBuffer.self)
+        Output(GlassCausticBuffer.self)
       }
 
       // the sun's rays through the waves land on the sea floor and splat as caustics
@@ -654,8 +633,8 @@ extension Akari.RenderGraph
                AtmosTransmittanceBuffer.atmosTransmittance,
                AtmosAerialBuffer.atmosAerial,
                PlanetCloudMapBuffer.planetCloudMap,
-               GlassCausticAccumBuffer.glassSunCausticAccum,
-               GlassCausticAccumBuffer.glassLocalCausticAccum,
+               GlassCausticBuffer.glassCaustic,
+               GlassCausticBuffer.glassCausticDepth,
                WaterCausticBuffer.waterCaustic,
                GlassFrontBuffer.glassFront)
         Output(ColorBuffer.final)

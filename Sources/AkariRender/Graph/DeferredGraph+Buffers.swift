@@ -562,12 +562,30 @@ extension Akari.RenderGraph
     }
   }
 
-  /// the sun light glass refracts onto the gbuffer's surfaces, as a share of the sun since the shading colors it
-  enum GlassSunCausticBuffer: String, RenderBuffer
+  /// holds each glass light's caustics in that light's tile of the glass atlas layout. A caustic is the light the glass refracts
+  /// onto the first surface it meets, summed over every sample traced so far. The sun's caustics are stored as a fraction of the
+  /// sun's light, because the shading colors them afterwards. The rgb channels hold the light and alpha holds how much of the texel
+  /// the grid cells covered. The depth plane holds that coverage multiplied by the distance from the light.
+  enum GlassCausticBuffer: String, RenderBuffer
   {
-    case glassSunCaustic
+    case glassCaustic
+    case glassCausticDepth
 
-    static let name = "glassSunCaustic"
+    static let name = "glassCaustic"
+    static var options: BufferOptions
+    {
+      .init(size: [GlassAtlas.width, GlassAtlas.height])
+    }
+
+    var format: Format
+    {
+      self == .glassCaustic ? .f16x4 : .f32x1
+    }
+
+    var scale: Double?
+    {
+      nil
+    }
   }
 
   /// the sun the waves gather onto the sea floor over calm water's, how much of each pixel the water's cells covered and that times log2 depth
@@ -576,36 +594,6 @@ extension Akari.RenderGraph
     case waterCaustic
 
     static let name = "waterCaustic"
-  }
-
-  /// the irradiance every local light refracts through glass onto the g-buffer's surfaces, added up.
-  enum GlassLocalCausticBuffer: String, RenderBuffer
-  {
-    case glassLocalCaustic
-
-    static let name = "glassLocalCaustic"
-  }
-
-  /// the caustics blended over the last frames for the viewport, with depth in a
-  enum GlassCausticAccumBuffer: String, RenderBuffer
-  {
-    case glassSunCausticAccum
-    case glassLocalCausticAccum
-
-    static let name = "glassCausticAccum"
-  }
-
-  /// last frame's blended caustics
-  enum GlassCausticHistoryBuffer: String, RenderBuffer
-  {
-    case glassSunCausticHistory
-    case glassLocalCausticHistory
-
-    static let name = "glassCausticHistory"
-    static var options: BufferOptions
-    {
-      .init(latency: .ring(2))
-    }
   }
 
   enum TaaBuffer: String, RenderBuffer

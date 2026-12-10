@@ -89,7 +89,7 @@ extension Akari.LabFXEngine
     }
   }
 
-  /// the glass atlases and gbuffer textures the caustic trace reads, looked up before the graph runs
+  /// the glass atlases the caustic trace reads, looked up before the graph runs.
   struct GlassTextures
   {
     var near: (surface: GLuint, normal: GLuint) = (0, 0)
@@ -97,17 +97,15 @@ extension Akari.LabFXEngine
     var transmit: (near: GLuint, behind: GLuint) = (0, 0)
     var behindNear: (surface: GLuint, normal: GLuint) = (0, 0)
     var behindFar: (surface: GLuint, normal: GLuint) = (0, 0)
-    var gbuffer: (position: GLuint, normal: GLuint) = (0, 0)
   }
 
   /// most glass objects that dim the sky light under them
   static let maxGlassOccluders = 32
 
-  /// how many frames a moving camera spreads one retrace of every local glass light over
-  static let movingTraceShare = 3
-
-  /// how far a final render softens the glass caustics in meters, its samples already average most of it
-  static let finalCausticSoftening: Float = 0.012
+  /// how far the shading spreads the caustics in the viewport and in a final render, in meters, which takes the edge off where
+  /// the rays gather tightest.
+  static let viewportCausticSofteningMeters: Float = 0.05
+  static let finalCausticSofteningMeters: Float = 0.012
 
   /// each glass as a sphere the size of its bounds with the light it lets through, a row of two texels each
   private func uploadGlassOccluders(_ glass: [(min: SIMD3<Float>, max: SIMD3<Float>)],
@@ -240,13 +238,10 @@ extension Akari.LabFXEngine
     // the view through the glass is traced whenever there is glass, lit or not
     let lens = geometry.deformer.hasGlass && !geometry.dynamicBatch.isEmpty
 
-    // a still shot keeps the maps, views and caustics it has while the glass, lights, view and scene stay put
-    let key = causticKey(frames)
-    let moving = key != transparency.causticKey
-
-    // the viewport traces from points across each light like a final render, a still view averages them all
-    let walk = causticLightSample == nil ? viewportCausticSamples : 0
-    if moving { transparency.causticsWalked = 0 }
+    // a still view keeps averaging its glass views as long as the glass, the lights, the view and the scene stay put.
+    let key = glassViewKey(frames)
+    let moving = key != transparency.glassViewKey
+    transparency.glassViewKey = key
 
     // a local light's caustics fade to nothing at its reach, so one whose reach misses the view adds nothing to any pixel
     let local = frames.filter { $0.tile != Atlas.sunTile }
@@ -273,23 +268,12 @@ extension Akari.LabFXEngine
     {
       transparency.playbackCausticTiles = nil
     }
-    let limited = seen != reaching
-
-    // only a frame drawn in full from every light is held, and a final render traces every sample
-    let held = transparency.causticsTraced
-      && !moving
-      && transparency.causticsFull
-      && causticLightSample == nil
-      && transparency.causticsWalked >= walk
-      && seen == transparency.splatTiles
-    if !held { transparency.causticsFull = !moving && !limited }
-    transparency.causticKey = key
+    if hasSun { seen.insert(Atlas.sunTile) }
 
     // the glass maps are drawn from each light, so a moving camera keeps them until the glass, a light or a material changes
     let mapKey = glassMapKey(frames)
-    let refreshes = !frames.isEmpty && !held
     let assembling = geometry.deformer.drawBounded.contains(false)
-    let wantsMaps = refreshes
+    let wantsMaps = !frames.isEmpty
       && (mapKey != transparency.glassMapKey
         || !transparency.glassMapsDrawn
         || assembling)
@@ -299,49 +283,27 @@ extension Akari.LabFXEngine
                                    drawsMaps: wantsMaps,
                                    assembling: assembling)
     let drawsMaps = streamed.draws
-
-    let entering = seen.subtracting(transparency.splatTiles)
-    transparency.splatTiles = seen
-
-    // rays land in world space, so while only the camera moves each light retraces in turn and the rest splat their last rays
-    transparency.tracedTiles = seen
-    if moving, !refreshes, causticLightSample == nil, local.count > 1
-    {
-      let turn = Int(transparency.traceTurn % UInt64(Self.movingTraceShare))
-      let share = Set(local.enumerated().filter { $0.offset % Self.movingTraceShare == turn }.map(\.element.tile))
-      transparency.tracedTiles = seen.intersection(share.union(entering))
-      transparency.traceTurn &+= 1
-    }
     transparency.glassMapKey = mapKey
     if drawsMaps || streamed.loaded { transparency.glassRangesStale = true }
     transparency.glassMapsDrawn = transparency.glassMapsDrawn && !frames.isEmpty
       || drawsMaps
       || streamed.loaded
-    transparency.causticsTraced = transparency.causticsTraced || !frames.isEmpty
 
-    // a still view counts its points from where it stopped, a moving one keeps stepping through them
-    var blend: Float = 0
-    transparency.walkSample = nil
-    if walk > 0, !frames.isEmpty
+    // the jitter only shifts the projection's offsets, so the view and the zoom alone tell whether the camera is moving.
+    let causticCamera = (view: transparency.view,
+                         zoom: SIMD2(transparency.projection[0, 0], transparency.projection[1, 1]))
+    let cameraMoving = transparency.causticCamera.map
     {
-      if held
-      {
-        blend = -1
-      }
-      else
-      {
-        let step = moving ? transparency.causticSteps % UInt64(walk) : UInt64(transparency.causticsWalked)
-        let point = SIMD2(Akari.RenderEngine.halton(step + 1, 5), Akari.RenderEngine.halton(step + 1, 7))
-        transparency.walkSample = (point, 1 / Float(walk).squareRoot())
-        transparency.causticSteps &+= 1
-        if !moving
-        {
-          // what is already blended counts as one point, so stopping never pops
-          transparency.causticsWalked += 1
-          blend = 1 / Float(transparency.causticsWalked + 1)
-        }
-      }
-    }
+      $0.view.simd != causticCamera.view.simd || $0.zoom != causticCamera.zoom
+    } ?? true
+    transparency.causticCamera = causticCamera
+
+    // each light's caustic tile is only drawn again when its glass maps or the shadow pages its rays land on change.
+    let causticTiles = planGlassCaustics(frames,
+                                         seen: seen,
+                                         mapsChanged: drawsMaps || streamed.loaded,
+                                         cameraMoving: cameraMoving)
+    let work = transparency.causticWork
 
     // a still view averages its upscaled glass, any edit starts it over and a moving view skips it
     let sweep = viewportCausticSamples
@@ -383,22 +345,20 @@ extension Akari.LabFXEngine
     ],
     active: drawsMaps)
     setGlassPasses([.glassStore], active: !glassStore.pending.isEmpty || !glassStore.staged.isEmpty)
-    setGlassPasses([.glassSunTrace, .glassSunCaustics], active: hasSun && !held)
-    setGlassPasses([.glassLocalTrace, .glassLocalCaustics], active: slots != 0 && !held)
 
-    // the blend over frames runs while there are caustics, held ones too, so a still view settles on them
-    setGlassPasses([
-      .glassCausticTemporal,
-      .glassCausticHistory,
-    ], active: hasSun || slots != 0)
-    setVector(.glass, SIMD4(hasSun ? 1 : 0,
-                            slots != 0 ? 1 : 0,
+    // the caustic passes only run on frames that clear, stream in, write out or add a sample to a tile. A settled view runs none of
+    // them.
+    setGlassPasses([.glassCausticStore],
+                   active: !work.fades.isEmpty || !causticStore.staged.isEmpty || !causticStore.pending.isEmpty)
+    setGlassPasses([.glassSunTrace, .glassSunCaustics],
+                   active: work.traces.contains { $0.tile == Atlas.sunTile })
+    setGlassPasses([.glassLocalTrace, .glassLocalCaustics],
+                   active: work.traces.contains { $0.tile != Atlas.sunTile })
+    let sunBit = UInt32(1) << UInt32(Atlas.sunTile)
+    setVector(.glass, SIMD4(causticTiles & sunBit != 0 ? 1 : 0,
+                            causticTiles & ~sunBit != 0 ? 1 : 0,
                             lens ? 1 : 0,
-                            blend))
-    setVector(.causticSoft, SIMD4(causticLightSample == nil ? 0.05 : Self.finalCausticSoftening,
-                                  0,
-                                  0,
-                                  0))
+                            Float(causticTiles)))
 
     uploadGlassLights(frames)
 
@@ -412,14 +372,12 @@ extension Akari.LabFXEngine
         behindNear: (texture(Akari.RenderGraph.GlassBehindNearBuffer.glassBehindNear.ref),
                      texture(Akari.RenderGraph.GlassBehindNearBuffer.glassBehindNearNormal.ref)),
         behindFar: (texture(Akari.RenderGraph.GlassBehindFarBuffer.glassBehindFar.ref),
-                    texture(Akari.RenderGraph.GlassBehindFarBuffer.glassBehindFarNormal.ref)),
-        gbuffer: (texture(Akari.RenderGraph.GBuffer.position.ref), texture(Akari.RenderGraph.GBuffer.normal.ref))
+                    texture(Akari.RenderGraph.GlassBehindFarBuffer.glassBehindFarNormal.ref))
       )
     }
 
     transparency.glass = frames
     glassMaps.upload(frames)
-    glassCaustics.advance()
 
     // every other light shadows the glass through the shadow maps
     shadowAtlas.glassSun = hasSun
@@ -429,9 +387,9 @@ extension Akari.LabFXEngine
   /// forgets the glass views and caustics so the next frame draws them again after the buffers are rebuilt
   func forgetGlassViews()
   {
-    transparency.causticKey = 0
-    transparency.causticsFull = false
+    transparency.glassViewKey = 0
     transparency.glassMapsDrawn = false
+    forgetGlassCaustics()
   }
 
   /// whether a local light's reach, past which its caustics fade to zero, touches the frustum the gbuffer was drawn with
@@ -506,7 +464,8 @@ extension Akari.LabFXEngine
     return hash
   }
 
-  private func causticKey(_ frames: [GlassFrame]) -> UInt64
+  /// a hash of what the glass views are traced from: the glass, its lights and the camera.
+  private func glassViewKey(_ frames: [GlassFrame]) -> UInt64
   {
     var hash: UInt64 = 0xCBF2_9CE4_8422_2325
     func mix(_ value: UInt64)
@@ -574,7 +533,8 @@ extension Akari.LabFXEngine
     }
   }
 
-  /// each glass light's map matrix, whether it ran, its size and its light, one row per tile for the lighting pass
+  /// uploads each glass light's map matrix, whether its map ran, its size and its light, followed by its caustic matrix and fill.
+  /// Each tile gets one row.
   private func uploadGlassLights(_ frames: [GlassFrame])
   {
     typealias Atlas = Akari.RenderGraph.GlassAtlas
@@ -619,6 +579,24 @@ extension Akari.LabFXEngine
       {
         texels[row + 20 + i] = frame.light[i]
       }
+
+      // the caustic tile's wider matrix, the share of its samples it holds, which is 0 while it holds none, and how far the
+      // shading softens it.
+      let caustic = row + Atlas.causticColumn * 4
+      GlassCaustics.causticMatrix(frame.matrix).withUnsafeFloats
+      { floats in for i in 0 ..< 16
+        {
+          texels[caustic + i] = floats[i]
+        }
+      }
+      if let tile = transparency.causticTiles[frame.tile], tile.target > 0
+      {
+        texels[row + Atlas.causticFillColumn * 4] = min(tile.count / tile.target, 1)
+      }
+
+      // the softening is authored in meters, so the stage's own units decide how wide it is in the world.
+      let softening = causticLightSample == nil ? Self.viewportCausticSofteningMeters : Self.finalCausticSofteningMeters
+      texels[row + Atlas.causticFillColumn * 4 + 1] = softening / max(stageMetersPerUnit, 1e-6)
     }
 
     gl.bindTexture(target: GL_TEXTURE_2D, texture: transparency.glassLights)

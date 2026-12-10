@@ -97,7 +97,6 @@ extension Akari.LabFXEngine
     case gamma
     case glass = "u_glass"
     case throughGlass = "u_throughGlass"
-    case causticSoft = "u_causticSoft"
     case glassOccluderCount = "u_glassOccluderCount"
     case glassOccluders = "u_glassOccluders"
     case glassStill = "u_glassStill"
@@ -275,8 +274,7 @@ extension Akari.LabFXEngine
     case glassFrontView = "glass front view"
     case glassUpscaleDepth = "glass upscale depth"
     case glassLocalCaustics = "glass local caustics"
-    case glassCausticTemporal = "glass caustic temporal"
-    case glassCausticHistory = "glass caustic history"
+    case glassCausticStore = "glass caustic store"
     case glassLocalTrace = "glass local trace"
     case glassNear = "glass near"
     case glassSunCaustics = "glass sun caustics"
@@ -365,10 +363,6 @@ extension Akari.LabFXEngine
     case glassBehindBack
     case glassBehindFront
     case glassFront
-    case glassCausticAccum
-    case glassCausticHistory
-    case glassLocalCaustic
-    case glassSunCaustic
     case glassStill
     case glassStillHistory
     case waterCaustic
@@ -445,6 +439,7 @@ extension Akari.LabFXEngine
     case splatGlassLocal = "splat-glass-local"
     case splatGlassSun = "splat-glass-sun"
     case storeGlass = "store-glass"
+    case storeGlassCaustics = "store-glass-caustics"
     case traceGlassLocal = "trace-glass-local"
     case traceGlassSun = "trace-glass-sun"
     case splatWaterCaustics = "splat-water-caustics"
