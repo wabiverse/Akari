@@ -63,18 +63,28 @@ extension Akari.LabFXEngine
     if scene.Id() != lastSceneId { adoptScene(scene.Id()) }
     guard geometry.staticCapture != nil else { return }
 
-    updateOutline(selection, view: view, projection: unjitteredProjection, sceneProjection: projection)
+    updateOutline(selection,
+                  view: view,
+                  projection: unjitteredProjection,
+                  sceneProjection: projection)
     loadCamera(view: view, projection: projection)
+    frameView = view
     bindMaterialAtlas(renderParam)
 
     let eye = view.inverse().transform(.zero)
-    syncEnvironment(scene, view: view, eye: eye, cloudMarchSteps: planetCloudMarchSteps, showsSky: showsSky)
+    syncEnvironment(scene,
+                    view: view,
+                    eye: eye,
+                    cloudMarchSteps: planetCloudMarchSteps,
+                    showsSky: showsSky)
     syncPointLights(scene, eye: eye)
 
     geometry.record.restyled = syncStyles(scene) || geometry.record.restyled
     geometry.deformer.eye = eye
     geometry.deformer.zUp = stageIsZUp
-    updateReframe(view: view, projection: unjitteredProjection, eye: eye)
+    updateReframe(view: view,
+                  projection: unjitteredProjection,
+                  eye: eye)
 
     // a viewport's first record waits for its size to settle so geometry is not chosen for a tiny view
     if loadsInBackground, geometry.record.count == 0, Date().timeIntervalSince(geometry.view.resized) < 0.15 { return }
@@ -83,14 +93,34 @@ extension Akari.LabFXEngine
     lastGeometryRevision = scene.Revision()
 
     // lights, the dome, the sky, volumes and styles count their own changes, meshes are drained instead
-    let revisions = [scene.LightRevision(), scene.DomeRevision(), scene.AtmosphereRevision(), scene.VolumeRevision(), scene.StyleRevision()]
-    if !changed.isEmpty || !removed.isEmpty || geometry.record.restyled || revisions != lastSceneRevisions { sceneEdits &+= 1 }
-    lastSceneRevisions = revisions
-    if !changed.isEmpty || !removed.isEmpty || geometry.record.count == 0 || geometry.record.restyled || geometry.view.reframe
-      || geometry.view.reframing != nil
+    let revisions = [
+      scene.LightRevision(),
+      scene.DomeRevision(),
+      scene.AtmosphereRevision(),
+      scene.VolumeRevision(),
+      scene.StyleRevision(),
+    ]
+    if !changed.isEmpty
+      || !removed.isEmpty
+      || geometry.record.restyled
+      || revisions != lastSceneRevisions
     {
-      recordCaptures(changed: changed, removed: removed,
-                     camera: RecordCamera(view: view, projection: unjitteredProjection, height: sizes.target.height,
+      sceneEdits &+= 1
+    }
+    lastSceneRevisions = revisions
+    if !changed.isEmpty
+      || !removed.isEmpty
+      || geometry.record.count == 0
+      || geometry.record.restyled
+      || geometry.view.reframe
+      || geometry.view.reframing != nil
+      || geometry.record.finalRender != isFinalRender
+    {
+      recordCaptures(changed: changed,
+                     removed: removed,
+                     camera: RecordCamera(view: view,
+                                          projection: unjitteredProjection,
+                                          height: sizes.target.height,
                                           frustum: !loadsInBackground))
     }
     else
@@ -99,10 +129,14 @@ extension Akari.LabFXEngine
     }
 
     // the shadow maps cache static pages so new mesh flags have to be uploaded before they are drawn
-    if geometry.flags.emitters != styles.emitters || geometry.flags.singleSided != styles.singleSided ||
-       geometry.flags.transparent != styles.transparent ||
-       geometry.flags.opacity != styles.opacity ||
-       geometry.flags.solidShadow != styles.solidShadow
+    if geometry.flags.emitters != styles.emitters
+      || geometry.flags.singleSided != styles.singleSided
+      ||
+      geometry.flags.transparent != styles.transparent
+      ||
+      geometry.flags.opacity != styles.opacity
+      ||
+      geometry.flags.solidShadow != styles.solidShadow
     {
       geometry.record.restyled = syncStyles(scene) || geometry.record.restyled
     }
@@ -110,7 +144,8 @@ extension Akari.LabFXEngine
     recordOutline(changed: changed, removed: removed)
   }
 
-  private func loadCamera(view: Akari.Matrix4, projection: Akari.Matrix4)
+  private func loadCamera(view: Akari.Matrix4,
+                          projection: Akari.Matrix4)
   {
     gl.matrixMode(GL_PROJECTION)
     gl.loadMatrix(Akari.Matrix4.reversedDepth(projection).m)
@@ -137,24 +172,31 @@ extension Akari.LabFXEngine
     let constantsTex = materialAtlas.uploadConstants(atlas)
     setSampler(.materialConstants, constantsTex)
     if materialAtlas.uploads != uploads { sceneEdits &+= 1 }
+    setSampler(.filmTable, materialAtlas.uploadFilms(atlas))
 
     probes.materials = (materialTex, colorTex, emissiveTex, constantsTex)
   }
 
   /// syncs the stage's dome, sun, atmosphere and volumes
-  private func syncEnvironment(_ scene: Pixar.HdAkariScene, view: Akari.Matrix4, eye: SIMD3<Float>, cloudMarchSteps: Int,
+  private func syncEnvironment(_ scene: Pixar.HdAkariScene,
+                               view: Akari.Matrix4,
+                               eye: SIMD3<Float>,
+                               cloudMarchSteps: Int,
                                showsSky: Bool)
   {
     syncDome(scene, showsSky: showsSky)
     syncDistant(scene)
 
     setMatrix(.eyeToWorld, view.inverse())
-    syncAtmosphere(scene, eye: eye, cloudMarchSteps: cloudMarchSteps)
+    syncAtmosphere(scene,
+                   eye: eye,
+                   cloudMarchSteps: cloudMarchSteps)
     syncVolumes(scene)
   }
 
   /// ranks the lights by how much they light the view, the top ones get the shadow slots and the rest stay unshadowed
-  private func syncPointLights(_ scene: Pixar.HdAkariScene, eye: SIMD3<Float>)
+  private func syncPointLights(_ scene: Pixar.HdAkariScene,
+                               eye: SIMD3<Float>)
   {
     let snapshot = scene.LightSnapshot().filter { Pixar.HdAkariPathKey($0.id) != environment.rectSunKey }
     let domeSun = dome.flatMap { dome in dome.sun.map { ($0.irradiance * dome.color).max() } }
@@ -171,7 +213,8 @@ extension Akari.LabFXEngine
 
     // rank lights by their irradiance at the camera or at the animated geometry, whichever is higher
     let subject = geometry.dynamicBatch.bounds.map { ($0.min + $0.max) * 0.5 }
-    func irradiance(_ light: Akari.Lux.PointLight, at point: SIMD3<Float>) -> Float
+    func irradiance(_ light: Akari.Lux.PointLight,
+                    at point: SIMD3<Float>) -> Float
     {
       let offset = light.position - point
       let radiusSquared = light.radius * light.radius
@@ -183,7 +226,9 @@ extension Akari.LabFXEngine
       max(irradiance(light, at: eye), subject.map { irradiance(light, at: $0) } ?? 0)
     }
 
-    let heroes = heroLights(snapshot, keys: keys, lights: lights)
+    let heroes = heroLights(snapshot,
+                            keys: keys,
+                            lights: lights)
     let sorted = lights.indices.sorted
     {
       heroes.contains(keys[$0]) != heroes.contains(keys[$1]) ? heroes.contains(keys[$0]) : weight(lights[$0]) > weight(lights[$1])
@@ -191,7 +236,7 @@ extension Akari.LabFXEngine
 
     // practical lights sit inside their own fixtures, so only lights reaching past a meter cast shadows and they take the first slots
     let minShadowReach = 1 / stageMetersPerUnit
-    let wanted = Set(sorted.filter { lights[$0].reach >= minShadowReach }
+    let wanted = Set(sorted.filter { lights[$0].castsShadow && lights[$0].reach >= minShadowReach }
       .prefix(Akari.ShadowAtlas.maxPunctualLights).map { keys[$0] })
     let slots = assignShadowSlots(wanted, by: sorted.map { keys[$0] })
     let index = Dictionary(keys.indices.map { (keys[$0], $0) }, uniquingKeysWith: { first, _ in first })
@@ -203,13 +248,16 @@ extension Akari.LabFXEngine
       weights[key] = pointLights.importance[key] ?? weight(lights[lightIndex]) * Float(Self.importanceSamples)
     }
 
-    assignMainShadows(slots, weights: weights, heroes: heroes)
+    assignMainShadows(slots,
+                      weights: weights,
+                      heroes: heroes)
     pointLights.shadowed = slots.compactMap { index[$0].map { lights[$0] } }
     pointLights.lit = Array((pointLights.shadowed + sorted.filter { !wanted.contains(keys[$0]) }.map { lights[$0] })
       .prefix(Self.maxPointLights))
   }
 
-  private func pointLight(_ light: Pixar.HdAkariLightData, sunFloor: Float) -> Akari.Lux.PointLight
+  private func pointLight(_ light: Pixar.HdAkariLightData,
+                          sunFloor: Float) -> Akari.Lux.PointLight
   {
     let matrix = Pixar.GfMatrix4f(light.transform)
     let (position, xAxis, yAxis): (SIMD3<Float>, SIMD3<Float>, SIMD3<Float>) = if let elements = matrix.GetArray()
@@ -234,7 +282,27 @@ extension Akari.LabFXEngine
     point.halfWidth = xAxis * light.width * 0.5
     point.halfHeight = yAxis * light.height * 0.5
     point.cameraVisible = light.cameraVisible
+    point.refractionVisible = light.refractionVisible
     point.probes = light.probes && light.tubeRadius <= 0
+
+    // usdlux lights emit down their local -z, the cone and focus shape around that axis
+    if let elements = matrix.GetArray()
+    {
+      let zAxis = SIMD3(elements[8], elements[9], elements[10])
+      let length = (zAxis * zAxis).sum().squareRoot()
+      if length > 1e-8
+      {
+        point.axis = -zAxis / length
+      }
+    }
+
+    let cutoff = light.coneAngle * .pi / 180
+    point.coneCutoff = cutoff
+    point.coneSmoothStart = cutoff * (1 - light.coneSoftness)
+    point.focus = light.focus
+    point.focusTint = SIMD3(light.focusTintR, light.focusTintG, light.focusTintB)
+    point.castsShadow = light.shadowEnable
+    point.shadowColor = SIMD3(light.shadowColorR, light.shadowColorG, light.shadowColorB)
 
     // under a sun a lamp's shadow fades out where it gives a twentieth of the sun's light
     point.shadowFloor = max(1e-3, sunFloor)
@@ -242,7 +310,8 @@ extension Akari.LabFXEngine
   }
 
   /// remembers which lights have moved and how far since the last sync
-  private func trackMovedLights(keys: [LightKey], lights: inout [Akari.Lux.PointLight])
+  private func trackMovedLights(keys: [LightKey],
+                                lights: inout [Akari.Lux.PointLight])
   {
     for (index, key) in keys.enumerated()
     {
@@ -257,7 +326,9 @@ extension Akari.LabFXEngine
   }
 
   /// lights marked hero plus moving lights that reach an animated mesh, since those follow a character
-  private func heroLights(_ snapshot: [Pixar.HdAkariLightData], keys: [LightKey], lights: [Akari.Lux.PointLight]) -> Set<LightKey>
+  private func heroLights(_ snapshot: [Pixar.HdAkariLightData],
+                          keys: [LightKey],
+                          lights: [Akari.Lux.PointLight]) -> Set<LightKey>
   {
     let animated = geometry.dynamicBatch.bounds
     return Set(snapshot.filter(\.hero).map { Pixar.HdAkariPathKey($0.id) }).union(zip(keys, lights).compactMap
@@ -270,7 +341,8 @@ extension Akari.LabFXEngine
   }
 
   /// a light keeps its slot while it stays shadowed so reranking never hands its maps to another light
-  private func assignShadowSlots(_ wanted: Set<LightKey>, by rank: [LightKey]) -> [LightKey]
+  private func assignShadowSlots(_ wanted: Set<LightKey>,
+                                 by rank: [LightKey]) -> [LightKey]
   {
     var slots = pointLights.slots
     var slot = 0
@@ -293,7 +365,9 @@ extension Akari.LabFXEngine
   }
 
   /// hero lights win outright and the rest go by score, a main light keeps a settling bonus so assignments never flicker
-  private func assignMainShadows(_ slots: [LightKey], weights: [LightKey: Float], heroes: Set<LightKey>)
+  private func assignMainShadows(_ slots: [LightKey],
+                                 weights: [LightKey: Float],
+                                 heroes: Set<LightKey>)
   {
     pointLights.syncs &+= 1
     for key in Array(pointLights.mainSince.keys) where !pointLights.mains.contains(key) || weights[key] == nil
@@ -314,7 +388,12 @@ extension Akari.LabFXEngine
         : weights[$0, default: 0] * held($0) > weights[$1, default: 0] * held($1)
     }
 
-    let mains = Set(ranked.prefix(Self.mainShadowLights))
+    // playback holds the mains it started with, a camera reranking them mid shot would jump their shadows between resolutions
+    let kept = pointLights.mains.filter { slots.contains($0) }
+    let holds = isPlaying
+      && !isFinalRender
+      && kept.count == min(slots.count, Self.mainShadowLights)
+    let mains = holds ? kept : Set(ranked.prefix(Self.mainShadowLights))
     for key in mains where pointLights.mainSince[key] == nil
     {
       pointLights.mainSince[key] = pointLights.syncs
@@ -452,18 +531,28 @@ extension Akari.LabFXEngine
     guard geometry.staticCapture != nil else { return false }
 
     // a reframe starts half a second after the camera last moved
-    let choosing = geometry.record.count == 0 || geometry.view.reframe || geometry.view.reframing != nil
+    let choosing = geometry.record.count == 0
+      || geometry.view.reframe
+      || geometry.view.reframing != nil
       || Date().timeIntervalSince(geometry.view.eyeMoved) < 0.6
 
-    return choosing || !volumes.loading.isEmpty || ptex.isStreaming
+    return choosing
+      || !volumes.loading.isEmpty
+      || ptex.isStreaming
+      || isHandingOverToProbes
   }
 
   /// chooses the geometry again once the camera settles past its margin, the view size changes or a background load grows the budget
-  private func updateReframe(view: Akari.Matrix4, projection: Akari.Matrix4, eye: SIMD3<Float>)
+  private func updateReframe(view: Akari.Matrix4,
+                             projection: Akari.Matrix4,
+                             eye: SIMD3<Float>)
   {
     let forward = simd_normalize(view.inverse().transform(SIMD3(0, 0, -1)) - eye)
-    let pixelSize = Akari.Camera(view: view, projection: projection).pixelSize(at: 1, viewportHeight: sizes.target.height)
-    if eye != geometry.view.lastEye || forward != geometry.view.lastForward || pixelSize != geometry.view.lastPixelSize
+    let pixelSize = Akari.Camera(view: view, projection: projection).pixelSize(at: 1,
+                                                                               viewportHeight: sizes.target.height)
+    if eye != geometry.view.lastEye
+      || forward != geometry.view.lastForward
+      || pixelSize != geometry.view.lastPixelSize
     {
       geometry.view.lastEye = eye
       geometry.view.lastForward = forward
@@ -473,17 +562,25 @@ extension Akari.LabFXEngine
     }
 
     // reframes once the camera settles after moving a thirtieth of the scene, turning past its margin or changing pixel scale
-    if loadsInBackground, let recorded = geometry.view.camera, let bounds = sceneBounds,
+    // a camera that never settles, like a playing shot, still reframes twice a second so its meshes keep up with it
+    let settled = Date().timeIntervalSince(geometry.view.eyeMoved) > 0.5
+    let keepsUp = geometry.view.reframing == nil && Date().timeIntervalSince(geometry.view.reframedAt) > 0.5
+    if loadsInBackground,
+       let recorded = geometry.view.camera,
+       let bounds = sceneBounds,
        simd_distance(eye, recorded.eye) > simd_length(bounds.max - bounds.min) * 0.03
        || simd_dot(forward, recorded.forward) < cos(RecordCamera.margin)
        || abs(log2(pixelSize / max(recorded.pixelSize, 1e-9))) > 0.25,
-       Date().timeIntervalSince(geometry.view.eyeMoved) > 0.5
+       settled || keepsUp
     {
       geometry.view.reframe = true
+      geometry.view.reframedAt = Date()
     }
 
     // a record made during a load's peak held less than the scene can have once it settles
-    if loadsInBackground, geometry.record.count > 0, Date().timeIntervalSince(geometry.record.at) > 5,
+    if loadsInBackground,
+       geometry.record.count > 0,
+       Date().timeIntervalSince(geometry.record.at) > 5,
        triangleBudgetGrew()
     {
       geometry.view.reframe = true
@@ -504,7 +601,11 @@ extension Akari.LabFXEngine
     geometry.lateCulled = false
     for pass in Self.gbufferPassNames
     {
-      if wireframe { gl.polygonMode(face: GLenum(GL_FRONT_AND_BACK), mode: GLenum(pass == .clearGbuffer ? GL_FILL : GL_LINE)) }
+      if wireframe
+      {
+        gl.polygonMode(face: GLenum(GL_FRONT_AND_BACK),
+                       mode: GLenum(pass == .clearGbuffer ? GL_FILL : GL_LINE))
+      }
       runtime.renderPass(pass)
       if pass == .geometry, encodeLateCull()
       {
@@ -519,7 +620,7 @@ extension Akari.LabFXEngine
     // the back layer replays the same draws while the camera's cull lists still hold this frame
     for pass in Self.backLayerPassNames
     {
-      if ssr.passesActive && !wireframe { runtime.renderPass(pass) }
+      if ssr.passesActive, !wireframe { runtime.renderPass(pass) }
       runtime.setPassActive(pass, active: false)
     }
 
