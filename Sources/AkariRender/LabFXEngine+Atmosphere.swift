@@ -86,8 +86,13 @@ extension Akari.LabFXEngine
 
       var air: Air
       {
-        Air(rayleigh: rayleigh, mie: SIMD4(mie.x + mieExtra.x, mie.y + mieExtra.y, mie.z + mieExtra.z, mie.w),
-            ozone: ozone, ozoneWidth: ground.w)
+        Air(rayleigh: rayleigh,
+            mie: SIMD4(mie.x + mieExtra.x,
+                       mie.y + mieExtra.y,
+                       mie.z + mieExtra.z,
+                       mie.w),
+            ozone: ozone,
+            ozoneWidth: ground.w)
       }
     }
 
@@ -100,8 +105,10 @@ extension Akari.LabFXEngine
       var ozoneWidth: Float
 
       /// the clear air of earth
-      static let earth = Air(rayleigh: SIMD4(0.005802, 0.013558, 0.0331, 8), mie: SIMD4(0.008396, 0.008396, 0.008396, 1.2),
-                             ozone: SIMD4(0.00065, 0.001881, 0.000085, 25), ozoneWidth: 30)
+      static let earth = Air(rayleigh: SIMD4(0.005802, 0.013558, 0.0331, 8),
+                             mie: SIMD4(0.008396, 0.008396, 0.008396, 1.2),
+                             ozone: SIMD4(0.00065, 0.001881, 0.000085, 25),
+                             ozoneWidth: 30)
     }
 
     struct Map
@@ -129,13 +136,18 @@ extension Akari.LabFXEngine
     var sunTransmittance = SIMD3<Float>(repeating: 1)
   }
 
-  static let atmosphereLUTPasses: [Pass] = [.atmosphereTransmittance, .atmosphereMultiscatter]
+  static let atmosphereLUTPasses: [Pass] = [
+    .atmosphereTransmittance,
+    .atmosphereMultiscatter,
+  ]
 
   /// sun illuminance used when the stage has an atmosphere but no distant light.
   static let atmosphereDefaultSun = SIMD3<Float>(repeating: 3)
 
   /// picks up the stage planet, `eye` is where the camera sits in the world this frame.
-  func syncAtmosphere(_ scene: Pixar.HdAkariScene, eye: SIMD3<Float>, cloudMarchSteps: Int)
+  func syncAtmosphere(_ scene: Pixar.HdAkariScene,
+                      eye: SIMD3<Float>,
+                      cloudMarchSteps: Int)
   {
     atmosphere.eye = eye
     setFloat(.planetCloudMarchSteps, Float(min(max(cloudMarchSteps, 1), 128)))
@@ -162,37 +174,89 @@ extension Akari.LabFXEngine
       radius: data.radius * scale,
       fromWorld: fromWorld,
       thickness: max(data.thickness, 1e-3),
-      rayleigh: SIMD4(data.rayleighR, data.rayleighG, data.rayleighB, max(data.rayleighScaleHeight, 1e-3)),
-      mie: SIMD4(data.mieR, data.mieG, data.mieB, max(data.mieScaleHeight, 1e-3)),
-      mieExtra: SIMD4(data.mieAbsorptionR, data.mieAbsorptionG, data.mieAbsorptionB, min(max(data.mieAnisotropy, -0.99), 0.99)),
-      ozone: SIMD4(data.ozoneR, data.ozoneG, data.ozoneB, data.ozoneCenter),
-      ground: SIMD4(data.groundAlbedoR, data.groundAlbedoG, data.groundAlbedoB, max(data.ozoneWidth, 1e-3)),
+      rayleigh: SIMD4(data.rayleighR,
+                      data.rayleighG,
+                      data.rayleighB,
+                      max(data.rayleighScaleHeight, 1e-3)),
+      mie: SIMD4(data.mieR,
+                 data.mieG,
+                 data.mieB,
+                 max(data.mieScaleHeight, 1e-3)),
+      mieExtra: SIMD4(data.mieAbsorptionR,
+                      data.mieAbsorptionG,
+                      data.mieAbsorptionB,
+                      min(max(data.mieAnisotropy, -0.99), 0.99)),
+      ozone: SIMD4(data.ozoneR,
+                   data.ozoneG,
+                   data.ozoneB,
+                   data.ozoneCenter),
+      ground: SIMD4(data.groundAlbedoR,
+                    data.groundAlbedoG,
+                    data.groundAlbedoB,
+                    max(data.ozoneWidth, 1e-3)),
       aerialDistance: max(data.aerialPerspectiveDistance, 1e-3),
       skyIntensity: data.skyIntensity,
       nightIntensity: data.nightIntensity,
       groundTexture: String(data.groundTexture),
       nightTexture: String(data.nightTexture),
-      procedural: SIMD4(data.planet ? 1 : 0, data.planetSeed, data.seaLevel, max(data.continentScale, 0.01)),
-      terrain: SIMD4(data.mountainHeight, data.vegetation, data.desert, data.iceCaps),
-      ocean: SIMD4(data.oceanR, data.oceanG, data.oceanB, data.oceanRoughness),
-      clouds: SIMD4(data.planet ? data.cloudCoverage : 0, data.cloudAltitude, data.cloudRotation * .pi / 180, data.cloudEvolution),
-      cities: SIMD4(data.cityIntensity, data.cityDensity, data.cloudOpacity, max(data.cloudScale, 0.01)),
-      cloudShape: SIMD4(max(data.cloudThickness, 0), max(data.cloudSwirl, 0), max(data.detail, 0), min(max(data.cloudSoftness, 0), 1)),
+      procedural: SIMD4(data.planet ? 1 : 0,
+                        data.planetSeed,
+                        data.seaLevel,
+                        max(data.continentScale, 0.01)),
+      terrain: SIMD4(data.mountainHeight,
+                     data.vegetation,
+                     data.desert,
+                     data.iceCaps),
+      ocean: SIMD4(data.oceanR,
+                   data.oceanG,
+                   data.oceanB,
+                   data.oceanRoughness),
+      clouds: SIMD4(data.planet ? data.cloudCoverage : 0,
+                    data.cloudAltitude,
+                    data.cloudRotation * .pi / 180,
+                    data.cloudEvolution),
+      cities: SIMD4(data.cityIntensity,
+                    data.cityDensity,
+                    data.cloudOpacity,
+                    max(data.cloudScale, 0.01)),
+      cloudShape: SIMD4(max(data.cloudThickness, 0),
+                        max(data.cloudSwirl, 0),
+                        max(data.detail, 0),
+                        min(max(data.cloudSoftness, 0), 1)),
       paletteA: simd_float4x4(columns: (Self.paletteColor(data.landColorLow), Self.paletteColor(data.landColorHigh),
                                         Self.paletteColor(data.forestColor), Self.paletteColor(data.desertColor))),
       paletteB: simd_float4x4(columns: (Self.paletteColor(data.shallowColor), Self.paletteColor(data.rockColor),
                                         Self.paletteColor(data.snowColor),
-                                        Self.paletteColor(data.bloomColor) * SIMD4(1, 1, 1, 0) + SIMD4(0, 0, 0, max(data.bloomAmount, 0)))),
-      look: simd_float4x4(columns: (SIMD4(data.haloColor.0, data.haloColor.1, data.haloColor.2, max(data.haloIntensity, 0)),
-                                    SIMD4(max(data.haloRadius, 1e-3), min(max(data.haloStreaks, 0), 1), min(max(data.haloShadow, 0), 1), 0),
-                                    SIMD4(data.fillColor.0, data.fillColor.1, data.fillColor.2, max(data.fillIntensity, 0)),
-                                    SIMD4(data.rimColor.0, data.rimColor.1, data.rimColor.2, max(data.rimIntensity, 0)))),
-      style: SIMD4(max(data.waves, 0), data.waveTime, min(max(data.cloudShading, 0), 1), 0)
+                                        Self.paletteColor(data.bloomColor) * SIMD4(1, 1, 1, 0) + SIMD4(0,
+                                                                                                       0,
+                                                                                                       0,
+                                                                                                       max(data.bloomAmount, 0)))),
+      look: simd_float4x4(columns: (SIMD4(data.haloColor.0,
+                                          data.haloColor.1,
+                                          data.haloColor.2,
+                                          max(data.haloIntensity, 0)),
+                                    SIMD4(max(data.haloRadius, 1e-3),
+                                          min(max(data.haloStreaks, 0), 1),
+                                          min(max(data.haloShadow, 0), 1),
+                                          0),
+                                    SIMD4(data.fillColor.0,
+                                          data.fillColor.1,
+                                          data.fillColor.2,
+                                          max(data.fillIntensity, 0)),
+                                    SIMD4(data.rimColor.0,
+                                          data.rimColor.1,
+                                          data.rimColor.2,
+                                          max(data.rimIntensity, 0)))),
+      style: SIMD4(max(data.waves, 0),
+                   data.waveTime,
+                   min(max(data.cloudShading, 0), 1),
+                   0)
     )
   }
 
   /// whether `key` differs from the baked key by more than the rounding a held usd key interpolates with.
-  private static func moved(_ key: [Float], from baked: [Float]) -> Bool
+  private static func moved(_ key: [Float],
+                            from baked: [Float]) -> Bool
   {
     key.count != baked.count || zip(key, baked).contains { abs($0 - $1) > 1e-5 * max(abs($0), abs($1)) }
   }
@@ -200,7 +264,10 @@ extension Akari.LabFXEngine
   /// a palette color from its usd triple, w is 1 when authored.
   private static func paletteColor(_ c: (Float, Float, Float)) -> SIMD4<Float>
   {
-    c.0 < 0 ? .zero : SIMD4(c.0, c.1, c.2, 1)
+    c.0 < 0 ? .zero : SIMD4(c.0,
+                            c.1,
+                            c.2,
+                            1)
   }
 
   /// binds the planet for the frame, toggles its passes and rebakes once the atmosphere, sun or eye altitude moves enough
@@ -210,7 +277,9 @@ extension Akari.LabFXEngine
     else
     {
       setVector(.atmosphere, .zero)
-      setAtmospherePasses(luts: false, skyView: false, aerial: false)
+      setAtmospherePasses(luts: false,
+                          skyView: false,
+                          aerial: false)
       atmosphere.bakedLUTs = []
       return
     }
@@ -224,16 +293,35 @@ extension Akari.LabFXEngine
     let up = distance > 0 ? SIMD3<Float>(offset / distance) : SIMD3(0, 1, 0)
     let height = max(altitude, 1e-3)
 
-    let shape = SIMD4(1, bottom, top, planet.aerialDistance)
-    let lutKey = [bottom, top, planet.ozone.w, planet.ground.w]
-      + [planet.rayleigh, planet.mie, planet.mieExtra, planet.ozone, planet.ground].flatMap { [$0.x, $0.y, $0.z, $0.w] }
+    let shape = SIMD4(1,
+                      bottom,
+                      top,
+                      planet.aerialDistance)
+    let lutKey = [
+      bottom,
+      top,
+      planet.ozone.w,
+      planet.ground.w,
+    ]
+      + [
+        planet.rayleigh,
+        planet.mie,
+        planet.mieExtra,
+        planet.ozone,
+        planet.ground,
+      ].flatMap { [$0.x, $0.y, $0.z, $0.w] }
     if environment.iblNeedsBake { atmosphere.bakedLUTs = [] }
 
     let luts = Self.moved(lutKey, from: atmosphere.bakedLUTs)
     if luts { atmosphere.bakedLUTs = lutKey }
 
     // the cloud cover only changes with its own settings, not with the camera.
-    let cloudKey = [bottom] + [planet.procedural, planet.clouds, planet.cities, planet.cloudShape].flatMap { [$0.x, $0.y, $0.z, $0.w] }
+    let cloudKey = [bottom] + [
+      planet.procedural,
+      planet.clouds,
+      planet.cities,
+      planet.cloudShape,
+    ].flatMap { [$0.x, $0.y, $0.z, $0.w] }
     let cloudMap = Self.moved(cloudKey, from: atmosphere.bakedCloudMap)
     if cloudMap { atmosphere.bakedCloudMap = cloudKey }
 
@@ -269,19 +357,24 @@ extension Akari.LabFXEngine
     setSampler(.atmosGroundMap, atmosphere.ground.texture != 0 ? atmosphere.ground.texture : atmospherePlaceholder())
     setSampler(.atmosNightMap, atmosphere.night.texture != 0 ? atmosphere.night.texture : atmospherePlaceholder())
     setVector(.atmosFrame, SIMD4(Float(kmPerUnit),
-                                    atmosphere.ground.texture != 0 ? 1 : 0,
-                                    atmosphere.night.texture != 0 ? 1 : 0,
-                                    planet.nightIntensity))
+                                 atmosphere.ground.texture != 0 ? 1 : 0,
+                                 atmosphere.night.texture != 0 ? 1 : 0,
+                                 planet.nightIntensity))
     setMatrix(.atmosPlanetFromWorld, Akari.Matrix4(simd_float4x4(columns: (SIMD4(planet.fromWorld.columns.0, 0),
-                                                                              SIMD4(planet.fromWorld.columns.1, 0),
-                                                                              SIMD4(planet.fromWorld.columns.2, 0),
-                                                                              SIMD4(0, 0, 0, 1)))))
+                                                                           SIMD4(planet.fromWorld.columns.1, 0),
+                                                                           SIMD4(planet.fromWorld.columns.2, 0),
+                                                                           SIMD4(0, 0, 0, 1)))))
 
-    atmosphere.sunTransmittance = Self.sunTransmittance(planet.air, bottom: bottom, top: top, r: bottom + Float(height),
+    atmosphere.sunTransmittance = Self.sunTransmittance(planet.air,
+                                                        bottom: bottom,
+                                                        top: top,
+                                                        r: bottom + Float(height),
                                                         mu: Akari.Math.dot(up, Akari.Math.normalize(sun)))
     setVector(.sunIrradiance, SIMD4(sunE * atmosphere.sunTransmittance, 0))
 
-    setAtmospherePasses(luts: luts, skyView: bottom + Float(height) < top, aerial: true)
+    setAtmospherePasses(luts: luts,
+                        skyView: bottom + Float(height) < top,
+                        aerial: true)
 
     // the sky rebakes when the camera crosses a fixed altitude band or the sun turns a little, so every frame bakes the same sky
     let thickness = Double(top - bottom)
@@ -290,7 +383,9 @@ extension Akari.LabFXEngine
       : 1e6 + (log(altitude / thickness) / 0.25).rounded(.down)
     let sunBand = SIMD3<Int32>(Akari.Math.normalize(sun) * 1000, rounding: .toNearestOrEven)
 
-    if luts || band != atmosphere.bakedAltitude || sunBand != atmosphere.bakedSun
+    if luts
+      || band != atmosphere.bakedAltitude
+      || sunBand != atmosphere.bakedSun
     {
       atmosphere.bakedAltitude = band
       atmosphere.bakedSun = sunBand
@@ -321,7 +416,9 @@ extension Akari.LabFXEngine
     }
   }
 
-  private func setAtmospherePasses(luts: Bool, skyView: Bool, aerial: Bool)
+  private func setAtmospherePasses(luts: Bool,
+                                   skyView: Bool,
+                                   aerial: Bool)
   {
     if luts != atmosphere.lutsThisFrame
     {
@@ -349,19 +446,30 @@ extension Akari.LabFXEngine
     {
       gl.genTextures(count: 1, textures: &atmosphere.placeholder)
       gl.bindTexture(target: GL_TEXTURE_2D, texture: atmosphere.placeholder)
-      gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_MIN_FILTER, param: GLint(GL_LINEAR))
-      gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_MAG_FILTER, param: GLint(GL_LINEAR))
+      gl.texParameter(target: GL_TEXTURE_2D,
+                      pname: GL_TEXTURE_MIN_FILTER,
+                      param: GLint(GL_LINEAR))
+      gl.texParameter(target: GL_TEXTURE_2D,
+                      pname: GL_TEXTURE_MAG_FILTER,
+                      param: GLint(GL_LINEAR))
 
       let pixels = [UInt8](repeating: 0, count: 4)
-      gl.texImage2D(target: GL_TEXTURE_2D, level: 0, internalFormat: GL_RGBA8,
-                    width: 1, height: 1, border: 0,
-                    format: GL_RGBA, type: GL_UNSIGNED_BYTE, pixels: pixels)
+      gl.texImage2D(target: GL_TEXTURE_2D,
+                    level: 0,
+                    internalFormat: GL_RGBA8,
+                    width: 1,
+                    height: 1,
+                    border: 0,
+                    format: GL_RGBA,
+                    type: GL_UNSIGNED_BYTE,
+                    pixels: pixels)
     }
 
     return atmosphere.placeholder
   }
 
-  private func loadAtmosphereMap(_ file: String, into map: Atmosphere.Map) -> Atmosphere.Map
+  private func loadAtmosphereMap(_ file: String,
+                                 into map: Atmosphere.Map) -> Atmosphere.Map
   {
     guard file != map.file else { return map }
 
@@ -373,29 +481,53 @@ extension Akari.LabFXEngine
       next.texture = 0
     }
 
-    guard !file.isEmpty, let image = Pixar.HdAkariLoadDomeImage(std.string(file), 16, 0, nil) else { return next }
+    guard !file.isEmpty,
+          let image = Pixar.HdAkariLoadDomeImage(std.string(file),
+                                                 16,
+                                                 0,
+                                                 nil,
+                                                 false) else { return next }
     defer { Pixar.HdAkariFreeDomeImage(image) }
 
     let width = Int(Pixar.HdAkariDomeImageWidth(image))
     let height = Int(Pixar.HdAkariDomeImageHeight(image))
-    let pixels = Array(UnsafeBufferPointer(start: Pixar.HdAkariDomeImagePixels(image), count: width * height * 4))
+    let pixels = Array(UnsafeBufferPointer(start: Pixar.HdAkariDomeImagePixels(image),
+                                           count: width * height * 4))
 
     gl.genTextures(count: 1, textures: &next.texture)
     gl.bindTexture(target: GL_TEXTURE_2D, texture: next.texture)
-    gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_MIN_FILTER, param: GLint(GL_LINEAR_MIPMAP_LINEAR))
-    gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_MAG_FILTER, param: GLint(GL_LINEAR))
-    gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_WRAP_S, param: GLint(GL_REPEAT))
-    gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_WRAP_T, param: GLint(GL_CLAMP_TO_EDGE))
-    gl.texImage2D(target: GL_TEXTURE_2D, level: 0, internalFormat: GL_RGBA16F,
-                  width: GLsizei(width), height: GLsizei(height), border: 0,
-                  format: GL_RGBA, type: GLenum(GL_HALF_FLOAT), pixels: pixels)
+    gl.texParameter(target: GL_TEXTURE_2D,
+                    pname: GL_TEXTURE_MIN_FILTER,
+                    param: GLint(GL_LINEAR_MIPMAP_LINEAR))
+    gl.texParameter(target: GL_TEXTURE_2D,
+                    pname: GL_TEXTURE_MAG_FILTER,
+                    param: GLint(GL_LINEAR))
+    gl.texParameter(target: GL_TEXTURE_2D,
+                    pname: GL_TEXTURE_WRAP_S,
+                    param: GLint(GL_REPEAT))
+    gl.texParameter(target: GL_TEXTURE_2D,
+                    pname: GL_TEXTURE_WRAP_T,
+                    param: GLint(GL_CLAMP_TO_EDGE))
+    gl.texImage2D(target: GL_TEXTURE_2D,
+                  level: 0,
+                  internalFormat: GL_RGBA16F,
+                  width: GLsizei(width),
+                  height: GLsizei(height),
+                  border: 0,
+                  format: GL_RGBA,
+                  type: GLenum(GL_HALF_FLOAT),
+                  pixels: pixels)
     gl.generateMipmap(GL_TEXTURE_2D)
 
     return next
   }
 
   /// the sun transmittance from `r` km toward `mu`, zero behind the planet.
-  static func sunTransmittance(_ air: Atmosphere.Air, bottom: Float, top: Float, r: Float, mu: Float) -> SIMD3<Float>
+  static func sunTransmittance(_ air: Atmosphere.Air,
+                               bottom: Float,
+                               top: Float,
+                               r: Float,
+                               mu: Float) -> SIMD3<Float>
   {
     if mu < 0, r * r * mu * mu - (r - bottom) * (r + bottom) >= 0 { return .zero }
 

@@ -59,6 +59,8 @@ extension Akari.LabFXEngine
 
     /// the brightest distant light on the stage, used as the sun instead of the dome or sky sun.
     var distantSun: (direction: SIMD3<Float>, irradiance: SIMD3<Float>, angle: Float)?
+    /// false when the light standing in as `distantSun` is hidden from what is seen through glass
+    var distantSunRefractionVisible = true
     /// how much of the stage dome and sun show through the sun height sky, all of it by day and none after sunset.
     var domeWeight: Float = 1
     /// the stage sun the hud sun sliders were last started from.
@@ -70,8 +72,8 @@ extension Akari.LabFXEngine
     var domeRevision: UInt64 = .max
     /// whether the procedural sky was on at the last dome sync, the flat world stands in for it when off
     var domeShowedSky = true
-    /// the dome file and frame the image based lighting was last baked from.
-    var domeBakeKey: (file: String, values: [Float]) = ("\u{0}", [])
+    /// the dome file, its color space and frame the image based lighting was last baked from.
+    var domeBakeKey: (file: String, acesCg: Bool, values: [Float]) = ("\u{0}", false, [])
     /// the dome color rounded to a sixteenth of a stop, the light probes relight when it changes
     var domeColorBand: [Float] = []
     /// the dome color the image based lighting was baked with, color changes rescale it instead of rebaking.
@@ -95,12 +97,16 @@ extension Akari.LabFXEngine
     var playbackBakePhase = PlaybackBakePhase.idle
     /// the sky cube follows the animated sun even between filtered environment updates
     var skyNeedsUpdate = false
+    /// the dome's camera and glass visibility read from the stage at this frame's time code
+    var stageDomeVisibility: (camera: Bool, glass: Bool)?
   }
 
   /// a dome light environment, uploaded when it changes.
   struct Dome
   {
     var file: String
+    /// the image is tagged acescg and was turned to the rec.709 primaries when it loaded
+    var acesCg = false
     var map: GLuint
     /// the box filtered copy the environment cube bakes from, with its sun taken out to shade as the sun.
     var small: [UInt16]
@@ -115,6 +121,26 @@ extension Akari.LabFXEngine
     var sunDirection: SIMD3<Float>?
     /// shown behind the scene, a dome kept out of it still lights
     var cameraVisible = true
+    /// false hides the dome itself from what is seen through glass, it still lights what lies behind the glass
+    var refractionVisible = true
+    /// the dome light's prim, to read its keyed visibility at the frame the camera is posed at
+    var path = Sdf.Path()
+  }
+
+  /// takes the dome's keyed camera and glass visibility straight from the stage at the camera's time code,
+  /// hydra hands the light over a frame later, which showed the shot before a cut lit the old way
+  func syncDomeVisibility(_ stage: UsdStage,
+                          at timeCode: Double)
+  {
+    guard let path = dome?.path, !path.IsEmpty() else { return }
+
+    let prim = stage.GetPrimAtPath(path)
+    guard prim.IsValid() else { return }
+
+    let rays = Akari.StageWorld.rayVisibility(prim, timeCode)
+    dome?.cameraVisible = rays.camera
+    dome?.refractionVisible = rays.glass
+    environment.stageDomeVisibility = rays
   }
 
   /// default world sun threshold.
@@ -123,7 +149,8 @@ extension Akari.LabFXEngine
   static let domeSmallWidth = Int(Pixar.HdAkariDomeSmallWidth)
 
   /// picks up the stage dome light, which replaces the procedural sky while it exists.
-  func syncDome(_ scene: Pixar.HdAkariScene, showsSky: Bool = true)
+  func syncDome(_ scene: Pixar.HdAkariScene,
+                showsSky: Bool = true)
   {
     defer
     {
@@ -163,12 +190,21 @@ extension Akari.LabFXEngine
     }
 
     let file = String(data.textureFile)
-    var next = dome ?? Dome(file: "\u{0}", map: 0, small: [], smallFull: [], smallSize: .zero, fromWorld: Akari.Matrix4(matrix_identity_float4x4),
-                            fromSky: Akari.Matrix4(matrix_identity_float4x4), color: .one, sun: nil, sunDirection: nil)
+    var next = dome ?? Dome(file: "\u{0}",
+                            map: 0,
+                            small: [],
+                            smallFull: [],
+                            smallSize: .zero,
+                            fromWorld: Akari.Matrix4(matrix_identity_float4x4),
+                            fromSky: Akari.Matrix4(matrix_identity_float4x4),
+                            color: .one,
+                            sun: nil,
+                            sunDirection: nil)
 
-    if file != next.file
+    if file != next.file || data.textureAcesCg != next.acesCg
     {
       next.file = file
+      next.acesCg = data.textureAcesCg
       if next.map != 0
       {
         gl.deleteTextures(count: 1, textures: &next.map)
@@ -183,20 +219,24 @@ extension Akari.LabFXEngine
       next.smallSize = SIMD2(Self.domeSmallWidth, Self.domeSmallWidth / 2)
       next.sun = nil
 
-      if !file.isEmpty, let image = Pixar.HdAkariLoadDomeImage(std.string(file),
-                                                               Int32(Self.domeSmallWidth),
-                                                               Self.domeSunThreshold,
-                                                               &reloadState.pointee.progress)
+      if !file.isEmpty,
+         let image = Pixar.HdAkariLoadDomeImage(std.string(file),
+                                                Int32(Self.domeSmallWidth),
+                                                Self.domeSunThreshold,
+                                                &reloadState.pointee.progress,
+                                                next.acesCg)
       {
         defer { Pixar.HdAkariFreeDomeImage(image) }
         width = Int(Pixar.HdAkariDomeImageWidth(image))
         height = Int(Pixar.HdAkariDomeImageHeight(image))
-        pixels = Array(UnsafeBufferPointer(start: Pixar.HdAkariDomeImagePixels(image), count: width * height * 4))
+        pixels = Array(UnsafeBufferPointer(start: Pixar.HdAkariDomeImagePixels(image),
+                                           count: width * height * 4))
 
         let sw = Int(Pixar.HdAkariDomeImageSmallWidth(image))
         let sh = Int(Pixar.HdAkariDomeImageSmallHeight(image))
         next.small = Array(UnsafeBufferPointer(start: Pixar.HdAkariDomeImageSmall(image), count: sw * sh * 4))
-        next.smallFull = Array(UnsafeBufferPointer(start: Pixar.HdAkariDomeImageSmallFull(image), count: sw * sh * 4))
+        next.smallFull = Array(UnsafeBufferPointer(start: Pixar.HdAkariDomeImageSmallFull(image),
+                                                   count: sw * sh * 4))
         next.smallSize = SIMD2(sw, sh)
 
         if Pixar.HdAkariDomeImageHasSun(image)
@@ -211,11 +251,21 @@ extension Akari.LabFXEngine
 
       gl.genTextures(count: 1, textures: &next.map)
       gl.bindTexture(target: GL_TEXTURE_2D, texture: next.map)
-      gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_MIN_FILTER, param: GLint(GL_LINEAR))
-      gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_MAG_FILTER, param: GLint(GL_LINEAR))
-      gl.texImage2D(target: GL_TEXTURE_2D, level: 0, internalFormat: GL_RGBA16F,
-                    width: GLsizei(width), height: GLsizei(height), border: 0,
-                    format: GL_RGBA, type: GLenum(GL_HALF_FLOAT), pixels: pixels)
+      gl.texParameter(target: GL_TEXTURE_2D,
+                      pname: GL_TEXTURE_MIN_FILTER,
+                      param: GLint(GL_LINEAR))
+      gl.texParameter(target: GL_TEXTURE_2D,
+                      pname: GL_TEXTURE_MAG_FILTER,
+                      param: GLint(GL_LINEAR))
+      gl.texImage2D(target: GL_TEXTURE_2D,
+                    level: 0,
+                    internalFormat: GL_RGBA16F,
+                    width: GLsizei(width),
+                    height: GLsizei(height),
+                    border: 0,
+                    format: GL_RGBA,
+                    type: GLenum(GL_HALF_FLOAT),
+                    pixels: pixels)
     }
 
     let m = Pixar.GfMatrix4f(data.transform)
@@ -223,7 +273,11 @@ extension Akari.LabFXEngine
     {
       let rows = (0 ..< 3).map { Akari.Math.normalize(SIMD3(p[$0 * 4], p[$0 * 4 + 1], p[$0 * 4 + 2])) }
       let fromWorld = simd_float3x3(rows: rows)
-      let skyToWorld = stageIsZUp ? simd_float3x3(rows: [SIMD3(1, 0, 0), SIMD3(0, 0, -1), SIMD3(0, 1, 0)])
+      let skyToWorld = stageIsZUp ? simd_float3x3(rows: [
+        SIMD3(1, 0, 0),
+        SIMD3(0, 0, -1),
+        SIMD3(0, 1, 0),
+      ])
         : matrix_identity_float3x3
       next.fromWorld = Akari.Matrix4(Self.expand(fromWorld))
       next.fromSky = Akari.Matrix4(Self.expand(fromWorld * skyToWorld))
@@ -231,16 +285,23 @@ extension Akari.LabFXEngine
     }
 
     next.color = SIMD3(data.colorR, data.colorG, data.colorB) * data.intensity * exp2(data.exposure)
-    next.cameraVisible = data.cameraVisible
+    // the stage's value at the camera's time code wins over hydra's, which can be a frame behind
+    let path = data.id
+    let staged = next.path == path ? environment.stageDomeVisibility : nil
+    next.path = path
+    next.cameraVisible = staged?.camera ?? data.cameraVisible
+    next.refractionVisible = staged?.glass ?? data.refractionVisible
     dome = next
 
     // baked lighting scales with the dome color so a color change only updates the tint, a new image or frame rebakes
     var values: [Float] = []
     next.fromWorld.withUnsafeFloats { values = $0.map { ($0 * 1000).rounded() } }
-    let key = (file: next.file, values: values)
+    let key = (file: next.file, acesCg: next.acesCg, values: values)
     let colorBand = (0 ..< 3).map { Self.band(next.color[$0]) }
 
-    if key.file != environment.domeBakeKey.file || key.values != environment.domeBakeKey.values
+    if key.file != environment.domeBakeKey.file
+      || key.acesCg != environment.domeBakeKey.acesCg
+      || key.values != environment.domeBakeKey.values
       || environment.bakedDomeColor.min() < 1e-4
     {
       environment.domeBakeKey = key
@@ -266,21 +327,44 @@ extension Akari.LabFXEngine
     if var map = dome?.map, map != 0 { gl.deleteTextures(count: 1, textures: &map) }
 
     let size = SIMD2(Self.domeSmallWidth, Self.domeSmallWidth / 2)
-    let texel: [UInt16] = [Self.worldGrey, Self.worldGrey, Self.worldGrey, Self.halfOne]
+    let texel: [UInt16] = [
+      Self.worldGrey,
+      Self.worldGrey,
+      Self.worldGrey,
+      Self.halfOne,
+    ]
     let small = Array([[UInt16]](repeating: texel, count: size.x * size.y).joined())
-    var next = Dome(file: Self.worldFile, map: 0, small: small, smallFull: small, smallSize: size,
-                    fromWorld: Akari.Matrix4(matrix_identity_float4x4), fromSky: Akari.Matrix4(matrix_identity_float4x4), color: .one,
-                    sun: nil, sunDirection: nil)
+    var next = Dome(file: Self.worldFile,
+                    map: 0,
+                    small: small,
+                    smallFull: small,
+                    smallSize: size,
+                    fromWorld: Akari.Matrix4(matrix_identity_float4x4),
+                    fromSky: Akari.Matrix4(matrix_identity_float4x4),
+                    color: .one,
+                    sun: nil,
+                    sunDirection: nil)
 
     gl.genTextures(count: 1, textures: &next.map)
     gl.bindTexture(target: GL_TEXTURE_2D, texture: next.map)
-    gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_MIN_FILTER, param: GLint(GL_LINEAR))
-    gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_MAG_FILTER, param: GLint(GL_LINEAR))
-    gl.texImage2D(target: GL_TEXTURE_2D, level: 0, internalFormat: GL_RGBA16F, width: 2, height: 1, border: 0,
-                  format: GL_RGBA, type: GLenum(GL_HALF_FLOAT), pixels: texel + texel)
+    gl.texParameter(target: GL_TEXTURE_2D,
+                    pname: GL_TEXTURE_MIN_FILTER,
+                    param: GLint(GL_LINEAR))
+    gl.texParameter(target: GL_TEXTURE_2D,
+                    pname: GL_TEXTURE_MAG_FILTER,
+                    param: GLint(GL_LINEAR))
+    gl.texImage2D(target: GL_TEXTURE_2D,
+                  level: 0,
+                  internalFormat: GL_RGBA16F,
+                  width: 2,
+                  height: 1,
+                  border: 0,
+                  format: GL_RGBA,
+                  type: GLenum(GL_HALF_FLOAT),
+                  pixels: texel + texel)
 
     dome = next
-    environment.domeBakeKey = (Self.worldFile, [])
+    environment.domeBakeKey = (Self.worldFile, false, [])
     environment.domeColorBand = [0, 0, 0]
     domeChanged()
   }
@@ -291,7 +375,8 @@ extension Akari.LabFXEngine
   private static let worldGrey: UInt16 = 0x2A66
 
   /// the sun the light probes bounce, w is 2 so they bake it white and color it afterwards
-  func sunColor(_ light: LightSettings, iblEnabled: Bool) -> SIMD4<Float>
+  func sunColor(_ light: LightSettings,
+                iblEnabled: Bool) -> SIMD4<Float>
   {
     guard atmosphere.planet != nil else { return SIMD4(sunIrradiance(light, iblEnabled: iblEnabled), 2) }
     return SIMD4((environment.distantSun?.irradiance ?? Self.atmosphereDefaultSun) * atmosphere.sunTransmittance, 2)
@@ -303,9 +388,11 @@ extension Akari.LabFXEngine
     var data = Pixar.HdAkariDistantData()
     var next: (direction: SIMD3<Float>, irradiance: SIMD3<Float>, angle: Float)?
     environment.rectSunKey = nil
+    environment.distantSunRefractionVisible = true
 
     if scene.DistantSnapshot(&data), let p = Pixar.GfMatrix4f(data.transform).GetArray()
     {
+      environment.distantSunRefractionVisible = data.refractionVisible
       next = (Akari.Math.normalize(SIMD3(p[8], p[9], p[10])),
               SIMD3(data.colorR, data.colorG, data.colorB) * data.intensity * exp2(data.exposure),
               data.angle * .pi / 180)
@@ -320,7 +407,9 @@ extension Akari.LabFXEngine
       let radius = simd_length(bounds.max - bounds.min) * 0.5
       var best: Float = 0
 
-      for light in scene.LightSnapshot() where light.visible && light.width > 0 && light.height > 0
+      for light in scene.LightSnapshot() where light.visible
+        && light.width > 0
+        && light.height > 0
       {
         guard let p = Pixar.GfMatrix4f(light.transform).GetArray() else { continue }
         let offset = SIMD3(p[12], p[13], p[14]) - center
@@ -340,6 +429,7 @@ extension Akari.LabFXEngine
         best = irradiance.max()
         next = (axis, irradiance, 2 * atan((area / .pi).squareRoot() / d))
         environment.rectSunKey = Pixar.HdAkariPathKey(light.id)
+        environment.distantSunRefractionVisible = light.refractionVisible
       }
     }
 
@@ -386,7 +476,9 @@ extension Akari.LabFXEngine
   /// whether the environment is baked from the dome instead of the procedural sky.
   var bakesDome: Bool
   {
-    dome != nil && environment.domeWeight >= 1 && atmosphere.planet == nil
+    dome != nil
+      && environment.domeWeight >= 1
+      && atmosphere.planet == nil
   }
 
   /// the current dome color relative to the baked color, or 1 without a dome.
@@ -401,7 +493,8 @@ extension Akari.LabFXEngine
   {
     guard bakesDome, environment.domeColorBand.count == 3 else { return SIMD3(repeating: 1) }
 
-    let banded = SIMD3(exp2(environment.domeColorBand[0] / 16), exp2(environment.domeColorBand[1] / 16),
+    let banded = SIMD3(exp2(environment.domeColorBand[0] / 16),
+                       exp2(environment.domeColorBand[1] / 16),
                        exp2(environment.domeColorBand[2] / 16))
     return banded / pointwiseMax(environment.bakedDomeColor, SIMD3(repeating: 1e-6))
   }
@@ -410,7 +503,7 @@ extension Akari.LabFXEngine
   func setIBLPasses(active: Bool)
   {
     let playback = isPlaying && !isFinalRender
-    if active && playback && environment.iblNeedsBake && environment.playbackBakePhase == .idle
+    if active, playback, environment.iblNeedsBake, environment.playbackBakePhase == .idle
     {
       environment.playbackBakePhase = .prefilter
     }
@@ -421,8 +514,12 @@ extension Akari.LabFXEngine
 
     // the environment bakes from the procedural sky while the dome is handing over to it.
     let bakesDome = dome != nil && environment.domeWeight >= 1
-    runtime.setPassActive(.sky, active: active && !bakesDome && atmosphere.planet == nil)
-    runtime.setPassActive(.dome, active: active && bakesDome && atmosphere.planet == nil)
+    runtime.setPassActive(.sky, active: active
+      && !bakesDome
+      && atmosphere.planet == nil)
+    runtime.setPassActive(.dome, active: active
+      && bakesDome
+      && atmosphere.planet == nil)
     runtime.setPassActive(.atmosphereEnv, active: active && atmosphere.planet != nil)
 
     guard active, bakesDome, let dome else { return }
@@ -432,9 +529,15 @@ extension Akari.LabFXEngine
     setVector(.iblTint, SIMD4(1, 1, 1, 1))
 
     gl.bindTexture(target: GL_TEXTURE_2D, texture: runtime.texture(.dome, named: .dome))
-    gl.texSubImage2D(target: GL_TEXTURE_2D, level: 0, xOffset: 0, yOffset: 0,
-                     width: GLsizei(dome.smallSize.x), height: GLsizei(dome.smallSize.y),
-                     format: GL_RGBA, type: GLenum(GL_HALF_FLOAT), pixels: environment.distantSun == nil ? dome.small : dome.smallFull)
+    gl.texSubImage2D(target: GL_TEXTURE_2D,
+                     level: 0,
+                     xOffset: 0,
+                     yOffset: 0,
+                     width: GLsizei(dome.smallSize.x),
+                     height: GLsizei(dome.smallSize.y),
+                     format: GL_RGBA,
+                     type: GLenum(GL_HALF_FLOAT),
+                     pixels: environment.distantSun == nil ? dome.small : dome.smallFull)
   }
 
   private func domeChanged()
