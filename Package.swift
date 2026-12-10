@@ -38,10 +38,8 @@ let package = Package(
     .package(url: "https://github.com/wabiverse/MetaOpenColorIO.git", from: "1.0.1"),
     .package(url: "https://github.com/wabiverse/Lattice.git", from: "1.0.3"),
     .package(url: "https://github.com/wabiverse/LabCamera.git", from: "1.0.0"),
-    .package(url: "https://github.com/furbytm/SwiftLabGL.git", from: "0.3.5"),
+    .package(url: "https://github.com/furbytm/SwiftLabGL.git", from: "0.3.6"),
     .package(url: "https://github.com/furbytm/Nanocolor.git", from: "1.0.0"),
-    .package(url: "https://github.com/wabiverse/MetaOpenImageIO.git", from: "1.1.2"),
-    .package(url: "https://github.com/wabiverse/MetaTIFF.git", from: "1.0.2"),
     .package(url: "https://github.com/wabiverse/SwiftLabGeomVoxSplat.git", from: "0.0.1"),
   ],
   targets: [
