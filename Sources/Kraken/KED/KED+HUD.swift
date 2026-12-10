@@ -58,7 +58,14 @@ extension Kraken
     /// properties tabs, top to bottom.
     enum Tab: CaseIterable, Hashable
     {
-      case render, output, scene, world, object, modifiers, data, material
+      case render
+      case output
+      case scene
+      case world
+      case object
+      case modifiers
+      case data
+      case material
 
       var title: String
       {
@@ -77,7 +84,10 @@ extension Kraken
     }
 
     /// `width` is the space the sidebar gives the panel. controls stretch to fill it.
-    init(state: Kraken.HUDState, job: Kraken.RenderJob, inspector: Kraken.Inspector, width: Int = Properties.width)
+    init(state: Kraken.HUDState,
+         job: Kraken.RenderJob,
+         inspector: Kraken.Inspector,
+         width: Int = Properties.width)
     {
       Properties.panelWidth = max(width, Properties.width)
       _state = State(wrappedValue: state)
@@ -103,7 +113,8 @@ extension Kraken
 
     private var shown: Tab
     {
-      tabs.contains(tab) ? tab : [.modifiers, .data, .material].contains(tab) && tabs.contains(.object) ? .object : .render
+      tabs.contains(tab) ? tab : [.modifiers, .data, .material].contains(tab)
+        && tabs.contains(.object) ? .object : .render
     }
 
     var body: some View
@@ -181,23 +192,29 @@ extension Kraken
     }
 
     @ViewBuilder
-    private func tabIcon(_ t: Tab, selected: Bool) -> some View
+    private func tabIcon(_ t: Tab,
+                         selected: Bool) -> some View
     {
       switch t
       {
-        case .render: TabIcon(kind: .render, background: selected ? Properties.tabActiveWhite : Properties.tabButtonWhite)
-        case .output: TabIcon(kind: .output, background: selected ? Properties.tabActiveWhite : Properties.tabButtonWhite)
-        case .scene: TabIcon(kind: .scene, background: selected ? Properties.tabActiveWhite : Properties.tabButtonWhite)
-        case .world: TabIcon(kind: .world, background: selected ? Properties.tabActiveWhite : Properties.tabButtonWhite)
-        case .object: TabIcon(kind: .object, background: selected ? Properties.tabActiveWhite : Properties.tabButtonWhite)
-        case .modifiers: TabIcon(kind: .modifiers, background: selected ? Properties.tabActiveWhite : Properties.tabButtonWhite)
+        case .render: TabIcon(kind: .render,
+                              background: selected ? Properties.tabActiveWhite : Properties.tabButtonWhite)
+        case .output: TabIcon(kind: .output,
+                              background: selected ? Properties.tabActiveWhite : Properties.tabButtonWhite)
+        case .scene: TabIcon(kind: .scene,
+                             background: selected ? Properties.tabActiveWhite : Properties.tabButtonWhite)
+        case .world: TabIcon(kind: .world,
+                             background: selected ? Properties.tabActiveWhite : Properties.tabButtonWhite)
+        case .object: TabIcon(kind: .object,
+                              background: selected ? Properties.tabActiveWhite : Properties.tabButtonWhite)
+        case .modifiers: TabIcon(kind: .modifiers,
+                                 background: selected ? Properties.tabActiveWhite : Properties.tabButtonWhite)
         case .data: TabIcon(kind: inspector.isLight ? .light : .camera,
                             background: selected ? Properties.tabActiveWhite : Properties.tabButtonWhite)
-        case .material: TabIcon(kind: .material, background: selected ? Properties.tabActiveWhite : Properties.tabButtonWhite)
+        case .material: TabIcon(kind: .material,
+                                background: selected ? Properties.tabActiveWhite : Properties.tabButtonWhite)
       }
     }
-
-
   }
 
   /// the render tab, its own view so the properties body stays small enough for the ios main thread stack
@@ -233,13 +250,27 @@ extension Kraken
           {
             PropertiesPanel("Viewport", nested: true)
             {
-              Properties.slider("Samples", state.binding(\.samples), in: 1 ... 64, step: 1) { "\(Int($0))" }
+              Properties.slider("Samples",
+                                state.binding(\.samples),
+                                in: 1 ... 64,
+                                step: 1) { "\(Int($0))" }
               Properties.check("Temporal Reprojection", state.binding(for: .temporalAA))
+              Properties.slider("Cut Warm Up",
+                                state.binding(\.cutWarmFrames),
+                                in: 0 ... 8,
+                                step: 1) { "\(Int($0))" }
+              Properties.slider("Max Caustic Lights",
+                                state.binding(\.playbackCausticLights),
+                                in: 1 ... 16,
+                                step: 1) { "\(Int($0))" }
             }
 
             PropertiesPanel("Render", nested: true)
             {
-              Properties.slider("Samples", state.binding(\.renderSamples), in: 1 ... 128, step: 1) { "\(Int($0))" }
+              Properties.slider("Samples",
+                                state.binding(\.renderSamples),
+                                in: 1 ... 128,
+                                step: 1) { "\(Int($0))" }
             }
           }
 
@@ -247,12 +278,18 @@ extension Kraken
           {
             PropertiesPanel("Viewport", nested: true)
             {
-              Properties.slider("Max Subdivision", state.binding(\.subdivision), in: 0 ... 6, step: 1) { "\(Int($0))" }
+              Properties.slider("Max Subdivision",
+                                state.binding(\.subdivision),
+                                in: 0 ... 6,
+                                step: 1) { "\(Int($0))" }
             }
 
             PropertiesPanel("Render", nested: true)
             {
-              Properties.slider("Max Subdivision", state.binding(\.renderSubdivision), in: 0 ... 6, step: 1) { "\(Int($0))" }
+              Properties.slider("Max Subdivision",
+                                state.binding(\.renderSubdivision),
+                                in: 0 ... 6,
+                                step: 1) { "\(Int($0))" }
             }
           }
 
@@ -263,7 +300,10 @@ extension Kraken
               Dropdown(options: Upscaler.allCases, selection: state.selection(\.upscaler))
             }
 
-            Properties.slider("Supersampling", state.binding(\.supersampling), in: 1 ... 2, step: 0.01)
+            Properties.slider("Supersampling",
+                              state.binding(\.supersampling),
+                              in: 1 ... 2,
+                              step: 0.01)
             {
               String(format: "%.2f×", RenderSettings.supersamplingStep(Float($0)))
             }
@@ -273,21 +313,34 @@ extension Kraken
 
           PropertiesPanel("Shadows", toggle: state.binding(for: .shadowMaps))
           {
-            Properties.slider("Clipmap LOD Bias", state.binding(\.light.shadow.levelLodBias), in: -4 ... 4, step: 1)
+            Properties.slider("Clipmap LOD Bias",
+                              state.binding(\.light.shadow.levelLodBias),
+                              in: -4 ... 4,
+                              step: 1)
             {
               String(format: "%+.0f", $0)
             }
 
-            Properties.slider("Max Distance", state.binding(\.light.shadow.maxDistance), in: 2 ... 200, step: 1)
+            Properties.slider("Max Distance",
+                              state.binding(\.light.shadow.maxDistance),
+                              in: 2 ... 200,
+                              step: 1)
             {
               String(format: "%.0f m", $0)
             }
+
+            Properties.check("Stream Pages", state.binding(\.streamsShadowPages))
           }
 
-          PropertiesPanel("Raytracing", expanded: false, toggle: state.binding(for: .hardwareRayTracing))
+          PropertiesPanel("Raytracing",
+                          expanded: false,
+                          toggle: state.binding(for: .hardwareRayTracing))
           {
             Properties.check("Screen Space Reflections", state.binding(for: .screenSpaceReflections))
-            Properties.slider("Max Roughness", state.binding(\.reflection.maxRoughness), in: 0 ... 1, step: 0.01)
+            Properties.slider("Max Roughness",
+                              state.binding(\.reflection.maxRoughness),
+                              in: 0 ... 1,
+                              step: 0.01)
             {
               String(format: "%.2f", $0)
             }
@@ -295,45 +348,82 @@ extension Kraken
             Properties.check("Screen Space GI", state.binding(for: .screenSpaceGI))
           }
 
-          PropertiesPanel("Bloom", expanded: false, toggle: state.binding(for: .bloom))
+          PropertiesPanel("Bloom",
+                          expanded: false,
+                          toggle: state.binding(for: .bloom))
           {
-            Properties.slider("Threshold", state.binding(\.bloom.threshold), in: 0 ... 10, step: 0.01) { String(format: "%.2f", $0) }
-            Properties.slider("Smoothness", state.binding(\.bloom.smoothness), in: 0 ... 1, step: 0.01) { String(format: "%.2f", $0) }
-            Properties.slider("Maximum", state.binding(\.bloom.maximum), in: 0 ... 100, step: 0.1)
+            Properties.slider("Threshold",
+                              state.binding(\.bloom.threshold),
+                              in: 0 ... 10,
+                              step: 0.01) { String(format: "%.2f", $0) }
+            Properties.slider("Smoothness",
+                              state.binding(\.bloom.smoothness),
+                              in: 0 ... 1,
+                              step: 0.01) { String(format: "%.2f", $0) }
+            Properties.slider("Maximum",
+                              state.binding(\.bloom.maximum),
+                              in: 0 ... 100,
+                              step: 0.1)
             {
               $0 > 0 ? String(format: "%.1f", $0) : "None"
             }
 
-            Properties.slider("Strength", state.binding(\.bloom.strength), in: 0 ... 4, step: 0.01) { String(format: "%.2f", $0) }
-            Properties.slider("Saturation", state.binding(\.bloom.saturation), in: 0 ... 2, step: 0.01) { String(format: "%.2f", $0) }
+            Properties.slider("Strength",
+                              state.binding(\.bloom.strength),
+                              in: 0 ... 4,
+                              step: 0.01) { String(format: "%.2f", $0) }
+            Properties.slider("Saturation",
+                              state.binding(\.bloom.saturation),
+                              in: 0 ... 2,
+                              step: 0.01) { String(format: "%.2f", $0) }
             Properties.row("Tint")
             {
               ColorField(color: state.binding(\.bloom.tint))
             }
 
-            Properties.slider("Streaks", state.binding(\.bloom.streaks), in: 0 ... 1, step: 0.01) { String(format: "%.2f", $0) }
-            Properties.slider("Ghosts", state.binding(\.bloom.ghosts), in: 0 ... 1, step: 0.01) { String(format: "%.2f", $0) }
+            Properties.slider("Streaks",
+                              state.binding(\.bloom.streaks),
+                              in: 0 ... 1,
+                              step: 0.01) { String(format: "%.2f", $0) }
+            Properties.slider("Ghosts",
+                              state.binding(\.bloom.ghosts),
+                              in: 0 ... 1,
+                              step: 0.01) { String(format: "%.2f", $0) }
           }
 
-          PropertiesPanel("Depth of Field", expanded: false, toggle: state.binding(for: .depthOfField))
+          PropertiesPanel("Depth of Field",
+                          expanded: false,
+                          toggle: state.binding(for: .depthOfField))
           {
             Properties.row("Focus Object")
             {
-              ObjectField(name: state.focusObjectName, picking: state.pickingFocus,
-                          pick: { state.pickFocusObject() }, clear: { state.clearFocusObject() })
+              ObjectField(name: state.focusObjectName,
+                          picking: state.pickingFocus,
+                          pick: { state.pickFocusObject() },
+                          clear: { state.clearFocusObject() })
             }
 
-            Properties.slider("Focus Distance", state.binding(\.depthOfField.focusDistance, marking: \.depthOfField.overridesCamera), in: 0.1 ... 200, step: 0.1)
+            Properties.slider("Focus Distance",
+                              state.binding(\.depthOfField.focusDistance,
+                                            marking: \.depthOfField.overridesCamera),
+                              in: 0.1 ... 200,
+                              step: 0.1)
             {
               String(format: "%.1f m", $0)
             }
 
             PropertiesPanel("Aperture", nested: true)
             {
-              Properties.slider("F-Stop", state.binding(\.depthOfField.fStop, marking: \.depthOfField.overridesCamera), in: 0.5 ... 32, step: 0.1) { String(format: "%.1f", $0) }
+              Properties.slider("F-Stop",
+                                state.binding(\.depthOfField.fStop, marking: \.depthOfField.overridesCamera),
+                                in: 0.5 ... 32,
+                                step: 0.1) { String(format: "%.1f", $0) }
             }
 
-            Properties.slider("Max Size", state.binding(\.depthOfField.maxSize), in: 4 ... 48, step: 1) { String(format: "%.0f px", $0) }
+            Properties.slider("Max Size",
+                              state.binding(\.depthOfField.maxSize),
+                              in: 4 ... 48,
+                              step: 1) { String(format: "%.0f px", $0) }
           }
 
           PropertiesPanel("Color Management")
@@ -354,12 +444,18 @@ extension Kraken
               }
             }
 
-            Properties.slider("Exposure", state.binding(\.color.exposure), in: -4 ... 4, step: 0.1)
+            Properties.slider("Exposure",
+                              state.binding(\.color.exposure),
+                              in: -4 ... 4,
+                              step: 0.1)
             {
               String(format: "%+.1f EV", $0)
             }
 
-            Properties.slider("Gamma", state.binding(\.color.gamma), in: 0.4 ... 2.5, step: 0.01)
+            Properties.slider("Gamma",
+                              state.binding(\.color.gamma),
+                              in: 0.4 ... 2.5,
+                              step: 0.01)
             {
               String(format: "%.2f", $0)
             }
@@ -383,7 +479,8 @@ extension Kraken
     @State private var state: Kraken.HUDState
     @State private var world: Kraken.WorldState
 
-    init(state: Kraken.HUDState, world: Kraken.WorldState)
+    init(state: Kraken.HUDState,
+         world: Kraken.WorldState)
     {
       _state = State(wrappedValue: state)
       _world = State(wrappedValue: world)
@@ -397,9 +494,18 @@ extension Kraken
         {
           PropertiesPanel("Sky", toggle: state.binding(\.light.showsSky))
           {
-            Properties.slider(world, .sunHeight, in: -1 ... 1, step: 0.01) { String(format: "%.2f", $0) }
-            Properties.slider(world, .sunAngle, in: 0 ... 20, step: 0.1) { String(format: "%.1f°", $0) }
-            Properties.slider(world, .sunAzimuth, in: -180 ... 180, step: 1) { String(format: "%.0f°", $0) }
+            Properties.slider(world,
+                              .sunHeight,
+                              in: -1 ... 1,
+                              step: 0.01) { String(format: "%.2f", $0) }
+            Properties.slider(world,
+                              .sunAngle,
+                              in: 0 ... 20,
+                              step: 0.1) { String(format: "%.1f°", $0) }
+            Properties.slider(world,
+                              .sunAzimuth,
+                              in: -180 ... 180,
+                              step: 1) { String(format: "%.0f°", $0) }
           }
 
           PropertiesPanel("Surface")
@@ -410,9 +516,18 @@ extension Kraken
 
           PropertiesPanel("Volume", toggle: world.fogBinding)
           {
-            Properties.slider(world, .density, in: 0 ... 0.2, step: 0.001) { String(format: "%.3f", $0) }
-            Properties.slider(world, .anisotropy, in: -0.9 ... 0.9, step: 0.01) { String(format: "%+.2f", $0) }
-            Properties.slider(world, .maxDistance, in: 5 ... 500, step: 1) { String(format: "%.0f m", $0) }
+            Properties.slider(world,
+                              .density,
+                              in: 0 ... 0.2,
+                              step: 0.001) { String(format: "%.3f", $0) }
+            Properties.slider(world,
+                              .anisotropy,
+                              in: -0.9 ... 0.9,
+                              step: 0.01) { String(format: "%+.2f", $0) }
+            Properties.slider(world,
+                              .maxDistance,
+                              in: 5 ... 500,
+                              step: 1) { String(format: "%.0f m", $0) }
 
             Properties.check("Shadows", state.volumeShadowsBinding)
           }

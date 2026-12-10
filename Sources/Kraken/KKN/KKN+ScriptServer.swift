@@ -530,6 +530,28 @@ extension Kraken
           let on = args["on"] as? Bool ?? true
           settings.edit { if on { $0.features.insert(feature) } else { $0.features.remove(feature) } }
           return on
+        case "shadowpages":
+          // turns the shadow page store on or off, answers with what it holds and restored so far
+          guard let settings = layout.settings else { throw Failure("no render settings to change") }
+          if let on = args["on"] as? Bool { settings.edit { $0.streamsShadowPages = on } }
+          let pages = layout.driver?.snapshot().shadowPages ?? .init()
+          return [
+            "on": settings.current.streamsShadowPages,
+            "streams": pages.streams,
+            "persists": pages.persists,
+            "adopted": pages.adoptedPages,
+            "stored": pages.storedPages,
+            "captured": pages.capturedPages,
+            "loaded": pages.loadedPages,
+            "restored": pages.restoredPages,
+            "waiting": pages.waitingPages,
+            "drawn": pages.drawnPages,
+            "shows": pages.restoresShow,
+            "checked": pages.checkedTexels,
+            "mismatched": pages.mismatchedTexels,
+            "glassLoaded": pages.glassLoaded,
+            "glassWritten": pages.glassWritten,
+          ]
         case "sky":
           guard let settings = layout.settings else { throw Failure("no render settings to change") }
           let on = args["on"] as? Bool ?? true

@@ -106,11 +106,11 @@ extension Kraken
     private var holdsLayers = false
     private var writing = false
 
-    /// how often the scene is checked for changes, in seconds
-    static let interval = 2.0
+    /// how often the scene is checked for changes, in seconds, set from the preferences
+    static var interval = 2.0
 
-    /// how long edits can keep going before a copy is made anyway, in seconds
-    static let longest = 30.0
+    /// how long edits can keep going before a copy is made anyway, in seconds, set from the preferences
+    static var longest = 30.0
 
     /// the folder that holds the recovery folders of every kraken
     nonisolated static var root: URL
@@ -177,6 +177,13 @@ extension Kraken
         self?.actions += 1
       }
 
+      schedule()
+    }
+
+    /// checks the scene every `interval` seconds
+    private func schedule()
+    {
+      timer?.invalidate()
       let timer = Timer(timeInterval: Self.interval, repeats: true)
       { [weak self] _ in
         MainActor.assumeIsolated { self?.look() }
@@ -184,6 +191,12 @@ extension Kraken
 
       RunLoop.main.add(timer, forMode: .common)
       self.timer = timer
+    }
+
+    /// picks up a changed interval from the preferences
+    static func reschedule()
+    {
+      shared?.schedule()
     }
 
     // MARK: copies
@@ -248,7 +261,7 @@ extension Kraken
       let path = layout.sceneURL?.path
 
       layout.onStage
-      { stage in
+      { [weak self] stage in
         let layers = Self.copyLayers(stage)
         Self.write(Manifest(pid: getpid(),
                             scene: path,
@@ -431,7 +444,7 @@ extension Kraken
         guard let layout else { return }
 
         layout.onStage
-        { _ in
+        { [weak layout] _ in
           let prepared = Self.prepareLayers(early,
                                             scene: url?.path,
                                             from: folder)
@@ -447,7 +460,7 @@ extension Kraken
               guard let layout else { return }
 
               layout.onStage
-              { stage in
+              { [weak layout] stage in
                 let restored = prepared.restored + Self.restoreLayers(late,
                                                                       from: folder,
                                                                       into: stage)
