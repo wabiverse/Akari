@@ -46,21 +46,34 @@ extension Akari.RenderGraph
 {
   enum GBuffer: String, RenderBuffer
   {
-    case diffuse, position, normal, material, velocity, specular, ptexA, ptexB
+    case diffuse
+    case position
+    case normal
+    case material
+    case velocity
+    case specular
+    case ptexA
+    case ptexB
 
     static let name = "gbuffer"
-    static var options: BufferOptions { .init(depth: true) }
+    static var options: BufferOptions
+    {
+      .init(depth: true)
+    }
 
     var format: Format
     {
       switch self
       {
-        case .diffuse, .normal, .material: .f16x4
+        case .diffuse,
+             .normal,
+             .material: .f16x4
         case .position: .f32x4
         case .velocity: .f16x2
         // what the surface reflects facing the eye while it is not a metal, eight bits a channel
         case .specular: .u8x4
-        case .ptexA, .ptexB: .i32x1
+        case .ptexA,
+             .ptexB: .i32x1
       }
     }
   }
@@ -70,7 +83,15 @@ extension Akari.RenderGraph
     case envCube
 
     static let name = "envCube"
-    static var options: BufferOptions { .init(depth: nil, mips: true, textureDepth: false, size: [256, 256], cube: true, mipLevels: 9) }
+    static var options: BufferOptions
+    {
+      .init(depth: nil,
+            mips: true,
+            textureDepth: false,
+            size: [256, 256],
+            cube: true,
+            mipLevels: 9)
+    }
   }
 
   enum DomeBuffer: String, RenderBuffer
@@ -78,12 +99,18 @@ extension Akari.RenderGraph
     case dome
 
     static let name = "dome"
-    static var options: BufferOptions { .init(depth: nil, mips: false, textureDepth: false, size: [1024, 512]) }
+    static var options: BufferOptions
+    {
+      .init(depth: nil,
+            mips: false,
+            textureDepth: false,
+            size: [1024, 512])
+    }
   }
 
   enum ColorBuffer: String, RenderBuffer
   {
-    case `final`
+    case final
 
     static let name = "color"
   }
@@ -91,12 +118,21 @@ extension Akari.RenderGraph
   /// the nearest surface facing away at each pixel, giving reflections the far side of what the camera sees
   enum BackGBuffer: String, RenderBuffer
   {
-    case backDiffuse, backPosition, backNormal, backMaterial
+    case backDiffuse
+    case backPosition
+    case backNormal
+    case backMaterial
 
     static let name = "backGbuffer"
-    static var options: BufferOptions { .init(depth: true) }
+    static var options: BufferOptions
+    {
+      .init(depth: true)
+    }
 
-    var format: Format { self == .backPosition ? .f32x4 : .f16x4 }
+    var format: Format
+    {
+      self == .backPosition ? .f32x4 : .f16x4
+    }
   }
 
   /// the closest depth under each texel of half resolution depth, five levels side by side, so reflection rays skip whole cells
@@ -106,14 +142,22 @@ extension Akari.RenderGraph
 
     static let name = "hiz"
 
-    var format: Format { .f32x1 }
+    var format: Format
+    {
+      .f32x1
+    }
 
-    var scale: Double? { 0.5 }
+    var scale: Double?
+    {
+      0.5
+    }
   }
 
   enum SsgiPrepBuffer: String, RenderBuffer
   {
-    case ssgiDepth, ssgiNormal, ssgiRadiance
+    case ssgiDepth
+    case ssgiNormal
+    case ssgiRadiance
 
     static let name = "ssgiPrep"
 
@@ -122,16 +166,22 @@ extension Akari.RenderGraph
       switch self
       {
         case .ssgiDepth: .f32x1
-        case .ssgiNormal, .ssgiRadiance: .f16x4
+        case .ssgiNormal,
+             .ssgiRadiance: .f16x4
       }
     }
 
-    var scale: Double? { 0.5 }
+    var scale: Double?
+    {
+      0.5
+    }
   }
 
   enum SsgiPyramidBuffer: String, RenderBuffer
   {
-    case ssgiPyramidDepth, ssgiPyramidNormal, ssgiPyramidRadiance
+    case ssgiPyramidDepth
+    case ssgiPyramidNormal
+    case ssgiPyramidRadiance
 
     static let name = "ssgiPyramid"
 
@@ -140,66 +190,107 @@ extension Akari.RenderGraph
       switch self
       {
         case .ssgiPyramidDepth: .f32x1
-        case .ssgiPyramidNormal, .ssgiPyramidRadiance: .f16x4
+        case .ssgiPyramidNormal,
+             .ssgiPyramidRadiance: .f16x4
       }
     }
 
-    var scale: Double? { 0.5 }
+    var scale: Double?
+    {
+      0.5
+    }
   }
 
   enum SsgiBuffer: String, RenderBuffer
   {
-    case ssgiRaw, ssgiSpecRaw, ssgiBentRaw
+    case ssgiRaw
+    case ssgiSpecRaw
+    case ssgiBentRaw
 
     static let name = "ssgi"
 
-    var scale: Double? { 0.5 }
+    var scale: Double?
+    {
+      0.5
+    }
   }
 
   enum SsgiAccumBuffer: String, RenderBuffer
   {
-    case ssgiAccum, ssgiSpecAccum, ssgiBentAccum
+    case ssgiAccum
+    case ssgiSpecAccum
+    case ssgiBentAccum
 
     static let name = "ssgiAccum"
 
-    var scale: Double? { 0.5 }
+    var scale: Double?
+    {
+      0.5
+    }
   }
 
   enum SsgiHistoryBuffer: String, RenderBuffer
   {
-    case ssgiHistory, ssgiSpecHistory, ssgiBentHistory
+    case ssgiHistory
+    case ssgiSpecHistory
+    case ssgiBentHistory
 
     static let name = "ssgiHistory"
-    static var options: BufferOptions { .init(latency: .ring(2)) }
+    static var options: BufferOptions
+    {
+      .init(latency: .ring(2))
+    }
 
-    var scale: Double? { 0.5 }
+    var scale: Double?
+    {
+      0.5
+    }
   }
 
   enum PointShadowRawBuffer: String, RenderBuffer
   {
-    case pointShadowRaw0, pointShadowRaw1, pointShadowRaw2, pointShadowRaw3, pointShadowGuide
+    case pointShadowRaw0
+    case pointShadowRaw1
+    case pointShadowRaw2
+    case pointShadowRaw3
+    case pointShadowGuide
 
     static let name = "pointShadowRaw"
 
-    var scale: Double? { 0.5 }
+    var scale: Double?
+    {
+      0.5
+    }
   }
 
   enum PointShadowBlurBuffer: String, RenderBuffer
   {
-    case pointShadowBlur0, pointShadowBlur1, pointShadowBlur2, pointShadowBlur3
+    case pointShadowBlur0
+    case pointShadowBlur1
+    case pointShadowBlur2
+    case pointShadowBlur3
 
     static let name = "pointShadowBlur"
 
-    var scale: Double? { 0.5 }
+    var scale: Double?
+    {
+      0.5
+    }
   }
 
   enum PointShadowBuffer: String, RenderBuffer
   {
-    case pointShadow0, pointShadow1, pointShadow2, pointShadow3
+    case pointShadow0
+    case pointShadow1
+    case pointShadow2
+    case pointShadow3
 
     static let name = "pointShadow"
 
-    var scale: Double? { 0.5 }
+    var scale: Double?
+    {
+      0.5
+    }
   }
 
   enum VolumeScatterBuffer: String, RenderBuffer
@@ -208,7 +299,10 @@ extension Akari.RenderGraph
 
     static let name = "volumeScatter"
 
-    var scale: Double? { 0.5 }
+    var scale: Double?
+    {
+      0.5
+    }
   }
 
   enum VolumeIntegratedBuffer: String, RenderBuffer
@@ -217,19 +311,31 @@ extension Akari.RenderGraph
 
     static let name = "volumeIntegrated"
 
-    var scale: Double? { 0.5 }
+    var scale: Double?
+    {
+      0.5
+    }
   }
 
   enum SsrBuffer: String, RenderBuffer
   {
-    case ssrRadiance, ssrGuide, ssrMotion, ssrRay
+    case ssrRadiance
+    case ssrGuide
+    case ssrMotion
+    case ssrRay
 
     static let name = "ssr"
 
-    var scale: Double? { 0.5 }
+    var scale: Double?
+    {
+      0.5
+    }
 
-    // motion holds where the reflected image was last frame and how far the reflected surface moved on its own, ray each ray's direction and odds
-    var format: Format { .f16x4 }
+    /// motion holds where the reflected image was last frame and how far the reflected surface moved on its own, ray each ray's direction and odds
+    var format: Format
+    {
+      .f16x4
+    }
   }
 
   /// each pixel's reflection rebuilt from its own and its neighbours' rays
@@ -239,31 +345,52 @@ extension Akari.RenderGraph
 
     static let name = "ssrResolve"
 
-    var scale: Double? { 0.5 }
+    var scale: Double?
+    {
+      0.5
+    }
   }
 
   enum SsrAccumBuffer: String, RenderBuffer
   {
-    case ssrAccum, ssrMotionMemory
+    case ssrAccum
+    case ssrMotionMemory
 
     static let name = "ssrAccum"
 
-    var scale: Double? { 0.5 }
+    var scale: Double?
+    {
+      0.5
+    }
 
-    // the memory fades how much the reflection moved here lately, so a trail left behind clears as fast as it formed
-    var format: Format { self == .ssrMotionMemory ? .f16x1 : .f16x4 }
+    /// the memory fades how much the reflection moved here lately, so a trail left behind clears as fast as it formed
+    var format: Format
+    {
+      self == .ssrMotionMemory ? .f16x1 : .f16x4
+    }
   }
 
   enum SsrHistoryBuffer: String, RenderBuffer
   {
-    case ssrHistory, ssrGuideHistory, ssrMotionHistory
+    case ssrHistory
+    case ssrGuideHistory
+    case ssrMotionHistory
 
     static let name = "ssrHistory"
-    static var options: BufferOptions { .init(latency: .ring(2)) }
+    static var options: BufferOptions
+    {
+      .init(latency: .ring(2))
+    }
 
-    var format: Format { self == .ssrMotionHistory ? .f16x1 : .f16x4 }
+    var format: Format
+    {
+      self == .ssrMotionHistory ? .f16x1 : .f16x4
+    }
 
-    var scale: Double? { 0.5 }
+    var scale: Double?
+    {
+      0.5
+    }
   }
 
   enum SunShadowRawBuffer: String, RenderBuffer
@@ -272,7 +399,10 @@ extension Akari.RenderGraph
 
     static let name = "sunShadowRaw"
 
-    var format: Format { .f16x2 }
+    var format: Format
+    {
+      .f16x2
+    }
   }
 
   enum SunShadowAccumBuffer: String, RenderBuffer
@@ -287,7 +417,10 @@ extension Akari.RenderGraph
     case sunShadowHistory
 
     static let name = "sunShadowHistory"
-    static var options: BufferOptions { .init(latency: .ring(2)) }
+    static var options: BufferOptions
+    {
+      .init(latency: .ring(2))
+    }
   }
 
   enum SunShadowBlurBuffer: String, RenderBuffer
@@ -296,7 +429,10 @@ extension Akari.RenderGraph
 
     static let name = "sunShadowBlur"
 
-    var format: Format { .f16x2 }
+    var format: Format
+    {
+      .f16x2
+    }
   }
 
   enum SunShadowSoftBuffer: String, RenderBuffer
@@ -305,67 +441,125 @@ extension Akari.RenderGraph
 
     static let name = "sunShadowSoft"
 
-    var format: Format { .f16x1 }
+    var format: Format
+    {
+      .f16x1
+    }
   }
 
   /// the nearest glass each glass light sees, its position, distance and normal in the light's atlas tile
   enum GlassNearBuffer: String, RenderBuffer
   {
-    case glassNear, glassNearNormal
+    case glassNear
+    case glassNearNormal
 
     static let name = "glassNear"
-    static var options: BufferOptions { .init(depth: true, size: [GlassAtlas.width, GlassAtlas.height]) }
+    static var options: BufferOptions
+    {
+      .init(depth: true, size: [GlassAtlas.width, GlassAtlas.height])
+    }
 
-    var format: Format { self == .glassNear ? .f32x4 : .f16x4 }
-    var scale: Double? { nil }
+    var format: Format
+    {
+      self == .glassNear ? .f32x4 : .f16x4
+    }
+
+    var scale: Double?
+    {
+      nil
+    }
   }
 
   /// the farthest glass each glass light sees, its distance from the light and its normal, where light leaves the glass.
   enum GlassFarBuffer: String, RenderBuffer
   {
-    case glassFar, glassFarNormal
+    case glassFar
+    case glassFarNormal
 
     static let name = "glassFar"
-    static var options: BufferOptions { .init(depth: true, size: [GlassAtlas.width, GlassAtlas.height]) }
+    static var options: BufferOptions
+    {
+      .init(depth: true, size: [GlassAtlas.width, GlassAtlas.height])
+    }
 
-    var format: Format { self == .glassFar ? .f32x1 : .f16x4 }
-    var scale: Double? { nil }
+    var format: Format
+    {
+      self == .glassFar ? .f32x1 : .f16x4
+    }
+
+    var scale: Double?
+    {
+      nil
+    }
   }
 
   /// the next glass behind the one nearest each glass light, laid out like the nearest
   enum GlassBehindNearBuffer: String, RenderBuffer
   {
-    case glassBehindNear, glassBehindNearNormal
+    case glassBehindNear
+    case glassBehindNearNormal
 
     static let name = "glassBehindNear"
-    static var options: BufferOptions { .init(depth: true, size: [GlassAtlas.width, GlassAtlas.height]) }
+    static var options: BufferOptions
+    {
+      .init(depth: true, size: [GlassAtlas.width, GlassAtlas.height])
+    }
 
-    var format: Format { self == .glassBehindNear ? .f32x4 : .f16x4 }
-    var scale: Double? { nil }
+    var format: Format
+    {
+      self == .glassBehindNear ? .f32x4 : .f16x4
+    }
+
+    var scale: Double?
+    {
+      nil
+    }
   }
 
   /// the far side of that next glass
   enum GlassBehindFarBuffer: String, RenderBuffer
   {
-    case glassBehindFar, glassBehindFarNormal
+    case glassBehindFar
+    case glassBehindFarNormal
 
     static let name = "glassBehindFar"
-    static var options: BufferOptions { .init(depth: true, size: [GlassAtlas.width, GlassAtlas.height]) }
+    static var options: BufferOptions
+    {
+      .init(depth: true, size: [GlassAtlas.width, GlassAtlas.height])
+    }
 
-    var format: Format { self == .glassBehindFar ? .f32x1 : .f16x4 }
-    var scale: Double? { nil }
+    var format: Format
+    {
+      self == .glassBehindFar ? .f32x1 : .f16x4
+    }
+
+    var scale: Double?
+    {
+      nil
+    }
   }
 
   /// the optical depth of the glass nearest each glass light and of the glass behind it, each in color
   enum GlassTransmitBuffer: String, RenderBuffer
   {
-    case glassTransmit, glassTransmitBehind
+    case glassTransmit
+    case glassTransmitBehind
 
     static let name = "glassTransmit"
-    static var options: BufferOptions { .init(depth: true, size: [GlassAtlas.width, GlassAtlas.height]) }
+    static var options: BufferOptions
+    {
+      .init(depth: true, size: [GlassAtlas.width, GlassAtlas.height])
+    }
 
-    var format: Format { .f16x4 }
-    var scale: Double? { nil }
+    var format: Format
+    {
+      .f16x4
+    }
+
+    var scale: Double?
+    {
+      nil
+    }
   }
 
   /// the sun light glass refracts onto the gbuffer's surfaces, as a share of the sun since the shading colors it
@@ -395,7 +589,8 @@ extension Akari.RenderGraph
   /// the caustics blended over the last frames for the viewport, with depth in a
   enum GlassCausticAccumBuffer: String, RenderBuffer
   {
-    case glassSunCausticAccum, glassLocalCausticAccum
+    case glassSunCausticAccum
+    case glassLocalCausticAccum
 
     static let name = "glassCausticAccum"
   }
@@ -403,22 +598,27 @@ extension Akari.RenderGraph
   /// last frame's blended caustics
   enum GlassCausticHistoryBuffer: String, RenderBuffer
   {
-    case glassSunCausticHistory, glassLocalCausticHistory
+    case glassSunCausticHistory
+    case glassLocalCausticHistory
 
     static let name = "glassCausticHistory"
-    static var options: BufferOptions { .init(latency: .ring(2)) }
+    static var options: BufferOptions
+    {
+      .init(latency: .ring(2))
+    }
   }
 
   enum TaaBuffer: String, RenderBuffer
   {
-    case `final`
+    case final
 
     static let name = "taa"
   }
 
   enum UpscaleInputBuffer: String, RenderBuffer
   {
-    case upscaleColor, upscaleVelocity
+    case upscaleColor
+    case upscaleVelocity
 
     static let name = "upscaleInput"
 
@@ -444,7 +644,10 @@ extension Akari.RenderGraph
     case history
 
     static let name = "history"
-    static var options: BufferOptions { .init(latency: .ring(2)) }
+    static var options: BufferOptions
+    {
+      .init(latency: .ring(2))
+    }
   }
 
   enum TonemapBuffer: String, RenderBuffer
@@ -459,9 +662,15 @@ extension Akari.RenderGraph
     case outlineMask
 
     static let name = "outlineMask"
-    static var options: BufferOptions { .init(depth: true) }
+    static var options: BufferOptions
+    {
+      .init(depth: true)
+    }
 
-    var format: Format { .f32x2 }
+    var format: Format
+    {
+      .f32x2
+    }
   }
 
   enum OutlineEdgeBuffer: String, RenderBuffer
@@ -470,7 +679,10 @@ extension Akari.RenderGraph
 
     static let name = "outlineEdge"
 
-    var format: Format { .f32x2 }
+    var format: Format
+    {
+      .f32x2
+    }
   }
 
   enum OutlineSpanBuffer: String, RenderBuffer
@@ -479,7 +691,10 @@ extension Akari.RenderGraph
 
     static let name = "outlineSpan"
 
-    var format: Format { .f32x2 }
+    var format: Format
+    {
+      .f32x2
+    }
   }
 
   enum OutlineBuffer: String, RenderBuffer
@@ -491,7 +706,9 @@ extension Akari.RenderGraph
 
   enum AovBuffer: String, RenderBuffer
   {
-    case aovPrimId, aovInstanceId, aovDepth
+    case aovPrimId
+    case aovInstanceId
+    case aovDepth
 
     static let name = "aov"
 
@@ -499,7 +716,8 @@ extension Akari.RenderGraph
     {
       switch self
       {
-        case .aovPrimId, .aovInstanceId: .i32x1
+        case .aovPrimId,
+             .aovInstanceId: .i32x1
         case .aovDepth: .f32x1
       }
     }
@@ -510,9 +728,15 @@ extension Akari.RenderGraph
     case volumeShadow
 
     static let name = "volumeShadow"
-    static var options: BufferOptions { .init(size: [2048, 1024]) }
+    static var options: BufferOptions
+    {
+      .init(size: [2048, 1024])
+    }
 
-    var scale: Double? { nil }
+    var scale: Double?
+    {
+      nil
+    }
   }
 
   enum MotionTiles8Buffer: String, RenderBuffer
@@ -549,7 +773,10 @@ extension Akari.RenderGraph
 
     static let name = "bloomDown0"
 
-    var scale: Double? { 0.5 }
+    var scale: Double?
+    {
+      0.5
+    }
   }
 
   enum BloomDown1Buffer: String, RenderBuffer
@@ -558,7 +785,10 @@ extension Akari.RenderGraph
 
     static let name = "bloomDown1"
 
-    var scale: Double? { 0.25 }
+    var scale: Double?
+    {
+      0.25
+    }
   }
 
   enum BloomDown2Buffer: String, RenderBuffer
@@ -567,7 +797,10 @@ extension Akari.RenderGraph
 
     static let name = "bloomDown2"
 
-    var scale: Double? { 0.125 }
+    var scale: Double?
+    {
+      0.125
+    }
   }
 
   enum BloomDown3Buffer: String, RenderBuffer
@@ -576,7 +809,10 @@ extension Akari.RenderGraph
 
     static let name = "bloomDown3"
 
-    var scale: Double? { 0.0625 }
+    var scale: Double?
+    {
+      0.0625
+    }
   }
 
   enum BloomDown4Buffer: String, RenderBuffer
@@ -585,7 +821,10 @@ extension Akari.RenderGraph
 
     static let name = "bloomDown4"
 
-    var scale: Double? { 0.03125 }
+    var scale: Double?
+    {
+      0.03125
+    }
   }
 
   enum BloomDown5Buffer: String, RenderBuffer
@@ -594,7 +833,10 @@ extension Akari.RenderGraph
 
     static let name = "bloomDown5"
 
-    var scale: Double? { 0.015625 }
+    var scale: Double?
+    {
+      0.015625
+    }
   }
 
   enum BloomUp0Buffer: String, RenderBuffer
@@ -603,7 +845,10 @@ extension Akari.RenderGraph
 
     static let name = "bloomUp0"
 
-    var scale: Double? { 0.5 }
+    var scale: Double?
+    {
+      0.5
+    }
   }
 
   enum BloomUp1Buffer: String, RenderBuffer
@@ -612,7 +857,10 @@ extension Akari.RenderGraph
 
     static let name = "bloomUp1"
 
-    var scale: Double? { 0.25 }
+    var scale: Double?
+    {
+      0.25
+    }
   }
 
   enum BloomUp2Buffer: String, RenderBuffer
@@ -621,7 +869,10 @@ extension Akari.RenderGraph
 
     static let name = "bloomUp2"
 
-    var scale: Double? { 0.125 }
+    var scale: Double?
+    {
+      0.125
+    }
   }
 
   enum BloomUp3Buffer: String, RenderBuffer
@@ -630,7 +881,10 @@ extension Akari.RenderGraph
 
     static let name = "bloomUp3"
 
-    var scale: Double? { 0.0625 }
+    var scale: Double?
+    {
+      0.0625
+    }
   }
 
   enum BloomUp4Buffer: String, RenderBuffer
@@ -639,16 +893,23 @@ extension Akari.RenderGraph
 
     static let name = "bloomUp4"
 
-    var scale: Double? { 0.03125 }
+    var scale: Double?
+    {
+      0.03125
+    }
   }
 
   enum LensStreakBuffer: String, RenderBuffer
   {
-    case lensStreakA, lensStreakB
+    case lensStreakA
+    case lensStreakB
 
     static let name = "lensStreak"
 
-    var scale: Double? { 0.25 }
+    var scale: Double?
+    {
+      0.25
+    }
   }
 
   enum LensStreakWideBuffer: String, RenderBuffer
@@ -657,7 +918,10 @@ extension Akari.RenderGraph
 
     static let name = "lensStreakWide"
 
-    var scale: Double? { 0.25 }
+    var scale: Double?
+    {
+      0.25
+    }
   }
 
   enum LensGhostsBuffer: String, RenderBuffer
@@ -666,7 +930,10 @@ extension Akari.RenderGraph
 
     static let name = "lensGhosts"
 
-    var scale: Double? { 0.25 }
+    var scale: Double?
+    {
+      0.25
+    }
   }
 
   enum FogSimHalfBuffer: String, RenderBuffer
@@ -675,7 +942,10 @@ extension Akari.RenderGraph
 
     static let name = "fogSimHalf"
 
-    var scale: Double? { 0.5 }
+    var scale: Double?
+    {
+      0.5
+    }
   }
 
   enum DofBuffer: String, RenderBuffer
@@ -691,7 +961,10 @@ extension Akari.RenderGraph
 
     static let name = "dofDepth"
 
-    var format: Format { .f32x1 }
+    var format: Format
+    {
+      .f32x1
+    }
   }
 
   enum DofTiles8Buffer: String, RenderBuffer
@@ -721,7 +994,10 @@ extension Akari.RenderGraph
 
     static let name = "dofHalfSource"
 
-    var scale: Double? { 0.5 }
+    var scale: Double?
+    {
+      0.5
+    }
   }
 
   enum DofHalfBuffer: String, RenderBuffer
@@ -730,73 +1006,118 @@ extension Akari.RenderGraph
 
     static let name = "dofHalf"
 
-    var scale: Double? { 0.5 }
+    var scale: Double?
+    {
+      0.5
+    }
   }
 
   enum TransparentAccumBuffer: String, RenderBuffer
   {
-    case tColor, tReflect, tTransmit, tOffset, tDepth, tVelocity
+    case tColor
+    case tReflect
+    case tTransmit
+    case tOffset
+    case tDepth
+    case tVelocity
 
     static let name = "transparentAccum"
-    static var options: BufferOptions { .init(depth: true) }
+    static var options: BufferOptions
+    {
+      .init(depth: true)
+    }
   }
 
   /// the glass nearest the camera at each pixel, its eye position with w one past its prim id where there is glass, and its normal
   enum GlassFrontBuffer: String, RenderBuffer
   {
-    case glassFront, glassFrontNormal
+    case glassFront
+    case glassFrontNormal
 
     static let name = "glassFront"
-    static var options: BufferOptions { .init(depth: true) }
+    static var options: BufferOptions
+    {
+      .init(depth: true)
+    }
 
-    var format: Format { self == .glassFront ? .f32x4 : .f16x4 }
+    var format: Format
+    {
+      self == .glassFront ? .f32x4 : .f16x4
+    }
   }
 
   /// the glass farthest from the camera at each pixel, where a view ray leaves it.
   enum GlassBackBuffer: String, RenderBuffer
   {
-    case glassBack, glassBackNormal
+    case glassBack
+    case glassBackNormal
 
     static let name = "glassBack"
-    static var options: BufferOptions { .init(depth: true) }
+    static var options: BufferOptions
+    {
+      .init(depth: true)
+    }
 
-    var format: Format { self == .glassBack ? .f32x4 : .f16x4 }
+    var format: Format
+    {
+      self == .glassBack ? .f32x4 : .f16x4
+    }
   }
 
   /// the next glass behind the nearest at each pixel, laid out like the nearest
   enum GlassBehindFrontBuffer: String, RenderBuffer
   {
-    case glassBehindFront, glassBehindFrontNormal
+    case glassBehindFront
+    case glassBehindFrontNormal
 
     static let name = "glassBehindFront"
-    static var options: BufferOptions { .init(depth: true) }
+    static var options: BufferOptions
+    {
+      .init(depth: true)
+    }
 
-    var format: Format { self == .glassBehindFront ? .f32x4 : .f16x4 }
+    var format: Format
+    {
+      self == .glassBehindFront ? .f32x4 : .f16x4
+    }
   }
 
   /// the far side of the next glass behind the nearest
   enum GlassBehindBackBuffer: String, RenderBuffer
   {
-    case glassBehindBack, glassBehindBackNormal
+    case glassBehindBack
+    case glassBehindBackNormal
 
     static let name = "glassBehindBack"
-    static var options: BufferOptions { .init(depth: true) }
+    static var options: BufferOptions
+    {
+      .init(depth: true)
+    }
 
-    var format: Format { self == .glassBehindBack ? .f32x4 : .f16x4 }
+    var format: Format
+    {
+      self == .glassBehindBack ? .f32x4 : .f16x4
+    }
   }
 
   /// the transparent surfaces behind the nearest glass, summed the same way as the whole accumulation
   enum TransparentBehindBuffer: String, RenderBuffer
   {
-    case bColor, bReflect, bTransmit
+    case bColor
+    case bReflect
+    case bTransmit
 
     static let name = "transparentBehind"
-    static var options: BufferOptions { .init(depth: true) }
+    static var options: BufferOptions
+    {
+      .init(depth: true)
+    }
   }
 
   enum TransparentResolvedBuffer: String, RenderBuffer
   {
-    case tResolved, tSurface
+    case tResolved
+    case tSurface
 
     static let name = "transparentResolved"
   }
@@ -815,7 +1136,10 @@ extension Akari.RenderGraph
     case glassStillHistory
 
     static let name = "glassStillHistory"
-    static var options: BufferOptions { .init(latency: .ring(2)) }
+    static var options: BufferOptions
+    {
+      .init(latency: .ring(2))
+    }
   }
 
   enum AtmosTransmittanceBuffer: String, RenderBuffer
@@ -823,19 +1147,32 @@ extension Akari.RenderGraph
     case atmosTransmittance
 
     static let name = "atmosTransmittance"
-    static var options: BufferOptions { .init(size: [256, 64]) }
+    static var options: BufferOptions
+    {
+      .init(size: [256, 64])
+    }
 
-    var scale: Double? { nil }
+    var scale: Double?
+    {
+      nil
+    }
   }
 
   enum AtmosMultiScatterBuffer: String, RenderBuffer
   {
-    case atmosMultiScatter, atmosIrradiance
+    case atmosMultiScatter
+    case atmosIrradiance
 
     static let name = "atmosMultiScatter"
-    static var options: BufferOptions { .init(size: [32, 32]) }
+    static var options: BufferOptions
+    {
+      .init(size: [32, 32])
+    }
 
-    var scale: Double? { nil }
+    var scale: Double?
+    {
+      nil
+    }
   }
 
   enum AtmosSkyViewBuffer: String, RenderBuffer
@@ -843,9 +1180,15 @@ extension Akari.RenderGraph
     case atmosSkyView
 
     static let name = "atmosSkyView"
-    static var options: BufferOptions { .init(size: [192, 108]) }
+    static var options: BufferOptions
+    {
+      .init(size: [192, 108])
+    }
 
-    var scale: Double? { nil }
+    var scale: Double?
+    {
+      nil
+    }
   }
 
   enum PlanetCloudMapBuffer: String, RenderBuffer
@@ -853,11 +1196,20 @@ extension Akari.RenderGraph
     case planetCloudMap
 
     static let name = "planetCloudMap"
-    static var options: BufferOptions { .init(size: [4096, 2048]) }
+    static var options: BufferOptions
+    {
+      .init(size: [4096, 2048])
+    }
 
-    var format: Format { .f16x1 }
+    var format: Format
+    {
+      .f16x1
+    }
 
-    var scale: Double? { nil }
+    var scale: Double?
+    {
+      nil
+    }
   }
 
   enum AtmosAerialBuffer: String, RenderBuffer
@@ -865,9 +1217,15 @@ extension Akari.RenderGraph
     case atmosAerial
 
     static let name = "atmosAerial"
-    static var options: BufferOptions { .init(size: [256, 128]) }
+    static var options: BufferOptions
+    {
+      .init(size: [256, 128])
+    }
 
-    var scale: Double? { nil }
+    var scale: Double?
+    {
+      nil
+    }
   }
 
   // image based lighting textures labfx adds on its own, declared for pass inputs but never written out.
@@ -895,12 +1253,19 @@ extension Akari.RenderGraph
 
   /// the bloom chain's levels, finest first.
   static let bloomDown: [TextureRef] = [
-    BloomDown0Buffer.bloomDown0.ref, BloomDown1Buffer.bloomDown1.ref, BloomDown2Buffer.bloomDown2.ref,
-    BloomDown3Buffer.bloomDown3.ref, BloomDown4Buffer.bloomDown4.ref, BloomDown5Buffer.bloomDown5.ref,
+    BloomDown0Buffer.bloomDown0.ref,
+    BloomDown1Buffer.bloomDown1.ref,
+    BloomDown2Buffer.bloomDown2.ref,
+    BloomDown3Buffer.bloomDown3.ref,
+    BloomDown4Buffer.bloomDown4.ref,
+    BloomDown5Buffer.bloomDown5.ref,
   ]
 
   static let bloomUp: [TextureRef] = [
-    BloomUp0Buffer.bloomUp0.ref, BloomUp1Buffer.bloomUp1.ref, BloomUp2Buffer.bloomUp2.ref,
-    BloomUp3Buffer.bloomUp3.ref, BloomUp4Buffer.bloomUp4.ref,
+    BloomUp0Buffer.bloomUp0.ref,
+    BloomUp1Buffer.bloomUp1.ref,
+    BloomUp2Buffer.bloomUp2.ref,
+    BloomUp3Buffer.bloomUp3.ref,
+    BloomUp4Buffer.bloomUp4.ref,
   ]
 }

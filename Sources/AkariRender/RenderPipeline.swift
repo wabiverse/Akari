@@ -67,13 +67,9 @@ public struct RenderPipeline: Sendable
 
     passes.append(.lighting)
 
-    if f.contains(.screenSpaceGI) { passes.append(.screenSpaceGI) }
-
-    // reflections run when either screen space or hardware ray tracing is on
-    if f.contains(.screenSpaceReflections) || f.contains(.hardwareRayTracing)
-    {
-      passes.append(.reflections)
-    }
+    // ray tracing is the switch over both traces, off they leave the lighting to the probes
+    if f.tracesGI { passes.append(.screenSpaceGI) }
+    if f.tracesReflections { passes.append(.reflections) }
 
     passes.append(.transparency)
 

@@ -46,6 +46,7 @@ extension Akari
   /// uniforms the compute and depth kernels declare, `index` picks one of a numbered family
   enum ComputeUniform: String, CaseIterable
   {
+    case active = "u_active"
     case alphaTest = "u_alphaTest"
     case boxCount = "u_boxCount"
     case budget = "u_budget"
@@ -59,7 +60,6 @@ extension Akari
     case dst = "u_dst"
     case eyeToFitEye = "u_eyeToFitEye"
     case eyeToLightRotation = "u_eyeToLightRotation"
-    case film = "u_film"
     case glassLight = "u_glassLight"
     case glassMatrix = "u_glassMatrix"
     case glassShapeX = "u_glassShapeX"
@@ -71,6 +71,9 @@ extension Akari
     case glassWaterWaves = "u_glassWaterWaves"
     case waterOcean = "u_waterOcean"
     case glassWaterTurn = "u_glassWaterTurn"
+    case glassAxisFocus = "u_glassAxisFocus"
+    case glassTintCutoff = "u_glassTintCutoff"
+    case glassEdge = "u_glassEdge"
     case glassSlots = "u_glassSlots"
     case glassSun = "u_glassSun"
     case grid
@@ -98,6 +101,7 @@ extension Akari
     case origin
     case params = "u_params"
     case proj = "u_proj"
+    case resident = "u_resident"
     case screen = "u_screen"
     case sim
     case sky = "u_sky"
@@ -128,11 +132,16 @@ extension Akari
 
 extension gl
 {
-  static func setShaderUniform(_ shader: GLuint, _ uniform: Akari.ComputeUniform, _ value: some UniformValue)
+  static func setShaderUniform(_ shader: GLuint,
+                               _ uniform: Akari.ComputeUniform,
+                               _ value: some UniformValue)
   {
     withUnsafeBytes(of: value)
     {
-      setShaderUniform(shader, name: uniform.name(), type: type(of: value).glType, data: $0.baseAddress)
+      setShaderUniform(shader,
+                       name: uniform.name(),
+                       type: type(of: value).glType,
+                       data: $0.baseAddress)
     }
   }
 }
