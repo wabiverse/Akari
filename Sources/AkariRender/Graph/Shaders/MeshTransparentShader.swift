@@ -46,14 +46,18 @@ extension Akari.RenderGraph
   struct MeshTransparentShader: ShaderProgram
   {
     /// every transparent surface, or only those behind the nearest glass
-    enum Layer: Sendable
+    enum Layer
     {
-      case all, behind
+      case all
+      case behind
     }
 
     var layer: Layer = .all
 
-    var name: String { layer == .all ? "mesh-transparent" : "mesh-transparent-behind" }
+    var name: String
+    {
+      layer == .all ? "mesh-transparent" : "mesh-transparent-behind"
+    }
 
     var uniforms: [Declaration]
     {
@@ -80,6 +84,8 @@ extension Akari.RenderGraph
       Uniforms.frameIndex
       Uniforms.pointLightCount
       Samplers.pointLightData
+      Samplers.ltcMatrix
+      Samplers.ltcAmplitude
       if layer == .behind { Sampler(GlassFrontBuffer.glassFront) }
     }
 
@@ -100,7 +106,9 @@ extension Akari.RenderGraph
 
     var stages: [Stage]
     {
-      Stage(.vertex, glsl: vertexGLSL, msl: vertexMSL)
+      Stage(.vertex,
+            glsl: vertexGLSL,
+            msl: vertexMSL)
       {
         Attribute<SIMD4<Float>>("a_position", .position)
         Attribute<SIMD4<Float>>("a_color", .color)
@@ -108,7 +116,9 @@ extension Akari.RenderGraph
         Attribute<SIMD2<Float>>("a_uv", .texcoord)
         Attribute<SIMD4<Float>>("a_tangent", .tangent)
       }
-      Stage(.fragment, glsl: ShaderLibrary.metalOnly, msl: fragmentMSL)
+      Stage(.fragment,
+            glsl: ShaderLibrary.metalOnly,
+            msl: fragmentMSL)
     }
 
     let vertexGLSL = #"""
@@ -172,14 +182,20 @@ extension Akari.RenderGraph
       #"""
       \#(ShaderLibrary.cameraMSL)
       \#(ShaderLibrary.styleMSL)
+      \#(ShaderLibrary.lightShapingMSL)
+      \#(ShaderLibrary.polygonLightMSL)
+      \#(ShaderLibrary.atlasPlaceMSL)
 
       //@main
       {
         if (styleTexel(u_primStyle, var.primId, 4).y < 0.5) discard_fragment();
 
         int row = int(-var.uv.x + 0.5) - 1;
-        float4 mat = texture(u_material_atlas, var.uv);
-        float3 albedo = texture(u_color_atlas, var.uv).rgb;
+        float2 atlasScale;
+        float2 auv = atlasPlace(var.uv, u_materialConstants, atlasScale);
+        gradient2d atlasGrad = gradient2d(dfdx(var.uv) * atlasScale, dfdy(var.uv) * atlasScale);
+        float4 mat = u_material_atlas.sample(u_material_atlas_smp, auv, atlasGrad);
+        float3 albedo = u_color_atlas.sample(u_color_atlas_smp, auv, atlasGrad).rgb;
         float3 emission = float3(0.0);
         if (row >= 0) {
           // 128 material rows share a scanline, see `MaterialAtlas.constantsRowsPerLine`
@@ -233,6 +249,19 @@ extension Akari.RenderGraph
         float NoL = dot(N, L);
         reflection += sun * saturate(NoL) * F * a2 / (3.14159265 * d * d) * 0.25 / max(NoV * saturate(NoL), 0.05);
 
+        // heitz's linearly transformed cosine turning the glass's ggx lobe into a clamped cosine, for area light highlights
+        float2 ltcUv = float2(sqrt(roughness), sqrt(1.0 - NoV)) * (63.0 / 64.0) + 0.5 / 64.0;
+        float4 ltcM = u_ltcMatrix.sample(u_ltcMatrix_smp, ltcUv);
+        float2 ltcA = u_ltcAmplitude.sample(u_ltcAmplitude_smp, ltcUv).xy;
+        float3 T1 = V - N * dot(V, N);
+        T1 = dot(T1, T1) > 1e-10 ? normalize(T1) : normalize(cross(N, abs(N.z) < 0.9 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0)));
+        float3x3 ltcInverse = float3x3(float3(ltcM.x, 0.0, ltcM.y), float3(0.0, 1.0, 0.0), float3(ltcM.z, 0.0, ltcM.w))
+                            * transpose(float3x3(T1, cross(N, T1), N));
+        float ltcGain = f0 * (ltcA.x - ltcA.y) + ltcA.y;
+
+        // fine scratches spread this share of an area light's highlight into a soft veil, matched to renderman's car windows
+        const float glassHaze = 0.25;
+
         // each light's highlight off the outside of the glass, aimed at the nearest point on the light and widened by its size
         int lights = back ? 0 : int(min(u_pointLightCount, 64.0));
         for (int i = 0; i < lights; ++i) {
@@ -249,6 +278,7 @@ extension Akari.RenderGraph
           float radius = colorRadius.w;
           float lineEnergy = 0.0;
           float facing = 1.0;
+          float share = 1.0;
 
           if (tube.w > 0.0) {
             float3 full = 2.0 * tube.xyz;
@@ -260,7 +290,40 @@ extension Akari.RenderGraph
             lineEnergy = 2.0 * length(full) / (3.14159265 * tube.w);
           } else if (tube.w < 0.0) {
             float3 hx = tube.xyz, hy = u_pointLightData.read(uint2(4, i)).xyz;
-            if (dot(cross(hx, hy), toLight) <= 0.0) continue;
+            float4 shape = u_pointLightData.read(uint2(5, i));
+
+            // a double sided glowing mesh highlights from its back as it does from its front
+            if (dot(cross(hx, hy), toLight) <= 0.0) {
+              if (shape.z < 0.5) continue;
+              hx = -hx;
+            }
+
+            // the exact ggx integral over the polygon gives the sharp mirror image of the light
+            float specularSum = 0.0;
+            float3 specularFirst = float3(0.0), specularLast = float3(0.0);
+            bool specularStarted = false;
+            if (tube.w < -1.5) {
+              int points = int(shape.y);
+              for (int k = 0; k < points; ++k) {
+                float3 a = u_pointLightData.read(uint2(6 + k, i)).xyz - var.posWorld;
+                float3 b = u_pointLightData.read(uint2(6 + (k + 1) % points, i)).xyz - var.posWorld;
+                polygonStep(ltcInverse * a, ltcInverse * b, specularFirst, specularLast, specularStarted, specularSum);
+              }
+            } else {
+              float3 corners[4] = { toLight - hx - hy, toLight + hx - hy, toLight + hx + hy, toLight - hx + hy };
+              for (int k = 0; k < 4; ++k) {
+                polygonStep(ltcInverse * corners[k], ltcInverse * corners[(k + 1) & 3], specularFirst, specularLast,
+                            specularStarted, specularSum);
+              }
+            }
+            if (specularStarted) specularSum += lambertArc(specularLast, specularFirst);
+
+            reflection += colorRadius.rgb * lightShaping(u_pointLightData, i, normalize(var.posWorld - posIntensity.xyz))
+                        * posIntensity.w * specular * window * window * ltcGain * (0.5 * abs(specularSum) / 3.14159265)
+                        * (1.0 - glassHaze);
+
+            // scratches in real glass scatter the rest about as wide as the light itself, so a sphere at its nearest point spreads that share
+            share = glassHaze;
             float3 nL = normalize(cross(hx, hy));
             facing = saturate(dot(nL, normalize(toLight)));
             float rn = dot(nL, R);
@@ -287,8 +350,9 @@ extension Akari.RenderGraph
           float dw = NoHs * NoHs * (a2 - 1.0) + 1.0;
           float D = a2 / (3.14159265 * dw * dw) * normalization;
 
-          reflection += colorRadius.rgb * posIntensity.w * specular * window * window
-                      * F * D * 0.25 / max(NoV * NoLs, 0.05) * 3.14159265 * sinSigmaSqr * NoLs * facing;
+          reflection += colorRadius.rgb * lightShaping(u_pointLightData, i, normalize(var.posWorld - posIntensity.xyz))
+                      * posIntensity.w * specular * window * window
+                      * F * D * 0.25 / max(NoV * NoLs, 0.05) * 3.14159265 * sinSigmaSqr * NoLs * facing * share;
         }
 
         float3 Ns = mix(N, float3(N.x, N.z, -N.y), u_zUp);
@@ -309,26 +373,26 @@ extension Akari.RenderGraph
       """#
     }
 
-    // only what lies behind the nearest glass and is not that glass itself
+    /// only what lies behind the nearest glass and is not that glass itself
     private static let behindTest = "float4 nearestGlass = u_glassFront_texture.read(px); if (nearestGlass.w < 0.5 || abs(nearestGlass.w - (var.primId + 1.0)) < 0.5 || var.posEye.z > nearestGlass.z - 1e-4 * abs(var.posEye.z)) discard_fragment();"
 
     private static let allOutputs = #"""
-        o_tColor_texture = back ? float4(0.0) : float4(diffuse * alpha * w, alpha * w);
-        o_tReflect_texture = back ? float4(0.0) : float4(reflection * (1.0 - alpha * 0.5), 0.0);
-        o_tTransmit_texture = float4(-log(max(transmit, float3(1e-4))), -log(max(1.0 - alpha, 1e-4)));
-        o_tOffset_texture = float4(offset * wo, back ? -var.posEye.z : var.posEye.z, wo);
-        o_tDepth_texture = float4(1.0 / max(-var.posEye.z, 1e-2), 1.0, 0.0, 0.0);
+      o_tColor_texture = back ? float4(0.0) : float4(diffuse * alpha * w, alpha * w);
+      o_tReflect_texture = back ? float4(0.0) : float4(reflection * (1.0 - alpha * 0.5), 0.0);
+      o_tTransmit_texture = float4(-log(max(transmit, float3(1e-4))), -log(max(1.0 - alpha, 1e-4)));
+      o_tOffset_texture = float4(offset * wo, back ? -var.posEye.z : var.posEye.z, wo);
+      o_tDepth_texture = float4(1.0 / max(-var.posEye.z, 1e-2), 1.0, 0.0, 0.0);
 
-        float2 tMotion = (var.prevClip.xy / var.prevClip.w - var.currClip.xy / var.currClip.w) * 0.5;
-        bool tUsable = var.prevClip.w > 1e-6 && all(isfinite(tMotion));
-        float tCover = saturate(alpha + dot(emission, float3(0.1)));
-        o_tVelocity_texture = float4((tUsable ? clamp(tMotion, float2(-1.0), float2(1.0)) : float2(0.0)) * tCover, 0.0, tCover);
-        """#
+      float2 tMotion = (var.prevClip.xy / var.prevClip.w - var.currClip.xy / var.currClip.w) * 0.5;
+      bool tUsable = var.prevClip.w > 1e-6 && all(isfinite(tMotion));
+      float tCover = saturate(alpha + dot(emission, float3(0.1)));
+      o_tVelocity_texture = float4((tUsable ? clamp(tMotion, float2(-1.0), float2(1.0)) : float2(0.0)) * tCover, 0.0, tCover);
+      """#
 
     private static let behindOutputs = #"""
-        o_bColor_texture = back ? float4(0.0) : float4(diffuse * alpha * w, alpha * w);
-        o_bReflect_texture = back ? float4(0.0) : float4(reflection * (1.0 - alpha * 0.5), 0.0);
-        o_bTransmit_texture = float4(-log(max(transmit, float3(1e-4))), -log(max(1.0 - alpha, 1e-4)));
-        """#
+      o_bColor_texture = back ? float4(0.0) : float4(diffuse * alpha * w, alpha * w);
+      o_bReflect_texture = back ? float4(0.0) : float4(reflection * (1.0 - alpha * 0.5), 0.0);
+      o_bTransmit_texture = float4(-log(max(transmit, float3(1e-4))), -log(max(1.0 - alpha, 1e-4)));
+      """#
   }
 }

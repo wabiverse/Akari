@@ -89,11 +89,28 @@ extension Akari.LabFXEngine
     /// what the glass maps are drawn from, which excludes the camera so moving the view keeps the existing maps
     var glassMapKey: UInt64 = 0
     var glassMapsDrawn = false
+    /// whether the glass maps were drawn since the caustic trace last gathered their id ranges
+    var glassRangesStale = true
+
+    /// the local glass lights traced this frame, and the ones whose caustics can reach the view and are splatted
+    var tracedTiles: Set<Int> = []
+    var splatTiles: Set<Int> = []
+
+    /// the local lights playback picked to trace, nil when every light traces
+    var playbackCausticTiles: Set<Int>?
+
+    /// the local lights whose reach met the view last frame, so a light coming into view is told from one already there
+    var reachingTiles: Set<Int> = []
+    var traceTurn: UInt64 = 0
     var waterTime: Double = 0
   }
 
   /// the clear always runs so motion blur never reads a transparent surface's motion from a past shot
-  static let transparencyPasses: [Pass] = [.transparent, .transparentComposite, .transparentApply]
+  static let transparencyPasses: [Pass] = [
+    .transparent,
+    .transparentComposite,
+    .transparentApply,
+  ]
 
   /// the timeline time in seconds that the water waves move with
   public var waterTime: Double
@@ -118,7 +135,10 @@ extension Akari.LabFXEngine
     /// the cosine and sine of the sheet's heading on the ground, `lo` and `hi` are measured along it
     var turn = SIMD2<Float>(1, 0)
 
-    var footprint: Float { (hi.x - lo.x) * (hi.y - lo.y) }
+    var footprint: Float
+    {
+      (hi.x - lo.x) * (hi.y - lo.y)
+    }
 
     /// a point on the ground measured along the sheet's heading
     func local(_ ground: SIMD2<Float>) -> SIMD2<Float>
@@ -129,7 +149,12 @@ extension Akari.LabFXEngine
     /// the box the turned rectangle covers on the ground
     var groundBox: (lo: SIMD2<Float>, hi: SIMD2<Float>)
     {
-      let corners = [lo, SIMD2(hi.x, lo.y), hi, SIMD2(lo.x, hi.y)].map
+      let corners = [
+        lo,
+        SIMD2(hi.x, lo.y),
+        hi,
+        SIMD2(lo.x, hi.y),
+      ].map
       {
         SIMD2($0.x * turn.x - $0.y * turn.y, $0.x * turn.y + $0.y * turn.x)
       }
@@ -138,7 +163,10 @@ extension Akari.LabFXEngine
     }
 
     /// how far wind runs over it, its width, what the swell grows with
-    var fetch: Float { max(hi.x - lo.x, hi.y - lo.y) }
+    var fetch: Float
+    {
+      max(hi.x - lo.x, hi.y - lo.y)
+    }
   }
 
   /// a mesh that passes as water and the plane it makes, kept so it can go back to being drawn
@@ -169,7 +197,10 @@ extension Akari.LabFXEngine
   /// the water plane `mesh` makes, nil unless it is at least 20 m across with small waves, resting at the median height
   func waterSheet(_ mesh: Akari.Geom.Recorder.RawMesh) -> WaterSheet?
   {
-    guard mesh.transparent || mesh.unbound, mesh.instances.isEmpty, var plane = waterPlane(mesh) else { return nil }
+    guard mesh.transparent
+      || mesh.unbound,
+      mesh.instances.isEmpty,
+      var plane = waterPlane(mesh) else { return nil }
 
     if !mesh.transparent
     {
@@ -179,7 +210,9 @@ extension Akari.LabFXEngine
       plane.ior = Self.ocean.glassIor
     }
 
-    return WaterSheet(mesh: mesh, plane: plane, needsBed: !mesh.transparent)
+    return WaterSheet(mesh: mesh,
+                      plane: plane,
+                      needsBed: !mesh.transparent)
   }
 
   /// a mesh's corners in world space, along the ground then up
@@ -189,11 +222,15 @@ extension Akari.LabFXEngine
     b.withUnsafeMutableBufferPointer { Pixar.HdAkariPointsBounds(mesh.points, $0.baseAddress!) }
 
     let m = mesh.worldMatrix
-    let up = stageIsZUp ? 2 : 1, across1 = stageIsZUp ? 1 : 2
-    var lo = SIMD3<Float>(repeating: .greatestFiniteMagnitude), hi = -lo
+    let up = stageIsZUp ? 2 : 1
+    let across1 = stageIsZUp ? 1 : 2
+    var lo = SIMD3<Float>(repeating: .greatestFiniteMagnitude)
+    var hi = -lo
     for corner in 0 ..< 8
     {
-      let x = b[corner & 1 == 0 ? 0 : 3], y = b[corner & 2 == 0 ? 1 : 4], z = b[corner & 4 == 0 ? 2 : 5]
+      let x = b[corner & 1 == 0 ? 0 : 3]
+      let y = b[corner & 2 == 0 ? 1 : 4]
+      let z = b[corner & 4 == 0 ? 2 : 5]
       let world = SIMD3(m[0] * x + m[4] * y + m[8] * z + m[12],
                         m[1] * x + m[5] * y + m[9] * z + m[13],
                         m[2] * x + m[6] * y + m[10] * z + m[14])
@@ -206,17 +243,22 @@ extension Akari.LabFXEngine
   }
 
   /// whether ground dips at least half a meter under `plane` across half its width, a sea floor and not a floor
-  func hasBed(_ plane: WaterPlane, except key: UInt64) -> Bool
+  func hasBed(_ plane: WaterPlane,
+              except key: UInt64) -> Bool
   {
     let across = max(plane.hi.x - plane.lo.x, plane.hi.y - plane.lo.y)
     let depth = 0.5 / max(stageMetersPerUnit, 1e-6)
     let box = plane.groundBox
-    var lo = SIMD2<Float>(repeating: .greatestFiniteMagnitude), hi = -lo
+    var lo = SIMD2<Float>(repeating: .greatestFiniteMagnitude)
+    var hi = -lo
 
     // a dome or a backdrop wrapping the scene sinks as far as it is wide, sea floors are shallow next to their sea
     for (other, bed) in waterBeds where other != key
     {
-      let inside = bed.lo.x <= box.hi.x && box.lo.x <= bed.hi.x && bed.lo.y <= box.hi.y && box.lo.y <= bed.hi.y
+      let inside = bed.lo.x <= box.hi.x
+        && box.lo.x <= bed.hi.x
+        && bed.lo.y <= box.hi.y
+        && box.lo.y <= bed.hi.y
       let sinks = bed.lo.z <= plane.level - depth && plane.level - bed.lo.z <= across * 0.25
       guard inside, sinks else { continue }
 
@@ -235,7 +277,9 @@ extension Akari.LabFXEngine
     guard count > 2 else { return nil }
 
     let matrix = mesh.worldMatrix
-    let up = stageIsZUp ? 2 : 1, across0 = 0, across1 = stageIsZUp ? 1 : 2
+    let up = stageIsZUp ? 2 : 1
+    let across0 = 0
+    let across1 = stageIsZUp ? 1 : 2
 
     // the sheet is measured along its own heading, so a turned sea is still a rectangle
     var sheet = WaterPlane(level: 0, lo: .zero, hi: .zero, color: .zero, roughness: 0)
@@ -243,7 +287,8 @@ extension Akari.LabFXEngine
     let length = (heading * heading).sum().squareRoot()
     if length > 1e-6 { sheet.turn = heading / length }
 
-    var lo = SIMD2<Float>(repeating: .greatestFiniteMagnitude), hi = -lo
+    var lo = SIMD2<Float>(repeating: .greatestFiniteMagnitude)
+    var hi = -lo
     var heights = [Float](repeating: 0, count: count)
     for index in 0 ..< count
     {
@@ -264,25 +309,40 @@ extension Akari.LabFXEngine
 
     // the composite shades the whole rectangle, so a winding river or a pond in a big box is not a plane
     let footprint = (hi.x - lo.x) * (hi.y - lo.y)
-    guard footprint > 0, waterCoverage(mesh, across: (across0, across1)) >= footprint * 0.9 else { return nil }
+    guard footprint > 0,
+          waterCoverage(mesh,
+                        across: (across0, across1)) >= footprint * 0.9 else { return nil }
 
-    return WaterPlane(level: heights[count / 2], lo: lo, hi: hi, color: mesh.color, roughness: mesh.roughness,
-                      detail: mesh.points.size(), turn: sheet.turn)
+    return WaterPlane(level: heights[count / 2],
+                      lo: lo,
+                      hi: hi,
+                      color: mesh.color,
+                      roughness: mesh.roughness,
+                      detail: mesh.points.size(),
+                      turn: sheet.turn)
   }
 
   /// the area `mesh` covers seen from above, from up to 65536 of its triangles
-  private func waterCoverage(_ mesh: Akari.Geom.Recorder.RawMesh, across: (Int, Int)) -> Float
+  private func waterCoverage(_ mesh: Akari.Geom.Recorder.RawMesh,
+                             across: (Int, Int)) -> Float
   {
-    let count = mesh.points.size(), triangles = mesh.tris.size()
+    let count = mesh.points.size()
+    let triangles = mesh.tris.size()
     guard triangles > 0 else { return 0 }
 
     let m = mesh.worldMatrix
     let stride = max(1, triangles / 65536)
     var area: Float = 0
-    for index in Swift.stride(from: 0, to: triangles, by: stride)
+    for index in Swift.stride(from: 0,
+                              to: triangles,
+                              by: stride)
     {
       let tri = mesh.tris[index]
-      let corners = [Int(tri[0]), Int(tri[1]), Int(tri[2])]
+      let corners = [
+        Int(tri[0]),
+        Int(tri[1]),
+        Int(tri[2]),
+      ]
       guard corners.allSatisfy({ $0 >= 0 && $0 < count }) else { continue }
 
       let flat = corners.map
@@ -294,14 +354,16 @@ extension Akari.LabFXEngine
         return SIMD2(world[across.0], world[across.1])
       }
 
-      let a = flat[1] - flat[0], b = flat[2] - flat[0]
+      let a = flat[1] - flat[0]
+      let b = flat[2] - flat[0]
       area += abs(a.x * b.y - a.y * b.x) * 0.5
     }
 
     return area * Float(stride)
   }
 
-  func applyTransparency(projection: Akari.Matrix4, view: Akari.Matrix4)
+  func applyTransparency(projection: Akari.Matrix4,
+                         view: Akari.Matrix4)
   {
     transparency.view = view
     transparency.projection = projection
@@ -313,14 +375,28 @@ extension Akari.LabFXEngine
       transparency.passesActive = active
     }
 
-    setVector(.transparency, SIMD4(stageMetersPerUnit, Self.transparencyIOR, 0.6, Float(projection[1, 1])))
+    setVector(.transparency, SIMD4(stageMetersPerUnit,
+                                   Self.transparencyIOR,
+                                   0.6,
+                                   Float(projection[1, 1])))
 
     let plane = water ?? WaterPlane(level: 0, lo: .zero, hi: .zero, color: .zero, roughness: 0)
-    setVector(.water, SIMD4(plane.level, water == nil ? 0 : 1, plane.ior, plane.roughness))
+    setVector(.water, SIMD4(plane.level,
+                            water == nil ? 0 : 1,
+                            plane.ior,
+                            plane.roughness))
     setVector(.waterColor, SIMD4(plane.color, stageMetersPerUnit))
-    setVector(.waterBounds, SIMD4(plane.lo.x, plane.lo.y, plane.hi.x, plane.hi.y))
-    setVector(.waterTurn, SIMD4(plane.turn.x, plane.turn.y, 0, 0))
-    setVector(.waterWaves, SIMD4(Float(transparency.waterTime.truncatingRemainder(dividingBy: 3600)), 0, causticLightSample == nil ? 0 : 1,
+    setVector(.waterBounds, SIMD4(plane.lo.x,
+                                  plane.lo.y,
+                                  plane.hi.x,
+                                  plane.hi.y))
+    setVector(.waterTurn, SIMD4(plane.turn.x,
+                                plane.turn.y,
+                                0,
+                                0))
+    setVector(.waterWaves, SIMD4(Float(transparency.waterTime.truncatingRemainder(dividingBy: 3600)),
+                                 0,
+                                 causticLightSample == nil ? 0 : 1,
                                  plane.fetch * stageMetersPerUnit))
     setMatrix(.waterView, view)
     setMatrix(.waterInvView, view.inverse())
