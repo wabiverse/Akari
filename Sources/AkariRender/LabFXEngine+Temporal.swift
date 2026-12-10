@@ -59,7 +59,6 @@ public extension Akari.LabFXEngine
 
     // a cut starts every history over, since reprojecting the shot before it ghosts that shot over this one until it fades
     let cut = temporal.prevView.map { cameraCut(from: $0, to: camera.view) } ?? false
-    cutThisFrame = cut
     if cut
     {
       ssgi.needsReset = true

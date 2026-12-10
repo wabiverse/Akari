@@ -352,19 +352,6 @@ public extension Akari
                 muted: muted)
       }
 
-      // the time a camera cut spent warming up its new shot doesn't count, so no frames of the shot are skipped and the sound starts over in step
-      if let held = akari?.labfx.warmSeconds, held > 0, let anchor
-      {
-        akari?.labfx.warmSeconds = 0
-        let resumed = anchor.timeCode + direction * max(now - anchor.uptime - held, 0) * rate
-        restart(at: resumed,
-                now: now,
-                epoch: epoch,
-                forward: direction > 0,
-                rate: rate,
-                muted: muted)
-      }
-
       guard let anchor else { return }
 
       var t = anchor.timeCode + direction * (now - anchor.uptime) * rate

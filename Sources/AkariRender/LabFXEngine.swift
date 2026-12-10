@@ -92,15 +92,8 @@ public extension Akari
     /// how many points of each glass light the viewport traces from, 0 only uses the center
     public var viewportCausticSamples = 0
 
-    /// how many local glass lights trace caustics while playback runs, 0 in a final render, which traces them all
-    public var playbackCausticLights = 0
-
     /// counts every change to a frame besides the camera, so a still view starts over after an edit
     public var sceneEdits: UInt64 = 0
-    /// whether this frame's camera jumped to a new shot, which starts every history over
-    public internal(set) var cutThisFrame = false
-    /// seconds spent warming up new shots that playback has not made up for yet
-    public var warmSeconds: Double = 0
     /// the view this frame's gbuffer is drawn with
     var frameView: Akari.Matrix4?
     /// the view the gbuffer on hand was drawn with, the next frame reads its positions back to world space with it

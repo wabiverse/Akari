@@ -255,14 +255,6 @@ extension Kraken
                                 in: 1 ... 64,
                                 step: 1) { "\(Int($0))" }
               Properties.check("Temporal Reprojection", state.binding(for: .temporalAA))
-              Properties.slider("Cut Warm Up",
-                                state.binding(\.cutWarmFrames),
-                                in: 0 ... 8,
-                                step: 1) { "\(Int($0))" }
-              Properties.slider("Max Caustic Lights",
-                                state.binding(\.playbackCausticLights),
-                                in: 1 ... 16,
-                                step: 1) { "\(Int($0))" }
             }
 
             PropertiesPanel("Render", nested: true)

@@ -91,12 +91,6 @@ extension Akari.LabFXEngine
     var glassMapsDrawn = false
     /// whether the glass maps were drawn since the caustic trace last gathered their id ranges
     var glassRangesStale = true
-
-    /// the local lights playback picked to trace, nil when every light traces
-    var playbackCausticTiles: Set<Int>?
-
-    /// the local lights whose reach met the view last frame, so a light coming into view is told from one already there
-    var reachingTiles: Set<Int> = []
     var waterTime: Double = 0
   }
 

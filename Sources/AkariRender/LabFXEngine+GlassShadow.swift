@@ -69,9 +69,6 @@ extension Akari.LabFXEngine
     /// the usdlux shaping the caustics of a local light fall off with
     var emission = Emission()
 
-    /// how much shadowed light a local light puts on screen, playback traces the caustics of the strongest ones
-    var importance: Float = 0
-
     struct Emission
     {
       var axisFocus = SIMD4<Float>(0,
@@ -227,8 +224,7 @@ extension Akari.LabFXEngine
                                  reach: reach,
                                  strength: SIMD4(strength, lightReach),
                                  shape: Self.shape(light),
-                                 emission: Self.emission(light),
-                                 importance: slot < pointLights.slots.count ? pointLights.importance[pointLights.slots[slot]] ?? 0 : 0))
+                                 emission: Self.emission(light)))
         slots |= 1 << UInt32(slot)
       }
     }
@@ -245,29 +241,7 @@ extension Akari.LabFXEngine
 
     // a local light's caustics fade to nothing at its reach, so one whose reach misses the view adds nothing to any pixel
     let local = frames.filter { $0.tile != Atlas.sunTile }
-    let reaching = Set(local.filter { reachesView($0) }.map(\.tile))
-    let entered = reaching.subtracting(transparency.reachingTiles)
-    transparency.reachingTiles = reaching
-    var seen = reaching
-
-    // playback traces only the lights lighting the view most, picked when playback starts and again on the frame after a cut
-    // in between a picked light keeps its caustics while it reaches the view and only a light just coming into view takes a free place
-    let limit = isPlaying
-      && !isFinalRender
-      && causticLightSample == nil ? playbackCausticLights : 0
-    if limit > 0
-    {
-      let picks = temporal.sinceReset == 0 ? nil : transparency.playbackCausticTiles
-      let kept = picks.map { $0.intersection(reaching) } ?? []
-      let candidates = picks == nil ? reaching : entered.subtracting(kept)
-      let ranked = local.filter { candidates.contains($0.tile) }.sorted { $0.importance > $1.importance }
-      seen = kept.union(ranked.prefix(max(limit - kept.count, 0)).map(\.tile))
-      transparency.playbackCausticTiles = seen
-    }
-    else
-    {
-      transparency.playbackCausticTiles = nil
-    }
+    var seen = Set(local.filter { reachesView($0) }.map(\.tile))
     if hasSun { seen.insert(Atlas.sunTile) }
 
     // the glass maps are drawn from each light, so a moving camera keeps them until the glass, a light or a material changes
