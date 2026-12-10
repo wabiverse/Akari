@@ -57,11 +57,27 @@ extension Akari.LabFXEngine
     fileprivate enum Kernel: Akari.ComputeKernelName
     {
       case trace
+      case ranges
 
       static let label = "glass"
-      var glsl: String { "" }
-      var msl: String { GlassCaustics.traceMSL }
-      var threadgroup: SIMD3<Int> { SIMD3(64, 1, 1) }
+      var glsl: String
+      {
+        ""
+      }
+
+      var msl: String
+      {
+        switch self
+        {
+          case .trace: GlassCaustics.traceMSL
+          case .ranges: GlassCaustics.rangesMSL
+        }
+      }
+
+      var threadgroup: SIMD3<Int>
+      {
+        SIMD3(64, 1, 1)
+      }
     }
 
     private var kernels = Akari.ComputeKernels<Kernel>()
@@ -73,14 +89,45 @@ extension Akari.LabFXEngine
     private var traced: Set<Int> = []
     private var failed = false
     private var frame: UInt32 = 0
+    /// the lowest and highest glass id in either glass layer over each block of the atlas, so a ray skips the blocks with no other glass
+    private var ranges: GLuint = 0
 
-    static var bundleCount: Int { grid * grid }
+    /// texels on a side of each block of the glass id ranges
+    static let rangeBlock = 8
+    static let rangeWidth = Akari.RenderGraph.GlassAtlas.width / rangeBlock
+    static let rangeHeight = Akari.RenderGraph.GlassAtlas.height / rangeBlock
+
+    static var bundleCount: Int
+    {
+      grid * grid
+    }
+
+    /// gathers each block's glass id range from the glass maps just drawn, once per redraw of the maps
+    func buildRanges(_ textures: GlassTextures)
+    {
+      guard prepare(), textures.near.normal != 0, textures.behindNear.normal != 0 else { return }
+
+      if ranges == 0
+      {
+        ranges = gl.createBuffer(usage: LGL_BUFFER_COMPUTE_READ | LGL_BUFFER_COMPUTE_WRITE,
+                                 sizeBytes: GLsizei(Self.rangeWidth * Self.rangeHeight * MemoryLayout<SIMD2<Float>>.size))
+      }
+      guard ranges != 0 else { return }
+
+      let kernel = kernels[.ranges]
+      kernel.bind(ranges)
+      kernel.sample(textures.near.normal, at: 0)
+      kernel.sample(textures.behindNear.normal, at: 1)
+      kernel.dispatch((Self.rangeWidth * Self.rangeHeight + 63) / 64)
+    }
 
     func precompileShaders()
     {
       guard kernels.isEmpty, !failed else { return }
       kernels = .precompile()
-      meshShader = Akari.ShaderSource.shader("akari-glass-mesh", msl: Self.meshMSL, owner: self)
+      meshShader = Akari.ShaderSource.shader("akari-glass-mesh",
+                                             msl: Self.meshMSL,
+                                             owner: self)
       { owner, fresh in
         defer { owner.meshShader = fresh }
         return owner.meshShader
@@ -127,16 +174,30 @@ extension Akari.LabFXEngine
     }
 
     /// traces a glass light's rays into its ray buffer
-    func trace(_ glass: GlassFrame, camera: (view: Akari.Matrix4, projection: Akari.Matrix4), textures: GlassTextures,
-               screen: SIMD2<Float>, ior: Float, sample: (point: SIMD2<Float>, spread: Float)?, water: Water)
+    func trace(_ glass: GlassFrame,
+               camera: (view: Akari.Matrix4, projection: Akari.Matrix4),
+               textures: GlassTextures,
+               screen: SIMD2<Float>,
+               ior: Float,
+               sample: (point: SIMD2<Float>, spread: Float)?,
+               water: Water)
     {
       let (near, far, transmit, gbuffer) = (textures.near, textures.far, textures.transmit, textures.gbuffer)
       let (behindNear, behindFar) = (textures.behindNear, textures.behindFar)
       guard
         prepare(),
-        near.surface != 0, near.normal != 0, far.surface != 0, far.normal != 0, transmit.near != 0, transmit.behind != 0,
-        behindNear.surface != 0, behindNear.normal != 0, behindFar.surface != 0, behindFar.normal != 0,
-        gbuffer.position != 0, gbuffer.normal != 0
+        near.surface != 0,
+        near.normal != 0,
+        far.surface != 0,
+        far.normal != 0,
+        transmit.near != 0,
+        transmit.behind != 0,
+        behindNear.surface != 0,
+        behindNear.normal != 0,
+        behindFar.surface != 0,
+        behindFar.normal != 0,
+        gbuffer.position != 0,
+        gbuffer.normal != 0
       else { return }
 
       if bundles[glass.tile] == nil
@@ -145,7 +206,7 @@ extension Akari.LabFXEngine
                                               sizeBytes: GLsizei(Self.bundleCount * Self.bundleBytes))
       }
 
-      guard let buffer = bundles[glass.tile], buffer != 0 else { return }
+      guard let buffer = bundles[glass.tile], buffer != 0, ranges != 0 else { return }
       let origin = SIMD2<Float>(Akari.RenderGraph.GlassAtlas.origin(glass.tile))
       let tile = Float(Akari.RenderGraph.GlassAtlas.tile)
       let kernel = kernels[.trace]
@@ -155,21 +216,47 @@ extension Akari.LabFXEngine
       kernel.set(.view, camera.view)
       kernel.set(.proj, camera.projection)
       kernel.set(.glassLight, glass.light)
-      kernel.set(.params, SIMD4<Float>(Float(Self.grid), ior, Float(frame % 4096), glass.size))
-      kernel.set(.march, SIMD4<Float>(glass.reach, 48, screen.x, screen.y))
-      kernel.set(.tile, SIMD4<Float>(origin.x, origin.y, tile, tile))
+      kernel.set(.params, SIMD4<Float>(Float(Self.grid),
+                                       ior,
+                                       Float(frame % 4096),
+                                       glass.size))
+      kernel.set(.march, SIMD4<Float>(glass.reach,
+                                      48,
+                                      screen.x,
+                                      screen.y))
+      kernel.set(.tile, SIMD4<Float>(origin.x,
+                                     origin.y,
+                                     tile,
+                                     tile))
       kernel.set(.glassShapeX, glass.shape.x)
       kernel.set(.glassShapeY, glass.shape.y)
       kernel.set(.glassInverse, glass.matrix.inverse())
-      kernel.set(.glassLightSample, Self.lightSample(sample, round: glass.light.w < 0.5 || glass.shape.x.x == 0 && glass.shape.x.y == 0 && glass.shape.x.z == 0))
+      kernel.set(.glassLightSample, Self.lightSample(sample,
+                                                     round: glass.light.w < 0.5
+                                                       || glass.shape.x.x == 0 && glass.shape.x.y == 0 && glass.shape.x.z == 0))
       kernel.set(.glassWater, water.plane)
       kernel.set(.glassWaterBounds, water.bounds)
       kernel.set(.glassWaterWaves, water.waves)
       kernel.set(.waterOcean, water.ocean)
       kernel.set(.glassWaterTurn, water.turn)
-      kernel.bind(buffer)
-      let maps = [near.surface, near.normal, far.surface, far.normal, transmit.near, gbuffer.position, gbuffer.normal,
-                  behindNear.surface, behindNear.normal, behindFar.surface, behindFar.normal, transmit.behind] + water.tiles
+      kernel.set(.glassAxisFocus, glass.emission.axisFocus)
+      kernel.set(.glassTintCutoff, glass.emission.tintCutoff)
+      kernel.set(.glassEdge, glass.emission.edge)
+      kernel.bind(buffer, ranges)
+      let maps = [
+        near.surface,
+        near.normal,
+        far.surface,
+        far.normal,
+        transmit.near,
+        gbuffer.position,
+        gbuffer.normal,
+        behindNear.surface,
+        behindNear.normal,
+        behindFar.surface,
+        behindFar.normal,
+        transmit.behind,
+      ] + water.tiles
       for (index, texture) in maps.enumerated()
       {
         kernel.sample(texture, at: index)
@@ -180,7 +267,8 @@ extension Akari.LabFXEngine
     }
 
     /// the point on the light a trace starts from and how much of the light's size still softens it
-    private static func lightSample(_ sample: (point: SIMD2<Float>, spread: Float)?, round: Bool) -> SIMD4<Float>
+    private static func lightSample(_ sample: (point: SIMD2<Float>, spread: Float)?,
+                                    round: Bool) -> SIMD4<Float>
     {
       guard let sample else { return SIMD4(0, 0, 1, 0) }
 
@@ -189,16 +277,24 @@ extension Akari.LabFXEngine
       {
         let radius = sample.point.x.squareRoot() / 0.886
         let angle = 2 * Float.pi * sample.point.y
-        return SIMD4(radius * cos(angle), radius * sin(angle), sample.spread, 1)
+        return SIMD4(radius * cos(angle),
+                     radius * sin(angle),
+                     sample.spread,
+                     1)
       }
 
       let square = sample.point * 2 - 1
-      return SIMD4(square.x, square.y, sample.spread, 1)
+      return SIMD4(square.x,
+                   square.y,
+                   sample.spread,
+                   1)
     }
 
     /// draws a glass light's traced grid as triangles into the caustic texture the current pass adds to.
-    func splat(_ glass: GlassFrame, camera: (view: Akari.Matrix4, projection: Akari.Matrix4),
-               gbuffer: (position: GLuint, normal: GLuint), size: SIMD2<Float>)
+    func splat(_ glass: GlassFrame,
+               camera: (view: Akari.Matrix4, projection: Akari.Matrix4),
+               gbuffer: (position: GLuint, normal: GLuint),
+               size: SIMD2<Float>)
     {
       // whatever rays this light has, traced this frame or standing by from the frame that last needed to.
       guard let buffer = bundles[glass.tile], ensureCells() else { return }
@@ -208,11 +304,20 @@ extension Akari.LabFXEngine
       gl.setShaderUniform(meshShader, .glassLight, glass.light)
 
       // a triangle stretched much past the glass's size spans a gap between surfaces rather than lying on one.
-      gl.setShaderUniform(meshShader, .params, SIMD4<Float>(size.x, size.y, glass.reach * 0.15, Float(Self.grid)))
+      gl.setShaderUniform(meshShader, .params, SIMD4<Float>(size.x,
+                                                            size.y,
+                                                            glass.reach * 0.15,
+                                                            Float(Self.grid)))
       gl.setShaderUniform(meshShader, .strength, glass.strength)
-      gl.setShaderVertexBuffer(meshShader, index: 5, buffer: buffer)
-      gl.setShaderImageArgument(meshShader, bufferIndex: 5, texture: gbuffer.position)
-      gl.setShaderImageArgument(meshShader, bufferIndex: 6, texture: gbuffer.normal)
+      gl.setShaderVertexBuffer(meshShader,
+                               index: 5,
+                               buffer: buffer)
+      gl.setShaderImageArgument(meshShader,
+                                bufferIndex: 5,
+                                texture: gbuffer.position)
+      gl.setShaderImageArgument(meshShader,
+                                bufferIndex: 6,
+                                texture: gbuffer.normal)
 
       let stride = GLsizei(Akari.Geom.Batch.vertexStride)
       let floatBytes = MemoryLayout<Float>.stride
@@ -221,11 +326,24 @@ extension Akari.LabFXEngine
       gl.enableClientState(GL_COLOR_ARRAY)
       gl.enableClientState(GL_TEXTURE_COORD_ARRAY)
       gl.enableClientState(GL_NORMAL_ARRAY)
-      gl.vertexPointer(size: 4, type: GL_FLOAT, stride: stride, pointer: .init(bitPattern: 0))
-      gl.colorPointer(size: 4, type: GL_FLOAT, stride: stride, pointer: .init(bitPattern: 4 * floatBytes))
-      gl.texCoordPointer(size: 2, type: GL_FLOAT, stride: stride, pointer: .init(bitPattern: 8 * floatBytes))
-      gl.normalPointer(type: GL_FLOAT, stride: stride, pointer: .init(bitPattern: 10 * floatBytes))
-      gl.drawArrays(mode: GL_TRIANGLES, first: 0, count: GLsizei(Self.bundleCount * Self.cellVertices))
+      gl.vertexPointer(size: 4,
+                       type: GL_FLOAT,
+                       stride: stride,
+                       pointer: .init(bitPattern: 0))
+      gl.colorPointer(size: 4,
+                      type: GL_FLOAT,
+                      stride: stride,
+                      pointer: .init(bitPattern: 4 * floatBytes))
+      gl.texCoordPointer(size: 2,
+                         type: GL_FLOAT,
+                         stride: stride,
+                         pointer: .init(bitPattern: 8 * floatBytes))
+      gl.normalPointer(type: GL_FLOAT,
+                       stride: stride,
+                       pointer: .init(bitPattern: 10 * floatBytes))
+      gl.drawArrays(mode: GL_TRIANGLES,
+                    first: 0,
+                    count: GLsizei(Self.bundleCount * Self.cellVertices))
       gl.disableClientState(GL_NORMAL_ARRAY)
       gl.disableClientState(GL_TEXTURE_COORD_ARRAY)
       gl.disableClientState(GL_COLOR_ARRAY)
@@ -256,7 +374,10 @@ extension Akari.LabFXEngine
     /// drops the rays traced through the scene that was shown before
     func forgetRays()
     {
-      for buffer in bundles.values where buffer != 0 { gl.deleteBuffer(buffer) }
+      for buffer in bundles.values where buffer != 0
+      {
+        gl.deleteBuffer(buffer)
+      }
       bundles = [:]
       traced = []
     }
@@ -266,9 +387,16 @@ extension Akari.LabFXEngine
       kernels.release()
       if meshShader != 0 { gl.deleteShader(meshShader) }
       meshShader = 0
-      for buffer in Array(bundles.values) + [cells] where buffer != 0 { gl.deleteBuffer(buffer) }
+      for buffer in Array(bundles.values) + [
+        cells,
+        ranges,
+      ] where buffer != 0
+      {
+        gl.deleteBuffer(buffer)
+      }
       bundles = [:]
       cells = 0
+      ranges = 0
       traced = []
     }
 
@@ -299,6 +427,9 @@ extension Akari.LabFXEngine
         float4 waterWaves;
         float4 waterOcean;
         float4 waterTurn;
+        float4 axisFocus;
+        float4 tintCutoff;
+        float4 edge;
       };
 
       struct Bundle
@@ -324,6 +455,7 @@ extension Akari.LabFXEngine
         texture2d<float> behindFarNormal;
         texture2d<float> transmit;
         texture2d<float> transmitBehind;
+        const device float2* ranges;
       };
 
       // distance from the light, along it for the sun.
@@ -589,6 +721,16 @@ extension Akari.LabFXEngine
           float qd = lightDistance(q, u.light);
           float4 cq = u.glassMatrix * float4(q, 1.0);
           int2 base = int2(floor((cq.xy / max(cq.w, 1e-6) * 0.5 + 0.5) * float2(mapSize) - 0.5));
+
+          // a block holding no glass, or only this one, has nothing for the texels below to find
+          uint2 block = (origin + uint2(clamp(base, int2(0), int2(mapSize) - 1))) / \#(rangeBlock);
+          float2 range = maps.ranges[block.y * \#(rangeWidth) + block.x];
+          if (range.y < 0.5 || (range.x == range.y && abs(range.x - id) < 0.5)) {
+            frontOf = 0.0;
+            before = d;
+            continue;
+          }
+
           float ahead = 0.0;
           for (int l = 0; l < 8; ++l) {
             t = origin + uint2(clamp(base + int2((l >> 1) & 1, l >> 2), int2(0), int2(mapSize) - 1));
@@ -728,6 +870,7 @@ extension Akari.LabFXEngine
 
       kernel void compute_main(constant U& u [[buffer(0)]],
                                device Bundle* bundles [[buffer(1)]],
+                               const device float2* ranges [[buffer(2)]],
                                texture2d<float> nearMap [[texture(0)]],
                                texture2d<float> nearNormal [[texture(1)]],
                                texture2d<float> farMap [[texture(2)]],
@@ -773,7 +916,7 @@ extension Akari.LabFXEngine
         float thickness = farMap.read(texel).r - near.w;
         if (thickness <= 1e-4 * max(abs(near.w), 1.0)) thickness = 0.0;
         Maps maps = { nearMap, nearNormal, farMap, farNormal, positions, normals, behindNear, behindNearNormal, behindFar, behindFarNormal,
-                      transmitMap, transmitBehind };
+                      transmitMap, transmitBehind, ranges };
         float glass = n0.w;
 
         // the light's center and how far its width and height reach across the glass, a square as big as the disc for the sun
@@ -862,9 +1005,24 @@ extension Akari.LabFXEngine
 
         // the light a grid cell carries, its solid angle or for the sun its cross section, through all the glass it crossed
         float carried = (cell2 / length(row0)) * (cell2 / length(row1));
+        float3 emitted = float3(1.0);
         if (u.light.w > 0.5) {
           float facing = max(dot(incident, forward), 0.1);
           carried *= facing * facing * facing;
+
+          // the light's usdlux shaping toward this ray, the same falloff and cone the lighting pass shades with
+          float cosOff = clamp(dot(u.axisFocus.xyz, incident), -1.0, 1.0);
+          float3 shaping = float3(1.0);
+          if (u.axisFocus.w > 0.0) shaping = mix(u.tintCutoff.rgb, float3(1.0), pow(abs(cosOff), u.axisFocus.w));
+          if (u.tintCutoff.w < 3.14159) {
+            float off = acos(cosOff);
+            shaping *= off > u.tintCutoff.w ? 0.0
+                     : u.edge.x < u.tintCutoff.w ? 1.0 - smoothstep(u.edge.x, u.tintCutoff.w, off) : 1.0;
+          }
+
+          // a rect or disc emits from its front face only, falling off with the cosine like any flat emitter
+          if (u.edge.y > 0.5) shaping *= max(cosOff, 0.0);
+          emitted = shaping;
         }
         float3 tint = exp(-(transmitMap.read(texel).rgb + depth));
 
@@ -872,9 +1030,44 @@ extension Akari.LabFXEngine
         WaterOcean ocean = { ocean0, ocean1, ocean2, u.waterOcean };
         float water = waterAbove(u, ocean, entry, incident);
         bundle.hit = float4(hit, 1.0);
-        bundle.power = float4(tint * carried * kept * water, 0.0);
+        bundle.power = float4(tint * emitted * carried * kept * water, 0.0);
         bundle.normal = float4(normalize(normals.read(landedPixel).xyz), 0.0);
         bundles[id] = bundle;
+      }
+      """#
+
+    /// one thread per block of the atlas, the lowest and highest glass id over its texels and the next one over in either glass layer, 0 for none
+    fileprivate static let rangesMSL = #"""
+      #include <metal_stdlib>
+      using namespace metal;
+
+      kernel void compute_main(device float2* ranges [[buffer(1)]],
+                               texture2d<float> nearNormal [[texture(0)]],
+                               texture2d<float> behindNearNormal [[texture(1)]],
+                               uint id [[thread_position_in_grid]])
+      {
+        const uint block = \#(rangeBlock);
+        const uint width = \#(rangeWidth);
+        if (id >= width * \#(rangeHeight)) return;
+
+        uint2 start = uint2(id % width, id / width) * block;
+        uint2 last = uint2(nearNormal.get_width(), nearNormal.get_height()) - 1;
+        float lo = 0.0;
+        float hi = 0.0;
+        bool any = false;
+        for (uint y = 0; y <= block; ++y) {
+          for (uint x = 0; x <= block; ++x) {
+            uint2 t = min(start + uint2(x, y), last);
+            float ids[2] = { nearNormal.read(t).w, behindNearNormal.read(t).w };
+            for (int l = 0; l < 2; ++l) {
+              if (!(ids[l] >= 0.5)) continue;
+              lo = any ? min(lo, ids[l]) : ids[l];
+              hi = any ? max(hi, ids[l]) : ids[l];
+              any = true;
+            }
+          }
+        }
+        ranges[id] = float2(lo, hi);
       }
       """#
 
@@ -1162,21 +1355,46 @@ extension Akari.LabFXEngine
   var glassWater: GlassCaustics.Water
   {
     guard let water else { return GlassCaustics.Water() }
-    return GlassCaustics.Water(plane: SIMD4(water.level, stageMetersPerUnit, water.ior, 1),
-                               bounds: SIMD4(water.lo.x, water.lo.y, water.hi.x, water.hi.y),
-                               waves: SIMD4(Float(transparency.waterTime.truncatingRemainder(dividingBy: 3600)), stageIsZUp ? 1 : 0,
-                                            causticLightSample == nil ? 0 : 1, water.fetch * stageMetersPerUnit),
-                                 ocean: oceanState, turn: SIMD4(water.turn.x, water.turn.y, 0, 0), tiles: ocean.tiles)
+    return GlassCaustics.Water(plane: SIMD4(water.level,
+                                            stageMetersPerUnit,
+                                            water.ior,
+                                            1),
+                               bounds: SIMD4(water.lo.x,
+                                             water.lo.y,
+                                             water.hi.x,
+                                             water.hi.y),
+                               waves: SIMD4(Float(transparency.waterTime.truncatingRemainder(dividingBy: 3600)),
+                                            stageIsZUp ? 1 : 0,
+                                            causticLightSample == nil ? 0 : 1,
+                                            water.fetch * stageMetersPerUnit),
+                               ocean: oceanState,
+                               turn: SIMD4(water.turn.x,
+                                           water.turn.y,
+                                           0,
+                                           0),
+                               tiles: ocean.tiles)
   }
 
   /// traces the sun's bundles, or every local light's.
   fileprivate func traceGlass(sun: Bool)
   {
-    for glass in transparency.glass where (glass.tile == Akari.RenderGraph.GlassAtlas.sunTile) == sun
+    // the id ranges follow the glass maps, gathered once after each redraw before the first trace reads them
+    if transparency.glassRangesStale
     {
-      glassCaustics.trace(glass, camera: (transparency.view, transparency.projection), textures: transparency.glassTextures,
-                          screen: SIMD2(Float(sizes.render.width), Float(sizes.render.height)), ior: Self.transparencyIOR,
-                          sample: causticLightSample ?? transparency.walkSample, water: glassWater)
+      glassCaustics.buildRanges(transparency.glassTextures)
+      transparency.glassRangesStale = false
+    }
+
+    for glass in transparency.glass where (glass.tile == Akari.RenderGraph.GlassAtlas.sunTile) == sun
+      && (sun || transparency.tracedTiles.contains(glass.tile))
+    {
+      glassCaustics.trace(glass,
+                          camera: (transparency.view, transparency.projection),
+                          textures: transparency.glassTextures,
+                          screen: SIMD2(Float(sizes.render.width), Float(sizes.render.height)),
+                          ior: Self.transparencyIOR,
+                          sample: causticLightSample ?? transparency.walkSample,
+                          water: glassWater)
     }
   }
 
@@ -1184,9 +1402,12 @@ extension Akari.LabFXEngine
   fileprivate func splatGlass(sun: Bool)
   {
     for glass in transparency.glass where (glass.tile == Akari.RenderGraph.GlassAtlas.sunTile) == sun
+      && (sun || transparency.splatTiles.contains(glass.tile))
     {
       // the caustic textures are half the render's size, and the splat works in their pixels.
-      glassCaustics.splat(glass, camera: (transparency.view, transparency.projection), gbuffer: transparency.glassTextures.gbuffer,
+      glassCaustics.splat(glass,
+                          camera: (transparency.view, transparency.projection),
+                          gbuffer: transparency.glassTextures.gbuffer,
                           size: SIMD2(Float(sizes.half.width), Float(sizes.half.height)))
     }
   }
@@ -1194,10 +1415,18 @@ extension Akari.LabFXEngine
   func attachGlassCaustics()
   {
     let userdata = Unmanaged.passUnretained(self).toOpaque()
-    runtime.setPassCallback(.traceGlassSun, callback: akariTraceGlassSun, userdata: userdata)
-    runtime.setPassCallback(.traceGlassLocal, callback: akariTraceGlassLocal, userdata: userdata)
-    runtime.setPassCallback(.splatGlassSun, callback: akariSplatGlassSun, userdata: userdata)
-    runtime.setPassCallback(.splatGlassLocal, callback: akariSplatGlassLocal, userdata: userdata)
+    runtime.setPassCallback(.traceGlassSun,
+                            callback: akariTraceGlassSun,
+                            userdata: userdata)
+    runtime.setPassCallback(.traceGlassLocal,
+                            callback: akariTraceGlassLocal,
+                            userdata: userdata)
+    runtime.setPassCallback(.splatGlassSun,
+                            callback: akariSplatGlassSun,
+                            userdata: userdata)
+    runtime.setPassCallback(.splatGlassLocal,
+                            callback: akariSplatGlassLocal,
+                            userdata: userdata)
   }
 }
 
@@ -1207,22 +1436,30 @@ private func engine(_ userdata: UnsafeMutableRawPointer?) -> Akari.LabFXEngine?
   userdata.map { Unmanaged<Akari.LabFXEngine>.fromOpaque($0).takeUnretainedValue() }
 }
 
-private func akariTraceGlassSun(_ userdata: UnsafeMutableRawPointer?, _: Int32, _: Int32)
+private func akariTraceGlassSun(_ userdata: UnsafeMutableRawPointer?,
+                                _: Int32,
+                                _: Int32)
 {
   engine(userdata)?.traceGlass(sun: true)
 }
 
-private func akariTraceGlassLocal(_ userdata: UnsafeMutableRawPointer?, _: Int32, _: Int32)
+private func akariTraceGlassLocal(_ userdata: UnsafeMutableRawPointer?,
+                                  _: Int32,
+                                  _: Int32)
 {
   engine(userdata)?.traceGlass(sun: false)
 }
 
-private func akariSplatGlassSun(_ userdata: UnsafeMutableRawPointer?, _: Int32, _: Int32)
+private func akariSplatGlassSun(_ userdata: UnsafeMutableRawPointer?,
+                                _: Int32,
+                                _: Int32)
 {
   engine(userdata)?.splatGlass(sun: true)
 }
 
-private func akariSplatGlassLocal(_ userdata: UnsafeMutableRawPointer?, _: Int32, _: Int32)
+private func akariSplatGlassLocal(_ userdata: UnsafeMutableRawPointer?,
+                                  _: Int32,
+                                  _: Int32)
 {
   engine(userdata)?.splatGlass(sun: false)
 }

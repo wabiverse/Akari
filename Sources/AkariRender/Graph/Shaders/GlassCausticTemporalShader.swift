@@ -61,6 +61,7 @@ extension Akari.RenderGraph
       Uniforms.causticSoft
       Uniforms.invProj
       Uniforms.frameIndex
+      Uniforms.taaJitter
     }
 
     // blends the jittered caustics over frames along each pixel's motion so they don't flicker, final renders keep no history
@@ -101,7 +102,7 @@ extension Akari.RenderGraph
 
         // caustics keep ten frames or more since they stay on surfaces the reprojection follows
         // a still view averages its samples evenly and then holds the result
-        float alpha = u_glass.w != 0.0 ? max(u_glass.w, 0.0) : clamp(u_taa.z, 0.05, 0.1);
+        float alpha = u_glass.w != 0.0 ? max(u_glass.w, 0.0) : max(clamp(u_taa.z, 0.05, 0.1), u_taaJitter.z);
         o_glassSunCausticAccum_texture = vec4(causticHistory(u_glassSunCaustic_texture, u_glassSunCausticHistory_texture,
                                                              pixel, size, prevUV, fresh, alpha), depth);
         o_glassLocalCausticAccum_texture = vec4(causticHistory(u_glassLocalCaustic_texture, u_glassLocalCausticHistory_texture,
@@ -207,7 +208,7 @@ extension Akari.RenderGraph
 
         // caustics keep ten frames or more since they stay on surfaces the reprojection follows
         // a still view averages its samples evenly and then holds the result
-        float alpha = u_glass.w != 0.0 ? max(u_glass.w, 0.0) : clamp(u_taa.z, 0.05, 0.1);
+        float alpha = u_glass.w != 0.0 ? max(u_glass.w, 0.0) : max(clamp(u_taa.z, 0.05, 0.1), u_taaJitter.z);
         o_glassSunCausticAccum_texture = float4(causticHistory(sun, u_glassSunCausticHistory_texture,
                                                                u_glassSunCausticHistory_texture_smp, prevUV, fresh, alpha), depth);
         o_glassLocalCausticAccum_texture = float4(causticHistory(local, u_glassLocalCausticHistory_texture,

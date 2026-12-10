@@ -51,7 +51,7 @@ extension Akari.RenderGraph
     {
       Uniforms.iblTint
       Uniforms.frameIndex
-      Sampler(ColorBuffer.`final`)
+      Sampler(ColorBuffer.final)
       Sampler(TransparentAccumBuffer.tColor)
       Sampler(TransparentAccumBuffer.tReflect)
       Sampler(TransparentAccumBuffer.tTransmit)
@@ -59,6 +59,9 @@ extension Akari.RenderGraph
       Sampler(TransparentAccumBuffer.tDepth)
       Sampler(GBuffer.position)
       Sampler(GBuffer.normal)
+      Sampler(GBuffer.diffuse)
+      Sampler(GBuffer.material)
+      Sampler(GBuffer.specular)
       Sampler(PrefilteredBuffer.prefiltered, .samplerCube)
       Samplers.domeMap
       Uniforms.domeEnabled
@@ -91,6 +94,7 @@ extension Akari.RenderGraph
       Uniforms.zUp
       Uniforms.transparency
       Uniforms.glass
+      Uniforms.throughGlass
       Samplers.probeSphere
       Samplers.probeInfo
       Uniforms.probeGridMin
@@ -118,7 +122,11 @@ extension Akari.RenderGraph
       }
       """#
 
-    var fragmentMSL: String { ShaderLibrary.cameraMSL + "\n" + ShaderLibrary.probeSphereMSL + "\n" + ShaderLibrary.waterMSL + "\n" + ShaderLibrary.sunVisibilityMSL + "\n" + Self.lensMSL + "\n" + mainMSL }
+    var fragmentMSL: String
+    {
+      ShaderLibrary.cameraMSL + "\n" + ShaderLibrary.probeSphereMSL + "\n" + ShaderLibrary.waterMSL + "\n" + ShaderLibrary.sunVisibilityMSL + "\n"
+        + ShaderLibrary.lightShapingMSL + "\n" + Self.lensMSL + "\n" + mainMSL
+    }
 
     /// traces a view ray through glass and its reflection
     static let lensMSL = #"""
@@ -133,6 +141,19 @@ extension Akari.RenderGraph
       static bool onScreen(float2 pixel, float2 size)
       {
         return all(pixel >= 0.0) && all(pixel < size);
+      }
+
+      // whether an opaque surface on screen stands in front of an eye space point, a light shut inside a box never shows
+      static bool opaqueBefore(float3 p, float4x4 proj, float2 size, bool flipY, texture2d<float> position, texture2d<float> normal)
+      {
+        if (p.z > -1e-3) return false;
+
+        float2 pixel = lensPixel(p, proj, size, flipY);
+        if (!onScreen(pixel, size)) return false;
+
+        float2 positionSize = float2(position.get_width(), position.get_height());
+        uint2 at = uint2(clamp(pixel / size * positionSize, float2(0.0), positionSize - 1.0));
+        return normal.read(at).a >= 0.5 && position.read(at).z > p.z + 0.01 * abs(p.z);
       }
 
       // how far to trust a ray's spot on screen, less the farther past the screen's edge it landed
@@ -199,24 +220,95 @@ extension Akari.RenderGraph
         float nearest = 1e30;
 
         for (int i = 0; i < count; ++i) {
+          // every ray here came through glass, which a light hidden from refraction never shows in
+          if (lights.read(uint2(5, i)).w > 0.5) continue;
+
           float4 posIntensity = lights.read(uint2(0, i));
           float4 colorRadius = lights.read(uint2(1, i));
-          if (colorRadius.w <= 0.0) continue;
-
+          float4 tube = lights.read(uint2(3, i));
           float3 offset = from - posIntensity.xyz;
-          float b = dot(offset, toward);
-          float disc = b * b - (dot(offset, offset) - colorRadius.w * colorRadius.w);
-          if (disc < 0.0) continue;
+          float t = -1.0;
 
-          float t = -b - sqrt(disc);
+          if (tube.w < 0.0) {
+            // a rect is hit on its own face, lit only from its front unless it is double sided
+            float3 hx = tube.xyz, hy = lights.read(uint2(4, i)).xyz;
+            float3 nL = cross(hx, hy);
+            float facing = dot(nL, toward);
+            if (abs(facing) < 1e-8 || (facing < 0.0 && lights.read(uint2(5, i)).z < 0.5)) continue;
+
+            t = -dot(nL, offset) / facing;
+            float3 hit = offset + toward * t;
+            if (abs(dot(hit, hx)) > dot(hx, hx) || abs(dot(hit, hy)) > dot(hy, hy)) continue;
+          } else {
+            if (colorRadius.w <= 0.0) continue;
+
+            float b = dot(offset, toward);
+            float disc = b * b - (dot(offset, offset) - colorRadius.w * colorRadius.w);
+            if (disc < 0.0) continue;
+            t = -b - sqrt(disc);
+          }
+
           if (t <= 0.0 || t >= nearest) continue;
 
+          // a light hidden from the camera still shows through glass, its usdlux shaping toward the ray as it lights the scene
           nearest = t;
-          radiance = colorRadius.rgb * posIntensity.w;
+          radiance = colorRadius.rgb * posIntensity.w * lightShaping(lights, i, -toward);
         }
 
         distance = nearest;
         return nearest < 1e30;
+      }
+
+      // what a smooth metal a bent view ray lands on mirrors of the lights along that ray, its gloss spreads each light wider at the same power
+      static float3 lensMirror(float3 incoming,
+                               float3 at,
+                               float3 normal,
+                               float2 material,
+                               float3 baseColor,
+                               float3 specular,
+                               float4x4 invView,
+                               int count,
+                               texture2d<float> lights)
+      {
+        float metallic = material.g;
+        if (metallic < 0.5 || material.r > 0.5) return float3(0.0);
+
+        float3 n = normalize(normal);
+        float cosIn = -dot(incoming, n);
+        if (cosIn <= 0.0) return float3(0.0);
+
+        float3 bounce = reflect(incoming, n);
+        float3 from = (invView * float4(at + n * (0.002 * abs(at.z)), 1.0)).xyz;
+        float3 toward = normalize((invView * float4(bounce, 0.0)).xyz);
+        float roughness = material.r * material.r;
+        float3 f0 = mix(specular, baseColor, metallic);
+        float3 fresnel = f0 + (1.0 - f0) * pow(1.0 - cosIn, 5.0);
+
+        float3 mirrored = float3(0.0);
+        for (int i = 0; i < count; ++i) {
+          if (lights.read(uint2(5, i)).w > 0.5) continue;
+
+          float4 posIntensity = lights.read(uint2(0, i));
+          float4 colorRadius = lights.read(uint2(1, i));
+          if (colorRadius.w <= 0.0) continue;
+
+          float3 offset = posIntensity.xyz - from;
+          float along = dot(offset, toward);
+          if (along <= 0.0) continue;
+
+          // the light fades from its own radius out to the spread, which holds the same power as its sharp disc
+          float radius = colorRadius.w;
+          float spread = radius + along * roughness;
+          float miss = length(offset - toward * along);
+          if (miss >= spread) continue;
+
+          float edge = spread > radius * 1.001 ? 1.0 - smoothstep(radius, spread, miss) : 1.0;
+          float keep = 3.0 * radius * radius / (radius * radius + radius * spread + spread * spread);
+          float3 shaping = lightShaping(lights, i, normalize(from - posIntensity.xyz));
+          mirrored += colorRadius.rgb * posIntensity.w * shaping * edge * keep;
+        }
+
+        return mirrored * fresnel;
       }
 
       // what the glass mirrors at a pixel, its reflected ray marched to the first surface behind, faded toward the screen edges
@@ -863,6 +955,12 @@ extension Akari.RenderGraph
         float4 f = front.read(px);
         float3 p = f.xyz;
         float id = f.w;
+
+        // a pane far thinner than it is far away, a windshield, only warps a little where it curves, it never lenses like a solid
+        // flutes cut into one face still bend the light fully, a headlight lens spreads its bulb across the whole glass
+        float4 farSide = back.read(px);
+        float flutes = smoothstep(0.03, 0.15, frontNormal.read(px).w - 1.0);
+        if (abs(farSide.w - id) > 0.5 || abs(farSide.z - p.z) < 0.02 * abs(p.z)) ior = 1.0 + (ior - 1.0) * mix(0.2, 1.0, flutes);
         float2 here = lensPixel(p, proj, size, false);
         float2 center = float2(px) + 0.5;
 
@@ -974,11 +1072,16 @@ extension Akari.RenderGraph
           float3 background = u_final_texture.sample(u_final_texture_smp, clamp(uv, float2(0.0), float2(1.0)), level(0.0)).rgb;
 
           int lightCount = int(min(u_pointLightCount, 64.0));
+          bool lensFlipped = false;
+          bool lensBehind = false;
 
           // what a ray sees off the screen, from a light it hits, the glass probe or the environment
           auto lensBeyond = [&](float3 start, float3 away, bool environment, bool lights, thread float3 &color) {
-            bool beyond = lensProbe(start, away, u_waterInvView, int(u_probeGridMax.w), u_probe_sphere, u_probe_sphere_smp,
-                                    u_probe_info, u_probeGridMin.xyz, u_probeGridMax.xyz, color);
+            // a ray that leaves for a textured dome reads its full image, the probe sphere is a coarse capture warped by its own small radius
+            bool beyond = environment && u_domeEnabled > 0.0
+                          ? false
+                          : lensProbe(start, away, u_waterInvView, int(u_probeGridMax.w), u_probe_sphere, u_probe_sphere_smp,
+                                      u_probe_info, u_probeGridMin.xyz, u_probeGridMax.xyz, color);
             if (!beyond && environment) {
               beyond = true;
               color = lensEnvironment(away, u_waterInvView, u_zUp, u_prefiltered_texture, u_prefiltered_texture_smp) *
@@ -992,11 +1095,15 @@ extension Akari.RenderGraph
                 float3 dome = textureLod(u_domeMap, float2(fract(duv.x), duv.y), 0.0).rgb * u_domeColor.rgb;
                 color = mix(color, dome * u_iblEnabled, u_domeEnabled);
               }
+
+              // a dome hidden from refraction leaves nothing for a ray through glass to find
+              color *= u_throughGlass.y;
             }
 
             float3 lit;
             float lightAt;
-            if (lights && lensLight(start, away, u_waterInvView, lightCount, u_pointLightData, lit, lightAt)) {
+            if (lights && lensLight(start, away, u_waterInvView, lightCount, u_pointLightData, lit, lightAt) &&
+                !opaqueBefore(start + away * lightAt, u_proj, size, lensFlipped, u_position_texture, u_normal_texture)) {
               beyond = true;
               color = lit;
             }
@@ -1005,8 +1112,6 @@ extension Akari.RenderGraph
           };
 
           // what the view ray sees through the glass, with the share of light leaving along it in w
-          bool lensFlipped = false;
-          bool lensBehind = false;
           float3 echoFrom[4], echoDir[4];
           float echoWeight[4] = { 0.0, 0.0, 0.0, 0.0 };
           auto lensView = [&]() {
@@ -1029,6 +1134,30 @@ extension Akari.RenderGraph
             // the thin rim the trace misses looks straight through, matching what lies past the edge
             float2 at = result == lensNone ? gl_FragCoord.xy / size : (result == lensHit ? traced : uv);
             float3 seen = u_final_texture.sample(u_final_texture_smp, clamp(at, float2(0.0), float2(1.0)), level(0.0)).rgb;
+
+            // a lamp behind its lens stands in front of the reflector the ray lands on
+            if (result == lensHit) {
+              float3 lit;
+              float lightAt;
+              float2 positionSize = float2(u_position_texture.get_width(), u_position_texture.get_height());
+              uint2 landedPixel = uint2(clamp(at * positionSize, float2(0.0), positionSize - 1.0));
+              float3 landedEye = u_position_texture.read(landedPixel).xyz;
+              if (lensLight(start, away, u_waterInvView, lightCount, u_pointLightData, lit, lightAt) && lightAt < length(landedEye - start)) {
+                seen = lit;
+              } else {
+                // a coated metal keeps its base roughness in the coat code, flaked paint scatters too much to mirror the lamp
+                float4 specularSample = u_specular_texture.read(landedPixel);
+                float coatCode = floor(specularSample.a * 255.0 + 0.5);
+                float2 material = u_material_texture.read(landedPixel).rg;
+                if (coatCode >= 8.0) material.r = coatCode >= 128.0 ? 1.0 : saturate(max((coatCode - 16.0) / 104.0, 0.045));
+
+                // the scene was shaded for the straight view, a lens that bends the ray makes a reflector mirror the lamp elsewhere
+                float3 mirror = lensMirror(away, landedEye, u_normal_texture.read(landedPixel).xyz, material,
+                                           u_diffuse_texture.read(landedPixel).rgb, specularSample.rgb,
+                                           u_waterInvView, lightCount, u_pointLightData);
+                seen = max(seen, mirror);
+              }
+            }
 
             // off the screen the ray reads the glass probe or the environment
             if (result != lensNone && sure < 1.0) {
@@ -1105,6 +1234,7 @@ extension Akari.RenderGraph
               float3 lit;
               float lightAt;
               if (!lensBehind && lensLight(echoFrom[k], echoDir[k], u_waterInvView, lightCount, u_pointLightData, lit, lightAt) &&
+                  !opaqueBefore(echoFrom[k] + echoDir[k] * lightAt, u_proj, size, lensFlipped, u_position_texture, u_normal_texture) &&
                   !glassBetween(echoFrom[k], echoDir[k], lightAt, nearest.w, size, u_glassFront_texture, u_glassBack_texture,
                                 u_glassBehindFront_texture, u_glassBehindBack_texture, u_proj, lensFlipped)) {
                 beyond = true;

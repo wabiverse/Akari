@@ -46,16 +46,26 @@ extension Akari.RenderGraph
   struct GlassViewShader: ShaderProgram
   {
     /// the near and far side of the nearest glass and of the one behind it, then the nearest again for the upscaler
-    enum Side: String, Sendable
+    enum Side: String
     {
-      case front, back, behindFront, behindBack, upscale
+      case front
+      case back
+      case behindFront
+      case behindBack
+      case upscale
 
-      var isFar: Bool { self == .back || self == .behindBack }
+      var isFar: Bool
+      {
+        self == .back || self == .behindBack
+      }
     }
 
     let side: Side
 
-    var name: String { "glass-view-\(side.rawValue)" }
+    var name: String
+    {
+      "glass-view-\(side.rawValue)"
+    }
 
     var uniforms: [Declaration]
     {
@@ -73,6 +83,7 @@ extension Akari.RenderGraph
       {
         Sampler(GBuffer.position)
         Sampler(GBuffer.normal)
+        Samplers.normalAtlas
       }
       if side == .back || side == .behindFront { Sampler(GlassFrontBuffer.glassFront) }
       if side == .behindBack { Sampler(GlassBehindFrontBuffer.glassBehindFront) }
@@ -94,7 +105,9 @@ extension Akari.RenderGraph
 
     var stages: [Stage]
     {
-      Stage(.vertex, glsl: ShaderLibrary.metalOnly, msl: vertexMSL)
+      Stage(.vertex,
+            glsl: ShaderLibrary.metalOnly,
+            msl: vertexMSL)
       {
         Attribute<SIMD4<Float>>("a_position", .position)
         Attribute<SIMD4<Float>>("a_color", .color)
@@ -102,7 +115,9 @@ extension Akari.RenderGraph
         Attribute<SIMD2<Float>>("a_uv", .texcoord)
         Attribute<SIMD4<Float>>("a_tangent", .tangent)
       }
-      Stage(.fragment, glsl: ShaderLibrary.metalOnly, msl: fragmentMSL)
+      Stage(.fragment,
+            glsl: ShaderLibrary.metalOnly,
+            msl: fragmentMSL)
     }
 
     private var vertexMSL: String
@@ -161,6 +176,7 @@ extension Akari.RenderGraph
           // the normal faces the camera at the front and away from it at the back, an orthographic camera looks the same way everywhere
           float3 n = normalize(var.normalEye);
           bool facing = dot(n, towardEye(var.posEye, u_proj)) > 0.0;
+          \#(side == .upscale ? "" : "float3 geometric = n; n = glassBentNormal(n, var.posEye, var.uv, u_normal_atlas, u_normal_atlas_smp, u_materialConstants); float bend = length(n - geometric);")
           if (facing != \#(side.isFar ? "false" : "true")) n = -n;
 
           \#(side == .upscale ? upscaleOutput : surfaceOutput(surface, normal))
@@ -168,10 +184,11 @@ extension Akari.RenderGraph
         """#
     }
 
-    /// the glass's prim id plus one in w, zero means no glass
-    private func surfaceOutput(_ surface: String, _ normal: String) -> String
+    /// the glass's prim id plus one in w, zero means no glass, and in the normal's w one plus how far its normal map bends it
+    private func surfaceOutput(_ surface: String,
+                               _ normal: String) -> String
     {
-      "\(surface) = float4(var.posEye, var.primId + 1.0);\n  \(normal) = float4(n, 1.0);"
+      "\(surface) = float4(var.posEye, var.primId + 1.0);\n  \(normal) = float4(n, 1.0 + bend);"
     }
 
     /// how far the glass moved on screen, for the upscaler
@@ -188,11 +205,11 @@ extension Akari.RenderGraph
     {
       switch side
       {
-      case .upscale: ("", "")
-      case .front: (GlassFrontBuffer.glassFront.ref.output, GlassFrontBuffer.glassFrontNormal.ref.output)
-      case .back: (GlassBackBuffer.glassBack.ref.output, GlassBackBuffer.glassBackNormal.ref.output)
-      case .behindFront: (GlassBehindFrontBuffer.glassBehindFront.ref.output, GlassBehindFrontBuffer.glassBehindFrontNormal.ref.output)
-      case .behindBack: (GlassBehindBackBuffer.glassBehindBack.ref.output, GlassBehindBackBuffer.glassBehindBackNormal.ref.output)
+        case .upscale: ("", "")
+        case .front: (GlassFrontBuffer.glassFront.ref.output, GlassFrontBuffer.glassFrontNormal.ref.output)
+        case .back: (GlassBackBuffer.glassBack.ref.output, GlassBackBuffer.glassBackNormal.ref.output)
+        case .behindFront: (GlassBehindFrontBuffer.glassBehindFront.ref.output, GlassBehindFrontBuffer.glassBehindFrontNormal.ref.output)
+        case .behindBack: (GlassBehindBackBuffer.glassBehindBack.ref.output, GlassBehindBackBuffer.glassBehindBackNormal.ref.output)
       }
     }
 
@@ -201,14 +218,15 @@ extension Akari.RenderGraph
     {
       switch side
       {
-      case .front, .upscale:
-        ""
-      case .back:
-        "if (abs(u_glassFront_texture.read(px).w - (var.primId + 1.0)) > 0.5) discard_fragment();"
-      case .behindFront:
-        "float nearest = u_glassFront_texture.read(px).w; if (nearest < 0.5 || abs(nearest - (var.primId + 1.0)) < 0.5) discard_fragment();"
-      case .behindBack:
-        "if (abs(u_glassBehindFront_texture.read(px).w - (var.primId + 1.0)) > 0.5) discard_fragment();"
+        case .front,
+             .upscale:
+          ""
+        case .back:
+          "if (abs(u_glassFront_texture.read(px).w - (var.primId + 1.0)) > 0.5) discard_fragment();"
+        case .behindFront:
+          "float nearest = u_glassFront_texture.read(px).w; if (nearest < 0.5 || abs(nearest - (var.primId + 1.0)) < 0.5) discard_fragment();"
+        case .behindBack:
+          "if (abs(u_glassBehindFront_texture.read(px).w - (var.primId + 1.0)) > 0.5) discard_fragment();"
       }
     }
   }

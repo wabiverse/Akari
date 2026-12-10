@@ -44,12 +44,23 @@ extension Akari.RenderGraph.ShaderLibrary
 {
   /// a glass surface's tint and opacity, read the way the transparent pass reads them.
   static let glassSurfaceMSL = #"""
-    // the tint in rgb and opacity in a, negative where the surface isn't glass, is cut out or is opaque enough for the deferred passes
-    float4 glassSurface(float2 uv, float4 vcolor, texture2d<float> materialAtlas, sampler materialSampler,
-                        texture2d<float> colorAtlas, sampler colorSampler, texture2d<float> constants)
+    \#(atlasPlaceMSL)
+
+    // returns the tint in rgb and opacity in a, or a negative alpha where the surface is not see through glass
+    float4 glassSurface(float2 uv,
+                        float4 vcolor,
+                        texture2d<float> materialAtlas,
+                        sampler materialSampler,
+                        texture2d<float> colorAtlas,
+                        sampler colorSampler,
+                        texture2d<float> constants)
     {
-      float4 mat = materialAtlas.sample(materialSampler, uv);
-      float3 albedo = colorAtlas.sample(colorSampler, uv).rgb;
+      float2 scale;
+      float2 auv = atlasPlace(uv, constants, scale);
+      gradient2d grad = gradient2d(dfdx(uv) * scale, dfdy(uv) * scale);
+
+      float4 mat = materialAtlas.sample(materialSampler, auv, grad);
+      float3 albedo = colorAtlas.sample(colorSampler, auv, grad).rgb;
 
       int row = int(-uv.x + 0.5) - 1;
       if (row >= 0) {
@@ -65,6 +76,40 @@ extension Akari.RenderGraph.ShaderLibrary
       if (vcolor.w > 0.5) albedo *= vcolor.rgb;
       return float4(albedo, mat.a > 0.0 || mat.b >= 0.98 ? -1.0 : saturate(mat.b));
     }
+
+    // bends the outward normal by the material normal map so fluted glass refracts the way it was cut
+    float3 glassBentNormal(float3 N,
+                           float3 pos,
+                           float2 uv,
+                           texture2d<float> normals,
+                           sampler normalSampler,
+                           texture2d<float> constants)
+    {
+      // an untextured material keeps its constants row in the uv and has no normal map
+      if (int(-uv.x + 0.5) - 1 >= 0) return N;
+
+      float3 dp1 = dfdx(pos);
+      float3 dp2 = dfdy(pos);
+      float2 duv1 = dfdx(uv);
+      float2 duv2 = dfdy(uv);
+
+      // rebuilds the normal from its red and green tilt since blue holds the film code
+      float2 scale;
+      float2 auv = atlasPlace(uv, constants, scale);
+      float2 texel = normals.sample(normalSampler, auv, gradient2d(duv1 * scale, duv2 * scale)).rg;
+      float2 tilt = clamp((texel * 255.0 - 128.0) / 127.0, -1.0, 1.0);
+      float3 tn = float3(tilt, sqrt(max(1.0 - dot(tilt, tilt), 1e-6)));
+      float handedness = sign(duv1.x * duv2.y - duv2.x * duv1.y);
+      float3 T = (dp1 * duv2.y - dp2 * duv1.y) * handedness;
+      float3 B = (dp2 * duv1.x - dp1 * duv2.x) * handedness;
+      T -= N * dot(N, T);
+      B -= N * dot(N, B);
+
+      // normalizes each axis separately because the atlas can stretch u and v by different amounts
+      float tt = dot(T, T);
+      float bb = dot(B, B);
+      return min(tt, bb) > 1e-30 ? normalize(T * (tn.x * rsqrt(tt)) + B * (tn.y * rsqrt(bb)) + N * tn.z) : N;
+    }
     """#
 
   /// how much of a glass light's direct light reaches a point, read from the light's tile of the glass atlas.
@@ -72,10 +117,11 @@ extension Akari.RenderGraph.ShaderLibrary
   {
     typealias Atlas = Akari.RenderGraph.GlassAtlas
     return #"""
-      // what the glass blocks of a light's direct light, the caustic splats add the refracted share back
-      float glassBlocks(float4 nearSample, float4 nearNormalSample, float distance)
+      // what the glass blocks of a light's direct light, the caustic splats add the refracted share back. A point less than `bias`
+      // behind the glass still counts as in front of it.
+      float glassBlocks(float4 nearSample, float4 nearNormalSample, float distance, float bias)
       {
-        return nearNormalSample.w > 0.5 && distance - nearSample.w > 1e-3 * max(abs(distance), 1.0) ? 1.0 : 0.0;
+        return nearNormalSample.w > 0.5 && distance - nearSample.w > bias ? 1.0 : 0.0;
       }
 
       // `behind` is how far past the glass the point lies, 0 where no glass is in the way.
@@ -106,6 +152,9 @@ extension Akari.RenderGraph.ShaderLibrary
         float ndcPerUnit = length(float3(toClip[0][0], toClip[1][0], toClip[2][0])) / clip.w;
         float texels = clamp(soft * ndcPerUnit * 0.5 * size, 1.0, 12.0);
 
+        // the glass's depth is only as exact as one texel of its map, which is measured in the stage's own units.
+        float bias = 2.0 / max(ndcPerUnit * size, 1e-12) + 1e-3 * abs(distance);
+
         // a golden angle spiral inside the light's tile, turned by noise each frame so the temporal resolve smooths the edge
         float turn = 6.2831853 * noise;
         float blocked = 0.0;
@@ -113,7 +162,7 @@ extension Akari.RenderGraph.ShaderLibrary
           float r = sqrt((float(i) + 0.5) / 12.0) * texels;
           float a = float(i) * 2.3999632 + turn;
           uint2 t = uint2(origin + clamp(uv * size + float2(cos(a), sin(a)) * r, float2(0.0), float2(size - 1.0)));
-          blocked += glassBlocks(nearMap.read(t), nearNormal.read(t), distance);
+          blocked += glassBlocks(nearMap.read(t), nearNormal.read(t), distance, bias);
         }
 
         return 1.0 - blocked / 12.0;
