@@ -304,7 +304,7 @@ extension Kraken
     /// the hydra viewport with the passepartout and the tools drawn over it, shared by both layouts.
     var viewportCanvas: some View
     {
-      Hydra.Viewport(engine: hydra)
+      Hydra.Viewport(layout.viewportRenderer)
         .frame(minWidth: FormFactor.isTouch ? 160 : 240, minHeight: 160)
         .overlay
         {

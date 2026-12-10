@@ -58,6 +58,8 @@ extension Kraken
   final class MaterialPreview: ObservableObject
   {
     @Published private(set) var hydra: Hydra.RenderEngine?
+    /// the renderer the preview's viewport draws with, made once with the preview's engine.
+    @Published private(set) var viewportRenderer: ViewportRenderer?
     @Published private(set) var shape = PreviewShape.sphere
 
     private let host: Hydra.RenderEngine
@@ -103,6 +105,7 @@ extension Kraken
           let driver = Akari.FrameDriver(hydra: hydra, akari: engine)
           driver.outlinesSelection = false
           self.driver = driver
+          self.viewportRenderer = ViewportRenderer(hydra: hydra)
           self.hydra = hydra
           show(material: material)
         }
@@ -290,9 +293,9 @@ extension Kraken
       let side = Double(Properties.width - 30 - 26) - gap
       return HStack(alignment: .top, spacing: Int(gap))
       {
-        if let hydra = preview.hydra
+        if let renderer = preview.viewportRenderer
         {
-          Hydra.Viewport(engine: hydra, framesPerSecond: 30)
+          Hydra.Viewport(renderer, framesPerSecond: 30)
             .frame(width: side, height: side * 0.8)
             .cornerRadius(6)
         }

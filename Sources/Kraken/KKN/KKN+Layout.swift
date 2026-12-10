@@ -209,6 +209,9 @@ extension Kraken
     let engine: Akari.RenderEngine
     let inspector: Inspector
 
+    /// the renderer the scene's viewport draws with, kept for as long as the layout lives.
+    lazy var viewportRenderer = ViewportRenderer(hydra: hydra)
+
     /// keyframe editing for the properties, viewport and dope sheet
     lazy var keyframes = Keyframes(layout: self)
 

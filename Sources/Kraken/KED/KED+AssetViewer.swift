@@ -176,6 +176,8 @@ extension Kraken
   final class AssetViewer: ObservableObject
   {
     @Published private(set) var hydra: Hydra.RenderEngine?
+    /// the renderer the studio's viewport draws with, made once with the studio's engine.
+    @Published private(set) var viewportRenderer: ViewportRenderer?
     @Published private(set) var asset: LibraryAsset?
     @Published private(set) var studio: Studio
     /// showing over the viewport, an empty studio until an asset is tapped
@@ -287,6 +289,7 @@ extension Kraken
           let driver = Akari.FrameDriver(hydra: hydra, akari: engine)
           driver.outlinesSelection = false
           self.driver = driver
+          self.viewportRenderer = ViewportRenderer(hydra: hydra)
           self.hydra = hydra
           if self.isOpen { self.open() }
         }
@@ -460,12 +463,12 @@ extension Kraken
     @ViewBuilder
     private func stage(_ asset: LibraryAsset?) -> some View
     {
-      if let hydra = viewer.hydra
+      if let renderer = viewer.viewportRenderer
       {
         #if os(macOS)
-          Hydra.Viewport(engine: hydra)
+          Hydra.Viewport(renderer)
         #else
-          Hydra.Viewport(engine: hydra)
+          Hydra.Viewport(renderer)
             .overlay { NativeView(make: { [viewer] in AssetViewerTouch(viewer: viewer) }) }
         #endif
       }
