@@ -46,7 +46,7 @@ extension Akari.ShadowAtlas
     #version 430
     layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
     layout(std430, binding = 0) buffer Tiles { uint tiles_buf[]; };
-    uniform int u_dirty;
+    uniform ivec4 u_dirty;
     void main()
     {
       uint i = gl_GlobalInvocationID.x;
@@ -57,7 +57,7 @@ extension Akari.ShadowAtlas
       if (i < \(maxPunctualTilemaps * tilesPerTilemap)u)
       {
         int tilemapIndex = int(i / \(tilesPerTilemap)u);
-        bool dirty = ((uint(u_dirty) >> uint(tilemapIndex)) & 1u) != 0u;
+        bool dirty = ((uint(u_dirty[tilemapIndex >> 5]) >> uint(tilemapIndex & 31)) & 1u) != 0u;
         if (dirty && (d & (0x10000000u | 0x08000000u)) != 0u) d |= 0x20000000u;
       }
       tiles_buf[i] = d;
@@ -67,7 +67,7 @@ extension Akari.ShadowAtlas
   static let beginFrameMSL = """
     #include <metal_stdlib>
     using namespace metal;
-    struct U { int dirty; };
+    struct U { int4 dirty; };
     kernel void compute_main(constant U& u [[buffer(0)]],
                              device uint* tiles_buf [[buffer(1)]],
                              uint i [[thread_position_in_grid]])
@@ -79,7 +79,7 @@ extension Akari.ShadowAtlas
       if (i < \(maxPunctualTilemaps * tilesPerTilemap)u)
       {
         int tilemapIndex = int(i / \(tilesPerTilemap)u);
-        bool dirty = ((uint(u.dirty) >> uint(tilemapIndex)) & 1u) != 0u;
+        bool dirty = ((uint(u.dirty[tilemapIndex >> 5]) >> uint(tilemapIndex & 31)) & 1u) != 0u;
         if (dirty && (d & (0x10000000u | 0x08000000u)) != 0u) d |= 0x20000000u;
       }
       tiles_buf[i] = d;
@@ -329,9 +329,8 @@ extension Akari.ShadowAtlas
     \(punctualUniforms(.lightPosRadius))
     \(punctualUniforms(.lightLodBias))
     uniform vec4 u_params;
-    uniform vec4 u_film;
     \(tagUsagePunctualCommon)
-    void akpTag(vec3 worldPos, float distToCamera, int lightIdx, vec4 posRadius, float lodBias)
+    void akpTag(vec3 worldPos, int lightIdx, vec4 posRadius, float lodBias)
     {
       vec3 lL = worldPos - posRadius.xyz;
       float distanceToLight = max(max(abs(lL.x), abs(lL.y)), abs(lL.z));
@@ -339,10 +338,7 @@ extension Akari.ShadowAtlas
       if (length(lL) > posRadius.w) return;
       int face = akpFaceIndex(lL);
       vec3 fL = akpFaceLocal(face, lL);
-      float shadowPixelRadius = (2.0 * 1.4142135) / float(\(shadowMapMaxRes));
-      float footprint = max(u_film.x * mix(distToCamera, 1.0, u_film.y), 1e-6) / distanceToLight;
-      float ratio = clamp(shadowPixelRadius / max(footprint, 1e-8), 0.0, 1.0);
-      int level = int(clamp(-log2(max(ratio, 1e-8)) + \(Float(punctualLodBias)) + lodBias, 0.0, float(\(lodMax))));
+      int level = min(\(punctualLevel) + int(lodBias), \(lodMax));
       int tilesPerSide = \(tilemapRes) >> level;
       vec2 uv = clamp(fL.xy / max(abs(fL.z), 1e-6) * 0.5 + 0.5, 0.0, 0.999999);
       ivec2 tile = clamp(ivec2(uv * float(tilesPerSide)), ivec2(0), ivec2(tilesPerSide - 1));
@@ -359,8 +355,7 @@ extension Akari.ShadowAtlas
       vec3 posEye = texelFetch(u_position, pixel, 0).xyz;
       if (posEye == vec3(0.0)) return;
       vec3 worldPos = (u_invView * vec4(posEye, 1.0)).xyz;
-      float distToCamera = abs(posEye.z);
-      \(punctualCalls { "akpTag(worldPos, distToCamera, \($0), u_lightPosRadius\($0), u_lightLodBias\($0).x)" })
+      \(punctualCalls { "akpTag(worldPos, \($0), u_lightPosRadius\($0), u_lightLodBias\($0).x)" })
     }
     """
 
@@ -399,9 +394,8 @@ extension Akari.ShadowAtlas
       float4 lightPosRadius[\(maxPunctualLights)];
       float4 lightLodBias[\(maxPunctualLights)];
       float4 params;
-      float4 film;
     };
-    inline void akpTag(float3 worldPos, float filmFootprint, int lightIdx, float4 posRadius, float lodBias,
+    inline void akpTag(float3 worldPos, int lightIdx, float4 posRadius, float lodBias,
                        device atomic_uint* tiles_buf)
     {
       float3 lL = worldPos - posRadius.xyz;
@@ -410,10 +404,7 @@ extension Akari.ShadowAtlas
       if (length(lL) > posRadius.w) return;
       int face = akpFaceIndex(lL);
       float3 fL = akpFaceLocal(face, lL);
-      float shadowPixelRadius = (2.0 * 1.4142135) / float(\(shadowMapMaxRes));
-      float footprint = max(filmFootprint, 1e-6) / distanceToLight;
-      float ratio = clamp(shadowPixelRadius / max(footprint, 1e-8), 0.0, 1.0);
-      int level = int(clamp(-log2(max(ratio, 1e-8)) + \(Float(punctualLodBias)) + lodBias, 0.0, float(\(lodMax))));
+      int level = min(\(punctualLevel) + int(lodBias), \(lodMax));
       int tilesPerSide = \(tilemapRes) >> level;
       float2 uv = clamp(fL.xy / max(abs(fL.z), 1e-6) * 0.5 + 0.5, 0.0, 0.999999);
       int2 tile = clamp(int2(uv * float(tilesPerSide)), int2(0), int2(tilesPerSide - 1));
@@ -435,9 +426,51 @@ extension Akari.ShadowAtlas
       float3 posEye = posTex.read(uint2(pixel)).xyz;
       if (all(posEye == float3(0))) return;
       float3 worldPos = (u.invView * float4(posEye, 1.0)).xyz;
-      float distToCamera = abs(posEye.z);
       for (int i = 0; i < lightCount; ++i)
-        akpTag(worldPos, u.film.x * mix(distToCamera, 1.0, u.film.y), i, u.lightPosRadius[i], u.lightLodBias[i].x, tiles_buf);
+        akpTag(worldPos, i, u.lightPosRadius[i], u.lightLodBias[i].x, tiles_buf);
+    }
+    """
+
+  /// every lit face keeps its coarsest page as the stand in while a finer one streams in, and the faces of still lights
+  /// keep every page of their level, whatever the camera sees
+  static let tagResidentBody = """
+      uint tilemap = gid / \(punctualCubePages / facesPerLight)u;
+      uint local = gid % \(punctualCubePages / facesPerLight)u;
+      if (tilemap >= \(maxPunctualTilemaps)u) return;
+      uint bit = 1u << (tilemap & 31u);
+      if ((uint(u_active[tilemap >> 5u]) & bit) == 0u) return;
+      uint base = tilemap * \(tilesPerTilemap)u;
+      if (local == 0u) TAG_TILE(base + \(flatIndex(tileX: 0, tileY: 0, lod: lodMax))u);
+      if ((uint(u_resident[tilemap >> 5u]) & bit) == 0u) return;
+      TAG_TILE(base + \(flatIndex(tileX: 0, tileY: 0, lod: punctualLevel))u + local);
+    """
+
+  static let tagResidentGLSL = """
+    #version 430
+    layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+    layout(std430, binding = 0) buffer Tiles { uint tiles_buf[]; };
+    uniform ivec4 u_active;
+    uniform ivec4 u_resident;
+    #define TAG_TILE(i) atomicOr(tiles_buf[i], \(flagIsUsed)u)
+    void main()
+    {
+      uint gid = gl_GlobalInvocationID.x;
+      \(tagResidentBody)
+    }
+    """
+
+  static let tagResidentMSL = """
+    #include <metal_stdlib>
+    using namespace metal;
+    struct U { int4 active; int4 resident; };
+    #define TAG_TILE(i) atomic_fetch_or_explicit(&tiles_buf[i], \(flagIsUsed)u, memory_order_relaxed)
+    kernel void compute_main(constant U& u [[buffer(0)]],
+                             device atomic_uint* tiles_buf [[buffer(1)]],
+                             uint gid [[thread_position_in_grid]])
+    {
+      int4 u_active = u.active;
+      int4 u_resident = u.resident;
+      \(tagResidentBody)
     }
     """
 
@@ -586,7 +619,6 @@ extension Akari.ShadowAtlas
     \(punctualUniforms(.lightLodBias))
     uniform vec4 u_volume;
     uniform vec4 u_params;
-    uniform vec4 u_film;
     uniform vec4 u_lodRange;
     \(tagUsagePunctualCommon)
     \(Akari.RenderGraph.ShaderLibrary.cameraGLSL)
@@ -637,7 +669,7 @@ extension Akari.ShadowAtlas
       tagTile(levelSlot(i) * \(tilesPerTilemap) + tile.y * \(tilemapRes) + tile.x);
     }
 
-    void tagPunctual(vec3 worldPos, float footprint, int lightIdx, vec4 posRadius, float lodBias)
+    void tagPunctual(vec3 worldPos, int lightIdx, vec4 posRadius, float lodBias)
     {
       vec3 lL = worldPos - posRadius.xyz;
       float distanceToLight = max(max(abs(lL.x), abs(lL.y)), abs(lL.z));
@@ -645,9 +677,7 @@ extension Akari.ShadowAtlas
       if (length(lL) > posRadius.w) return;
       int face = akpFaceIndex(lL);
       vec3 fL = akpFaceLocal(face, lL);
-      float shadowPixelRadius = (2.0 * 1.4142135) / float(\(shadowMapMaxRes));
-      float ratio = clamp(shadowPixelRadius / max(max(footprint, 1e-6) / distanceToLight, 1e-8), 0.0, 1.0);
-      int level = int(clamp(-log2(max(ratio, 1e-8)) + \(Float(punctualLodBias)) + lodBias, 0.0, float(\(lodMax))));
+      int level = min(\(punctualLevel) + int(lodBias), \(lodMax));
       int tilesPerSide = \(tilemapRes) >> level;
       vec2 uv = clamp(fL.xy / max(abs(fL.z), 1e-6) * 0.5 + 0.5, 0.0, 0.999999);
       ivec2 tile = clamp(ivec2(uv * float(tilesPerSide)), ivec2(0), ivec2(tilesPerSide - 1));
@@ -675,9 +705,8 @@ extension Akari.ShadowAtlas
       if (u_params.y > 0.5) tagDirectional((u_eyeToFitEye * vec4(posEye, 1.0)).xyz);
 
       vec3 worldPos = (u_invView * vec4(posEye, 1.0)).xyz;
-      float footprint = u_film.x * mix(depth, 1.0, u_film.y);
       int lightCount = int(u_params.x);
-      \(punctualCalls { "tagPunctual(worldPos, footprint, \($0), u_lightPosRadius\($0), u_lightLodBias\($0).x)" })
+      \(punctualCalls { "tagPunctual(worldPos, \($0), u_lightPosRadius\($0), u_lightLodBias\($0).x)" })
     }
     """
 
@@ -696,7 +725,6 @@ extension Akari.ShadowAtlas
       float4 lightLodBias[\(maxPunctualLights)];
       float4 volume;
       float4 params;
-      float4 film;
       float4 lodRange;
     };
     \(Akari.RenderGraph.ShaderLibrary.cameraMSL)
@@ -749,7 +777,7 @@ extension Akari.ShadowAtlas
       tagTile(levelSlot(i, dataTex) * \(tilesPerTilemap) + tile.y * \(tilemapRes) + tile.x, tiles_buf);
     }
 
-    inline void tagPunctual(float3 worldPos, float footprint, int lightIdx, float4 posRadius, float lodBias,
+    inline void tagPunctual(float3 worldPos, int lightIdx, float4 posRadius, float lodBias,
                             device atomic_uint* tiles_buf)
     {
       float3 lL = worldPos - posRadius.xyz;
@@ -758,9 +786,7 @@ extension Akari.ShadowAtlas
       if (length(lL) > posRadius.w) return;
       int face = akpFaceIndex(lL);
       float3 fL = akpFaceLocal(face, lL);
-      float shadowPixelRadius = (2.0 * 1.4142135) / float(\(shadowMapMaxRes));
-      float ratio = clamp(shadowPixelRadius / max(max(footprint, 1e-6) / distanceToLight, 1e-8), 0.0, 1.0);
-      int level = int(clamp(-log2(max(ratio, 1e-8)) + \(Float(punctualLodBias)) + lodBias, 0.0, float(\(lodMax))));
+      int level = min(\(punctualLevel) + int(lodBias), \(lodMax));
       int tilesPerSide = \(tilemapRes) >> level;
       float2 uv = clamp(fL.xy / max(abs(fL.z), 1e-6) * 0.5 + 0.5, 0.0, 0.999999);
       int2 tile = clamp(int2(uv * float(tilesPerSide)), int2(0), int2(tilesPerSide - 1));
@@ -793,10 +819,9 @@ extension Akari.ShadowAtlas
       if (u.params.y > 0.5) tagDirectional((u.eyeToFitEye * float4(posEye, 1.0)).xyz, u, dataTex, tiles_buf);
 
       float3 worldPos = (u.invView * float4(posEye, 1.0)).xyz;
-      float footprint = u.film.x * mix(depth, 1.0, u.film.y);
       int lightCount = int(u.params.x);
       for (int i = 0; i < lightCount; ++i)
-        tagPunctual(worldPos, footprint, i, u.lightPosRadius[i], u.lightLodBias[i].x, tiles_buf);
+        tagPunctual(worldPos, i, u.lightPosRadius[i], u.lightLodBias[i].x, tiles_buf);
     }
     """
 

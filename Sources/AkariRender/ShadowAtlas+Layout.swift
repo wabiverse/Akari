@@ -47,11 +47,14 @@ extension Akari.ShadowAtlas
   static let lodMax = 5
   static let lodCount = lodMax + 1
   /// the tiles of every level of a tilemap, 32 squared down to 1
-  static let tilesPerTilemap: Int = {
-    var total = 0, size = tilemapRes
+  static let tilesPerTilemap: Int =
+  {
+    var total = 0
+    var size = tilemapRes
     for _ in 0 ... lodMax
     {
-      total += size * size; size >>= 1
+      total += size * size
+      size >>= 1
     }
 
     return total
@@ -83,10 +86,14 @@ extension Akari.ShadowAtlas
   static let instanceMinTexels: Float = 0.5
   /// the most static redraws a frame, the rest wait on their coarser level, tiles dynamic casters moved over always draw
   static let renderTileBudget = 64
+  /// the static redraws a playing frame takes, the camera keeps revealing tiles and they fill in over a few frames instead of one
+  static let playbackTileBudget = 16
   /// visible stale pages refreshed while the sun moves
   static let movingSunTileBudget = 256
   /// set on a view's published render slot when its stale tiles outnumber the frame's budget
   static let backlogBit: UInt32 = 0x8000_0000
+  /// set beside the backlog bit on a view whose stale tiles all wait on a later frame's budget, the host skips drawing it
+  static let waitingBit: UInt32 = 0x4000_0000
   /// reports in a row without a backlog before the tiles count as all drawn
   static let backlogClearedAfter = 4
   /// moved caster boxes tracked per frame, past this neighbors are merged.
@@ -100,11 +107,15 @@ extension Akari.ShadowAtlas
   static let pagePackRadix = 64
   /// texels per page.
   static let pageResolution = 256
-  /// point light pages a lod coarser than the screen asks, a quarter of the pages.
-  static let punctualLodBias = 1
+  /// the lod every point light face draws at whatever the camera sees, 2048 squared as 8 by 8 pages
+  static let punctualLevel = 2
+  /// the pages one cube takes at `punctualLevel`
+  static let punctualCubePages = facesPerLight * (tilemapRes >> punctualLevel) * (tilemapRes >> punctualLevel)
+  /// the share of the pool still lights keep whole, every face resident so turning the camera never waits on a page
+  static let residentPoolShare = 2
+  /// frames a light holds still before its whole cube is kept resident
+  static let residentAfterFrames = 30
   static let pageShift = 8
-  /// `pageResolution * tilemapRes`.
-  static let shadowMapMaxRes = pageResolution * tilemapRes
 
   static let flagIsAllocated: UInt32 = 1 << 28
   static let flagDoUpdate: UInt32 = 1 << 29
@@ -129,12 +140,16 @@ extension Akari.ShadowAtlas
     (0 ..< maxPunctualLights).map { "if (lightCount > \($0)) \(call($0));" }.joined(separator: "\n")
   }
 
-  static func flatIndex(tileX: Int, tileY: Int, lod: Int) -> Int
+  static func flatIndex(tileX: Int,
+                        tileY: Int,
+                        lod: Int) -> Int
   {
-    var base = 0, size = tilemapRes
+    var base = 0
+    var size = tilemapRes
     for _ in 0 ..< lod
     {
-      base += size * size; size >>= 1
+      base += size * size
+      size >>= 1
     }
 
     return base + tileY * size + tileX
@@ -142,7 +157,9 @@ extension Akari.ShadowAtlas
 
   static func decodeFlatIndex(_ index: Int) -> (lod: Int, x: Int, y: Int)
   {
-    var remaining = index, size = tilemapRes, lod = 0
+    var remaining = index
+    var size = tilemapRes
+    var lod = 0
     while remaining >= size * size
     {
       remaining -= size * size

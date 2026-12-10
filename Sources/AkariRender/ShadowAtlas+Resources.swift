@@ -45,21 +45,47 @@ extension Akari.ShadowAtlas
 {
   enum Buffer: Akari.GPUBufferName
   {
-    case tiles, pagesFree, pagesInfo, pagesCached
-    case renderMap, clearArgs, renderRect
+    case tiles
+    case pagesFree
+    case pagesInfo
+    case pagesCached
+    case renderMap
+    case clearArgs
+    case renderRect
     /// the tiles to render whose static depth is stale too, and their dirty rect per view.
-    case renderMapStatic, clearArgsStatic, renderRectStatic
+    case renderMapStatic
+    case clearArgsStatic
+    case renderRectStatic
     /// each tilemap's depth range as ordered ints for atomic min and max
     case tilemapsClip
     /// per view, its stale tiles and how many of them fit this frame's budget.
-    case dirtyCount, allowance
+    case dirtyCount
+    case allowance
+    /// the tiles handed a stored page this frame, their pages and staging slots
+    case storeRestoreList
+    /// how many tiles still wait on a redraw, counted for the report
+    case storeNeeded
+    /// the generation each tile's page was last captured or found on disk under
+    case storeCaptured
+    /// the frame each held tile's hold started and the last frame it held
+    case storeHeld
+    /// texels checked and mismatched, pages restored, waiting and drawn with their static casters, running totals
+    case storeCounters
 
     var usage: GLuint
     {
       switch self
       {
-        case .tiles, .pagesFree, .pagesInfo, .pagesCached:
+        case .tiles,
+             .pagesFree,
+             .pagesInfo,
+             .pagesCached,
+             .storeNeeded,
+             .storeCaptured,
+             .storeHeld:
           LGL_BUFFER_COMPUTE_READ | LGL_BUFFER_COMPUTE_WRITE | LGL_BUFFER_MAP_WRITE
+        case .storeCounters:
+          LGL_BUFFER_COMPUTE_READ | LGL_BUFFER_COMPUTE_WRITE | LGL_BUFFER_MAP_WRITE | LGL_BUFFER_MAP_READ
         default:
           LGL_BUFFER_COMPUTE_READ | LGL_BUFFER_COMPUTE_WRITE
       }
@@ -79,10 +105,20 @@ extension Akari.ShadowAtlas
         case .pagesFree: maxPage
         case .pagesInfo: 8
         case .pagesCached: maxPage * 2
-        case .renderMap, .renderMapStatic: maxViews * tilemapRes * tilemapRes
-        case .clearArgs, .clearArgsStatic: 3
+        case .renderMap,
+             .renderMapStatic: maxViews * tilemapRes * tilemapRes
+        case .clearArgs,
+             .clearArgsStatic: 3
         case .tilemapsClip: maxTilemaps * 2
-        case .renderRect, .renderRectStatic, .dirtyCount, .allowance: maxViews
+        case .renderRect,
+             .renderRectStatic,
+             .dirtyCount,
+             .allowance: maxViews
+        case .storeRestoreList: stagingPages * 4
+        case .storeNeeded: 1
+        case .storeCaptured: storeTiles
+        case .storeHeld: storeTiles * 2
+        case .storeCounters: 5
       }
     }
   }
@@ -101,21 +137,43 @@ extension Akari.ShadowAtlas
 
   enum FrameBuffer: Akari.GPUBufferName
   {
-    case gridShift, levelParams
+    case gridShift
+    case levelParams
     /// fit order view index -> tilemap slot, for the page table kernel.
     case slotOfView
     /// per view, nonzero when this frame's draw rendered it.
     case drawnView
-    case clearList, clearListStatic, runViews, runXf, punctualViews, viewXf
+    case clearList
+    case clearListStatic
+    case runViews
+    case runXf
+    case punctualViews
+    case viewXf
     /// old and new boxes of the casters that moved, six floats each, and the same for the static captures.
-    case movedBoxes, movedStaticBoxes
+    case movedBoxes
+    case movedStaticBoxes
+    /// the staged tiles and their staging slots
+    case storeStaged
+    /// each tilemap's store generation
+    case storeGenerations
+    /// the tiles whose pages the store found on disk this frame, the gpu marks them captured
+    case storeAdopted
+    /// indirect args of the restore and capture copies, the cpu resets the count each frame
+    case storeRestoreArgs
+    case storeCaptureArgs
+    /// the captured tiles and pages, then their static texels for the cpu to write out
+    case storeCapture
 
     var usage: GLuint
     {
       switch self
       {
-        case .clearList, .clearListStatic: LGL_BUFFER_COMPUTE_READ | LGL_BUFFER_COMPUTE_WRITE
-        case .gridShift: LGL_BUFFER_COMPUTE_READ | LGL_BUFFER_COMPUTE_WRITE | LGL_BUFFER_MAP_WRITE
+        case .clearList,
+             .clearListStatic: LGL_BUFFER_COMPUTE_READ | LGL_BUFFER_COMPUTE_WRITE
+        case .gridShift,
+             .storeRestoreArgs: LGL_BUFFER_COMPUTE_READ | LGL_BUFFER_COMPUTE_WRITE | LGL_BUFFER_MAP_WRITE
+        case .storeCaptureArgs,
+             .storeCapture: LGL_BUFFER_COMPUTE_READ | LGL_BUFFER_COMPUTE_WRITE | LGL_BUFFER_MAP_WRITE | LGL_BUFFER_MAP_READ
         default: LGL_BUFFER_COMPUTE_READ | LGL_BUFFER_MAP_WRITE
       }
     }
@@ -134,12 +192,20 @@ extension Akari.ShadowAtlas
         case .levelParams: maxDirectionalTilemaps * levelParamsStride
         case .slotOfView: maxDirectionalTilemaps
         case .drawnView: maxViews
-        case .clearList, .clearListStatic: maxPage
+        case .clearList,
+             .clearListStatic: maxPage
         case .runViews: maxRuns * maxAmplificationViews
         case .runXf: maxRuns * maxAmplificationViews * 16
         case .punctualViews: maxViews
         case .viewXf: maxViews * 16
-        case .movedBoxes, .movedStaticBoxes: maxMovedCasters * 6
+        case .movedBoxes,
+             .movedStaticBoxes: maxMovedCasters * 6
+        case .storeStaged: stagingPages * 2
+        case .storeGenerations: maxTilemaps
+        case .storeAdopted: storeAdoptsPerFrame
+        case .storeRestoreArgs,
+             .storeCaptureArgs: 3
+        case .storeCapture: storeCaptureHeader + storeCapturesPerFrame * storePageTexels
       }
     }
   }
@@ -157,7 +223,11 @@ extension Akari.ShadowAtlas
 
     var buffers: [GLuint]
     {
-      [bounds, visibility, instanceView]
+      [
+        bounds,
+        visibility,
+        instanceView,
+      ]
     }
   }
 
@@ -187,8 +257,11 @@ extension Akari.ShadowAtlas
     guard depthShader == 0 else { return }
 
     kernels = .precompile()
-    depthShader = Akari.ShaderSource.shader("akari-shadow-depth", vertexGLSL: Self.depthVertexGLSL,
-                                            fragmentGLSL: Self.depthFragmentGLSL, msl: Self.depthMSL, owner: self)
+    depthShader = Akari.ShaderSource.shader("akari-shadow-depth",
+                                            vertexGLSL: Self.depthVertexGLSL,
+                                            fragmentGLSL: Self.depthFragmentGLSL,
+                                            msl: Self.depthMSL,
+                                            owner: self)
     { owner, fresh in
       defer { owner.depthShader = fresh }
       return owner.depthShader
@@ -245,7 +318,9 @@ extension Akari.ShadowAtlas
     var rt: GLuint = 0
     gl.genRenderTarget(hasDepth: GLboolean(1), target: &rt)
     guard rt != 0 else { return fail("glGenRenderTarget failed") }
-    gl.renderTargetTexture(target: rt, attachment: GLenum(GL_DEPTH_ATTACHMENT), texture: atlasDepth)
+    gl.renderTargetTexture(target: rt,
+                           attachment: GLenum(GL_DEPTH_ATTACHMENT),
+                           texture: atlasDepth)
     atlasTarget = rt
     precompileDepthVariants()
 
@@ -278,13 +353,26 @@ extension Akari.ShadowAtlas
     casterRedraw = .none
     punctualHistory = PunctualHistory()
     directionalHistory = DirectionalHistory()
+
+    // the scene now shown opens its own folder once its casters settle
+    closeStore()
+    storeScene.key = 0
+    storeScene.steady = 0
   }
 
   /// drops every gpu resource, the next mark or render rebuilds them
   public func release()
   {
+    closeStore()
+    storeFailed = false
+
     if atlasTarget != 0 { gl.deleteRenderTarget(atlasTarget) }
-    for var tex in [atlas, staticAtlas, atlasDepth, pageTable] + frames.map(\.data) where tex != 0
+    for var tex in [
+      atlas,
+      staticAtlas,
+      atlasDepth,
+      pageTable,
+    ] + frames.map(\.data) where tex != 0
     {
       gl.deleteTextures(count: 1, textures: &tex)
     }
@@ -315,8 +403,15 @@ extension Akari.ShadowAtlas
       gl.deleteInstanceViewports(count: 1, handles: &handle)
     }
 
-    atlasTarget = 0; atlas = 0; staticAtlas = 0; atlasDepth = 0; data = 0; pageTable = 0
-    frames = []; ringCursor = 0; renderViewReadback = 0
+    atlasTarget = 0
+    atlas = 0
+    staticAtlas = 0
+    atlasDepth = 0
+    data = 0
+    pageTable = 0
+    frames = []
+    ringCursor = 0
+    renderViewReadback = 0
     culling = []
     casters = CasterBounds()
     depthShader = 0
@@ -339,7 +434,11 @@ extension Akari.ShadowAtlas
   {
     for count in 1 ... Self.maxAmplificationViews
     {
-      for flags in [0, LGL_SHADER_VARIANT_INDIRECT, LGL_SHADER_VARIANT_INSTANCED]
+      for flags in [
+        0,
+        LGL_SHADER_VARIANT_INDIRECT,
+        LGL_SHADER_VARIANT_INSTANCED,
+      ]
       {
         gl.precompileShaderVariant(depthShader,
                                    renderTarget: atlasTarget,
@@ -352,12 +451,16 @@ extension Akari.ShadowAtlas
     }
   }
 
-  func makeBuffer<T>(_ usage: GLuint, _: T.Type, count: Int) -> GLuint
+  func makeBuffer<T>(_ usage: GLuint,
+                     _: T.Type,
+                     count: Int) -> GLuint
   {
     gl.createBuffer(usage: usage, sizeBytes: GLsizei(count * MemoryLayout<T>.size))
   }
 
-  func withMappedBuffer<T>(_ buffer: GLuint, as _: T.Type, _ body: (UnsafeMutablePointer<T>) -> Void)
+  func withMappedBuffer<T>(_ buffer: GLuint,
+                           as _: T.Type,
+                           _ body: (UnsafeMutablePointer<T>) -> Void)
   {
     guard let p = gl.mapBuffer(buffer) else { return }
     body(p.assumingMemoryBound(to: T.self))
@@ -387,7 +490,8 @@ extension Akari.ShadowAtlas
       for slot in 0 ..< Self.maxPage
       {
         let page = Self.maxPage - 1 - slot
-        let col = UInt32(page % Self.pagePackRadix), z = UInt32(page / Self.pagePackRadix)
+        let col = UInt32(page % Self.pagePackRadix)
+        let z = UInt32(page / Self.pagePackRadix)
         ptr[slot] = (col & 7) | ((col >> 3) << 3) | (z << 6)
       }
     }
@@ -409,12 +513,37 @@ extension Akari.ShadowAtlas
       $0.initialize(repeating: 0xFFFF_FFFF, count: Self.maxPage * 2)
     }
 
+    // generation zero is never a store's, so every tile starts uncaptured
+    withMappedBuffer(buffers[.storeCaptured], as: UInt32.self)
+    {
+      $0.initialize(repeating: 0, count: Self.storeTiles)
+    }
+
+    withMappedBuffer(buffers[.storeHeld], as: UInt32.self)
+    {
+      $0.initialize(repeating: 0, count: Self.storeTiles * 2)
+    }
+
+    for counter in [
+      buffers[.storeNeeded],
+      buffers[.storeCounters],
+    ]
+    {
+      withMappedBuffer(counter, as: UInt32.self)
+      {
+        $0.initialize(repeating: 0, count: counter == buffers[.storeNeeded] ? 1 : 5)
+      }
+    }
+
     return true
   }
 
   private func makeFrame() -> Frame?
   {
-    let data = makeTexture(width: Self.dataTextureWidth, height: Self.maxTilemaps, internalFormat: GL_RGBA32F, format: GL_RGBA)
+    let data = makeTexture(width: Self.dataTextureWidth,
+                           height: Self.maxTilemaps,
+                           internalFormat: GL_RGBA32F,
+                           format: GL_RGBA)
     guard data != 0 else { return nil }
     guard let buffers = Akari.GPUBuffers<FrameBuffer>.make()
     else
@@ -427,7 +556,10 @@ extension Akari.ShadowAtlas
     return Frame(data: data, buffers: buffers)
   }
 
-  private func makeTexture(width: Int, height: Int, internalFormat: GLint, format: GLenum) -> GLuint
+  private func makeTexture(width: Int,
+                           height: Int,
+                           internalFormat: GLint,
+                           format: GLenum) -> GLuint
   {
     var tex: GLuint = 0
     gl.genTextures(count: 1, textures: &tex)
@@ -435,10 +567,18 @@ extension Akari.ShadowAtlas
     guard tex != 0 else { return 0 }
 
     gl.bindTexture(target: GL_TEXTURE_2D, texture: tex)
-    gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_MIN_FILTER, param: GLint(GL_NEAREST))
-    gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_MAG_FILTER, param: GLint(GL_NEAREST))
-    gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_WRAP_S, param: GLint(GL_CLAMP_TO_EDGE))
-    gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_WRAP_T, param: GLint(GL_CLAMP_TO_EDGE))
+    gl.texParameter(target: GL_TEXTURE_2D,
+                    pname: GL_TEXTURE_MIN_FILTER,
+                    param: GLint(GL_NEAREST))
+    gl.texParameter(target: GL_TEXTURE_2D,
+                    pname: GL_TEXTURE_MAG_FILTER,
+                    param: GLint(GL_NEAREST))
+    gl.texParameter(target: GL_TEXTURE_2D,
+                    pname: GL_TEXTURE_WRAP_S,
+                    param: GLint(GL_CLAMP_TO_EDGE))
+    gl.texParameter(target: GL_TEXTURE_2D,
+                    pname: GL_TEXTURE_WRAP_T,
+                    param: GLint(GL_CLAMP_TO_EDGE))
     gl.texImage2D(target: GL_TEXTURE_2D,
                   level: 0,
                   internalFormat: internalFormat,

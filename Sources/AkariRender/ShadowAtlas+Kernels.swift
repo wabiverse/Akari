@@ -45,18 +45,62 @@ extension Akari.ShadowAtlas
 {
   enum Kernel: Akari.ComputeKernelName
   {
-    case beginFrame, tilemapShift
-    case tagUsagePunctual, tagUsageDirectional, tagUsageVolume, dilateUsageDirectional, dilateUsagePunctual
-    case maskLod, free, defrag, allocate, pageTable, pageClear, pageCopy, retireDrawn
-    case cull, cullPunctual, renderMapClear, buildClearList, clipmapClear, tilemapBounds
-    case tagUpdate, tagUpdateStatic, tagUpdatePunctual, tagPropagate, buildRenderViews, countDirty, allotBudget
+    case beginFrame
+    case tilemapShift
+    case tagUsagePunctual
+    case tagUsageDirectional
+    case tagUsageVolume
+    case dilateUsageDirectional
+    case dilateUsagePunctual
+    case maskLod
+    case free
+    case defrag
+    case allocate
+    case pageTable
+    case pageClear
+    case pageCopy
+    case retireDrawn
+    case cull
+    case cullPunctual
+    case renderMapClear
+    case buildClearList
+    case clipmapClear
+    case tilemapBounds
+    case tagUpdate
+    case tagUpdateStatic
+    case tagUpdatePunctual
+    case tagPropagate
+    case buildRenderViews
+    case countDirty
+    case allotBudget
+    case storeRestore
+    case storeRestoreCopy
+    case storeHold
+    case storeReport
+    case storeCapture
+    case storeCaptureCopy
+    case storeVerify
+    case storeDrawn
+    case storeAdopt
+    case tagResident
 
     static let label = "shadow"
 
     /// what the pipeline can't run without, the rest are skipped when they fail.
-    static let required: Set<Kernel> = [.beginFrame, .tilemapShift, .tagUsagePunctual, .tagUsageDirectional,
-                                        .dilateUsageDirectional, .dilateUsagePunctual, .maskLod, .free, .defrag,
-                                        .allocate, .pageTable, .pageCopy]
+    static let required: Set<Kernel> = [
+      .beginFrame,
+      .tilemapShift,
+      .tagUsagePunctual,
+      .tagUsageDirectional,
+      .dilateUsageDirectional,
+      .dilateUsagePunctual,
+      .maskLod,
+      .free,
+      .defrag,
+      .allocate,
+      .pageTable,
+      .pageCopy,
+    ]
 
     var glsl: String
     {
@@ -100,6 +144,16 @@ extension Akari.ShadowAtlas
         case .buildRenderViews: (buildRenderViewsGLSL, buildRenderViewsMSL)
         case .countDirty: (countDirtyGLSL, countDirtyMSL)
         case .allotBudget: (allotBudgetGLSL, allotBudgetMSL)
+        case .storeRestore: (storeRestoreGLSL, storeRestoreMSL)
+        case .storeRestoreCopy: (storeRestoreCopyGLSL, storeRestoreCopyMSL)
+        case .storeHold: (storeHoldGLSL, storeHoldMSL)
+        case .storeReport: (storeReportGLSL, storeReportMSL)
+        case .storeCapture: (storeCaptureGLSL, storeCaptureMSL)
+        case .storeCaptureCopy: (storeCaptureCopyGLSL, storeCaptureCopyMSL)
+        case .storeVerify: (storeVerifyGLSL, storeVerifyMSL)
+        case .storeDrawn: (storeDrawnGLSL, storeDrawnMSL)
+        case .storeAdopt: (storeAdoptGLSL, storeAdoptMSL)
+        case .tagResident: (tagResidentGLSL, tagResidentMSL)
       }
     }
 
@@ -107,15 +161,27 @@ extension Akari.ShadowAtlas
     {
       switch self
       {
-        case .tilemapShift, .dilateUsageDirectional, .dilateUsagePunctual, .maskLod, .tagPropagate:
+        case .tilemapShift,
+             .dilateUsageDirectional,
+             .dilateUsagePunctual,
+             .maskLod,
+             .tagPropagate:
           SIMD3(tilemapRes, tilemapRes, 1)
-        case .free, .allocate:
+        case .free,
+             .allocate:
           SIMD3(tilemapRes * tilemapRes, 1, 1)
-        case .tagUsagePunctual, .tagUsageDirectional, .tagUsageVolume:
+        case .tagUsagePunctual,
+             .tagUsageDirectional,
+             .tagUsageVolume:
           SIMD3(8, 8, 1)
-        case .pageClear, .pageCopy:
+        case .pageClear,
+             .pageCopy,
+             .storeRestoreCopy,
+             .storeCaptureCopy,
+             .storeVerify:
           SIMD3(16, 16, 1)
-        case .defrag, .allotBudget:
+        case .defrag,
+             .allotBudget:
           SIMD3(1, 1, 1)
         default:
           SIMD3(64, 1, 1)

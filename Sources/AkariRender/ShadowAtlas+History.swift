@@ -52,7 +52,7 @@ extension Akari.ShadowAtlas
     static let settleDuration = 5
 
     /// starts pointing up so the shadows fly in on a scene's first load, kept on purpose for now
-    public private(set) var smoothDirection: SIMD3<Float> = SIMD3<Float>(0, 1, 0)
+    private(set) var smoothDirection: SIMD3<Float> = .init(0, 1, 0)
 
     /// jumps to the sun instead of gliding, for when the sky trades its sun for the moon and neither shines
     var jumps = false
@@ -71,12 +71,15 @@ extension Akari.ShadowAtlas
     static let arrivalDistance: Float = 5e-4
 
     /// true when the directional pages redraw this frame, `snap` lands right on the sun for final renders
-    mutating func advance(to direction: SIMD3<Float>, snap: Bool = false) -> Bool
+    mutating func advance(to direction: SIMD3<Float>,
+                          snap: Bool = false) -> Bool
     {
       let target = Akari.ShadowAtlas.quantize(Akari.Math.normalize(direction))
       if snap
       {
-        let changed = target != smoothDirection || movingFrames > 0 || settleFrames > 0
+        let changed = target != smoothDirection
+          || movingFrames > 0
+          || settleFrames > 0
         smoothDirection = target
         movingFrames = 0
         settleFrames = 0
@@ -91,17 +94,23 @@ extension Akari.ShadowAtlas
       }
 
       let stepped = nextSmooth != smoothDirection
-      
+
       let biasDropping = !stepped && movingFrames == 1
-      if stepped { movingFrames = Self.holdDuration; settleFrames = 0 }
+      if stepped
+      {
+        movingFrames = Self.holdDuration
+        settleFrames = 0
+      }
       else if movingFrames > 0 { movingFrames -= 1 }
       else if settleFrames > 0 { settleFrames -= 1 }
-      
-      let changed = stepped || biasDropping || settleFrames > 0
+
+      let changed = stepped
+        || biasDropping
+        || settleFrames > 0
       if biasDropping { settleFrames = Self.settleDuration }
-      
+
       smoothDirection = nextSmooth
-      
+
       return changed
     }
   }
@@ -114,6 +123,7 @@ extension Akari.ShadowAtlas
     private var lastRotationFingerprint: [UInt64?] = Array(repeating: nil, count: maxDirectionalTilemaps)
     private var lastLevel: [Int32?] = Array(repeating: nil, count: maxDirectionalTilemaps)
     private var lastDepth: [SIMD3<Float>?] = Array(repeating: nil, count: maxDirectionalTilemaps)
+    private var lastGlass: Bool?
     /// per directional slot offset.
     private(set) var pendingShift: [SIMD2<Int32>] = Array(repeating: .zero, count: maxDirectionalTilemaps)
 
@@ -122,7 +132,8 @@ extension Akari.ShadowAtlas
     var view: Akari.Matrix4 = .identity
 
     /// stable per tilemap slot for each active directional entry, in fit order.
-    mutating func assignSlots(_ directional: [Cascade], technique: ShadowSettings.Technique) -> [Int]
+    mutating func assignSlots(_ directional: [Cascade],
+                              technique: ShadowSettings.Technique) -> [Int]
     {
       switch technique
       {
@@ -148,16 +159,21 @@ extension Akari.ShadowAtlas
       }
     }
 
-    mutating func updateShifts(_ directional: [Cascade], slots: [Int])
+    /// `glass` is whether the sun has a glass map, which leaves the glass out of its pages, so a change redraws every level.
+    mutating func updateShifts(_ directional: [Cascade],
+                               slots: [Int],
+                               glass: Bool)
     {
       pendingShift = Array(repeating: .zero, count: maxDirectionalTilemaps)
+      let glassChanged = lastGlass.map { $0 != glass } ?? false
+      lastGlass = glass
       for (i, offset) in slots.enumerated()
       {
         let cascade = directional[i]
         let gridOffset = SIMD2<Int32>(cascade.gridOffsetX, cascade.gridOffsetY)
         let rotationFingerprint = rotationOnlyFingerprint(cascade.view)
 
-        var isDirty = lastGridOffset[offset] == nil
+        var isDirty = lastGridOffset[offset] == nil || glassChanged
         if let lastRotation = lastRotationFingerprint[offset], lastRotation != rotationFingerprint
         {
           isDirty = true
@@ -198,22 +214,26 @@ extension Akari.ShadowAtlas
   struct PunctualHistory
   {
     private var lastFingerprint: [UInt64?] = Array(repeating: nil, count: maxPunctualTilemaps)
-    /// punctual only dirty bits.
-    var pendingDirty: Int32 = 0
+    /// punctual only dirty bits, slot 32 and up spill into the next words
+    var pendingDirty: SIMD4<Int32> = .zero
 
-    mutating func update(_ punctualFaces: [[PunctualFace]])
+    /// marks a face dirty when its view moved, or when its light gained or lost a glass map. A light with a glass map leaves the
+    /// glass out of its pages, so pages drawn before the change hold the wrong glass until they redraw.
+    mutating func update(_ punctualFaces: [[PunctualFace]],
+                         glassSlots: UInt32)
     {
       for lightIdx in 0 ..< maxPunctualLights where punctualFaces[lightIdx].count == 6
       {
+        let glass = UInt64((glassSlots >> UInt32(lightIdx)) & 1)
         for face in 0 ..< facesPerLight
         {
           let slot = lightIdx * facesPerLight + face
-          let key = fingerprint(punctualFaces[lightIdx][face].viewProjection)
+          let key = fingerprint(punctualFaces[lightIdx][face].viewProjection) ^ glass
           if
             let last = lastFingerprint[slot],
             last != key
           {
-            pendingDirty |= (1 << Int32(slot))
+            pendingDirty[slot / 32] |= Int32(bitPattern: 1 << UInt32(slot % 32))
           }
 
           lastFingerprint[slot] = key
@@ -272,7 +292,10 @@ extension Akari.ShadowAtlas
           for i in 0 ..< min(part.keys.count, b.count / 6)
           {
             var h: UInt64 = 14_695_981_039_346_656_037 ^ part.keys[i]
-            for k in 0 ..< 6 { h = (h ^ UInt64(b[i * 6 + k].bitPattern)) &* 1_099_511_628_211 }
+            for k in 0 ..< 6
+            {
+              h = (h ^ UInt64(b[i * 6 + k].bitPattern)) &* 1_099_511_628_211
+            }
             hashes.append(h ^ (h >> 29))
           }
         }
@@ -282,7 +305,8 @@ extension Akari.ShadowAtlas
       return (order.map { hashes[Int($0)] }, order)
     }
 
-    private static func box(_ parts: [Casters], _ index: Int32) -> ArraySlice<Float>
+    private static func box(_ parts: [Casters],
+                            _ index: Int32) -> ArraySlice<Float>
     {
       var i = Int(index)
       for part in parts
@@ -296,21 +320,31 @@ extension Akari.ShadowAtlas
     }
 
     /// the old and new boxes of every changed caster merged down to `limit`, nil on the first frame when every shadow redraws
-    mutating func movedBoxes(_ parts: [Casters], limit: Int) -> [Float]?
+    mutating func movedBoxes(_ parts: [Casters],
+                             limit: Int) -> [Float]?
     {
       let next = Self.sorted(parts)
       defer { previous = (next.hashes, next.order, parts) }
       guard let previous else { return nil }
 
       var moved: [Float] = []
-      var i = 0, j = 0
-      let a = next.hashes, b = previous.hashes
+      var i = 0
+      var j = 0
+      let a = next.hashes
+      let b = previous.hashes
       while i < a.count || j < b.count
       {
         let h = i < a.count && (j >= b.count || a[i] <= b[j]) ? a[i] : b[j]
-        let firstNew = i, firstOld = j
-        while i < a.count, a[i] == h { i += 1 }
-        while j < b.count, b[j] == h { j += 1 }
+        let firstNew = i
+        let firstOld = j
+        while i < a.count, a[i] == h
+        {
+          i += 1
+        }
+        while j < b.count, b[j] == h
+        {
+          j += 1
+        }
         guard i - firstNew != j - firstOld else { continue }
         moved += i > firstNew ? Self.box(parts, next.order[firstNew]) : Self.box(previous.parts, previous.order[firstOld])
       }
@@ -319,7 +353,8 @@ extension Akari.ShadowAtlas
     }
 
     /// unions neighboring boxes in morton order into `limit` boxes
-    private static func merge(_ boxes: [Float], into limit: Int) -> [Float]
+    private static func merge(_ boxes: [Float],
+                              into limit: Int) -> [Float]
     {
       let count = boxes.count / 6
       func box(_ i: Int) -> (min: SIMD3<Float>, max: SIMD3<Float>)
@@ -370,7 +405,14 @@ extension Akari.ShadowAtlas
           groupMax = pointwiseMax(groupMax, box(i).max)
         }
 
-        merged += [groupMin.x, groupMin.y, groupMin.z, groupMax.x, groupMax.y, groupMax.z]
+        merged += [
+          groupMin.x,
+          groupMin.y,
+          groupMin.z,
+          groupMax.x,
+          groupMax.y,
+          groupMax.z,
+        ]
       }
 
       return merged

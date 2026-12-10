@@ -500,12 +500,12 @@ extension Akari.ShadowAtlas
           remaining -= a;
         }
         if (r >= \(lodCount)) continue;
+
+        // redraws all stale tiles of a cube face at once since the face draws every caster anyway
         for (int s = 0; s < \(maxPunctualTilemaps); ++s)
         {
           int pv = \(punctualViewBase) + s * \(lodCount) + \(lodMax) - r;
-          uint a = min(dirty_count[pv], remaining);
-          allowance[pv] = a;
-          remaining -= a;
+          allowance[pv] = dirty_count[pv];
         }
       }
     """
@@ -615,8 +615,11 @@ extension Akari.ShadowAtlas
 
       // the top bit marks a view with more stale tiles than this frame's budget draws, so the host keeps drawing until they are all in
       uint backlog = slot >= 0 && allow < dirty_count[view] ? \(backlogBit)u : 0u;
+
+      // a view with nothing inside its rect this frame draws no tile, it only reports that it still waits
+      uint waiting = dirty ? 0u : \(waitingBit)u;
       render_view[view] = slot >= 0 && (dirty || dirty_count[view] > 0u)
-        ? uint(view < \(maxDirectionalTilemaps) ? slot : view) | backlog : 0xFFFFFFFFu;
+        ? uint(view < \(maxDirectionalTilemaps) ? slot : view) | backlog | waiting : 0xFFFFFFFFu;
       render_rect[view] = dirty ? uint(x0 | (y0 << 5) | (x1 << 10) | (y1 << 15) | (1 << 20)) : 0u;
       render_rect_static[view] = sx1 >= 0 ? uint(sx0 | (sy0 << 5) | (sx1 << 10) | (sy1 << 15) | (1 << 20)) : 0u;
     """
