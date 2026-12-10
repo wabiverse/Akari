@@ -48,28 +48,92 @@ extension Akari.RenderGraph
     Graph("Akari LabGL", version: "1.0")
     {
       Buffers(
-        GBuffer.self, BackGBuffer.self, HizBuffer.self, EnvCubeBuffer.self, DomeBuffer.self, ColorBuffer.self,
-        SsgiPrepBuffer.self, SsgiPyramidBuffer.self, SsgiBuffer.self, SsgiAccumBuffer.self,
-        SsgiHistoryBuffer.self, PointShadowRawBuffer.self, PointShadowBlurBuffer.self, PointShadowBuffer.self,
-        VolumeScatterBuffer.self, VolumeIntegratedBuffer.self, SsrBuffer.self, SsrResolveBuffer.self, SsrAccumBuffer.self,
-        SsrHistoryBuffer.self, SunShadowRawBuffer.self, SunShadowAccumBuffer.self, SunShadowHistoryBuffer.self,
-        SunShadowBlurBuffer.self, SunShadowSoftBuffer.self, TaaBuffer.self, UpscaleInputBuffer.self,
-        SupersampleBuffer.self, HistoryBuffer.self, TonemapBuffer.self, OutlineMaskBuffer.self,
-        OutlineEdgeBuffer.self, OutlineSpanBuffer.self, OutlineBuffer.self, AovBuffer.self,
-        VolumeShadowBuffer.self, MotionTiles8Buffer.self, MotionTilesBuffer.self, MotionNeighborsBuffer.self,
-        MotionBlurBuffer.self, BloomDown0Buffer.self, BloomDown1Buffer.self, BloomDown2Buffer.self,
-        BloomDown3Buffer.self, BloomDown4Buffer.self, BloomDown5Buffer.self, BloomUp0Buffer.self,
-        BloomUp1Buffer.self, BloomUp2Buffer.self, BloomUp3Buffer.self, BloomUp4Buffer.self,
-        LensStreakBuffer.self, LensStreakWideBuffer.self, LensGhostsBuffer.self, FogSimHalfBuffer.self,
-        DofBuffer.self, DofDepthBuffer.self, DofTiles8Buffer.self, DofTilesBuffer.self,
-        DofNeighborsBuffer.self, DofHalfSourceBuffer.self, DofHalfBuffer.self, TransparentAccumBuffer.self,
-        TransparentResolvedBuffer.self, AtmosTransmittanceBuffer.self, AtmosMultiScatterBuffer.self, AtmosSkyViewBuffer.self,
-        PlanetCloudMapBuffer.self, AtmosAerialBuffer.self,
-        GlassNearBuffer.self, GlassFarBuffer.self, GlassBehindNearBuffer.self, GlassBehindFarBuffer.self,
-        GlassTransmitBuffer.self, GlassFrontBuffer.self, GlassBackBuffer.self, GlassBehindFrontBuffer.self,
-        GlassBehindBackBuffer.self, TransparentBehindBuffer.self,
-        GlassSunCausticBuffer.self, GlassLocalCausticBuffer.self, GlassCausticAccumBuffer.self, GlassCausticHistoryBuffer.self,
-        GlassStillBuffer.self, GlassStillHistoryBuffer.self, WaterCausticBuffer.self
+        GBuffer.self,
+        BackGBuffer.self,
+        HizBuffer.self,
+        EnvCubeBuffer.self,
+        DomeBuffer.self,
+        ColorBuffer.self,
+        SsgiPrepBuffer.self,
+        SsgiPyramidBuffer.self,
+        SsgiBuffer.self,
+        SsgiAccumBuffer.self,
+        SsgiHistoryBuffer.self,
+        PointShadowRawBuffer.self,
+        PointShadowBlurBuffer.self,
+        PointShadowBuffer.self,
+        VolumeScatterBuffer.self,
+        VolumeIntegratedBuffer.self,
+        SsrBuffer.self,
+        SsrResolveBuffer.self,
+        SsrAccumBuffer.self,
+        SsrHistoryBuffer.self,
+        SunShadowRawBuffer.self,
+        SunShadowAccumBuffer.self,
+        SunShadowHistoryBuffer.self,
+        SunShadowBlurBuffer.self,
+        SunShadowSoftBuffer.self,
+        TaaBuffer.self,
+        UpscaleInputBuffer.self,
+        SupersampleBuffer.self,
+        HistoryBuffer.self,
+        TonemapBuffer.self,
+        OutlineMaskBuffer.self,
+        OutlineEdgeBuffer.self,
+        OutlineSpanBuffer.self,
+        OutlineBuffer.self,
+        AovBuffer.self,
+        VolumeShadowBuffer.self,
+        MotionTiles8Buffer.self,
+        MotionTilesBuffer.self,
+        MotionNeighborsBuffer.self,
+        MotionBlurBuffer.self,
+        BloomDown0Buffer.self,
+        BloomDown1Buffer.self,
+        BloomDown2Buffer.self,
+        BloomDown3Buffer.self,
+        BloomDown4Buffer.self,
+        BloomDown5Buffer.self,
+        BloomUp0Buffer.self,
+        BloomUp1Buffer.self,
+        BloomUp2Buffer.self,
+        BloomUp3Buffer.self,
+        BloomUp4Buffer.self,
+        LensStreakBuffer.self,
+        LensStreakWideBuffer.self,
+        LensGhostsBuffer.self,
+        FogSimHalfBuffer.self,
+        DofBuffer.self,
+        DofDepthBuffer.self,
+        DofTiles8Buffer.self,
+        DofTilesBuffer.self,
+        DofNeighborsBuffer.self,
+        DofHalfSourceBuffer.self,
+        DofHalfBuffer.self,
+        TransparentAccumBuffer.self,
+        TransparentResolvedBuffer.self,
+        AtmosTransmittanceBuffer.self,
+        AtmosMultiScatterBuffer.self,
+        AtmosSkyViewBuffer.self,
+        PlanetCloudMapBuffer.self,
+        AtmosAerialBuffer.self,
+        GlassNearBuffer.self,
+        GlassFarBuffer.self,
+        GlassBehindNearBuffer.self,
+        GlassBehindFarBuffer.self,
+        GlassTransmitBuffer.self,
+        GlassFrontBuffer.self,
+        GlassBackBuffer.self,
+        GlassBehindFrontBuffer.self,
+        GlassBehindBackBuffer.self,
+        TransparentBehindBuffer.self,
+        GlassSunCausticBuffer.self,
+        GlassLocalCausticBuffer.self,
+        GlassCausticAccumBuffer.self,
+        GlassCausticHistoryBuffer.self,
+        GlassStillBuffer.self,
+        GlassStillHistoryBuffer.self,
+        WaterCausticBuffer.self
       )
 
       Pass(.clearGbuffer)
@@ -132,7 +196,12 @@ extension Akari.RenderGraph
         Shader(AtmosphereEnvShader())
         Dispatch([16, 16, 6], threadgroup: [16, 16, 1])
         EveryMip()
-        Inputs(DomeBuffer.dome, AtmosTransmittanceBuffer.atmosTransmittance, AtmosMultiScatterBuffer.atmosMultiScatter, AtmosMultiScatterBuffer.atmosIrradiance, AtmosSkyViewBuffer.atmosSkyView, PlanetCloudMapBuffer.planetCloudMap)
+        Inputs(DomeBuffer.dome,
+               AtmosTransmittanceBuffer.atmosTransmittance,
+               AtmosMultiScatterBuffer.atmosMultiScatter,
+               AtmosMultiScatterBuffer.atmosIrradiance,
+               AtmosSkyViewBuffer.atmosSkyView,
+               PlanetCloudMapBuffer.planetCloudMap)
         Output(EnvCubeBuffer.envCube)
       }
 
@@ -178,7 +247,10 @@ extension Akari.RenderGraph
       {
         Quad()
         Shader(SsgiPrepShader())
-        Inputs(GBuffer.position, GBuffer.normal, GBuffer.material, HistoryBuffer.history)
+        Inputs(GBuffer.position,
+               GBuffer.normal,
+               GBuffer.material,
+               HistoryBuffer.history)
         Output(SsgiPrepBuffer.self)
       }
 
@@ -194,7 +266,12 @@ extension Akari.RenderGraph
       {
         Quad()
         Shader(SsgiShader())
-        Inputs(SsgiPrepBuffer.ssgiDepth, SsgiPrepBuffer.ssgiNormal, SsgiPrepBuffer.ssgiRadiance, SsgiPyramidBuffer.ssgiPyramidDepth, SsgiPyramidBuffer.ssgiPyramidNormal, SsgiPyramidBuffer.ssgiPyramidRadiance)
+        Inputs(SsgiPrepBuffer.ssgiDepth,
+               SsgiPrepBuffer.ssgiNormal,
+               SsgiPrepBuffer.ssgiRadiance,
+               SsgiPyramidBuffer.ssgiPyramidDepth,
+               SsgiPyramidBuffer.ssgiPyramidNormal,
+               SsgiPyramidBuffer.ssgiPyramidRadiance)
         Output(SsgiBuffer.self)
       }
 
@@ -202,7 +279,14 @@ extension Akari.RenderGraph
       {
         Quad()
         Shader(SsgiTemporalShader())
-        Inputs(SsgiBuffer.ssgiRaw, SsgiBuffer.ssgiSpecRaw, SsgiBuffer.ssgiBentRaw, SsgiHistoryBuffer.ssgiHistory, SsgiHistoryBuffer.ssgiSpecHistory, SsgiHistoryBuffer.ssgiBentHistory, SsgiPrepBuffer.ssgiDepth, SsgiPrepBuffer.ssgiNormal)
+        Inputs(SsgiBuffer.ssgiRaw,
+               SsgiBuffer.ssgiSpecRaw,
+               SsgiBuffer.ssgiBentRaw,
+               SsgiHistoryBuffer.ssgiHistory,
+               SsgiHistoryBuffer.ssgiSpecHistory,
+               SsgiHistoryBuffer.ssgiBentHistory,
+               SsgiPrepBuffer.ssgiDepth,
+               SsgiPrepBuffer.ssgiNormal)
         Output(SsgiAccumBuffer.self)
       }
 
@@ -272,8 +356,17 @@ extension Akari.RenderGraph
       {
         Quad()
         Shader(SsrShader())
-        Inputs(GBuffer.position, GBuffer.normal, GBuffer.material, GBuffer.velocity, HistoryBuffer.history, SsgiPrepBuffer.ssgiDepth,
-               BackGBuffer.backPosition, BackGBuffer.backNormal, BackGBuffer.backDiffuse, BackGBuffer.backMaterial, IrradianceBuffer.irradiance,
+        Inputs(GBuffer.position,
+               GBuffer.normal,
+               GBuffer.material,
+               GBuffer.velocity,
+               HistoryBuffer.history,
+               SsgiPrepBuffer.ssgiDepth,
+               BackGBuffer.backPosition,
+               BackGBuffer.backNormal,
+               BackGBuffer.backDiffuse,
+               BackGBuffer.backMaterial,
+               IrradianceBuffer.irradiance,
                HizBuffer.hiz)
         Output(SsrBuffer.self)
       }
@@ -282,7 +375,11 @@ extension Akari.RenderGraph
       {
         Quad()
         Shader(SsrResolveShader())
-        Inputs(SsrBuffer.ssrRadiance, SsrBuffer.ssrGuide, SsrBuffer.ssrRay, GBuffer.position, GBuffer.material)
+        Inputs(SsrBuffer.ssrRadiance,
+               SsrBuffer.ssrGuide,
+               SsrBuffer.ssrRay,
+               GBuffer.position,
+               GBuffer.material)
         Output(SsrResolveBuffer.ssrResolved)
       }
 
@@ -290,8 +387,15 @@ extension Akari.RenderGraph
       {
         Quad()
         Shader(SsrTemporalShader())
-        Inputs(SsrResolveBuffer.ssrResolved, SsrBuffer.ssrGuide, SsrBuffer.ssrMotion, SsrHistoryBuffer.ssrHistory, SsrHistoryBuffer.ssrGuideHistory,
-               SsrHistoryBuffer.ssrMotionHistory, GBuffer.position, GBuffer.material, GBuffer.velocity)
+        Inputs(SsrResolveBuffer.ssrResolved,
+               SsrBuffer.ssrGuide,
+               SsrBuffer.ssrMotion,
+               SsrHistoryBuffer.ssrHistory,
+               SsrHistoryBuffer.ssrGuideHistory,
+               SsrHistoryBuffer.ssrMotionHistory,
+               GBuffer.position,
+               GBuffer.material,
+               GBuffer.velocity)
         Output(SsrAccumBuffer.self)
       }
 
@@ -356,11 +460,20 @@ extension Akari.RenderGraph
         Output(GlassTransmitBuffer.glassTransmit, GlassTransmitBuffer.glassTransmitBehind)
       }
 
+      // a still scene copies the glass maps it holds into buffers that go to disk
+      Pass(.glassStore)
+      {
+        Callback(.storeGlass)
+      }
+
       Pass(.pointShadows)
       {
         Quad()
         Shader(PointShadowShader())
-        Inputs(GBuffer.position, GBuffer.normal, GlassNearBuffer.glassNear, GlassNearBuffer.glassNearNormal)
+        Inputs(GBuffer.position,
+               GBuffer.normal,
+               GlassNearBuffer.glassNear,
+               GlassNearBuffer.glassNearNormal)
         Output(PointShadowRawBuffer.self)
       }
 
@@ -368,7 +481,11 @@ extension Akari.RenderGraph
       {
         Quad()
         Shader(PointShadowBlurShader(axis: .horizontal))
-        Inputs(PointShadowRawBuffer.pointShadowRaw0, PointShadowRawBuffer.pointShadowRaw1, PointShadowRawBuffer.pointShadowRaw2, PointShadowRawBuffer.pointShadowRaw3, PointShadowRawBuffer.pointShadowGuide)
+        Inputs(PointShadowRawBuffer.pointShadowRaw0,
+               PointShadowRawBuffer.pointShadowRaw1,
+               PointShadowRawBuffer.pointShadowRaw2,
+               PointShadowRawBuffer.pointShadowRaw3,
+               PointShadowRawBuffer.pointShadowGuide)
         Output(PointShadowBlurBuffer.self)
       }
 
@@ -376,7 +493,11 @@ extension Akari.RenderGraph
       {
         Quad()
         Shader(PointShadowBlurShader(axis: .vertical))
-        Inputs(PointShadowBlurBuffer.pointShadowBlur0, PointShadowBlurBuffer.pointShadowBlur1, PointShadowBlurBuffer.pointShadowBlur2, PointShadowBlurBuffer.pointShadowBlur3, PointShadowRawBuffer.pointShadowGuide)
+        Inputs(PointShadowBlurBuffer.pointShadowBlur0,
+               PointShadowBlurBuffer.pointShadowBlur1,
+               PointShadowBlurBuffer.pointShadowBlur2,
+               PointShadowBlurBuffer.pointShadowBlur3,
+               PointShadowRawBuffer.pointShadowGuide)
         Output(PointShadowBuffer.self)
       }
 
@@ -384,7 +505,10 @@ extension Akari.RenderGraph
       {
         Quad()
         Shader(SunShadowShader())
-        Inputs(GBuffer.position, GBuffer.normal, GlassNearBuffer.glassNear, GlassNearBuffer.glassNearNormal)
+        Inputs(GBuffer.position,
+               GBuffer.normal,
+               GlassNearBuffer.glassNear,
+               GlassNearBuffer.glassNearNormal)
         Output(SunShadowRawBuffer.sunShadowRaw)
       }
 
@@ -392,7 +516,11 @@ extension Akari.RenderGraph
       {
         Quad()
         Shader(SunShadowTemporalShader())
-        Inputs(SunShadowRawBuffer.sunShadowRaw, SunShadowHistoryBuffer.sunShadowHistory, GBuffer.position, GBuffer.normal, GBuffer.velocity)
+        Inputs(SunShadowRawBuffer.sunShadowRaw,
+               SunShadowHistoryBuffer.sunShadowHistory,
+               GBuffer.position,
+               GBuffer.normal,
+               GBuffer.velocity)
         Output(SunShadowAccumBuffer.sunShadowAccum)
       }
 
@@ -451,9 +579,13 @@ extension Akari.RenderGraph
       {
         Quad()
         Shader(GlassCausticTemporalShader())
-        Inputs(GlassSunCausticBuffer.glassSunCaustic, GlassLocalCausticBuffer.glassLocalCaustic,
-               GlassCausticHistoryBuffer.glassSunCausticHistory, GlassCausticHistoryBuffer.glassLocalCausticHistory,
-               GBuffer.position, GBuffer.normal, GBuffer.velocity)
+        Inputs(GlassSunCausticBuffer.glassSunCaustic,
+               GlassLocalCausticBuffer.glassLocalCaustic,
+               GlassCausticHistoryBuffer.glassSunCausticHistory,
+               GlassCausticHistoryBuffer.glassLocalCausticHistory,
+               GBuffer.position,
+               GBuffer.normal,
+               GBuffer.velocity)
         Output(GlassCausticAccumBuffer.self)
       }
 
@@ -479,14 +611,54 @@ extension Akari.RenderGraph
         Output(WaterCausticBuffer.waterCaustic)
       }
 
+      // the glass nearest the camera, which the composite traces each view ray in through and the lighting shades behind
+      Pass(.glassFrontView)
+      {
+        Callback(.drawDynamicGeometry)
+        ClearDepth()
+        ClearOutputs()
+        DepthTest(.greater)
+        WriteDepth()
+        Shader(GlassViewShader(side: .front))
+        Inputs(GBuffer.position, GBuffer.normal)
+        Output(GlassFrontBuffer.glassFront, GlassFrontBuffer.glassFrontNormal)
+      }
+
       Pass(.resolve)
       {
         Quad()
         Shader(DeferredShadeShader())
-        Inputs(GBuffer.diffuse, GBuffer.position, GBuffer.normal, GBuffer.material, GBuffer.specular, EnvCubeBuffer.envCube, PrefilteredBuffer.prefiltered, IrradianceBuffer.irradiance, DfgBuffer.dfg, SsgiAccumBuffer.ssgiAccum, SsgiAccumBuffer.ssgiSpecAccum, SsgiAccumBuffer.ssgiBentAccum, SsgiPrepBuffer.ssgiDepth, SsgiPrepBuffer.ssgiNormal, VolumeIntegratedBuffer.volumeIntegrated, PointShadowBuffer.pointShadow0, PointShadowBuffer.pointShadow1, PointShadowBuffer.pointShadow2, PointShadowBuffer.pointShadow3, PointShadowRawBuffer.pointShadowGuide, SsrAccumBuffer.ssrAccum, SsrBuffer.ssrGuide, SunShadowSoftBuffer.sunShadowSoft, AtmosTransmittanceBuffer.atmosTransmittance, AtmosAerialBuffer.atmosAerial, PlanetCloudMapBuffer.planetCloudMap,
-               GlassCausticAccumBuffer.glassSunCausticAccum, GlassCausticAccumBuffer.glassLocalCausticAccum,
-               WaterCausticBuffer.waterCaustic)
-        Output(ColorBuffer.`final`)
+        Inputs(GBuffer.diffuse,
+               GBuffer.position,
+               GBuffer.normal,
+               GBuffer.material,
+               GBuffer.specular,
+               EnvCubeBuffer.envCube,
+               PrefilteredBuffer.prefiltered,
+               IrradianceBuffer.irradiance,
+               DfgBuffer.dfg,
+               SsgiAccumBuffer.ssgiAccum,
+               SsgiAccumBuffer.ssgiSpecAccum,
+               SsgiAccumBuffer.ssgiBentAccum,
+               SsgiPrepBuffer.ssgiDepth,
+               SsgiPrepBuffer.ssgiNormal,
+               VolumeIntegratedBuffer.volumeIntegrated,
+               PointShadowBuffer.pointShadow0,
+               PointShadowBuffer.pointShadow1,
+               PointShadowBuffer.pointShadow2,
+               PointShadowBuffer.pointShadow3,
+               PointShadowRawBuffer.pointShadowGuide,
+               SsrAccumBuffer.ssrAccum,
+               SsrBuffer.ssrGuide,
+               SunShadowSoftBuffer.sunShadowSoft,
+               AtmosTransmittanceBuffer.atmosTransmittance,
+               AtmosAerialBuffer.atmosAerial,
+               PlanetCloudMapBuffer.planetCloudMap,
+               GlassCausticAccumBuffer.glassSunCausticAccum,
+               GlassCausticAccumBuffer.glassLocalCausticAccum,
+               WaterCausticBuffer.waterCaustic,
+               GlassFrontBuffer.glassFront)
+        Output(ColorBuffer.final)
       }
 
       Pass(.atmosphereBackground)
@@ -494,8 +666,14 @@ extension Akari.RenderGraph
         Quad()
         Blend(.alpha)
         Shader(AtmosphereBackgroundShader())
-        Inputs(GBuffer.normal, AtmosTransmittanceBuffer.atmosTransmittance, AtmosMultiScatterBuffer.atmosMultiScatter, AtmosMultiScatterBuffer.atmosIrradiance, AtmosSkyViewBuffer.atmosSkyView, VolumeIntegratedBuffer.volumeIntegrated, PlanetCloudMapBuffer.planetCloudMap)
-        Output(ColorBuffer.`final`)
+        Inputs(GBuffer.normal,
+               AtmosTransmittanceBuffer.atmosTransmittance,
+               AtmosMultiScatterBuffer.atmosMultiScatter,
+               AtmosMultiScatterBuffer.atmosIrradiance,
+               AtmosSkyViewBuffer.atmosSkyView,
+               VolumeIntegratedBuffer.volumeIntegrated,
+               PlanetCloudMapBuffer.planetCloudMap)
+        Output(ColorBuffer.final)
       }
 
       Pass(.volumeShadow)
@@ -510,8 +688,12 @@ extension Akari.RenderGraph
         Quad()
         Blend(.alpha)
         Shader(VolumeMarchShader())
-        Inputs(GBuffer.position, GBuffer.normal, VolumeShadowBuffer.volumeShadow, IrradianceBuffer.irradiance, AtmosAerialBuffer.atmosAerial)
-        Output(ColorBuffer.`final`)
+        Inputs(GBuffer.position,
+               GBuffer.normal,
+               VolumeShadowBuffer.volumeShadow,
+               IrradianceBuffer.irradiance,
+               AtmosAerialBuffer.atmosAerial)
+        Output(ColorBuffer.final)
       }
 
       Pass(.fogSimMarch)
@@ -530,7 +712,7 @@ extension Akari.RenderGraph
         Blend(.alpha)
         Shader(FogSimCompositeShader())
         Inputs(GBuffer.position, GBuffer.normal, FogSimHalfBuffer.fogSimHalf)
-        Output(ColorBuffer.`final`)
+        Output(ColorBuffer.final)
       }
 
       Pass(.transparentClear)
@@ -548,23 +730,14 @@ extension Akari.RenderGraph
         WriteDepth(false)
         Blend(.additive)
         Shader(MeshTransparentShader())
-        Inputs(GBuffer.position, GBuffer.normal, PrefilteredBuffer.prefiltered, IrradianceBuffer.irradiance)
+        Inputs(GBuffer.position,
+               GBuffer.normal,
+               PrefilteredBuffer.prefiltered,
+               IrradianceBuffer.irradiance)
         Output(TransparentAccumBuffer.self)
       }
 
-      // the glass nearest the camera and the farthest, which the composite traces each view ray in and out through.
-      Pass(.glassFrontView)
-      {
-        Callback(.drawDynamicGeometry)
-        ClearDepth()
-        ClearOutputs()
-        DepthTest(.greater)
-        WriteDepth()
-        Shader(GlassViewShader(side: .front))
-        Inputs(GBuffer.position, GBuffer.normal)
-        Output(GlassFrontBuffer.glassFront, GlassFrontBuffer.glassFrontNormal)
-      }
-
+      // the glass farthest from the camera, which the composite traces each view ray out through.
       Pass(.glassBackView)
       {
         Callback(.drawDynamicGeometry)
@@ -611,7 +784,11 @@ extension Akari.RenderGraph
         WriteDepth(false)
         Blend(.additive)
         Shader(MeshTransparentShader(layer: .behind))
-        Inputs(GBuffer.position, GBuffer.normal, PrefilteredBuffer.prefiltered, IrradianceBuffer.irradiance, GlassFrontBuffer.glassFront)
+        Inputs(GBuffer.position,
+               GBuffer.normal,
+               PrefilteredBuffer.prefiltered,
+               IrradianceBuffer.irradiance,
+               GlassFrontBuffer.glassFront)
         Output(TransparentBehindBuffer.self)
       }
 
@@ -619,11 +796,29 @@ extension Akari.RenderGraph
       {
         Quad()
         Shader(TransparentCompositeShader())
-        Inputs(ColorBuffer.`final`, TransparentAccumBuffer.tColor, TransparentAccumBuffer.tReflect, TransparentAccumBuffer.tTransmit, TransparentAccumBuffer.tOffset, TransparentAccumBuffer.tDepth, GBuffer.position, GBuffer.normal, PrefilteredBuffer.prefiltered,
-               GlassFrontBuffer.glassFront, GlassFrontBuffer.glassFrontNormal, GlassBackBuffer.glassBack, GlassBackBuffer.glassBackNormal,
-               TransparentBehindBuffer.bColor, TransparentBehindBuffer.bReflect, TransparentBehindBuffer.bTransmit,
-               GlassBehindFrontBuffer.glassBehindFront, GlassBehindFrontBuffer.glassBehindFrontNormal,
-               GlassBehindBackBuffer.glassBehindBack, GlassBehindBackBuffer.glassBehindBackNormal)
+        Inputs(ColorBuffer.final,
+               TransparentAccumBuffer.tColor,
+               TransparentAccumBuffer.tReflect,
+               TransparentAccumBuffer.tTransmit,
+               TransparentAccumBuffer.tOffset,
+               TransparentAccumBuffer.tDepth,
+               GBuffer.position,
+               GBuffer.normal,
+               GBuffer.diffuse,
+               GBuffer.material,
+               GBuffer.specular,
+               PrefilteredBuffer.prefiltered,
+               GlassFrontBuffer.glassFront,
+               GlassFrontBuffer.glassFrontNormal,
+               GlassBackBuffer.glassBack,
+               GlassBackBuffer.glassBackNormal,
+               TransparentBehindBuffer.bColor,
+               TransparentBehindBuffer.bReflect,
+               TransparentBehindBuffer.bTransmit,
+               GlassBehindFrontBuffer.glassBehindFront,
+               GlassBehindFrontBuffer.glassBehindFrontNormal,
+               GlassBehindBackBuffer.glassBehindBack,
+               GlassBehindBackBuffer.glassBehindBackNormal)
         Output(TransparentResolvedBuffer.self)
       }
 
@@ -632,7 +827,7 @@ extension Akari.RenderGraph
         Quad()
         Shader(TaaCopyShader(source: .transparent))
         Inputs(TransparentResolvedBuffer.tResolved)
-        Output(ColorBuffer.`final`)
+        Output(ColorBuffer.final)
       }
 
       // the nearest glass joins the depth and motion the upscaler reads so its outline stays sharp
@@ -649,7 +844,10 @@ extension Akari.RenderGraph
       {
         Quad()
         Shader(UpscaleSanitizeShader())
-        Inputs(ColorBuffer.`final`, GBuffer.position, GBuffer.normal, GBuffer.velocity)
+        Inputs(ColorBuffer.final,
+               GBuffer.position,
+               GBuffer.normal,
+               GBuffer.velocity)
         Output(UpscaleInputBuffer.self)
       }
 
@@ -681,7 +879,12 @@ extension Akari.RenderGraph
       {
         Quad()
         Shader(MotionBlurShader())
-        Inputs(ColorBuffer.`final`, GBuffer.velocity, GBuffer.normal, GBuffer.position, MotionNeighborsBuffer.motionNeighborMax, TransparentAccumBuffer.tVelocity)
+        Inputs(ColorBuffer.final,
+               GBuffer.velocity,
+               GBuffer.normal,
+               GBuffer.position,
+               MotionNeighborsBuffer.motionNeighborMax,
+               TransparentAccumBuffer.tVelocity)
         Output(MotionBlurBuffer.motionBlurred)
       }
 
@@ -690,15 +893,19 @@ extension Akari.RenderGraph
         Quad()
         Shader(TaaCopyShader(source: .blurred))
         Inputs(MotionBlurBuffer.motionBlurred)
-        Output(ColorBuffer.`final`)
+        Output(ColorBuffer.final)
       }
 
       Pass(.taa)
       {
         Quad()
         Shader(TaaShader())
-        Inputs(ColorBuffer.`final`, HistoryBuffer.history, GBuffer.position, GBuffer.normal, GBuffer.velocity)
-        Output(TaaBuffer.`final`)
+        Inputs(ColorBuffer.final,
+               HistoryBuffer.history,
+               GBuffer.position,
+               GBuffer.normal,
+               GBuffer.velocity)
+        Output(TaaBuffer.final)
       }
 
       Pass(.upscale)
@@ -706,7 +913,7 @@ extension Akari.RenderGraph
         Callback(.metalfxUpscale)
         DepthTest(.never)
         WriteDepth(false)
-        Output(TaaBuffer.`final`)
+        Output(TaaBuffer.final)
       }
 
       Pass(.upscaleSupersample)
@@ -722,14 +929,14 @@ extension Akari.RenderGraph
         Quad()
         Shader(SupersampleDownsampleShader())
         Inputs(SupersampleBuffer.supersample)
-        Output(TaaBuffer.`final`)
+        Output(TaaBuffer.final)
       }
 
       Pass(.taaHistory)
       {
         Quad()
         Shader(TaaCopyShader(source: .taa))
-        Inputs(TaaBuffer.`final`)
+        Inputs(TaaBuffer.final)
         Output(HistoryBuffer.history)
       }
 
@@ -738,7 +945,7 @@ extension Akari.RenderGraph
       {
         Quad()
         Shader(GlassStillShader())
-        Inputs(TaaBuffer.`final`, GlassStillHistoryBuffer.glassStillHistory, GlassFrontBuffer.glassFront)
+        Inputs(TaaBuffer.final, GlassStillHistoryBuffer.glassStillHistory, GlassFrontBuffer.glassFront)
         Output(GlassStillBuffer.glassStill)
       }
 
@@ -747,7 +954,7 @@ extension Akari.RenderGraph
         Quad()
         Shader(TaaCopyShader(source: .glassStill))
         Inputs(GlassStillBuffer.glassStill)
-        Output(TaaBuffer.`final`)
+        Output(TaaBuffer.final)
       }
 
       Pass(.glassStillHistory)
@@ -762,7 +969,10 @@ extension Akari.RenderGraph
       {
         Quad()
         Shader(DofDepthShader())
-        Inputs(TaaBuffer.`final`, GBuffer.position, GBuffer.normal, TransparentResolvedBuffer.tSurface)
+        Inputs(TaaBuffer.final,
+               GBuffer.position,
+               GBuffer.normal,
+               TransparentResolvedBuffer.tSurface)
         Output(DofDepthBuffer.dofDepth)
       }
 
@@ -794,7 +1004,7 @@ extension Akari.RenderGraph
       {
         Quad()
         Shader(DofDownsampleShader())
-        Inputs(TaaBuffer.`final`, DofDepthBuffer.dofDepth)
+        Inputs(TaaBuffer.final, DofDepthBuffer.dofDepth)
         Output(DofHalfSourceBuffer.dofHalfSource)
       }
 
@@ -810,7 +1020,11 @@ extension Akari.RenderGraph
       {
         Quad()
         Shader(DofGatherShader())
-        Inputs(TaaBuffer.`final`, DofDepthBuffer.dofDepth, DofNeighborsBuffer.dofNeighborMax, DofHalfBuffer.dofHalfColor, DofHalfSourceBuffer.dofHalfSource)
+        Inputs(TaaBuffer.final,
+               DofDepthBuffer.dofDepth,
+               DofNeighborsBuffer.dofNeighborMax,
+               DofHalfBuffer.dofHalfColor,
+               DofHalfSourceBuffer.dofHalfSource)
         Output(DofBuffer.dofColor)
       }
 
@@ -819,7 +1033,7 @@ extension Akari.RenderGraph
         Quad()
         Shader(TaaCopyShader(source: .dof))
         Inputs(DofBuffer.dofColor)
-        Output(TaaBuffer.`final`)
+        Output(TaaBuffer.final)
       }
 
       Pass(.motionTiles8)
@@ -850,7 +1064,12 @@ extension Akari.RenderGraph
       {
         Quad()
         Shader(MotionBlurShader())
-        Inputs(TaaBuffer.`final`, GBuffer.velocity, GBuffer.normal, GBuffer.position, MotionNeighborsBuffer.motionNeighborMax, TransparentAccumBuffer.tVelocity)
+        Inputs(TaaBuffer.final,
+               GBuffer.velocity,
+               GBuffer.normal,
+               GBuffer.position,
+               MotionNeighborsBuffer.motionNeighborMax,
+               TransparentAccumBuffer.tVelocity)
         Output(MotionBlurBuffer.motionBlurred)
       }
 
@@ -859,7 +1078,7 @@ extension Akari.RenderGraph
         Quad()
         Shader(TaaCopyShader(source: .blurred))
         Inputs(MotionBlurBuffer.motionBlurred)
-        Output(TaaBuffer.`final`)
+        Output(TaaBuffer.final)
       }
 
       for level in bloomDown.indices
@@ -924,14 +1143,23 @@ extension Akari.RenderGraph
         Blend(.additive)
         Shader(BloomCompositeShader())
         Inputs(BloomUp0Buffer.bloomUp0, LensStreakBuffer.lensStreakB, LensGhostsBuffer.lensGhosts)
-        Output(TaaBuffer.`final`)
+        Output(TaaBuffer.final)
       }
 
       Pass(.tonemap)
       {
         Quad()
         Shader(.agx)
-        Inputs(TaaBuffer.`final`)
+        Inputs(TaaBuffer.final)
+        Output(TonemapBuffer.tonemap)
+      }
+
+      // stands in for the labgl tonemap when the view is aces, which labgl only approximates
+      Pass(.tonemapAces)
+      {
+        Quad()
+        Shader(AcesOutputShader())
+        Inputs(TaaBuffer.final)
         Output(TonemapBuffer.tonemap)
       }
 
@@ -976,7 +1204,11 @@ extension Akari.RenderGraph
       {
         Quad()
         Shader(OutlineCompositeShader())
-        Inputs(TonemapBuffer.tonemap, OutlineSpanBuffer.outlineSpan, OutlineMaskBuffer.outlineMask, GBuffer.position, GBuffer.normal)
+        Inputs(TonemapBuffer.tonemap,
+               OutlineSpanBuffer.outlineSpan,
+               OutlineMaskBuffer.outlineMask,
+               GBuffer.position,
+               GBuffer.normal)
         Output(OutlineBuffer.outline)
       }
 
@@ -994,6 +1226,8 @@ extension Akari.RenderGraph
         Inputs(TonemapBuffer.tonemap)
         Output.visible
       }
+
+      Shaders(DeferredShadeShader(lean: true))
     }
   }
 }

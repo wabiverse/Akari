@@ -84,6 +84,7 @@ extension Akari.LabFXEngine
     case exposure
     case eyeToLightRotation = "u_eyeToLightRotation"
     case eyeToWorld = "u_eyeToWorld"
+    case filmTable = "u_filmTable"
     case fogDisturbers = "u_fogDisturbers"
     case fogSim = "u_fogSim"
     case fogSimMax = "u_fogSimMax"
@@ -95,6 +96,7 @@ extension Akari.LabFXEngine
     case froxelHistory = "u_froxelHistory"
     case gamma
     case glass = "u_glass"
+    case throughGlass = "u_throughGlass"
     case causticSoft = "u_causticSoft"
     case glassOccluderCount = "u_glassOccluderCount"
     case glassOccluders = "u_glassOccluders"
@@ -143,6 +145,8 @@ extension Akari.LabFXEngine
     case probeGridSize = "u_probeGridSize"
     case probeInfo = "u_probe_info"
     case probeSphere = "u_probe_sphere"
+    case probeSpheresShaded = "u_probeSpheresShaded"
+    case probeStandIn = "u_probeStandIn"
     case probeVolume = "u_probe_volume"
     case proj = "u_proj"
     case ptexAtlas = "u_ptexAtlas"
@@ -161,6 +165,9 @@ extension Akari.LabFXEngine
     case shadowLodRange = "u_shadowLodRange"
     case shadowPagetable = "u_shadow_pagetable"
     case skyDisk = "u_skyDisk"
+    case skyMap = "u_skyMap"
+    case skyMaps = "u_skyMaps"
+    case skyViews = "u_skyViews"
     case ssgi = "u_ssgi"
     case ssgiSize = "u_ssgiSize"
     case ssr = "u_ssr"
@@ -202,10 +209,18 @@ extension Akari.LabFXEngine
     case ocean2 = "u_ocean2"
     case zUp = "u_zUp"
 
-    static let pointLightPosIntensity: [Uniform] = [.pointLightPosIntensity0, .pointLightPosIntensity1,
-                                                    .pointLightPosIntensity2, .pointLightPosIntensity3]
-    static let pointLightColorRadius: [Uniform] = [.pointLightColorRadius0, .pointLightColorRadius1,
-                                                   .pointLightColorRadius2, .pointLightColorRadius3]
+    static let pointLightPosIntensity: [Uniform] = [
+      .pointLightPosIntensity0,
+      .pointLightPosIntensity1,
+      .pointLightPosIntensity2,
+      .pointLightPosIntensity3,
+    ]
+    static let pointLightColorRadius: [Uniform] = [
+      .pointLightColorRadius0,
+      .pointLightColorRadius1,
+      .pointLightColorRadius2,
+      .pointLightColorRadius3,
+    ]
   }
 
   /// the deferred graph's passes plus the ibl and dfg passes the runtime adds itself
@@ -269,6 +284,7 @@ extension Akari.LabFXEngine
     case glassStill = "glass still"
     case glassStillApply = "glass still apply"
     case glassStillHistory = "glass still history"
+    case glassStore = "glass store"
     case glassTransmit = "glass transmit"
     case waterCaustics = "water caustics"
     case waterCausticTrace = "water caustic trace"
@@ -317,6 +333,7 @@ extension Akari.LabFXEngine
     case taa
     case taaHistory = "taa history"
     case tonemap
+    case tonemapAces = "tonemap aces"
     case transparent
     case transparentApply = "transparent apply"
     case transparentBehind = "transparent behind"
@@ -427,6 +444,7 @@ extension Akari.LabFXEngine
     case drawGlassTransmit = "draw-glass-transmit"
     case splatGlassLocal = "splat-glass-local"
     case splatGlassSun = "splat-glass-sun"
+    case storeGlass = "store-glass"
     case traceGlassLocal = "trace-glass-local"
     case traceGlassSun = "trace-glass-sun"
     case splatWaterCaustics = "splat-water-caustics"
@@ -446,20 +464,28 @@ extension Akari.LabFXEngine
 
 extension lab.fx.Runtime
 {
-  mutating func setUniform(_ uniform: Akari.LabFXEngine.Uniform, type: GLenum, data: UnsafeRawPointer?)
+  mutating func setUniform(_ uniform: Akari.LabFXEngine.Uniform,
+                           type: GLenum,
+                           data: UnsafeRawPointer?)
   {
-    setUniform(uniform.rawValue, type: type, data: data)
+    setUniform(uniform.rawValue,
+               type: type,
+               data: data)
   }
 
-  mutating func setUniform(_ uniform: Akari.LabFXEngine.Uniform, _ value: some UniformValue)
+  mutating func setUniform(_ uniform: Akari.LabFXEngine.Uniform,
+                           _ value: some UniformValue)
   {
     withUnsafeBytes(of: value)
     {
-      setUniform(uniform, type: type(of: value).glType, data: $0.baseAddress)
+      setUniform(uniform,
+                 type: type(of: value).glType,
+                 data: $0.baseAddress)
     }
   }
 
-  mutating func setPassActive(_ pass: Akari.LabFXEngine.Pass, active: Bool)
+  mutating func setPassActive(_ pass: Akari.LabFXEngine.Pass,
+                              active: Bool)
   {
     setPassActive(pass.rawValue, active: active)
   }
@@ -469,7 +495,8 @@ extension lab.fx.Runtime
     renderPass(pass.rawValue)
   }
 
-  mutating func setPassTonemap(_ pass: Akari.LabFXEngine.Pass, tonemap: GLenum)
+  mutating func setPassTonemap(_ pass: Akari.LabFXEngine.Pass,
+                               tonemap: GLenum)
   {
     setPassTonemap(pass.rawValue, tonemap: tonemap)
   }
@@ -478,15 +505,19 @@ extension lab.fx.Runtime
                                 callback fn: (@convention(c) (UnsafeMutableRawPointer?, Int32, Int32) -> Void)?,
                                 userdata: UnsafeMutableRawPointer?)
   {
-    setPassCallback(callback.rawValue, callback: fn, userdata: userdata)
+    setPassCallback(callback.rawValue,
+                    callback: fn,
+                    userdata: userdata)
   }
 
-  mutating func setMeshCapture(_ shader: Akari.LabFXEngine.Shader, buffer: OpaquePointer?)
+  mutating func setMeshCapture(_ shader: Akari.LabFXEngine.Shader,
+                               buffer: OpaquePointer?)
   {
     setMeshCapture(shader.rawValue, buffer: buffer)
   }
 
-  mutating func setMeshCaptureCulledSlot(_ shader: Akari.LabFXEngine.Shader, slot: Int32)
+  mutating func setMeshCaptureCulledSlot(_ shader: Akari.LabFXEngine.Shader,
+                                         slot: Int32)
   {
     setMeshCaptureCulledSlot(shader.rawValue, slot: slot)
   }
@@ -496,17 +527,23 @@ extension lab.fx.Runtime
     rebuildBuffer(buffer.rawValue)
   }
 
-  mutating func stageBufferSize(_ buffer: Akari.LabFXEngine.Buffer, width: Int32, height: Int32)
+  mutating func stageBufferSize(_ buffer: Akari.LabFXEngine.Buffer,
+                                width: Int32,
+                                height: Int32)
   {
-    stageBufferSize(buffer.rawValue, width: width, height: height)
+    stageBufferSize(buffer.rawValue,
+                    width: width,
+                    height: height)
   }
 
-  func texture(_ buffer: Akari.LabFXEngine.Buffer, named attachment: Akari.LabFXEngine.Attachment) -> GLuint
+  func texture(_ buffer: Akari.LabFXEngine.Buffer,
+               named attachment: Akari.LabFXEngine.Attachment) -> GLuint
   {
     texture(buffer.rawValue, named: attachment.rawValue)
   }
 
-  func writeTexture(_ buffer: Akari.LabFXEngine.Buffer, named attachment: Akari.LabFXEngine.Attachment) -> GLuint
+  func writeTexture(_ buffer: Akari.LabFXEngine.Buffer,
+                    named attachment: Akari.LabFXEngine.Attachment) -> GLuint
   {
     writeTexture(buffer.rawValue, named: attachment.rawValue)
   }

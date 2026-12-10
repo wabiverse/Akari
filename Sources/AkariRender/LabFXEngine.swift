@@ -92,8 +92,19 @@ public extension Akari
     /// how many points of each glass light the viewport traces from, 0 only uses the center
     public var viewportCausticSamples = 0
 
+    /// how many local glass lights trace caustics while playback runs, 0 in a final render, which traces them all
+    public var playbackCausticLights = 0
+
     /// counts every change to a frame besides the camera, so a still view starts over after an edit
     public var sceneEdits: UInt64 = 0
+    /// whether this frame's camera jumped to a new shot, which starts every history over
+    public internal(set) var cutThisFrame = false
+    /// seconds spent warming up new shots that playback has not made up for yet
+    public var warmSeconds: Double = 0
+    /// the view this frame's gbuffer is drawn with
+    var frameView: Akari.Matrix4?
+    /// the view the gbuffer on hand was drawn with, the next frame reads its positions back to world space with it
+    var gbufferView: Akari.Matrix4?
     var lastSceneRevisions: [UInt64] = []
 
     // buffers at the g-buffer's size, and at half of it.
@@ -206,10 +217,13 @@ public extension Akari
     let froxelVolume = Akari.FroxelVolume()
     let glassMaps = GlassMaps()
     let glassCaustics = GlassCaustics()
+    let glassStore = GlassStore()
     let waterCaustics = WaterCaustics()
     let ocean = Ocean()
     /// whether the open sea's waves are on, how steep, and their slope variance, as the water shaders read it
     var oceanState = SIMD4<Float>.zero
+    /// whether the resolve pass runs the shader without the water and atmosphere code
+    var resolveIsLean = false
 
     static let mainShadowLights = 4
     static let maxPointLights = 64
@@ -243,6 +257,8 @@ public extension Akari
     public var loadsInBackground = false
     /// the viewport is playing, so a probe bake goes a little each frame instead of all at once.
     public var isPlaying = false
+    /// the timeline frame playback shows next
+    public var playbackFrame = 0
     /// a final render uses the full environment bake path even if viewport playback is active.
     var isFinalRender = false
     /// a prim is being transformed, so the light probes hold their last bake until the edit ends.
@@ -331,10 +347,14 @@ public extension Akari
       /// the unjittered view the last temporal resolve ran with, to tell a cut in an animation from a move
       var prevView: Matrix4?
       var lastFrame = 0.0
+      /// frames since the history last started over, the first of them average evenly so a cut settles instead of holding its first noisy frame
+      var sinceReset = 0
     }
 
     /// seconds of history a moving view keeps, so a slow frame doesn't trail further behind.
     static let movingHistorySeconds = 0.15
+    /// frames after a restart that blend as an even average, by then the usual share of a tenth takes over
+    static let settleFrames = 10
 
     struct ScreenSpaceGI
     {
@@ -413,6 +433,10 @@ public extension Akari
               self.runtime.setPassShader(passName, name)
               self.runtime.setPassShader(passName, nil)
             }
+
+            // the resolve pass swaps back to its lean shader next frame, built from whichever source just changed
+            runtime.setPassShader(Pass.resolve.rawValue, nil)
+            resolveIsLean = false
             return .swapped
           }
         }
@@ -489,6 +513,8 @@ public extension Akari
 
       ssgi.thisFrame = false
       setVector(.ssgi, SIMD4(0, 0, 0, 0))
+      setVector(.skyMaps, SIMD4(0, 0, 0, 0))
+      setFloat(.probeStandIn, 0)
       setVector(.horizonScan, SIMD4(0, 0, 0, 0))
 
       ssr.thisFrame = false
@@ -558,6 +584,7 @@ public extension Akari
       attachVolumetrics()
       attachGlassMaps()
       attachGlassCaustics()
+      attachGlassStore()
       attachWaterCaustics()
 
       // compiles in the background, each pass waits only on what it uses.
@@ -566,6 +593,7 @@ public extension Akari
       shadowAtlas.precompileShaders()
       glassMaps.precompileShaders()
       glassCaustics.precompileShaders()
+      glassStore.precompileShaders()
       waterCaustics.precompileShaders()
       ocean.precompileShaders()
 
@@ -587,6 +615,7 @@ public extension Akari
       froxelVolume.release()
       glassMaps.release()
       glassCaustics.release()
+      glassStore.release()
       waterCaustics.release()
       ocean.release()
       if transparency.glassLights != 0 { gl.deleteTextures(count: 1, textures: &transparency.glassLights) }

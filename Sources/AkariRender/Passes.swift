@@ -85,6 +85,7 @@ public extension Akari
       ctx.labfx.updateLightProbes(renderParam: ctx.renderParam,
                                   camera: ctx.camera,
                                   settings: ctx.settings)
+      ctx.labfx.updateSkyMaps(settings: ctx.settings)
     }
   }
 
@@ -149,7 +150,7 @@ public extension Akari
     public init() {}
     public func isEnabled(for s: RenderSettings) -> Bool
     {
-      s.features.contains(.screenSpaceGI)
+      s.features.tracesGI
     }
 
     public func execute(_ state: inout Akari.GPU.FrameState,
@@ -171,7 +172,7 @@ public extension Akari
     public init() {}
     public func isEnabled(for s: RenderSettings) -> Bool
     {
-      s.features.contains(.screenSpaceReflections) || s.features.contains(.hardwareRayTracing)
+      s.features.tracesReflections
     }
 
     public func execute(_ state: inout Akari.GPU.FrameState,
@@ -182,12 +183,7 @@ public extension Akari
                                                height: ctx.target.height,
                                                format: .rgba16f,
                                                scale: 0.5))
-      if ctx.settings.features.contains(.screenSpaceReflections)
-      {
-        ctx.labfx.setScreenSpaceReflections(maxRoughness: ctx.settings.reflection.maxRoughness)
-      }
-
-      // TODO: hardware rt fill on miss.
+      ctx.labfx.setScreenSpaceReflections(maxRoughness: ctx.settings.reflection.maxRoughness)
     }
   }
 

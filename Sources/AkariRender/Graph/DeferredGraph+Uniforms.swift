@@ -68,17 +68,23 @@ extension Akari.RenderGraph
     static let domeBackground = Uniform<Float>("u_domeBackground")
     static let domeFromSky = Uniform<Akari.Matrix4>("u_domeFromSky")
     static let domeFromWorld = Uniform<Akari.Matrix4>("u_domeFromWorld")
+    /// the view transform's exposure in stops, shared with the labgl tonemap
+    static let exposure = Uniform<Float>("exposure")
     static let eyeToLightRotation = Uniform<Akari.Matrix4>("u_eyeToLightRotation")
     static let eyeToWorld = Uniform<Akari.Matrix4>("u_eyeToWorld")
     static let fogSimMax = Uniform<SIMD4<Float>>("u_fogSimMax")
     static let fogSimMin = Uniform<SIMD4<Float>>("u_fogSimMin")
     static let frameIndex = Uniform<Int32>("frameIndex")
+    /// the view transform's display gamma, shared with the labgl tonemap
+    static let gamma = Uniform<Float>("gamma")
     /// glass maps for the sun in x and local lights in y, glass to see through in z, the still caustic blend in w
     static let glass = Uniform<SIMD4<Float>>("u_glass")
     /// how far the glass caustics soften in meters in x, less for a final render
     static let causticSoft = Uniform<SIMD4<Float>>("u_causticSoft")
     /// how much of this frame's glass a still view blends in, 1 keeps nothing from before
     static let glassStill = Uniform<SIMD4<Float>>("u_glassStill")
+    /// lights hidden from what is seen through glass, x one when a local light is, y and z zero when the dome or the sun is
+    static let throughGlass = Uniform<SIMD4<Float>>("u_throughGlass")
     static let gridInvProj = Uniform<Akari.Matrix4>("u_gridInvProj")
     static let halfScale = Uniform<SIMD4<Float>>("u_halfScale")
     static let horizonScan = Uniform<SIMD4<Float>>("u_horizonScan")
@@ -114,6 +120,10 @@ extension Akari.RenderGraph
     static let probeGridMax = Uniform<SIMD4<Float>>("u_probeGridMax")
     static let probeGridMin = Uniform<SIMD4<Float>>("u_probeGridMin")
     static let probeGridSize = Uniform<SIMD4<Float>>("u_probeGridSize")
+    /// how much the sky maps stand in for probes still baking, one until the bake lands and then fading out
+    static let probeStandIn = Uniform<Float>("u_probeStandIn")
+    /// how many sphere probes light surfaces, the rest are fitted around glass for the view through it
+    static let probeSpheresShaded = Uniform<Float>("u_probeSpheresShaded")
     static let proj = Uniform<Akari.Matrix4>("u_proj")
     static let ptexParams = Uniform<SIMD4<Int32>>("u_ptexParams")
     static let punctualShadowEnabled = Uniform<Float>("u_punctualShadowEnabled")
@@ -124,6 +134,8 @@ extension Akari.RenderGraph
     static let shadowLevelCount = Uniform<Float>("u_shadowLevelCount")
     static let shadowLodRange = Uniform<SIMD4<Float>>("u_shadowLodRange")
     static let skyDisk = Uniform<SIMD4<Float>>("u_skyDisk")
+    /// the sky maps' tile size, world units a texel, depth per world unit and whether they are drawn
+    static let skyMaps = Uniform<SIMD4<Float>>("u_skyMaps")
     static let ssgi = Uniform<SIMD4<Float>>("u_ssgi")
     static let ssgiSize = Uniform<SIMD4<Float>>("u_ssgiSize")
     static let ssr = Uniform<SIMD4<Float>>("u_ssr")
@@ -172,6 +184,8 @@ extension Akari.RenderGraph
     static let colorAtlas = Sampler("u_color_atlas", .sampler2D)
     static let domeMap = Sampler("u_domeMap", .sampler2D)
     static let emissiveAtlas = Sampler("u_emissive_atlas", .sampler2D)
+    /// each thin film's thickness in nanometers and index, the gbuffer normal's alpha past one picking the row
+    static let filmTable = Sampler("u_filmTable", .sampler2D)
     static let fogDisturbers = Sampler("u_fogDisturbers", .sampler2D)
     static let fogSim = Sampler("u_fogSim", .sampler3D)
     static let ocean0 = Sampler("u_ocean0", .sampler2D)
@@ -188,6 +202,8 @@ extension Akari.RenderGraph
     static let outlineLabels = Sampler("u_outlineLabels", .sampler2D)
     static let pointLightData = Sampler("u_pointLightData", .sampler2D)
     static let glassOccluders = Sampler("u_glassOccluders", .sampler2D)
+    static let skyMap = Sampler("u_skyMap", .sampler2D)
+    static let skyViews = Sampler("u_skyViews", .sampler2D)
     static let ltcMatrix = Sampler("u_ltcMatrix", .sampler2D)
     static let ltcAmplitude = Sampler("u_ltcAmplitude", .sampler2D)
     static let primStyle = Sampler("u_primStyle", .sampler2D)
