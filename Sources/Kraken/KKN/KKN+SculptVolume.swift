@@ -56,7 +56,8 @@ extension Kraken
     /// the generation in which a band repair last left this brick unchanged, so the next repair can skip it
     var settled = 0
 
-    init(fill: Float, color: SIMD4<UInt8>)
+    init(fill: Float,
+         color: SIMD4<UInt8>)
     {
       distance = [Float](repeating: fill, count: Self.count)
       self.color = [SIMD4<UInt8>](repeating: color, count: Self.count)
@@ -71,7 +72,9 @@ extension Kraken
     }
 
     @inline(__always)
-    static func index(_ x: Int32, _ y: Int32, _ z: Int32) -> Int
+    static func index(_ x: Int32,
+                      _ y: Int32,
+                      _ z: Int32) -> Int
     {
       Int(x | (y << 3) | (z << 6))
     }
@@ -102,7 +105,9 @@ extension Kraken
 
     /// the faces a changed grid point lies within two points of, low x high x low y high y low z high z
     @inline(__always)
-    static func faces(_ x: Int32, _ y: Int32, _ z: Int32) -> UInt8
+    static func faces(_ x: Int32,
+                      _ y: Int32,
+                      _ z: Int32) -> UInt8
     {
       let edge = SculptBrick.side - 2
       var out: UInt8 = 0
@@ -117,7 +122,8 @@ extension Kraken
 
     /// notes a change to a brick near some of its faces
     @inline(__always)
-    func noteChange(_ k: SIMD3<Int32>, _ faces: UInt8)
+    func noteChange(_ k: SIMD3<Int32>,
+                    _ faces: UInt8)
     {
       changed[k, default: 0] |= faces
     }
@@ -125,14 +131,23 @@ extension Kraken
     /// bumped at the start of every stroke, so a brick settled before some other edit is never trusted
     var generation = 1
 
-    private static let faces: [SIMD3<Int32>] = [SIMD3(-1, 0, 0), SIMD3(1, 0, 0), SIMD3(0, -1, 0), SIMD3(0, 1, 0),
-                                                SIMD3(0, 0, -1), SIMD3(0, 0, 1)]
+    private static let faces: [SIMD3<Int32>] = [
+      SIMD3(-1, 0, 0),
+      SIMD3(1, 0, 0),
+      SIMD3(0, -1, 0),
+      SIMD3(0, 1, 0),
+      SIMD3(0, 0, -1),
+      SIMD3(0, 0, 1),
+    ]
 
     /// a brick changed, so it and the face neighbors that read it need their band repaired again
     func unsettle(_ k: SIMD3<Int32>)
     {
       bricks[k]?.settled = 0
-      for step in Self.faces { bricks[k &+ step]?.settled = 0 }
+      for step in Self.faces
+      {
+        bricks[k &+ step]?.settled = 0
+      }
     }
 
     /// the color new surface takes, rgb paint with gloss in alpha
@@ -168,7 +183,10 @@ extension Kraken
       let band = band
       for brick in bricks.values
       {
-        for i in 0 ..< SculptBrick.count { brick.distance[i] = max(min(brick.distance[i], band), -band) }
+        for i in 0 ..< SculptBrick.count
+        {
+          brick.distance[i] = max(min(brick.distance[i], band), -band)
+        }
       }
 
       compact(Array(bricks.keys))
@@ -280,7 +298,8 @@ extension Kraken
       keys.append(contentsOf: inside)
       guard let first = keys.first else { return nil }
 
-      var lo = first, hi = first
+      var lo = first
+      var hi = first
       for k in keys
       {
         lo = simd_min(lo, k)
@@ -294,7 +313,8 @@ extension Kraken
     // MARK: editing
 
     /// the bricks a world box touches
-    func keys(from lo: SIMD3<Float>, to hi: SIMD3<Float>) -> [SIMD3<Int32>]
+    func keys(from lo: SIMD3<Float>,
+              to hi: SIMD3<Float>) -> [SIMD3<Int32>]
     {
       let size = Float(SculptBrick.side) * voxel
       let a = Self.whole(floor(lo / size))
@@ -306,7 +326,10 @@ extension Kraken
       {
         for y in a.y ... b.y
         {
-          for x in a.x ... b.x { out.append(SIMD3(x, y, z)) }
+          for x in a.x ... b.x
+          {
+            out.append(SIMD3(x, y, z))
+          }
         }
       }
 
@@ -321,7 +344,8 @@ extension Kraken
     }
 
     /// puts a brick back the way undo kept it
-    func restore(_ k: SIMD3<Int32>, _ state: SculptBrickState)
+    func restore(_ k: SIMD3<Int32>,
+                 _ state: SculptBrickState)
     {
       switch state
       {
@@ -359,7 +383,8 @@ extension Kraken
       {
         guard let brick = bricks[k] else { continue }
 
-        var allOut = true, allIn = true
+        var allOut = true
+        var allIn = true
         var masked = false
         for i in 0 ..< SculptBrick.count
         {
@@ -367,7 +392,7 @@ extension Kraken
           if d < limit { allOut = false }
           if d > -limit { allIn = false }
           if brick.mask[i] != 0 { masked = true }
-          if !allOut && !allIn { break }
+          if !allOut, !allIn { break }
         }
 
         if allOut, !masked { bricks[k] = nil }
@@ -382,7 +407,9 @@ extension Kraken
     // MARK: rays
 
     /// the first surface a ray meets, nil when it misses
-    func raycast(origin: SIMD3<Float>, direction: SIMD3<Float>, maxDistance: Float = 1e5) -> SIMD3<Float>?
+    func raycast(origin: SIMD3<Float>,
+                 direction: SIMD3<Float>,
+                 maxDistance: Float = 1e5) -> SIMD3<Float>?
     {
       guard let box = bounds else { return nil }
 
@@ -408,7 +435,8 @@ extension Kraken
         if d < 0
         {
           // narrow the crossing down between the last two steps
-          var a = t, b = next
+          var a = t
+          var b = next
           for _ in 0 ..< 8
           {
             let m = (a + b) * 0.5
@@ -455,11 +483,12 @@ extension Kraken
       { made in
         solid.withUnsafeMutableBufferPointer
         { solid in
-          DispatchQueue.concurrentPerform(iterations: keys.count)
+          Kraken.concurrently(keys.count)
           { i in
             let k = keys[i]
             let brick = SculptBrick(fill: out.band, color: base)
-            var anyIn = false, anyOut = false
+            var anyIn = false
+            var anyOut = false
 
             for z in 0 ..< side
             {
@@ -479,7 +508,7 @@ extension Kraken
               }
             }
 
-            if anyIn && anyOut { made[i] = brick }
+            if anyIn, anyOut { made[i] = brick }
             else if anyIn { solid[i] = true }
           }
         }

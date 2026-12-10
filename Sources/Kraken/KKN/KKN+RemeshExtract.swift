@@ -60,7 +60,10 @@ extension Kraken.Remesh
     var counts: [Int32] = []
     var indices: [Int32] = []
 
-    var faceCount: Int { counts.count }
+    var faceCount: Int
+    {
+      counts.count
+    }
 
     func faces() -> [[Int32]]
     {
@@ -78,12 +81,15 @@ extension Kraken.Remesh
     mutating func set(_ faces: [[Int32]])
     {
       counts = faces.map { Int32($0.count) }
-      indices = faces.flatMap { $0 }
+      indices = faces.flatMap(\.self)
     }
   }
 
   /// pulls the quad dominant mesh out of the position field, merging agreeing verts, linking grid neighbors and tracing faces
-  static func extract(_ levels: [Level], bottom: Int, scale: Float, surface: Surface) -> Mesh
+  static func extract(_ levels: [Level],
+                      bottom: Int,
+                      scale: Float,
+                      surface _: Surface) -> Mesh
   {
     let l = levels[bottom]
     let n = l.count
@@ -105,9 +111,10 @@ extension Kraken.Remesh
     { mb in
       links.withUnsafeMutableBufferPointer
       { lb in
-        DispatchQueue.concurrentPerform(iterations: chunks)
+        Kraken.concurrently(chunks)
         { c in
-          var m: [Merge] = [], k: [SIMD2<Int32>] = []
+          var m: [Merge] = []
+          var k: [SIMD2<Int32>] = []
           for i in c * size ..< min(n, (c + 1) * size)
           {
             for e in Int(l.offset[i]) ..< Int(l.offset[i + 1])
@@ -116,14 +123,30 @@ extension Kraken.Remesh
               guard j > i else { continue }
 
               let qj = align(l.q[i], l.q[j], l.n[j])
-              let (_, _, si, sj, error) = compatPosition(l.p[i], l.n[i], l.q[i], l.o[i], l.p[j], l.n[j], qj, l.o[j], scale, inv)
+              let (_, _, si, sj, error) = compatPosition(l.p[i],
+                                                         l.n[i],
+                                                         l.q[i],
+                                                         l.o[i],
+                                                         l.p[j],
+                                                         l.n[j],
+                                                         qj,
+                                                         l.o[j],
+                                                         scale,
+                                                         inv)
               let d = si &- sj
               let ad = SIMD2<Int32>(abs(d.x), abs(d.y))
-              if ad.x > 1 || ad.y > 1 || (ad.x == 1 && ad.y == 1) { continue }
-
-              if ad.x == 0 && ad.y == 0
+              if ad.x > 1
+                || ad.y > 1
+                || (ad.x == 1 && ad.y == 1)
               {
-                m.append(Merge(error: error, a: Int32(i), b: Int32(j)))
+                continue
+              }
+
+              if ad.x == 0, ad.y == 0
+              {
+                m.append(Merge(error: error,
+                               a: Int32(i),
+                               b: Int32(j)))
               }
               else
               {
@@ -148,17 +171,33 @@ extension Kraken.Remesh
           let j = Int(l.nbr[e])
           guard j > i else { continue }
           let qj = align(l.q[i], l.q[j], l.n[j])
-          let (_, _, _, _, error) = compatPosition(l.p[i], l.n[i], l.q[i], l.o[i], l.p[j], l.n[j], qj, l.o[j], scale, inv)
+          let (_, _, _, _, error) = compatPosition(l.p[i],
+                                                   l.n[i],
+                                                   l.q[i],
+                                                   l.o[i],
+                                                   l.p[j],
+                                                   l.n[j],
+                                                   qj,
+                                                   l.o[j],
+                                                   scale,
+                                                   inv)
           errs.append(error.squareRoot() / scale)
         }
       }
       errs.sort()
       let pct = [0.5, 0.9, 0.95, 0.99].map { errs[Int(Double(errs.count - 1) * $0)] }
-      print("  field error pct", pct, "merges", merges.reduce(0) { $0 + $1.count }, "links", links.reduce(0) { $0 + $1.count }, "edges", errs.count)
+      print("  field error pct",
+            pct,
+            "merges",
+            merges.reduce(0) { $0 + $1.count },
+            "links",
+            links.reduce(0) { $0 + $1.count },
+            "edges",
+            errs.count)
     }
 
     // merge verts that share a grid point, cheapest first, never letting a cluster drift off its point
-    var all = merges.flatMap { $0 }
+    var all = merges.flatMap(\.self)
     all.sort { $0.error < $1.error }
     var root = [Int32](0 ..< Int32(n))
     var sum = l.o.map { SIMD4<Float>($0, 1) }
@@ -176,11 +215,14 @@ extension Kraken.Remesh
     let drift = scale * scale * 4.0
     for m in all
     {
-      let a = find(m.a), b = find(m.b)
+      let a = find(m.a)
+      let b = find(m.b)
       guard a != b else { continue }
 
-      let sa = sum[Int(a)], sb = sum[Int(b)]
-      let ca = V(sa.x, sa.y, sa.z) / sa.w, cb = V(sb.x, sb.y, sb.z) / sb.w
+      let sa = sum[Int(a)]
+      let sb = sum[Int(b)]
+      let ca = V(sa.x, sa.y, sa.z) / sa.w
+      let cb = V(sb.x, sb.y, sb.z) / sb.w
       guard simd_length_squared(ca - cb) < drift else { continue }
 
       let (keep, drop) = sa.w >= sb.w ? (a, b) : (b, a)
@@ -225,7 +267,8 @@ extension Kraken.Remesh
     {
       for k in list
       {
-        let a = id[Int(k.x)], b = id[Int(k.y)]
+        let a = id[Int(k.x)]
+        let b = id[Int(k.y)]
         if a != b { keys.append(key(a, b)) }
       }
     }
@@ -234,7 +277,8 @@ extension Kraken.Remesh
     var edges: [SIMD2<Int32>] = []
     for (k, e) in keys.enumerated() where k == 0 || e != keys[k - 1]
     {
-      let a = Int32(truncatingIfNeeded: e >> 32), b = Int32(truncatingIfNeeded: e & 0xffff_ffff)
+      let a = Int32(truncatingIfNeeded: e >> 32)
+      let b = Int32(truncatingIfNeeded: e & 0xFFFF_FFFF)
       guard simd_length(mesh.p[Int(a)] - mesh.p[Int(b)]) < scale * 1.8 else { continue }
       edges.append(SIMD2(a, b))
     }
@@ -243,16 +287,39 @@ extension Kraken.Remesh
     {
       var close = 0
       var grid: [SIMD3<Int32>: [Int]] = [:]
-      for (i, x) in mesh.p.enumerated() { grid[SIMD3<Int32>((x / scale).rounded(.down)), default: []].append(i) }
+      for (i, x) in mesh.p.enumerated()
+      {
+        grid[SIMD3<Int32>((x / scale).rounded(.down)), default: []].append(i)
+      }
       for (i, x) in mesh.p.enumerated()
       {
         let g = SIMD3<Int32>((x / scale).rounded(.down))
-        for dz in -1 ... 1 { for dy in -1 ... 1 { for dx in -1 ... 1 { for j in grid[g &+ SIMD3(Int32(dx), Int32(dy), Int32(dz))] ?? [] where j > i && simd_length(mesh.p[j] - x) < scale * 0.4 { close += 1 } } } }
+        for dz in -1 ... 1
+        {
+          for dy in -1 ... 1
+          {
+            for dx in -1 ... 1
+            {
+              for j in grid[g &+ SIMD3(Int32(dx), Int32(dy), Int32(dz))] ?? [] where j > i
+                && simd_length(mesh.p[j] - x) < scale * 0.4
+              {
+                close += 1
+              }
+            }
+          }
+        }
       }
       var degree = [Int](repeating: 0, count: mesh.p.count)
-      for e in edges { degree[Int(e.x)] += 1; degree[Int(e.y)] += 1 }
+      for e in edges
+      {
+        degree[Int(e.x)] += 1
+        degree[Int(e.y)] += 1
+      }
       var hist = [Int](repeating: 0, count: 10)
-      for d in degree { hist[min(d, 9)] += 1 }
+      for d in degree
+      {
+        hist[min(d, 9)] += 1
+      }
 
       // why close clusters did not merge
       var why = [String: Int]()
@@ -263,14 +330,30 @@ extension Kraken.Remesh
           let j = Int(l.nbr[e])
           guard j > i, id[i] != id[j], simd_length(mesh.p[Int(id[i])] - mesh.p[Int(id[j])]) < scale * 0.4 else { continue }
           let qj = align(l.q[i], l.q[j], l.n[j])
-          let (_, _, si, sj, _) = compatPosition(l.p[i], l.n[i], l.q[i], l.o[i], l.p[j], l.n[j], qj, l.o[j], scale, inv)
+          let (_, _, si, sj, _) = compatPosition(l.p[i],
+                                                 l.n[i],
+                                                 l.q[i],
+                                                 l.o[i],
+                                                 l.p[j],
+                                                 l.n[j],
+                                                 qj,
+                                                 l.o[j],
+                                                 scale,
+                                                 inv)
           let d = si &- sj
           let oo = simd_length(l.o[i] - l.o[j]) / scale
           why["d\(d.x),\(d.y) oo\(Int(oo * 10))", default: 0] += 1
         }
       }
       print("  why", why.sorted { $0.value > $1.value }.prefix(12))
-      print("  clusters", mesh.p.count, "edges", edges.count, "close pairs", close, "degree hist", hist)
+      print("  clusters",
+            mesh.p.count,
+            "edges",
+            edges.count,
+            "close pairs",
+            close,
+            "degree hist",
+            hist)
     }
 
     trace(&mesh, edges, scale: scale)
@@ -278,7 +361,10 @@ extension Kraken.Remesh
   }
 
   /// walks the faces of the edge graph, each one on the left of its edges when seen from outside
-  static func trace(_ mesh: inout Mesh, _ edges: [SIMD2<Int32>], scale: Float, holes: Int = 40)
+  static func trace(_ mesh: inout Mesh,
+                    _ edges: [SIMD2<Int32>],
+                    scale: Float,
+                    holes: Int = 40)
   {
     let nv = mesh.p.count
     var edges = edges
@@ -286,14 +372,16 @@ extension Kraken.Remesh
     // where two edges leave a vert in almost the same direction the longer one is spurious
     for _ in 0 ..< 2
     {
-      let (offset, nbr) = Surface.csr(nv, edges.map { $0.x }, edges.map { $0.y })
+      let (offset, nbr) = Surface.csr(nv, edges.map(\.x), edges.map(\.y))
       var drop = Set<UInt64>()
       for v in 0 ..< nv
       {
-        let lo = Int(offset[v]), hi = Int(offset[v + 1])
+        let lo = Int(offset[v])
+        let hi = Int(offset[v + 1])
         guard hi - lo > 1 else { continue }
 
-        let ring = nbr[lo ..< hi].map { w -> (V, Float, Int32) in
+        let ring = nbr[lo ..< hi].map
+        { w -> (V, Float, Int32) in
           let d = tangent(mesh.p[Int(w)] - mesh.p[v], mesh.n[v])
           return (normalized(d, .zero), simd_length(d), w)
         }
@@ -312,38 +400,54 @@ extension Kraken.Remesh
       edges.removeAll { drop.contains(key($0.x, $0.y)) }
     }
 
-    let (offset, list) = Surface.csr(nv, edges.map { $0.x }, edges.map { $0.y })
+    let (offset, list) = Surface.csr(nv, edges.map(\.x), edges.map(\.y))
     var nbr = list
 
     // order every vert's neighbors counterclockwise around its normal
     for v in 0 ..< nv
     {
-      let lo = Int(offset[v]), hi = Int(offset[v + 1])
+      let lo = Int(offset[v])
+      let hi = Int(offset[v + 1])
       guard hi - lo > 1 else { continue }
 
       let nn = mesh.n[v]
-      let x = perpendicular(nn), y = simd_cross(nn, x)
+      let x = perpendicular(nn)
+      let y = simd_cross(nn, x)
       let ring = nbr[lo ..< hi].map
       { w -> (Float, Int32) in
         let d = mesh.p[Int(w)] - mesh.p[v]
         return (atan2(simd_dot(d, y), simd_dot(d, x)), w)
       }
       .sorted { $0.0 < $1.0 }
-      for (k, r) in ring.enumerated() { nbr[lo + k] = r.1 }
+      for (k, r) in ring.enumerated()
+      {
+        nbr[lo + k] = r.1
+      }
     }
 
-    // the next half edge keeps the face on the left
-    func next(from a: Int32, to b: Int32) -> Int
+    /// the next half edge keeps the face on the left
+    func next(from a: Int32,
+              to b: Int32) -> Int
     {
-      let lo = Int(offset[Int(b)]), hi = Int(offset[Int(b) + 1])
+      let lo = Int(offset[Int(b)])
+      let hi = Int(offset[Int(b) + 1])
       var k = lo
-      while k < hi && nbr[k] != a { k += 1 }
+      while k < hi && nbr[k] != a
+      {
+        k += 1
+      }
       guard k < hi else { return -1 }
       return k == lo ? hi - 1 : k - 1
     }
 
     var from = [Int32](repeating: 0, count: nbr.count)
-    for v in 0 ..< nv { for k in Int(offset[v]) ..< Int(offset[v + 1]) { from[k] = Int32(v) } }
+    for v in 0 ..< nv
+    {
+      for k in Int(offset[v]) ..< Int(offset[v + 1])
+      {
+        from[k] = Int32(v)
+      }
+    }
 
     let closed = !mesh.flags.contains { $0 & 2 != 0 }
     var used = [Bool](repeating: false, count: nbr.count)
@@ -358,8 +462,9 @@ extension Kraken.Remesh
       if loop.count > 8
       {
         // a long loop is a hole in the grid, filled unless it runs along an open boundary
-        let open = loop.filter { mesh.flags[Int($0)] & 2 != 0 }.count
-        guard loop.count <= holes, closed || open * 2 < loop.count else
+        let open = loop.count(where: { mesh.flags[Int($0)] & 2 != 0 })
+        guard loop.count <= holes, closed || open * 2 < loop.count
+        else
         {
           debug["long", default: 0] += 1
           return
@@ -372,13 +477,15 @@ extension Kraken.Remesh
       var expect = V.zero
       for k in 0 ..< loop.count
       {
-        let a = mesh.p[Int(loop[k])] - c, b = mesh.p[Int(loop[(k + 1) % loop.count])] - c
+        let a = mesh.p[Int(loop[k])] - c
+        let b = mesh.p[Int(loop[(k + 1) % loop.count])] - c
         normal += simd_cross(a, b)
         expect += mesh.n[Int(loop[k])]
       }
 
       // on a closed surface every loop bounds a face or hole, the normal test only matters for small loops and open meshes
-      guard simd_dot(normal, expect) > 0 || (closed && loop.count > 4) else
+      guard simd_dot(normal, expect) > 0 || (closed && loop.count > 4)
+      else
       {
         debug["flip\(min(loop.count, 9))", default: 0] += 1
         return
@@ -409,7 +516,8 @@ extension Kraken.Remesh
         h = g
       }
 
-      guard ok else
+      guard ok
+      else
       {
         debug["open", default: 0] += 1
         continue
@@ -417,15 +525,22 @@ extension Kraken.Remesh
 
       // drop spurs, a b a becomes a
       var changed = true
-      while changed && loop.count >= 3
+      while changed, loop.count >= 3
       {
         changed = false
         for k in 0 ..< loop.count
         {
-          let a = loop[(k + loop.count - 1) % loop.count], c = loop[(k + 1) % loop.count]
+          let a = loop[(k + loop.count - 1) % loop.count]
+          let c = loop[(k + 1) % loop.count]
           if a == c
           {
-            for d in [k, (k + 1) % loop.count].sorted(by: >) { loop.remove(at: d) }
+            for d in [
+              k,
+              (k + 1) % loop.count,
+            ].sorted(by: >)
+            {
+              loop.remove(at: d)
+            }
             changed = true
             break
           }
@@ -478,7 +593,10 @@ extension Kraken.Remesh
     var owner: [UInt64: [Int]] = [:]
     for (f, face) in faces.enumerated() where face.count == 3
     {
-      for k in 0 ..< 3 { owner[key(face[k], face[(k + 1) % 3]), default: []].append(f) }
+      for k in 0 ..< 3
+      {
+        owner[key(face[k], face[(k + 1) % 3]), default: []].append(f)
+      }
     }
 
     struct Pair
@@ -492,17 +610,25 @@ extension Kraken.Remesh
     var pairs: [Pair] = []
     for (_, fs) in owner.sorted(by: { $0.key < $1.key }) where fs.count == 2
     {
-      let t0 = faces[fs[0]], t1 = faces[fs[1]]
+      let t0 = faces[fs[0]]
+      let t1 = faces[fs[1]]
 
       // find the shared edge as it runs in t0
       var quad: [Int32] = []
       for k in 0 ..< 3
       {
-        let a = t0[k], b = t0[(k + 1) % 3], c = t0[(k + 2) % 3]
+        let a = t0[k]
+        let b = t0[(k + 1) % 3]
+        let c = t0[(k + 2) % 3]
         if let j = t1.firstIndex(of: b), t1[(j + 1) % 3] == a
         {
           let d = t1[(j + 2) % 3]
-          quad = [a, d, b, c]
+          quad = [
+            a,
+            d,
+            b,
+            c,
+          ]
           break
         }
       }
@@ -514,16 +640,21 @@ extension Kraken.Remesh
       let q = quad.map { mesh.p[Int($0)] }
       for k in 0 ..< 4
       {
-        let u = normalized(q[(k + 1) % 4] - q[k], .zero), w = normalized(q[(k + 3) % 4] - q[k], .zero)
+        let u = normalized(q[(k + 1) % 4] - q[k], .zero)
+        let w = normalized(q[(k + 3) % 4] - q[k], .zero)
         let cosine = simd_dot(u, w)
         if cosine < -0.85 { ok = false }
         worst = max(worst, abs(cosine))
       }
 
-      let n0 = simd_cross(q[1] - q[0], q[2] - q[0]), n1 = simd_cross(q[2] - q[0], q[3] - q[0])
+      let n0 = simd_cross(q[1] - q[0], q[2] - q[0])
+      let n1 = simd_cross(q[2] - q[0], q[3] - q[0])
       guard ok, simd_dot(normalized(n0, .zero), normalized(n1, .zero)) > 0.3 else { continue }
 
-      pairs.append(Pair(score: worst, a: fs[0], b: fs[1], quad: quad))
+      pairs.append(Pair(score: worst,
+                        a: fs[0],
+                        b: fs[1],
+                        quad: quad))
     }
 
     pairs.sort { $0.score != $1.score ? $0.score < $1.score : $0.a < $1.a }
@@ -536,7 +667,7 @@ extension Kraken.Remesh
       gone.append(false)
     }
 
-    mesh.set(faces.enumerated().filter { !gone[$0.offset] }.map { $0.element })
+    mesh.set(faces.enumerated().filter { !gone[$0.offset] }.map(\.element))
   }
 
   /// cuts every face into quads around its center, through the middle of each edge
@@ -549,7 +680,8 @@ extension Kraken.Remesh
     out.root = mesh.root
     var mid: [UInt64: Int32] = [:]
 
-    func midpoint(_ a: Int32, _ b: Int32) -> Int32
+    func midpoint(_ a: Int32,
+                  _ b: Int32) -> Int32
     {
       let k = key(a, b)
       if let m = mid[k] { return m }
@@ -574,7 +706,12 @@ extension Kraken.Remesh
       let m = (0 ..< face.count).map { midpoint(face[$0], face[($0 + 1) % face.count]) }
       for k in 0 ..< face.count
       {
-        faces.append([face[k], m[k], c, m[(k + face.count - 1) % face.count]])
+        faces.append([
+          face[k],
+          m[k],
+          c,
+          m[(k + face.count - 1) % face.count],
+        ])
       }
     }
 
@@ -583,11 +720,13 @@ extension Kraken.Remesh
   }
 
   /// cuts a big polygon along its shortest inside diagonals into pieces of at most six sides so quads come out as small stars
-  static func cut(_ face: [Int32], _ p: [V]) -> [[Int32]]
+  static func cut(_ face: [Int32],
+                  _ p: [V]) -> [[Int32]]
   {
     guard face.count > 6 else { return [face] }
 
-    var pending = [face], done: [[Int32]] = []
+    var pending = [face]
+    var done: [[Int32]] = []
     var guardCount = 0
     while let poly = pending.popLast()
     {
@@ -602,17 +741,30 @@ extension Kraken.Remesh
       let m = poly.count
       let c = poly.reduce(V.zero) { $0 + p[Int($1)] } / Float(m)
       var normal = V.zero
-      for k in 0 ..< m { normal += simd_cross(p[Int(poly[k])] - c, p[Int(poly[(k + 1) % m])] - c) }
+      for k in 0 ..< m
+      {
+        normal += simd_cross(p[Int(poly[k])] - c, p[Int(poly[(k + 1) % m])] - c)
+      }
       normal = normalized(normal, V(0, 0, 1))
-      let x = perpendicular(normal), y = simd_cross(normal, x)
-      let flat = poly.map { v -> SIMD2<Float> in
+      let x = perpendicular(normal)
+      let y = simd_cross(normal, x)
+      let flat = poly.map
+      { v -> SIMD2<Float> in
         let d = p[Int(v)] - c
         return SIMD2(simd_dot(d, x), simd_dot(d, y))
       }
 
-      func crosses(_ a: SIMD2<Float>, _ b: SIMD2<Float>, _ c: SIMD2<Float>, _ d: SIMD2<Float>) -> Bool
+      func crosses(_ a: SIMD2<Float>,
+                   _ b: SIMD2<Float>,
+                   _ c: SIMD2<Float>,
+                   _ d: SIMD2<Float>) -> Bool
       {
-        func side(_ p: SIMD2<Float>, _ q: SIMD2<Float>, _ r: SIMD2<Float>) -> Float { (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x) }
+        func side(_ p: SIMD2<Float>,
+                  _ q: SIMD2<Float>,
+                  _ r: SIMD2<Float>) -> Float
+        {
+          (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x)
+        }
         return side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0
       }
 
@@ -621,17 +773,21 @@ extension Kraken.Remesh
         var odd = false
         for k in 0 ..< m
         {
-          let a = flat[k], b = flat[(k + 1) % m]
+          let a = flat[k]
+          let b = flat[(k + 1) % m]
           if (a.y > q.y) != (b.y > q.y), q.x < a.x + (q.y - a.y) / (b.y - a.y) * (b.x - a.x) { odd.toggle() }
         }
         return odd
       }
 
       // both pieces keep at least four corners, so no new triangles appear
-      var best: (Int, Int)? = nil, shortest = Float.infinity
+      var best: (Int, Int)? = nil
+      var shortest = Float.infinity
       for i in 0 ..< m
       {
-        for j in stride(from: i + 3, to: m, by: 1) where m - (j - i) >= 3
+        for j in stride(from: i + 3,
+                        to: m,
+                        by: 1) where m - (j - i) >= 3
         {
           let d = simd_length_squared(flat[i] - flat[j])
           guard d < shortest, inside((flat[i] + flat[j]) * 0.5) else { continue }
@@ -639,7 +795,14 @@ extension Kraken.Remesh
           let blocked = (0 ..< m).contains
           { k in
             let k2 = (k + 1) % m
-            return k != i && k2 != i && k != j && k2 != j && crosses(flat[i], flat[j], flat[k], flat[k2])
+            return k != i
+              && k2 != i
+              && k != j
+              && k2 != j
+              && crosses(flat[i],
+                         flat[j],
+                         flat[k],
+                         flat[k2])
           }
 
           if !blocked
@@ -650,7 +813,8 @@ extension Kraken.Remesh
         }
       }
 
-      guard let (i, j) = best else
+      guard let (i, j) = best
+      else
       {
         done.append(poly)
         continue

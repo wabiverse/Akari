@@ -49,7 +49,7 @@ extension Kraken
   {
     typealias V = SIMD3<Float>
 
-    struct Options: Sendable
+    struct Options
     {
       /// how many faces the result should have, roughly
       var faces = 5000
@@ -64,7 +64,7 @@ extension Kraken
       var curvature: Float = 0
 
       /// mirrors the result across the plane through the origin facing this local axis, 0 x, 1 y, 2 z
-      var symmetry: Int? = nil
+      var symmetry: Int?
 
       /// splits every face once so the result is nothing but quads
       var pureQuads = true
@@ -81,7 +81,7 @@ extension Kraken
       init() {}
     }
 
-    struct Result: Sendable
+    struct Result
     {
       var points: [SIMD3<Float>] = []
       var counts: [Int32] = []
@@ -93,7 +93,7 @@ extension Kraken
       var stats = Stats()
     }
 
-    struct Stats: Sendable, CustomStringConvertible
+    struct Stats: CustomStringConvertible
     {
       var inputFaces = 0
       var inputTriangles = 0
@@ -107,13 +107,16 @@ extension Kraken
       var stages: [Stage] = []
       var hurried = false
 
-      struct Stage: Sendable
+      struct Stage
       {
         var name: String
         var seconds: Double
       }
 
-      var seconds: Double { stages.reduce(0) { $0 + $1.seconds } }
+      var seconds: Double
+      {
+        stages.reduce(0) { $0 + $1.seconds }
+      }
 
       var description: String
       {
@@ -138,7 +141,10 @@ extension Kraken
         self.limit = max(limit, 0.5)
       }
 
-      var elapsed: Double { Double(DispatchTime.now().uptimeNanoseconds - start) * 1e-9 }
+      var elapsed: Double
+      {
+        Double(DispatchTime.now().uptimeNanoseconds - start) * 1e-9
+      }
 
       /// true once the run has used up the given share of its time
       func over(_ share: Double = 1) -> Bool
@@ -157,33 +163,57 @@ extension Kraken
     }
 
     /// remeshes a polygon mesh given as flat xyz points, face sizes and face corners
-    static func run(points: [Float], counts: [Int32], indices: [Int32], options: Options) -> Result?
+    static func run(points: [Float],
+                    counts: [Int32],
+                    indices: [Int32],
+                    options: Options) -> Result?
     {
       var p: [V] = []
       p.reserveCapacity(points.count / 3)
-      for i in stride(from: 0, to: points.count - 2, by: 3) { p.append(V(points[i], points[i + 1], points[i + 2])) }
-      return run(points: p, counts: counts, indices: indices, options: options)
+      for i in stride(from: 0,
+                      to: points.count - 2,
+                      by: 3)
+      {
+        p.append(V(points[i], points[i + 1], points[i + 2]))
+      }
+      return run(points: p,
+                 counts: counts,
+                 indices: indices,
+                 options: options)
     }
 
-    static func run(points input: [V], counts: [Int32], indices: [Int32], options: Options) -> Result?
+    static func run(points input: [V],
+                    counts: [Int32],
+                    indices: [Int32],
+                    options: Options) -> Result?
     {
-      guard let first = attempt(points: input, counts: counts, indices: indices, options: options) else { return nil }
+      guard let first = attempt(points: input,
+                                counts: counts,
+                                indices: indices,
+                                options: options) else { return nil }
 
       // thin parts and holes lose faces, so a short result gets one more try aimed higher when time allows, the closer one wins
-      let got = first.counts.count, want = options.faces
+      let got = first.counts.count
+      let want = options.faces
       let spent = first.stats.seconds
       guard options.edge <= 0, got > 0, Double(got) < Double(want) * 0.85, spent * 2.5 < options.timeLimit else { return first }
 
       var again = options
       again.faces = Int(Double(want) * min(Double(want) / Double(got), 2.5))
       again.timeLimit = options.timeLimit - spent
-      guard var second = attempt(points: input, counts: counts, indices: indices, options: again) else { return first }
+      guard var second = attempt(points: input,
+                                 counts: counts,
+                                 indices: indices,
+                                 options: again) else { return first }
 
       second.stats.stages.insert(.init(name: "first try", seconds: spent), at: 0)
       return abs(second.counts.count - want) < abs(got - want) ? second : first
     }
 
-    static func attempt(points input: [V], counts: [Int32], indices: [Int32], options: Options) -> Result?
+    static func attempt(points input: [V],
+                        counts: [Int32],
+                        indices: [Int32],
+                        options: Options) -> Result?
     {
       let clock = Clock(options.timeLimit)
       var stats = Stats()
@@ -201,7 +231,10 @@ extension Kraken
         let lo = p.reduce(V(repeating: .infinity)) { simd_min($0, $1) }
         let hi = p.reduce(V(repeating: -.infinity)) { simd_max($0, $1) }
         plane = lo[axis] < 0 && hi[axis] > 0 ? 0 : (lo[axis] + hi[axis]) * 0.5
-        cut(&p, &tri, axis: axis, at: plane)
+        cut(&p,
+            &tri,
+            axis: axis,
+            at: plane)
         guard tri.count >= 3 else { return nil }
       }
 
@@ -215,34 +248,59 @@ extension Kraken
       dropSpecks(&p, &tri, below: scale * scale)
       clock.lap("prepare")
 
-      refine(&p, &tri, longest: scale * 0.3, cap: 4_000_000)
+      refine(&p,
+             &tri,
+             longest: scale * 0.3,
+             cap: 4_000_000)
       clock.lap("refine")
 
-      let surface = Surface(p, tri, sharpAngle: options.sharpAngle, edge: edge, guides: options.guides)
+      let surface = Surface(p,
+                            tri,
+                            sharpAngle: options.sharpAngle,
+                            edge: edge,
+                            guides: options.guides)
       stats.surfaceVerts = surface.p.count
       clock.lap("surface")
 
-      let levels = hierarchy(surface, scale: scale, clock: clock)
+      let levels = hierarchy(surface,
+                             scale: scale,
+                             clock: clock)
       let bottom = levels.lastIndex { $0.spacing <= scale * 0.25 } ?? 0
       stats.levels = levels.count
       stats.fieldVerts = levels[bottom].count
       clock.lap("hierarchy")
 
-      orient(levels, bottom: bottom, scale: scale, curvature: options.curvature, clock: clock)
+      orient(levels,
+             bottom: bottom,
+             scale: scale,
+             curvature: options.curvature,
+             clock: clock)
       clock.lap("orientation")
 
-      position(levels, bottom: bottom, scale: scale, clock: clock)
+      position(levels,
+               bottom: bottom,
+               scale: scale,
+               clock: clock)
       clock.lap("position")
 
-      var mesh = extract(levels, bottom: bottom, scale: scale, surface: surface)
+      var mesh = extract(levels,
+                         bottom: bottom,
+                         scale: scale,
+                         surface: surface)
       guard mesh.faceCount > 0 else { return nil }
-      untangle(&mesh, scale: scale, clock: clock)
+      untangle(&mesh,
+               scale: scale,
+               clock: clock)
       clock.lap("untangle")
       pairTriangles(&mesh)
       if options.pureQuads { mesh = split(mesh) }
       clock.lap("extract")
 
-      relax(&mesh, surface, iterations: options.smoothing, edge: edge, clock: clock)
+      relax(&mesh,
+            surface,
+            iterations: options.smoothing,
+            edge: edge,
+            clock: clock)
       let sharp = sharpEdges(mesh, surface, edge: edge)
       clock.lap("relax")
 
@@ -253,7 +311,10 @@ extension Kraken
       result.sharp = sharp
       if let axis = options.symmetry, (0 ... 2).contains(axis)
       {
-        mirror(&result, axis: axis, at: plane, edge: edge)
+        mirror(&result,
+               axis: axis,
+               at: plane,
+               edge: edge)
       }
       clock.lap("finish")
 
@@ -265,9 +326,10 @@ extension Kraken
     }
 
     /// face kinds, irregular verts and open edges of the result for the report
-    static func count(_ stats: inout Stats, _ r: Result)
+    static func count(_ stats: inout Stats,
+                      _ r: Result)
     {
-      stats.quads = r.counts.filter { $0 == 4 }.count
+      stats.quads = r.counts.count(where: { $0 == 4 })
       stats.others = r.counts.count - stats.quads
       var valence = [Int32](repeating: 0, count: r.points.count)
       var edges: [UInt64: Int32] = [:]
@@ -277,7 +339,8 @@ extension Kraken
         let c = Int(c)
         for k in 0 ..< c
         {
-          let a = r.indices[at + k], b = r.indices[at + (k + 1) % c]
+          let a = r.indices[at + k]
+          let b = r.indices[at + (k + 1) % c]
           edges[key(a, b), default: 0] += 1
         }
         at += c
@@ -286,7 +349,8 @@ extension Kraken
       var open = Set<Int32>()
       for (k, uses) in edges
       {
-        let a = Int32(truncatingIfNeeded: k >> 32), b = Int32(truncatingIfNeeded: k & 0xffff_ffff)
+        let a = Int32(truncatingIfNeeded: k >> 32)
+        let b = Int32(truncatingIfNeeded: k & 0xFFFF_FFFF)
         valence[Int(a)] += 1
         valence[Int(b)] += 1
         if uses == 1
@@ -297,13 +361,16 @@ extension Kraken
         }
       }
 
-      stats.irregular = valence.indices.filter { !open.contains(Int32($0)) && valence[$0] != 4 && valence[$0] > 0 }.count
+      stats.irregular = valence.indices.count(where: { !open.contains(Int32($0)) && valence[$0] != 4 && valence[$0] > 0 })
     }
 
     /// drops loose parts smaller than a grid cell like wires and bolts, the biggest part always stays
-    static func dropSpecks(_ p: inout [V], _ tri: inout [Int32], below limit: Float)
+    static func dropSpecks(_ p: inout [V],
+                           _ tri: inout [Int32],
+                           below limit: Float)
     {
-      let nv = p.count, nt = tri.count / 3
+      let nv = p.count
+      let nt = tri.count / 3
       guard nt > 0 else { return }
 
       var root = [Int32](0 ..< Int32(nv))
@@ -320,7 +387,9 @@ extension Kraken
 
       for t in 0 ..< nt
       {
-        let a = find(tri[3 * t]), b = find(tri[3 * t + 1]), c = find(tri[3 * t + 2])
+        let a = find(tri[3 * t])
+        let b = find(tri[3 * t + 1])
+        let c = find(tri[3 * t + 2])
         let m = min(a, b, c)
         root[Int(a)] = m
         root[Int(b)] = m
@@ -330,7 +399,9 @@ extension Kraken
       var area = [Float](repeating: 0, count: nv)
       for t in 0 ..< nt
       {
-        let a = p[Int(tri[3 * t])], b = p[Int(tri[3 * t + 1])], c = p[Int(tri[3 * t + 2])]
+        let a = p[Int(tri[3 * t])]
+        let b = p[Int(tri[3 * t + 1])]
+        let c = p[Int(tri[3 * t + 2])]
         area[Int(find(tri[3 * t]))] += simd_length(simd_cross(b - a, c - a)) * 0.5
       }
 
@@ -340,7 +411,14 @@ extension Kraken
       for t in 0 ..< nt
       {
         let r = Int(find(tri[3 * t]))
-        if r == biggest || area[r] >= limit { kept += [tri[3 * t], tri[3 * t + 1], tri[3 * t + 2]] }
+        if r == biggest || area[r] >= limit
+        {
+          kept += [
+            tri[3 * t],
+            tri[3 * t + 1],
+            tri[3 * t + 2],
+          ]
+        }
       }
 
       guard kept.count < tri.count else { return }
@@ -351,14 +429,18 @@ extension Kraken
 
     // MARK: helpers
 
-    @inline(__always) static func key(_ a: Int32, _ b: Int32) -> UInt64
+    @inline(__always) static func key(_ a: Int32,
+                                      _ b: Int32) -> UInt64
     {
-      let lo = min(a, b), hi = max(a, b)
+      let lo = min(a, b)
+      let hi = max(a, b)
       return UInt64(UInt32(bitPattern: lo)) << 32 | UInt64(UInt32(bitPattern: hi))
     }
 
     /// runs body over slices of 0 ..< count spread across the cores
-    static func parallel(_ count: Int, grain: Int = 2048, _ body: (Range<Int>) -> Void)
+    static func parallel(_ count: Int,
+                         grain: Int = 2048,
+                         _ body: (Range<Int>) -> Void)
     {
       guard count > 0 else { return }
       let chunks = min((count + grain - 1) / grain, 512)
@@ -369,14 +451,16 @@ extension Kraken
       }
 
       let size = (count + chunks - 1) / chunks
-      DispatchQueue.concurrentPerform(iterations: chunks)
+      Kraken.concurrently(chunks)
       { c in
-        let lo = c * size, hi = min(count, lo + size)
+        let lo = c * size
+        let hi = min(count, lo + size)
         if lo < hi { body(lo ..< hi) }
       }
     }
 
-    @inline(__always) static func normalized(_ v: V, _ fallback: V) -> V
+    @inline(__always) static func normalized(_ v: V,
+                                             _ fallback: V) -> V
     {
       let l = simd_length(v)
       return l > 1e-20 && l.isFinite ? v / l : fallback
@@ -389,65 +473,82 @@ extension Kraken
       return normalized(simd_cross(n, a), V(1, 0, 0))
     }
 
-    @inline(__always) static func tangent(_ v: V, _ n: V) -> V
+    @inline(__always) static func tangent(_ v: V,
+                                          _ n: V) -> V
     {
       v - n * simd_dot(n, v)
     }
 
-    static func totalArea(_ p: [V], _ tri: [Int32]) -> Float
+    static func totalArea(_ p: [V],
+                          _ tri: [Int32]) -> Float
     {
       var sum: Double = 0
-      for t in stride(from: 0, to: tri.count, by: 3)
+      for t in stride(from: 0,
+                      to: tri.count,
+                      by: 3)
       {
-        let a = p[Int(tri[t])], b = p[Int(tri[t + 1])], c = p[Int(tri[t + 2])]
+        let a = p[Int(tri[t])]
+        let b = p[Int(tri[t + 1])]
+        let c = p[Int(tri[t + 2])]
         sum += Double(simd_length(simd_cross(b - a, c - a))) * 0.5
       }
       return Float(sum)
     }
 
     /// closest point to x on the triangle abc, with its barycentric weights
-    @inline(__always) static func closest(_ x: V, _ a: V, _ b: V, _ c: V) -> (V, V)
+    @inline(__always) static func closest(_ x: V,
+                                          _ a: V,
+                                          _ b: V,
+                                          _ c: V) -> (V, V)
     {
-      let ab = b - a, ac = c - a, ap = x - a
-      let d1 = simd_dot(ab, ap), d2 = simd_dot(ac, ap)
-      if d1 <= 0 && d2 <= 0 { return (a, V(1, 0, 0)) }
+      let ab = b - a
+      let ac = c - a
+      let ap = x - a
+      let d1 = simd_dot(ab, ap)
+      let d2 = simd_dot(ac, ap)
+      if d1 <= 0, d2 <= 0 { return (a, V(1, 0, 0)) }
 
       let bp = x - b
-      let d3 = simd_dot(ab, bp), d4 = simd_dot(ac, bp)
-      if d3 >= 0 && d4 <= d3 { return (b, V(0, 1, 0)) }
+      let d3 = simd_dot(ab, bp)
+      let d4 = simd_dot(ac, bp)
+      if d3 >= 0, d4 <= d3 { return (b, V(0, 1, 0)) }
 
       let vc = d1 * d4 - d3 * d2
-      if vc <= 0 && d1 >= 0 && d3 <= 0
+      if vc <= 0, d1 >= 0, d3 <= 0
       {
         let v = d1 / max(d1 - d3, 1e-30)
         return (a + ab * v, V(1 - v, v, 0))
       }
 
       let cp = x - c
-      let d5 = simd_dot(ab, cp), d6 = simd_dot(ac, cp)
-      if d6 >= 0 && d5 <= d6 { return (c, V(0, 0, 1)) }
+      let d5 = simd_dot(ab, cp)
+      let d6 = simd_dot(ac, cp)
+      if d6 >= 0, d5 <= d6 { return (c, V(0, 0, 1)) }
 
       let vb = d5 * d2 - d1 * d6
-      if vb <= 0 && d2 >= 0 && d6 <= 0
+      if vb <= 0, d2 >= 0, d6 <= 0
       {
         let w = d2 / max(d2 - d6, 1e-30)
         return (a + ac * w, V(1 - w, 0, w))
       }
 
       let va = d3 * d6 - d5 * d4
-      if va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0
+      if va <= 0, (d4 - d3) >= 0, (d5 - d6) >= 0
       {
         let w = (d4 - d3) / max((d4 - d3) + (d5 - d6), 1e-30)
         return (b + (c - b) * w, V(0, 1 - w, w))
       }
 
       let denom = 1 / max(va + vb + vc, 1e-30)
-      let v = vb * denom, w = vc * denom
+      let v = vb * denom
+      let w = vc * denom
       return (a + ab * v + ac * w, V(1 - v - w, v, w))
     }
 
     /// closest point to x on the segment ab
-    @inline(__always) static func closest(_ x: V, _ a: V, _ b: V) -> V
+    @inline(__always) static func closest(_ x: V,
+                                          _ a: V,
+                                          _ b: V) -> V
     {
       let d = b - a
       let t = simd_clamp(simd_dot(x - a, d) / max(simd_length_squared(d), 1e-30), 0, 1)
