@@ -48,24 +48,39 @@ import LabGL
 extension Akari.LabFXEngine
 {
   /// deforms the dynamic meshes on the gpu and rerecords the static ones only when which meshes are static changes
-  func recordCaptures(changed: [Akari.Geom.Recorder.RawMesh], removed: [UInt64], camera: RecordCamera)
+  func recordCaptures(changed: [Akari.Geom.Recorder.RawMesh],
+                      removed: [UInt64],
+                      camera: RecordCamera)
   {
     guard
       geometry.staticCapture != nil,
       let dynamicCapture = geometry.dynamicCapture
     else { return }
 
-    let reframes = geometry.view.reframe && changed.isEmpty && removed.isEmpty && !geometry.record.restyled
+    let reframes = geometry.view.reframe
+      && changed.isEmpty
+      && removed.isEmpty
+      && !geometry.record.restyled
 
     // only looking in on a reframe building in the background isn't a record.
-    if geometry.view.reframing == nil || geometry.view.reframe || !changed.isEmpty || !removed.isEmpty || geometry.record.restyled
+    if geometry.view.reframing == nil
+      || geometry.view.reframe
+      || !changed.isEmpty
+      || !removed.isEmpty
+      || geometry.record.restyled
     {
       geometry.record.count += 1
       geometry.record.at = Date()
     }
 
-    var dirty = Dirty(statics: geometry.record.count == 1 || geometry.view.reframe, dynamics: geometry.deformer.relayout)
+    // starting or ending a final render chooses the static meshes again, since a final render keeps every mesh whole
+    let modeChanged = geometry.record.finalRender != isFinalRender
+    var dirty = Dirty(statics: geometry.record.count == 1
+      || geometry.view.reframe
+      || modeChanged,
+      dynamics: geometry.deformer.relayout)
     geometry.view.reframe = false
+    geometry.record.finalRender = isFinalRender
 
     let releasedRemovals = releaseExpansions(changed: changed, removed: removed)
     var changed = expandFallbackInstances(changed, dirty: &dirty)
@@ -78,7 +93,9 @@ extension Akari.LabFXEngine
     applyRestyle(dirty: &dirty)
     applyChanges(changed, dirty: &dirty)
 
-    chooseStatic(statics: dirty.statics, camera: camera, reframes: reframes)
+    chooseStatic(statics: dirty.statics,
+                 camera: camera,
+                 reframes: reframes)
     deformDynamic(dynamics: dirty.dynamics, into: dynamicCapture)
     updateSceneBounds()
   }
@@ -91,7 +108,8 @@ extension Akari.LabFXEngine
   }
 
   /// the removed keys plus the per instance fallbacks of every mesh that changed or left.
-  private func releaseExpansions(changed: [Akari.Geom.Recorder.RawMesh], removed: [UInt64]) -> [UInt64]
+  private func releaseExpansions(changed: [Akari.Geom.Recorder.RawMesh],
+                                 removed: [UInt64]) -> [UInt64]
   {
     // a mesh's old per instance copies go when it changes or leaves, fresh ones are added below if still needed
     var removed = removed
@@ -108,7 +126,8 @@ extension Akari.LabFXEngine
     return removed
   }
 
-  private func expandFallbackInstances(_ changed: [Akari.Geom.Recorder.RawMesh], dirty: inout Dirty) -> [Akari.Geom.Recorder.RawMesh]
+  private func expandFallbackInstances(_ changed: [Akari.Geom.Recorder.RawMesh],
+                                       dirty: inout Dirty) -> [Akari.Geom.Recorder.RawMesh]
   {
     // an instanced mesh the deformer has to draw falls back to one raw mesh per instance, the rest draw as one prototype
     changed.flatMap
@@ -117,8 +136,10 @@ extension Akari.LabFXEngine
       let seen = geometry.changes[mesh.key]
       let animates = geometry.animated.contains(mesh.key)
         || (seen != nil && seen != Self.changeKey(mesh))
-      let instancedFallback = mesh.transparent || mesh.skinInfluencesPerPoint > 0
-        || geometry.flags.styled.contains(mesh.primId) || animates
+      let instancedFallback = mesh.transparent
+        || mesh.skinInfluencesPerPoint > 0
+        || geometry.flags.styled.contains(mesh.primId)
+        || animates
       guard instancedFallback else { return [mesh] }
 
       // the prototype itself must not also draw at its root transform.
@@ -148,7 +169,8 @@ extension Akari.LabFXEngine
     }
   }
 
-  private func takeWater(_ changed: [Akari.Geom.Recorder.RawMesh], removed: [UInt64])
+  private func takeWater(_ changed: [Akari.Geom.Recorder.RawMesh],
+                         removed: [UInt64])
     -> ([Akari.Geom.Recorder.RawMesh], [UInt64])
   {
     // a large flat transparent sheet is water, which the composite shades as a plane.
@@ -163,7 +185,9 @@ extension Akari.LabFXEngine
     {
       waterSheets[mesh.key] = waterSheet(mesh)
 
-      let ground = mesh.instances.isEmpty && !mesh.transparent && !mesh.emitter
+      let ground = mesh.instances.isEmpty
+        && !mesh.transparent
+        && !mesh.emitter
       let bounds = ground ? worldBounds(mesh) : nil
       let wide = bounds.map { max($0.hi.x - $0.lo.x, $0.hi.y - $0.lo.y) >= bedWidth } ?? false
       waterBeds[mesh.key] = wide ? bounds : nil
@@ -188,7 +212,8 @@ extension Akari.LabFXEngine
           // only sheets turned the same way share the rectangle
           let level = abs(sheet.plane.level - plane.level) <= tolerance
           let aligned = (sheet.plane.turn * plane.turn).sum() > 0.9999
-          let touches = all(sheet.plane.lo .<= plane.hi + tolerance) && all(plane.lo .<= sheet.plane.hi + tolerance)
+          let touches = all(sheet.plane.lo .<= plane.hi + tolerance)
+            && all(plane.lo .<= sheet.plane.hi + tolerance)
           guard level, aligned, touches else { continue }
 
           chosen.insert(other)
@@ -222,10 +247,18 @@ extension Akari.LabFXEngine
     changed.map
     { mesh in
       guard mesh.transparent, mesh.tris.size() > Self.maxTransparentTriangles else { return mesh }
-      var points = Pixar.VtVec3fArray(), tris = Pixar.VtVec3iArray(), uvs = Pixar.VtVec2fArray()
+      var points = Pixar.VtVec3fArray()
+      var tris = Pixar.VtVec3iArray()
+      var uvs = Pixar.VtVec2fArray()
       var sources = Pixar.VtIntArray()
-      guard Pixar.HdAkariDecimate(mesh.points, mesh.tris, mesh.uvs, Self.maxTransparentTriangles,
-                                  &points, &tris, &uvs, &sources) else { return mesh }
+      guard Pixar.HdAkariDecimate(mesh.points,
+                                  mesh.tris,
+                                  mesh.uvs,
+                                  Self.maxTransparentTriangles,
+                                  &points,
+                                  &tris,
+                                  &uvs,
+                                  &sources) else { return mesh }
       var simplified = mesh
       simplified.points = points
       simplified.tris = tris
@@ -234,7 +267,8 @@ extension Akari.LabFXEngine
     }
   }
 
-  private func applyRemovals(_ removed: [UInt64], dirty: inout Dirty)
+  private func applyRemovals(_ removed: [UInt64],
+                             dirty: inout Dirty)
   {
     for key in removed
     {
@@ -259,7 +293,8 @@ extension Akari.LabFXEngine
     {
       geometry.record.restyled = false
       dirty.dynamics = true
-      for (key, mesh) in geometry.meshes where geometry.flags.styled.contains(mesh.primId) && !geometry.animated.contains(key)
+      for (key, mesh) in geometry.meshes where geometry.flags.styled.contains(mesh.primId)
+        && !geometry.animated.contains(key)
       {
         geometry.animated.insert(key)
         dirty.statics = true
@@ -267,7 +302,8 @@ extension Akari.LabFXEngine
     }
   }
 
-  private func applyChanges(_ changed: [Akari.Geom.Recorder.RawMesh], dirty: inout Dirty)
+  private func applyChanges(_ changed: [Akari.Geom.Recorder.RawMesh],
+                            dirty: inout Dirty)
   {
     for mesh in changed
     {
@@ -286,7 +322,9 @@ extension Akari.LabFXEngine
       {
         dirty.dynamics = true
       }
-      else if mesh.skinInfluencesPerPoint > 0 || geometry.flags.styled.contains(mesh.primId) || mesh.transparent
+      else if mesh.skinInfluencesPerPoint > 0
+        || geometry.flags.styled.contains(mesh.primId)
+        || mesh.transparent
       {
         // gpu skinned meshes only ever exist deformed.
         geometry.animated.insert(mesh.key)
@@ -308,7 +346,9 @@ extension Akari.LabFXEngine
   }
 
   /// picks up a finished background reframe, and chooses the static geometry again when it changed.
-  private func chooseStatic(statics: Bool, camera: RecordCamera, reframes: Bool)
+  private func chooseStatic(statics: Bool,
+                            camera: RecordCamera,
+                            reframes: Bool)
   {
     if let job = geometry.view.reframing, !statics, job.done.wait(timeout: .now()) == .success
     {
@@ -332,14 +372,22 @@ extension Akari.LabFXEngine
       let staticMeshes = geometry.meshes.values.filter { !geometry.animated.contains($0.key) }
       let inUse = Set(geometry.meshes.values.map(\.instancesKey))
       geometry.instanceSets = geometry.instanceSets.filter { inUse.contains($0.key) }
-      let inputs = ChooseInputs(meshes: staticMeshes, camera: camera, budget: uniqueTriangleBudget(),
-                                details: geometry.details, staticKey: geometry.record.staticKey,
+      // a final render chooses with no camera and no budget, so no mesh is culled, simplified or swapped for its cage
+      let whole = Int.max / 4
+      let inputs = ChooseInputs(meshes: staticMeshes,
+                                camera: isFinalRender ? nil : camera,
+                                budget: isFinalRender ? (regular: whole, prototypes: whole) : uniqueTriangleBudget(),
+                                details: geometry.details,
+                                staticKey: geometry.record.staticKey,
                                 instancedKey: geometry.staticInstancedCapture == nil ? nil : geometry.record.instancedKey,
-                                faces: ptex.faces.count, expands: geometry.staticShadowCapture != nil,
-                                staticRecorder: geometry.staticRecorder, instancedRecorder: geometry.instancedRecorder,
+                                faces: ptex.faces.count,
+                                expands: geometry.staticShadowCapture != nil,
+                                staticRecorder: geometry.staticRecorder,
+                                instancedRecorder: geometry.instancedRecorder,
                                 shadowRecorder: geometry.shadowRecorder,
                                 ptexFaces: ptex.faces)
-      if reframes, geometry.record.count > 1
+      // a final render waits for its own choice instead of drawing the last one while it builds
+      if reframes, geometry.record.count > 1, !isFinalRender
       {
         // the captures keep drawing what they were chosen for while a camera's reframe chooses and builds.
         let job = Reframing()
@@ -358,7 +406,8 @@ extension Akari.LabFXEngine
     }
   }
 
-  private func deformDynamic(dynamics: Bool, into dynamicCapture: LabGLCaptureBuffer)
+  private func deformDynamic(dynamics: Bool,
+                             into dynamicCapture: LabGLCaptureBuffer)
   {
     if !dynamics
     {
@@ -376,21 +425,29 @@ extension Akari.LabFXEngine
       }
 
       let deformed = geometry.deformer.update(shownMeshes)
-      geometry.dynamicBatch = BatchSummary(bounds: deformed.bounds, casterBounds: deformed.casterBounds,
+      geometry.dynamicBatch = BatchSummary(bounds: deformed.bounds,
+                                           casterBounds: deformed.casterBounds,
                                            casterKeys: deformed.casterKeys)
 
       // the glass maps draw only the glass, not every animated mesh with its fragments thrown away.
       if geometry.deformer.hasGlass, geometry.deformer.glassDraws != 0
       {
-        _ = labgl.captureEncodeCulled(dynamicCapture, visibility: geometry.deformer.glassDraws, offset: 0,
-                                      slot: Self.glassDrawSlot, instanceStride: 0)
+        _ = labgl.captureEncodeCulled(dynamicCapture,
+                                      visibility: geometry.deformer.glassDraws,
+                                      offset: 0,
+                                      slot: Self.glassDrawSlot,
+                                      instanceStride: 0)
       }
     }
   }
 
   private func updateSceneBounds()
   {
-    let batches = [geometry.staticBatch, geometry.instancedBatch, geometry.dynamicBatch]
+    let batches = [
+      geometry.staticBatch,
+      geometry.instancedBatch,
+      geometry.dynamicBatch,
+    ]
     var bounds: (min: SIMD3<Float>, max: SIMD3<Float>)?
     for next in batches.compactMap(\.bounds)
     {
@@ -400,8 +457,10 @@ extension Akari.LabFXEngine
     // building and simplifying leave gigabytes of freed scratch the allocator would otherwise keep.
     malloc_zone_pressure_relief(nil, 0)
     sceneBounds = bounds
-    shadows.staticCasters = [(geometry.staticBatch.casterBounds, geometry.staticBatch.casterKeys),
-                     (geometry.instancedBatch.casterBounds, geometry.instancedBatch.casterKeys)]
+    shadows.staticCasters = [
+      (geometry.staticBatch.casterBounds, geometry.staticBatch.casterKeys),
+      (geometry.instancedBatch.casterBounds, geometry.instancedBatch.casterKeys),
+    ]
     shadows.dynamicCasters = [(geometry.dynamicBatch.casterBounds, geometry.dynamicBatch.casterKeys)]
   }
 }

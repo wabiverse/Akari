@@ -79,6 +79,8 @@ extension Akari.LabFXEngine
     var instancedKey: UInt64 = 0
     /// the unique triangles the static captures last recorded.
     var triangles = 0
+    /// whether the static captures were last chosen for a final render, which keeps every mesh whole.
+    var finalRender = false
   }
 
   /// how the instances pick their levels.
@@ -102,6 +104,7 @@ extension Akari.LabFXEngine
     var eyeMoved = Date.distantPast
     var resized = Date.distantPast
     var reframe = false
+    var reframedAt = Date.distantPast
     var reframing: Reframing?
   }
 
@@ -159,9 +162,11 @@ extension Akari.LabFXEngine
     /// the non empty captures, static first.
     var captures: [LabGLCaptureBuffer]
     {
-      [staticBatch.isEmpty ? nil : staticCapture,
-       instancedBatch.isEmpty ? nil : staticInstancedCapture,
-       dynamicBatch.isEmpty ? nil : dynamicCapture].compactMap(\.self)
+      [
+        staticBatch.isEmpty ? nil : staticCapture,
+        instancedBatch.isEmpty ? nil : staticInstancedCapture,
+        dynamicBatch.isEmpty ? nil : dynamicCapture,
+      ].compactMap(\.self)
     }
 
     var staticShadow: LabGLCaptureBuffer?
@@ -172,15 +177,20 @@ extension Akari.LabFXEngine
     /// what the light probes capture, the static scene without what animates, unless nothing stands still
     var probeCaptures: [LabGLCaptureBuffer]
     {
-      let still = [staticBatch.isEmpty ? nil : staticShadow, instancedBatch.isEmpty ? nil : staticInstancedCapture].compactMap(\.self)
+      let still = [
+        staticBatch.isEmpty ? nil : staticShadow,
+        instancedBatch.isEmpty ? nil : staticInstancedCapture,
+      ].compactMap(\.self)
       return still.isEmpty ? shadowCaptures : still
     }
 
     var shadowCaptures: [LabGLCaptureBuffer]
     {
-      [staticBatch.isEmpty ? nil : staticShadow,
-       instancedBatch.isEmpty ? nil : staticInstancedCapture,
-       dynamicBatch.isEmpty ? nil : dynamicCapture].compactMap(\.self)
+      [
+        staticBatch.isEmpty ? nil : staticShadow,
+        instancedBatch.isEmpty ? nil : staticInstancedCapture,
+        dynamicBatch.isEmpty ? nil : dynamicCapture,
+      ].compactMap(\.self)
     }
   }
 
@@ -197,15 +207,27 @@ extension Akari.LabFXEngine
     var cone: Float
     static let margin: Float = 20 * .pi / 180
 
-    init(view: Akari.Matrix4, projection: Akari.Matrix4, height: Int, frustum: Bool)
+    init(view: Akari.Matrix4,
+         projection: Akari.Matrix4,
+         height: Int,
+         frustum: Bool)
     {
       let m = (projection * view).simd
       func row(_ i: Int) -> SIMD4<Float>
       {
-        SIMD4(m.columns.0[i], m.columns.1[i], m.columns.2[i], m.columns.3[i])
+        SIMD4(m.columns.0[i],
+              m.columns.1[i],
+              m.columns.2[i],
+              m.columns.3[i])
       }
 
-      planes = !frustum ? [] : [row(3) + row(0), row(3) - row(0), row(3) + row(1), row(3) - row(1), row(3)].map
+      planes = !frustum ? [] : [
+        row(3) + row(0),
+        row(3) - row(0),
+        row(3) + row(1),
+        row(3) - row(1),
+        row(3),
+      ].map
       {
         $0 / max(simd_length(SIMD3($0.x, $0.y, $0.z)), 1e-12)
       }
@@ -223,13 +245,15 @@ extension Akari.LabFXEngine
     }
 
     /// the pixels a radius covers at a distance, which an orthographic view ignores
-    func pixelRadius(_ radius: Float, at distance: Float) -> Float
+    func pixelRadius(_ radius: Float,
+                     at distance: Float) -> Float
     {
       radius / (orthographic ? pixelSize : pixelSize * distance)
     }
 
     /// the radius in pixels a sphere covers, zero when it's out of view or under half a pixel.
-    func pixels(center: SIMD3<Float>, radius: Float) -> Float
+    func pixels(center: SIMD3<Float>,
+                radius: Float) -> Float
     {
       for p in planes where simd_dot(SIMD3(p.x, p.y, p.z), center) + p.w < -radius
       {
@@ -280,7 +304,12 @@ extension Akari.LabFXEngine
     else { return false }
 
     // a capture made after another was destroyed can come back still holding that one's draws
-    for capture in [staticCapture, staticShadowCapture, staticInstancedCapture, dynamicCapture]
+    for capture in [
+      staticCapture,
+      staticShadowCapture,
+      staticInstancedCapture,
+      dynamicCapture,
+    ]
     {
       labgl.captureClear(capture)
     }
@@ -291,20 +320,32 @@ extension Akari.LabFXEngine
     geometry.dynamicCapture = dynamicCapture
     runtime.setMeshCapture(.meshStatic, buffer: staticCapture)
     let userdata = Unmanaged.passUnretained(self).toOpaque()
-    runtime.setPassCallback(.drawDynamicGeometry, callback: akariDynamicGeometryCallback, userdata: userdata)
+    runtime.setPassCallback(.drawDynamicGeometry,
+                            callback: akariDynamicGeometryCallback,
+                            userdata: userdata)
     runtime.setPassCallback(.drawStaticInstancedGeometry,
-                            callback: akariStaticInstancedGeometryCallback, userdata: userdata)
-    runtime.setPassCallback(.drawStaticGeometryBack, callback: akariStaticGeometryBackCallback, userdata: userdata)
+                            callback: akariStaticInstancedGeometryCallback,
+                            userdata: userdata)
+    runtime.setPassCallback(.drawStaticGeometryBack,
+                            callback: akariStaticGeometryBackCallback,
+                            userdata: userdata)
     runtime.setPassCallback(.drawStaticInstancedGeometryBack,
-                            callback: akariStaticInstancedGeometryBackCallback, userdata: userdata)
-    runtime.setPassCallback(.drawDynamicGeometryBack, callback: akariDynamicGeometryBackCallback, userdata: userdata)
+                            callback: akariStaticInstancedGeometryBackCallback,
+                            userdata: userdata)
+    runtime.setPassCallback(.drawDynamicGeometryBack,
+                            callback: akariDynamicGeometryBackCallback,
+                            userdata: userdata)
     return true
   }
 
   func destroyCaptures()
   {
-    for capture in [geometry.staticCapture, geometry.staticShadowCapture,
-                    geometry.staticInstancedCapture, geometry.dynamicCapture].compactMap(\.self)
+    for capture in [
+      geometry.staticCapture,
+      geometry.staticShadowCapture,
+      geometry.staticInstancedCapture,
+      geometry.dynamicCapture,
+    ].compactMap(\.self)
     {
       labgl.captureDestroy(capture)
     }
@@ -372,7 +413,7 @@ extension Akari.LabFXEngine
     resetHistory()
   }
 
-  // every pass that replays the deformed draws looks through the camera, so it skips the ones wholly outside it
+  /// every pass that replays the deformed draws looks through the camera, so it skips the ones wholly outside it
   fileprivate func drawDynamicGeometry()
   {
     guard !geometry.dynamicBatch.isEmpty, let dynamicCapture = geometry.dynamicCapture else { return }
@@ -392,7 +433,8 @@ extension Akari.LabFXEngine
   private func withFrontFacesCulled(_ draw: () -> Void)
   {
     // the gl face names, spelled out since two modules both declare the back one
-    let front = GLenum(0x0404), back = GLenum(0x0405)
+    let front = GLenum(0x0404)
+    let back = GLenum(0x0405)
 
     gl.enable(GL_CULL_FACE)
     gl.cullFace(front)
@@ -409,7 +451,11 @@ extension Akari.LabFXEngine
       // the same camera culled draws the gbuffer replayed, early and late, or every draw when culling failed
       guard geometry.cameraCull.encoded else { return labgl_capturePlaybackIndirect(capture) }
       labgl.capturePlaybackIndirectCulled(capture, slot: UInt32(Self.cameraCullSlot))
-      if geometry.lateCulled { labgl.capturePlaybackIndirectCulled(capture, slot: UInt32(Self.cameraLateCullSlot)) }
+      if geometry.lateCulled
+      {
+        labgl.capturePlaybackIndirectCulled(capture,
+                                            slot: UInt32(Self.cameraLateCullSlot))
+      }
     }
   }
 
@@ -425,37 +471,46 @@ extension Akari.LabFXEngine
 }
 
 /// `Runtime.setPassCallback` takes a plain c function pointer.
-private func akariDynamicGeometryCallback(_ userdata: UnsafeMutableRawPointer?, _: Int32, _: Int32)
+private func akariDynamicGeometryCallback(_ userdata: UnsafeMutableRawPointer?,
+                                          _: Int32,
+                                          _: Int32)
 {
   guard let userdata else { return }
   Unmanaged<Akari.LabFXEngine>.fromOpaque(userdata).takeUnretainedValue().drawDynamicGeometry()
 }
 
 /// `Runtime.setPassCallback` takes a plain c function pointer.
-private func akariStaticGeometryBackCallback(_ userdata: UnsafeMutableRawPointer?, _: Int32, _: Int32)
+private func akariStaticGeometryBackCallback(_ userdata: UnsafeMutableRawPointer?,
+                                             _: Int32,
+                                             _: Int32)
 {
   guard let userdata else { return }
   Unmanaged<Akari.LabFXEngine>.fromOpaque(userdata).takeUnretainedValue().drawStaticGeometryBack()
 }
 
 /// `Runtime.setPassCallback` takes a plain c function pointer.
-private func akariStaticInstancedGeometryBackCallback(_ userdata: UnsafeMutableRawPointer?, _: Int32, _: Int32)
+private func akariStaticInstancedGeometryBackCallback(_ userdata: UnsafeMutableRawPointer?,
+                                                      _: Int32,
+                                                      _: Int32)
 {
   guard let userdata else { return }
   Unmanaged<Akari.LabFXEngine>.fromOpaque(userdata).takeUnretainedValue().drawStaticInstancedGeometryBack()
 }
 
 /// `Runtime.setPassCallback` takes a plain c function pointer.
-private func akariDynamicGeometryBackCallback(_ userdata: UnsafeMutableRawPointer?, _: Int32, _: Int32)
+private func akariDynamicGeometryBackCallback(_ userdata: UnsafeMutableRawPointer?,
+                                              _: Int32,
+                                              _: Int32)
 {
   guard let userdata else { return }
   Unmanaged<Akari.LabFXEngine>.fromOpaque(userdata).takeUnretainedValue().drawDynamicGeometryBack()
 }
 
 /// `Runtime.setPassCallback` takes a plain c function pointer.
-private func akariStaticInstancedGeometryCallback(_ userdata: UnsafeMutableRawPointer?, _: Int32, _: Int32)
+private func akariStaticInstancedGeometryCallback(_ userdata: UnsafeMutableRawPointer?,
+                                                  _: Int32,
+                                                  _: Int32)
 {
   guard let userdata else { return }
   Unmanaged<Akari.LabFXEngine>.fromOpaque(userdata).takeUnretainedValue().drawStaticInstancedGeometry()
 }
-

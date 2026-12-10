@@ -266,6 +266,9 @@ public extension Akari
         statsLock.lock()
         stats.frameMilliseconds = elapsed * 1000.0 / Double(windowFrames)
         stats.renderScale = akari?.labfx.renderScale ?? 1
+        stats.shadowPages = akari?.labfx.shadowAtlas.storeStats ?? .init()
+        stats.shadowPages.glassLoaded = akari?.labfx.glassStore.loadedTiles ?? 0
+        stats.shadowPages.glassWritten = akari?.labfx.glassStore.writtenTiles ?? 0
         stats.gpuMilliseconds = (akari?.labfx.dynamicResolution.gpuTime ?? 0) * 1000
         stats.instanceDetail = akari.map { $0.labfx.geometry.instanceLOD.detail * $0.labfx.dynamicResolution.geometryScale } ?? 1
 
