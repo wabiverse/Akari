@@ -42,6 +42,7 @@ import AkariCore
 import Foundation
 import HdAkari
 import HydraKit
+import LabGL
 #if canImport(Metal)
   import Metal
 #endif
@@ -123,7 +124,8 @@ public extension Akari
       lock.withLock { _lastFrame }
     }
 
-    public init(hydra: Hydra.RenderEngine, akari: Akari.RenderEngine)
+    public init(hydra: Hydra.RenderEngine,
+                akari: Akari.RenderEngine)
     {
       self.hydra = hydra
       self.akari = akari
@@ -200,7 +202,9 @@ public extension Akari
     }
 
     /// runs `job` on the calling thread for background renders, from a thread that isn't drawing a viewport
-    public func runBlocking(_ job: Job, output: OutputSettings, onProgress: @escaping @Sendable (Progress) -> Void)
+    public func runBlocking(_ job: Job,
+                            output: OutputSettings,
+                            onProgress: @escaping @Sendable (Progress) -> Void)
     {
       guard let hydra else { return }
 
@@ -212,13 +216,17 @@ public extension Akari
 
       hydra.frameQueue.sync
       {
-        run(job, output: output, report: onProgress)
+        run(job,
+            output: output,
+            report: onProgress)
       }
 
       lock.withLock { _running = false }
     }
 
-    private func run(_ job: Job, output: OutputSettings, report: (Progress) -> Void)
+    private func run(_ job: Job,
+                     output: OutputSettings,
+                     report: (Progress) -> Void)
     {
       let frames: [Int] = switch job
       {
@@ -227,7 +235,10 @@ public extension Akari
       }
 
       let samples = max(akari?.settings.renderSamples ?? 1, 1)
-      var progress = Progress(job: job, frame: frames.first ?? 0, frameCount: frames.count, samples: samples)
+      var progress = Progress(job: job,
+                              frame: frames.first ?? 0,
+                              frameCount: frames.count,
+                              samples: samples)
 
       guard let hydra, let akari
       else
@@ -294,7 +305,8 @@ public extension Akari
 
           if movie == nil, job == .animation, output.placeholders
           {
-            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
+                                                     withIntermediateDirectories: true)
             if FileManager.default.createFile(atPath: url.path, contents: nil) { placeholder = url }
           }
 
@@ -304,23 +316,38 @@ public extension Akari
           let pose: (Double) -> Void =
           { time in
             guard let camera else { return }
-            Self.pose(hydra.viewCamera, from: camera.GetCamera(Usd.TimeCode(time)),
-                      aspect: Double(size.width) / Double(size.height), isZUp: isZUp)
+            Self.pose(hydra.viewCamera,
+                      from: camera.GetCamera(Usd.TimeCode(time)),
+                      aspect: Double(size.width) / Double(size.height),
+                      isZUp: isZUp)
           }
 
           pose(timeCode)
-          applyStageOverrides(at: timeCode, cameraPath: output.cameraPath, hydra: hydra, akari: akari, isZUp: isZUp)
+          applyStageOverrides(at: timeCode,
+                              cameraPath: output.cameraPath,
+                              hydra: hydra,
+                              akari: akari,
+                              isZUp: isZUp)
 
-          guard let texture = accumulate(at: timeCode, size: size, samples: samples,
-                                         hydra: hydra, akari: akari, pose: pose,
-                                         progress: &progress, report: report)
+          guard let texture = accumulate(at: timeCode,
+                                         size: size,
+                                         samples: samples,
+                                         hydra: hydra,
+                                         akari: akari,
+                                         pose: pose,
+                                         progress: &progress,
+                                         report: report)
           else
           {
             progress.status = isCancelled ? .cancelled : .failed("frame \(frame) did not render")
             break
           }
 
-          guard let image = autoreleasepool(invoking: { Self.readback(texture, queue: Self.queue(hydra), depth: output.colorDepth) })
+          guard let image = autoreleasepool(invoking: {
+            Self.readback(texture,
+                          queue: Self.queue(hydra),
+                          depth: output.colorDepth)
+          })
           else
           {
             progress.status = .failed("frame \(frame) could not be read back")
@@ -331,7 +358,11 @@ public extension Akari
 
           do
           {
-            if let written = try Self.write(image, index: index, to: movie, url: url, animation: job == .animation,
+            if let written = try Self.write(image,
+                                            index: index,
+                                            to: movie,
+                                            url: url,
+                                            animation: job == .animation,
                                             output: output)
             {
               placeholder = nil
@@ -380,20 +411,26 @@ public extension Akari
 
     #if canImport(Metal)
 
-      private func makeMovie(_ job: Job, output: OutputSettings) throws -> MovieWriter?
+      private func makeMovie(_ job: Job,
+                             output: OutputSettings) throws -> MovieWriter?
       {
         guard job == .animation, output.format == .mpeg4 else { return nil }
 
         let size = output.pixelSize
-        return try MovieWriter(url: output.movieURL, width: size.width, height: size.height,
+        return try MovieWriter(url: output.movieURL,
+                               width: size.width,
+                               height: size.height,
                                frameRate: output.frameRate,
                                soundtrack: output.audio ? soundtrack(frameStart: output.frameStart,
                                                                      frameRate: output.frameRate) : nil)
       }
 
       /// applies the camera, volume and fog the stage gives the frame at `timeCode`
-      private func applyStageOverrides(at timeCode: Double, cameraPath: String?, hydra: Hydra.RenderEngine,
-                                       akari: Akari.RenderEngine, isZUp: Bool)
+      private func applyStageOverrides(at timeCode: Double,
+                                       cameraPath: String?,
+                                       hydra: Hydra.RenderEngine,
+                                       akari: Akari.RenderEngine,
+                                       isZUp: Bool)
       {
         akari.labfx.usdCameraShutter = cameraPath.map
         {
@@ -408,8 +445,13 @@ public extension Akari
         let fogSim = akari.labfx.fogSim
         let fps = stageInfo.timeCodesPerSecond > 0 ? stageInfo.timeCodesPerSecond : 24
         akari.labfx.waterTime = timeCode / fps * Self.waterTimeScale(hydra.stage, timeCode)
-        akari.labfx.fogSimRequest = { [hydra] in
-          Self.advanceFogSim(fogSim, stage: hydra.stage, to: timeCode, zUp: isZUp, framesPerSecond: fps)
+        akari.labfx.fogSimRequest =
+        { [hydra] in
+          Self.advanceFogSim(fogSim,
+                             stage: hydra.stage,
+                             to: timeCode,
+                             zUp: isZUp,
+                             framesPerSecond: fps)
         }
       }
 
@@ -425,7 +467,11 @@ public extension Akari
       }
 
       /// appends the frame to the movie or writes its png for an animation, returning where it went
-      private static func write(_ image: Frame, index: Int, to movie: MovieWriter?, url: URL, animation: Bool,
+      private static func write(_ image: Frame,
+                                index: Int,
+                                to movie: MovieWriter?,
+                                url: URL,
+                                animation: Bool,
                                 output: OutputSettings) throws -> URL?
       {
         if let movie
@@ -436,12 +482,15 @@ public extension Akari
 
         guard animation else { return nil }
 
-        try writePNG(image, to: url, color: output.colorMode)
+        try writePNG(image,
+                     to: url,
+                     color: output.colorMode)
         return url
       }
 
       /// the stage soundtrack and where it starts relative to the first frame
-      private func soundtrack(frameStart: Int, frameRate: Double) -> MovieWriter.Soundtrack?
+      private func soundtrack(frameStart: Int,
+                              frameRate: Double) -> MovieWriter.Soundtrack?
       {
         let info = stageInfo
         let path = String(info.soundtrack)
@@ -467,8 +516,10 @@ public extension Akari
 
         akari.finalRenderSample = 0
         var bake = 0
-        while akari.settings.features.contains(.lightProbes), akari.labfx.lightProbes.isBaking,
-              bake < Self.maxProbeBakePasses, !isCancelled
+        while akari.settings.features.contains(.lightProbes),
+              akari.labfx.lightProbes.isBaking,
+              bake < Self.maxProbeBakePasses,
+              !isCancelled
         {
           _ = autoreleasepool { Self.render(hydra, at: timeCode, size: viewSize) }
           bake += 1
@@ -513,7 +564,9 @@ public extension Akari
           // each pass drains its own command buffers and encoders or a long render would hold them all
           texture = autoreleasepool
           {
-            Self.render(hydra, at: blur ? timeCode + shutter.x + (Double(sample) + 0.5) * slice : timeCode, size: viewSize)
+            Self.render(hydra,
+                        at: blur ? timeCode + shutter.x + (Double(sample) + 0.5) * slice : timeCode,
+                        size: viewSize)
           }
 
           progress.sample = sample + 1
@@ -528,7 +581,9 @@ public extension Akari
       private static let maxPtexStreamPasses = 600
 
       /// one hydra frame inside the same bracket the viewport renderer draws in
-      private static func render(_ hydra: Hydra.RenderEngine, at timeCode: Double, size: CGSize) -> MTLTexture?
+      private static func render(_ hydra: Hydra.RenderEngine,
+                                 at timeCode: Double,
+                                 size: CGSize) -> MTLTexture?
       {
         #if canImport(Hgi)
           let hgi = hydra.getHgi()
@@ -541,6 +596,9 @@ public extension Akari
         let hgiTexture = hydra.render(at: timeCode, viewSize: size)
         hgi.CommitPrimaryCommandBuffer(.init(rawValue: 0), false)
         hgi.EndFrame()
+
+        // waits for each pass on the gpu so two renders of the same frame come out identical
+        gl.finish()
 
         #if canImport(Hgi)
           return hgiTexture?.asMetalTexture
@@ -557,34 +615,54 @@ public extension Akari
     #endif
 
     /// how fast the stage's water moves, from akari:water:timeScale on the default prim, 1 when unset
-    public static func waterTimeScale(_ stage: UsdStage, _ timeCode: Double) -> Double
+    public static func waterTimeScale(_ stage: UsdStage,
+                                      _ timeCode: Double) -> Double
     {
       let prim = stage.GetDefaultPrim()
       var scale: Float = 1
-      guard prim.IsValid(), let attribute = prim.attribute(named: "akari:water:timeScale"),
-            attribute.Get(&scale, Pixar.UsdTimeCode(timeCode)), scale > 0 else { return 1 }
+      guard prim.IsValid(),
+            let attribute = prim.attribute(named: "akari:water:timeScale"),
+            attribute.Get(&scale, Pixar.UsdTimeCode(timeCode)),
+            scale > 0 else { return 1 }
 
       return Double(scale)
     }
 
     /// the stage fog disturbers at `timeCode`, eight floats each, with velocity over the `window` frames before
-    public static func fogDisturbers(_ stage: UsdStage, _ timeCode: Double, window: Double = 1) -> [Float]
+    public static func fogDisturbers(_ stage: UsdStage,
+                                     _ timeCode: Double,
+                                     window: Double = 1) -> [Float]
     {
       var out = [Float](repeating: 0, count: Akari.LabFXEngine.maxFogDisturbers * 8)
       let count = out.withUnsafeMutableBufferPointer
       {
-        Int(Pixar.HdAkariFogDisturbersAt(stage, timeCode, $0.baseAddress!, Int32(Akari.LabFXEngine.maxFogDisturbers), window))
+        Int(Pixar.HdAkariFogDisturbersAt(stage,
+                                         timeCode,
+                                         $0.baseAddress!,
+                                         Int32(Akari.LabFXEngine.maxFogDisturbers),
+                                         window))
       }
 
       return Array(out.prefix(count * 8))
     }
 
     /// steps the fog smoke simulation to `timeCode` from the stage's fog settings, a preview takes one substep and fewer pressure passes for playback
-    public static func advanceFogSim(_ sim: Akari.FogSim, stage: UsdStage, to timeCode: Double, zUp: Bool,
-                                     framesPerSecond: Double, preview: Bool = false)
+    public static func advanceFogSim(_ sim: Akari.FogSim,
+                                     stage: UsdStage,
+                                     to timeCode: Double,
+                                     zUp: Bool,
+                                     framesPerSecond: Double,
+                                     preview: Bool = false)
     {
-      sim.advance(to: timeCode, framesPerSecond: framesPerSecond,
-                  frameAt: { preview ? fogSimPreview(fogSimFrame(stage, $0, zUp: zUp)) : fogSimFrame(stage, $0, zUp: zUp) },
+      sim.advance(to: timeCode,
+                  framesPerSecond: framesPerSecond,
+                  frameAt: {
+                    preview ? fogSimPreview(fogSimFrame(stage,
+                                                        $0,
+                                                        zUp: zUp)) : fogSimFrame(stage,
+                                                                                 $0,
+                                                                                 zUp: zUp)
+                  },
                   disturbersAt: { fogDisturbers(stage, $0, window: $1) })
     }
 
@@ -597,7 +675,9 @@ public extension Akari
       return f
     }
 
-    static func fogSimFrame(_ stage: UsdStage, _ timeCode: Double, zUp: Bool) -> Akari.FogSim.Frame
+    static func fogSimFrame(_ stage: UsdStage,
+                            _ timeCode: Double,
+                            zUp: Bool) -> Akari.FogSim.Frame
     {
       let settings = Akari.StageWorld.settingsPath(stage) ?? Sdf.Path()
       let s = Pixar.HdAkariFogSimAt(stage, settings, timeCode)
@@ -626,23 +706,39 @@ public extension Akari
     }
 
     /// points hydra's orbit camera exactly along a usd camera with no orbit distance, so `getTransform` rebuilds its world matrix
-    static func pose(_ view: Hydra.Camera, from camera: Gf.Camera, aspect: Double, isZUp: Bool)
+    static func pose(_ view: Hydra.Camera,
+                     from camera: Gf.Camera,
+                     aspect: Double,
+                     isZUp: Bool)
     {
       let m = camera.transform
-      let rows = [m.TransformDir(Pixar.GfVec3d(1, 0, 0)),
-                  m.TransformDir(Pixar.GfVec3d(0, 1, 0)),
-                  m.TransformDir(Pixar.GfVec3d(0, 0, 1))]
+      let rows = [
+        m.TransformDir(Pixar.GfVec3d(1, 0, 0)),
+        m.TransformDir(Pixar.GfVec3d(0, 1, 0)),
+        m.TransformDir(Pixar.GfVec3d(0, 0, 1)),
+      ]
       // a camera under a scaled parent has scaled axes, only their directions pose the view
       var w = rows.map
       { axis in
         let length = max((axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]).squareRoot(), 1e-12)
-        return [axis[0] / length, axis[1] / length, axis[2] / length]
+        return [
+          axis[0] / length,
+          axis[1] / length,
+          axis[2] / length,
+        ]
       }
 
       if isZUp
       {
         // undo the quarter turn about x the orbit camera appends for z up stages
-        w = w.map { [$0[0], $0[2], -$0[1]] }
+        w = w.map
+        {
+          [
+            $0[0],
+            $0[2],
+            -$0[1],
+          ]
+        }
       }
 
       let r = (0 ..< 3).map { i in (0 ..< 3).map { j in w[j][i] } }
@@ -689,7 +785,8 @@ public extension Akari
       let far: Double?
       let timeCode: Double
 
-      init(_ camera: Hydra.Camera, timeCode: Double)
+      init(_ camera: Hydra.Camera,
+           timeCode: Double)
       {
         rotation = camera.rotation
         focus = camera.focus
@@ -701,7 +798,8 @@ public extension Akari
         self.timeCode = timeCode
       }
 
-      func restore(_ hydra: Hydra.RenderEngine, time: Bool = true)
+      func restore(_ hydra: Hydra.RenderEngine,
+                   time: Bool = true)
       {
         let camera = hydra.viewCamera
         camera.rotation = rotation

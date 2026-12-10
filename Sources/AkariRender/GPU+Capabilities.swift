@@ -115,8 +115,12 @@ public extension Akari.GPU
       "\(name), \(textureCompression.rawValue) textures, metalfx \(temporalUpscalingFits ? "on" : temporalUpscaling ? "out of memory" : "unsupported"), \(shadowPages) shadow pages, \(memory >> 30) gb"
     }
 
-    public init(name: String, textureCompression: TextureCompression, temporalUpscaling: Bool,
-                float32Filtering: Bool, memory: UInt64, maxAmplificationViews: Int)
+    public init(name: String,
+                textureCompression: TextureCompression,
+                temporalUpscaling: Bool,
+                float32Filtering: Bool,
+                memory: UInt64,
+                maxAmplificationViews: Int)
     {
       self.name = name
       self.textureCompression = textureCompression
@@ -141,8 +145,12 @@ public extension Akari.GPU
 
     /// devices a mac can stand in for, named by `AKARI_DEVICE`
     public static let emulated: [String: Capabilities] = [
-      "iphone13": Capabilities(name: "Apple A15 GPU (emulated)", textureCompression: .astc, temporalUpscaling: true,
-                               float32Filtering: false, memory: 4 << 30, maxAmplificationViews: 2),
+      "iphone13": Capabilities(name: "Apple A15 GPU (emulated)",
+                               textureCompression: .astc,
+                               temporalUpscaling: true,
+                               float32Filtering: false,
+                               memory: 4 << 30,
+                               maxAmplificationViews: 2),
     ]
 
     private static func detect() -> Capabilities
@@ -153,17 +161,23 @@ public extension Akari.GPU
         {
           var upscaling = false
           #if canImport(MetalFX)
-            upscaling = MTLFXTemporalScalerDescriptor.supportsDevice(device) && MTLFXSpatialScalerDescriptor.supportsDevice(device)
+            upscaling = MTLFXTemporalScalerDescriptor.supportsDevice(device)
+              && MTLFXSpatialScalerDescriptor.supportsDevice(device)
           #endif
           let views = [8, 4, 2].first { device.supportsVertexAmplificationCount($0) } ?? 2
           return Capabilities(name: device.name,
                               textureCompression: device.supportsBCTextureCompression ? .bc7 : device.supportsFamily(.apple2) ? .astc : .none,
                               temporalUpscaling: upscaling,
                               float32Filtering: device.supports32BitFloatFiltering,
-                              memory: memory, maxAmplificationViews: views)
+                              memory: memory,
+                              maxAmplificationViews: views)
         }
       #endif
-      return Capabilities(name: "OpenGL", textureCompression: .none, temporalUpscaling: false, float32Filtering: true, memory: memory,
+      return Capabilities(name: "OpenGL",
+                          textureCompression: .none,
+                          temporalUpscaling: false,
+                          float32Filtering: true,
+                          memory: memory,
                           maxAmplificationViews: 2)
     }
   }

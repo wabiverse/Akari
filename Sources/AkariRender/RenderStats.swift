@@ -60,6 +60,9 @@ public extension Akari
     /// the gpu time of each pass averaged over the last second, empty while pass timing is off
     public var passTimes: [PassTime] = []
 
+    /// what the shadow page store holds and restored
+    public var shadowPages = ShadowAtlas.PageStoreStats()
+
     /// frames rendered per second
     public var framesPerSecond: Double
     {

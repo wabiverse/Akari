@@ -67,7 +67,8 @@ public extension Akari
     private var audible = false
     private var soundtrack: Soundtrack?
 
-    public init(hydra: Hydra.RenderEngine, akari: Akari.RenderEngine)
+    public init(hydra: Hydra.RenderEngine,
+                akari: Akari.RenderEngine)
     {
       self.hydra = hydra
       self.akari = akari
@@ -139,7 +140,14 @@ public extension Akari
     public var frameRate: Double
     {
       get { lock.withLock { _frameRate } }
-      set { lock.withLock { _frameRate = newValue; epoch += 1 } }
+      set
+      {
+        lock.withLock
+        {
+          _frameRate = newValue
+          epoch += 1
+        }
+      }
     }
 
     /// the stage's time codes in a second, how fast its animation runs.
@@ -151,7 +159,14 @@ public extension Akari
     public var isMuted: Bool
     {
       get { lock.withLock { _muted } }
-      set { lock.withLock { _muted = newValue; epoch += 1 } }
+      set
+      {
+        lock.withLock
+        {
+          _muted = newValue
+          epoch += 1
+        }
+      }
     }
 
     /// the current frame, a seek not yet applied included.
@@ -219,7 +234,10 @@ public extension Akari
       var directions = [Float](repeating: 0, count: capacity * 3)
       let count = directions.withUnsafeMutableBufferPointer
       {
-        Int(Pixar.HdAkariSunDirections(stage, $0.baseAddress!, Int32(capacity), Akari.LightProbes.sunSpacingDegrees))
+        Int(Pixar.HdAkariSunDirections(stage,
+                                       $0.baseAddress!,
+                                       Int32(capacity),
+                                       Akari.LightProbes.sunSpacingDegrees))
       }
       let suns = (0 ..< count).map
       {
@@ -229,7 +247,8 @@ public extension Akari
     }
 
     /// where the default sky's sun and moon stand along its keyed heights and azimuths
-    private func skySuns(_ stage: UsdStage, capacity: Int) -> [SIMD3<Float>]
+    private func skySuns(_ stage: UsdStage,
+                         capacity: Int) -> [SIMD3<Float>]
     {
       guard let settings = Akari.StageWorld.settingsPath(stage) else { return [] }
 
@@ -243,7 +262,9 @@ public extension Akari
       var light = LightSettings()
       var suns: [SIMD3<Float>] = []
 
-      for time in stride(from: first, through: last, by: 1) where suns.count < capacity
+      for time in stride(from: first,
+                         through: last,
+                         by: 1) where suns.count < capacity
       {
         let world = prim.at(time).akari.sun
         light.sunHeight = world.height ?? light.sunHeight
@@ -318,8 +339,30 @@ public extension Akari
       if anchor?.epoch != epoch
       {
         var start = hydra.currentTimeCode
-        if start < range.lowerBound || start >= end { start = direction > 0 ? range.lowerBound : range.upperBound }
-        restart(at: start, now: now, epoch: epoch, forward: direction > 0, rate: rate, muted: muted)
+        if start < range.lowerBound
+          || start >= end
+        {
+          start = direction > 0 ? range.lowerBound : range.upperBound
+        }
+        restart(at: start,
+                now: now,
+                epoch: epoch,
+                forward: direction > 0,
+                rate: rate,
+                muted: muted)
+      }
+
+      // the time a camera cut spent warming up its new shot doesn't count, so no frames of the shot are skipped and the sound starts over in step
+      if let held = akari?.labfx.warmSeconds, held > 0, let anchor
+      {
+        akari?.labfx.warmSeconds = 0
+        let resumed = anchor.timeCode + direction * max(now - anchor.uptime - held, 0) * rate
+        restart(at: resumed,
+                now: now,
+                epoch: epoch,
+                forward: direction > 0,
+                rate: rate,
+                muted: muted)
       }
 
       guard let anchor else { return }
@@ -328,19 +371,35 @@ public extension Akari
       if t >= end
       {
         t = range.lowerBound + (t - end).truncatingRemainder(dividingBy: end - range.lowerBound)
-        restart(at: t, now: now, epoch: epoch, forward: true, rate: rate, muted: muted)
+        restart(at: t,
+                now: now,
+                epoch: epoch,
+                forward: true,
+                rate: rate,
+                muted: muted)
       }
       else if t < range.lowerBound
       {
         t = range.upperBound - (range.lowerBound - t).truncatingRemainder(dividingBy: end - range.lowerBound)
-        restart(at: t, now: now, epoch: epoch, forward: false, rate: rate, muted: muted)
+        restart(at: t,
+                now: now,
+                epoch: epoch,
+                forward: false,
+                rate: rate,
+                muted: muted)
       }
 
       let frame = range.lowerBound + ((t - range.lowerBound) / step + 1e-6).rounded(.down) * step
       hydra.currentTimeCode = min(frame, range.upperBound)
+      akari?.labfx.playbackFrame = Int((hydra.currentTimeCode / step).rounded())
     }
 
-    private func restart(at timeCode: Double, now: Double, epoch: Int, forward: Bool, rate: Double, muted: Bool)
+    private func restart(at timeCode: Double,
+                         now: Double,
+                         epoch: Int,
+                         forward: Bool,
+                         rate: Double,
+                         muted: Bool)
     {
       anchor = (timeCode, now, epoch)
       if forward, !muted, let soundtrack
@@ -380,7 +439,11 @@ public extension Akari
     private let player = AVAudioPlayerNode()
     private let varispeed = AVAudioUnitVarispeed()
 
-    init?(url: URL, startTimeCode: Double, mediaOffset: Double, gain: Double, timeCodesPerSecond: Double)
+    init?(url: URL,
+          startTimeCode: Double,
+          mediaOffset: Double,
+          gain: Double,
+          timeCodesPerSecond: Double)
     {
       guard FileManager.default.fileExists(atPath: url.path) else { return nil }
       self.url = url
@@ -395,13 +458,15 @@ public extension Akari
     {
       guard
         let file = try? AVAudioFile(forReading: url),
-        let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)),
+        let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat,
+                                      frameCapacity: AVAudioFrameCount(file.length)),
         (try? file.read(into: buffer)) != nil
       else { return }
       pcm = buffer
     }
 
-    func play(at timeCode: Double, frameRate: Double)
+    func play(at timeCode: Double,
+              frameRate: Double)
     {
       queue.async
       { [self] in
@@ -413,7 +478,9 @@ public extension Akari
 
         let position = (timeCode - startTimeCode) / timeCodesPerSecond + mediaOffset
         let first = AVAudioFramePosition(max(position, 0) * pcm.format.sampleRate)
-        guard first < AVAudioFramePosition(pcm.frameLength), let rest = Self.tail(of: pcm, from: first) else { return }
+        guard first < AVAudioFramePosition(pcm.frameLength),
+              let rest = Self.tail(of: pcm,
+                                   from: first) else { return }
         player.scheduleBuffer(rest)
         if position < 0
         {
@@ -440,15 +507,20 @@ public extension Akari
       {
         engine.attach(player)
         engine.attach(varispeed)
-        engine.connect(player, to: varispeed, format: format)
-        engine.connect(varispeed, to: engine.mainMixerNode, format: format)
+        engine.connect(player,
+                       to: varispeed,
+                       format: format)
+        engine.connect(varispeed,
+                       to: engine.mainMixerNode,
+                       format: format)
         self.engine = engine
       }
 
       return (try? engine.start()) != nil
     }
 
-    private static func tail(of pcm: AVAudioPCMBuffer, from first: AVAudioFramePosition) -> AVAudioPCMBuffer?
+    private static func tail(of pcm: AVAudioPCMBuffer,
+                             from first: AVAudioFramePosition) -> AVAudioPCMBuffer?
     {
       let count = AVAudioFrameCount(AVAudioFramePosition(pcm.frameLength) - first)
       guard
@@ -474,12 +546,17 @@ public extension Akari
 
   private final class Soundtrack: @unchecked Sendable
   {
-    init?(url _: URL, startTimeCode _: Double, mediaOffset _: Double, gain _: Double, timeCodesPerSecond _: Double)
+    init?(url _: URL,
+          startTimeCode _: Double,
+          mediaOffset _: Double,
+          gain _: Double,
+          timeCodesPerSecond _: Double)
     {
       nil
     }
 
-    func play(at _: Double, frameRate _: Double) {}
+    func play(at _: Double,
+              frameRate _: Double) {}
     func stop() {}
   }
 
