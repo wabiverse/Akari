@@ -117,10 +117,6 @@ public struct RenderSettings: Sendable
   public var targetFrameRate: Int = 60
   /// viewport samples, 16 by default
   public var samples: Int = 16
-  /// frames the viewport renders a new shot ahead after a camera cut so it opens converged, 0 shows the cut at once
-  public var cutWarmFrames: Int = 0
-  /// local lights whose glass caustics are traced while playback runs, the ones lighting the view most, a stopped view traces them all
-  public var playbackCausticLights: Int = 2
   /// keeps drawn point light shadow pages in a file and streams them back in through the gpu's io queue instead of redrawing them
   public var streamsShadowPages: Bool = true
   /// final render samples, 64 by default

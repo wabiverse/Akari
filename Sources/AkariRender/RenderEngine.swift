@@ -236,36 +236,21 @@ public extension Akari
                             height: Int,
                             isFinalRender: Bool = false)
     {
-      labfx.cutThisFrame = false
-      let began = ProcessInfo.processInfo.systemUptime
-
-      // a camera cut in the viewport draws the new shot a few more times before it shows, so every history opens full instead of settling on screen
-      let warm = settingsLock.withLock { _settings.cutWarmFrames }
-      var frames = 1
-      var frame = 0
-      while frame < frames
+      // the hydra frame queue never drains an autorelease pool, so one drains here before metal objects pile up
+      autoreleasepool
       {
-        // the hydra frame queue never drains an autorelease pool, so one drains here before metal objects pile up
-        autoreleasepool
-        {
-          drawFrame(hgi: hgi,
-                    renderParam: renderParam,
-                    color: color,
-                    depth: depth,
-                    primId: primId,
-                    instanceId: instanceId,
-                    view: view,
-                    projection: projection,
-                    width: width,
-                    height: height,
-                    isFinalRender: isFinalRender)
-        }
-        if frame == 0, labfx.cutThisFrame, !isFinalRender, finalRenderSample == nil { frames += max(warm, 0) }
-        frame += 1
+        drawFrame(hgi: hgi,
+                  renderParam: renderParam,
+                  color: color,
+                  depth: depth,
+                  primId: primId,
+                  instanceId: instanceId,
+                  view: view,
+                  projection: projection,
+                  width: width,
+                  height: height,
+                  isFinalRender: isFinalRender)
       }
-
-      // playback holds its clock for the warm up so the new shot starts on its first frame
-      if frames > 1 { labfx.warmSeconds += ProcessInfo.processInfo.systemUptime - began }
     }
 
     private func drawFrame(hgi: Pixar.HgiMetal,
@@ -358,7 +343,6 @@ public extension Akari
       // the viewport traces from the same points as a final render, or from the center without the temporal blend
       labfx.viewportCausticSamples = finalSample == nil
         && settings.features.contains(.temporalAA) ? renderSamples : 0
-      labfx.playbackCausticLights = isFinalRender ? 0 : max(settings.playbackCausticLights, 1)
 
       if settings.features.contains(.temporalAA)
       {
