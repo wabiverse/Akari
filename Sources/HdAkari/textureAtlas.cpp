@@ -78,6 +78,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <cstring>
 #include <initializer_list>
 #include <filesystem>
 #include <unordered_set>
@@ -256,6 +257,51 @@ void FillChannelRect(uint8_t *pixels, int width, int x0, int y0, int w, int h, i
 }
 
 /// fills a rect of a color atlas with a constant rgb and full alpha
+/// a materialx color correct, hue and saturation turned in hsv, then gamma, lift, gain, contrast and exposure
+void CorrectColor(GfVec3f &c, HdAkariScalarSources const &cc)
+{
+  // into hsv
+  const float maxc = std::max(c[0], std::max(c[1], c[2]));
+  const float minc = std::min(c[0], std::min(c[1], c[2]));
+  const float delta = maxc - minc;
+  float h = 0.0f;
+  if (delta > 1e-6f) {
+    if (maxc == c[0]) h = (c[1] - c[2]) / delta;
+    else if (maxc == c[1]) h = 2.0f + (c[2] - c[0]) / delta;
+    else h = 4.0f + (c[0] - c[1]) / delta;
+    h /= 6.0f;
+  }
+  float s = maxc > 1e-6f ? delta / maxc : 0.0f;
+  const float v = maxc;
+
+  h = h + cc.colorHue;
+  h -= std::floor(h);
+  s = std::clamp(s * cc.colorSaturation, 0.0f, 1.0f);
+
+  // back to rgb
+  const float sector = h * 6.0f;
+  const int i = int(std::floor(sector)) % 6;
+  const float f = sector - std::floor(sector);
+  const float p = v * (1.0f - s), q = v * (1.0f - s * f), t = v * (1.0f - s * (1.0f - f));
+  switch (i) {
+    case 0: c = GfVec3f(v, t, p); break;
+    case 1: c = GfVec3f(q, v, p); break;
+    case 2: c = GfVec3f(p, v, t); break;
+    case 3: c = GfVec3f(p, q, v); break;
+    case 4: c = GfVec3f(t, p, v); break;
+    default: c = GfVec3f(v, p, q); break;
+  }
+
+  const float exposure = std::exp2(cc.colorExposure);
+  for (int k = 0; k < 3; ++k) {
+    float x = std::pow(std::max(c[k], 0.0f), 1.0f / std::max(cc.colorGamma, 1e-4f));
+    x = x * (1.0f - cc.colorLift) + cc.colorLift;
+    x *= cc.colorGain;
+    x = (x - cc.colorPivot) * cc.colorContrast + cc.colorPivot;
+    c[k] = std::max(x * exposure, 0.0f);
+  }
+}
+
 void FillColorRect(uint8_t *pixels, int width, int x0, int y0, int w, int h, GfVec3f const &color)
 {
   const uint8_t r = AkariImaging::Atlas::quantize(color[0]), g = AkariImaging::Atlas::quantize(color[1]),
@@ -497,6 +543,63 @@ bool DecodeTile(std::string const &tilePath, bool decodeSRGB, std::vector<float>
 
 } // namespace
 
+void HdAkariCorrectColor(GfVec3f &color, HdAkariScalarSources const &correct)
+{
+  CorrectColor(color, correct);
+}
+
+float HdAkariImageMean(std::string const &path, int channel, bool decodeSRGB)
+{
+  // each image is read once, many materials share a mask
+  static std::mutex lock;
+  static std::unordered_map<std::string, float> means;
+  const std::string key = path + "#" + std::to_string(channel) + (decodeSRGB ? "#srgb" : "");
+  {
+    std::lock_guard<std::mutex> guard(lock);
+    if (auto it = means.find(key); it != means.end()) return it->second;
+  }
+
+  float mean = 0.5f;
+  std::vector<float> pixels;
+  int w = 0, h = 0, nComp = 0;
+  if (!path.empty() && DecodeTile(path, decodeSRGB, pixels, w, h, nComp) && w > 0 && h > 0) {
+    const size_t c = size_t(std::clamp(channel, 0, nComp - 1));
+    double sum = 0.0;
+    for (size_t i = 0; i < size_t(w) * size_t(h); ++i) sum += pixels[i * size_t(nComp) + c];
+    mean = float(sum / (double(w) * double(h)));
+  }
+  std::lock_guard<std::mutex> guard(lock);
+  means[key] = mean;
+  return mean;
+}
+
+GfVec3f HdAkariImageMeanColor(std::string const &path, GfVec3f const &fallback, bool decodeSRGB)
+{
+  // an image that can't be read is cached as a negative mean so each caller still gets its own fallback
+  static std::mutex lock;
+  static std::unordered_map<std::string, GfVec3f> means;
+  const std::string key = decodeSRGB ? path : path + "#linear";
+  {
+    std::lock_guard<std::mutex> guard(lock);
+    if (auto it = means.find(key); it != means.end()) return it->second[0] < 0.0f ? fallback : it->second;
+  }
+
+  GfVec3f mean(-1.0f);
+  std::vector<float> pixels;
+  int w = 0, h = 0, nComp = 0;
+  if (!path.empty() && DecodeTile(path, decodeSRGB, pixels, w, h, nComp) && w > 0 && h > 0 && nComp > 0) {
+    double sum[3] = {0.0, 0.0, 0.0};
+    const size_t count = size_t(w) * size_t(h);
+    for (size_t i = 0; i < count; ++i) {
+      for (size_t c = 0; c < 3; ++c) sum[c] += pixels[i * size_t(nComp) + std::min(c, size_t(nComp - 1))];
+    }
+    mean = GfVec3f(float(sum[0] / double(count)), float(sum[1] / double(count)), float(sum[2] / double(count)));
+  }
+  std::lock_guard<std::mutex> guard(lock);
+  means[key] = mean;
+  return mean[0] < 0.0f ? fallback : mean;
+}
+
 void
 HdAkariTextureAtlas::EnsureGridSized(HdSceneDelegate *sceneDelegate)
 {
@@ -615,6 +718,7 @@ HdAkariTextureAtlas::GetOrBakeCell(std::string const &materialKey,
                      normalPath.empty() && emissivePath.empty();
 
   int px0 = 0, py0 = 0, regionW = 0, regionH = 0;
+  int filmCode = 0;
 
   // baked content is inset from the region, leaving a border for `FillBorderRect` to replicate into
   int contentPx0 = 0, contentPy0 = 0, contentW = 0, contentH = 0;
@@ -684,11 +788,12 @@ HdAkariTextureAtlas::GetOrBakeCell(std::string const &materialKey,
     }
 
     if (!placedRegion) {
-      const int index = int(_constantIndex.size());
+      // textured cells keep their rects in rows of the same table, so the next row is past every row so far
+      const int index = int(_constants.size() / (kConstantTexels * 4));
       _constantIndex.emplace(materialKey, index);
       _constants.resize(size_t(index + 1) * kConstantTexels * 4, 0.0f);
       WriteConstants(index, colorConst, opacityConst, roughnessConst, metallicConst, opacityThreshold, emissiveConst,
-                     specularConst);
+                     specularConst, sources.coatCode, FilmCode(sources));
 
       cell.constantIndex = index;
       cell.opacityThreshold = opacityThreshold;
@@ -739,7 +844,20 @@ HdAkariTextureAtlas::GetOrBakeCell(std::string const &materialKey,
       cell.tileVSpan = float(tileMaxV - tileMinV + 1);
     }
 
+    // the shaders find the cell's rect in its own constants row, a negative size for udim maps that clamp to their tiles
+    const bool udim = cell.tileUSpan > 1.0f || cell.tileVSpan > 1.0f;
+    cell.rectIndex = int(_constants.size() / (kConstantTexels * 4));
+    _constants.resize(size_t(cell.rectIndex + 1) * kConstantTexels * 4, 0.0f);
+    float *rect = _constants.data() + size_t(cell.rectIndex) * kConstantTexels * 4;
+    rect[0] = cell.u0;
+    rect[1] = cell.v0;
+    rect[2] = (cell.u1 - cell.u0) * (udim ? -1.0f : 1.0f);
+    rect[3] = (cell.v1 - cell.v0) * (udim ? -1.0f : 1.0f);
+    _constantsDirtyLo = std::min(_constantsDirtyLo, cell.rectIndex);
+    _constantsDirtyHi = std::max(_constantsDirtyHi, cell.rectIndex + 1);
+
     _pending.emplace(materialKey, promise.get_future().share());
+    filmCode = FilmCode(sources);
   }
 
   // no locking from here down
@@ -773,6 +891,7 @@ HdAkariTextureAtlas::GetOrBakeCell(std::string const &materialKey,
   in.tileMaxU = tileMaxU;
   in.tileMaxV = tileMaxV;
   in.sources = sources;
+  in.filmCode = filmCode;
 
   BakeRegion(in);
   cell.opacityThreshold = opacityThreshold;
@@ -830,18 +949,83 @@ HdAkariTextureAtlas::BakeRegion(BakeInputs const &in)
   const int stride = in.regionW, x0 = in.contentPx0 - in.px0, y0 = in.contentPy0 - in.py0;
 
   BakeChannel(material, stride, x0, y0, in.contentW, in.contentH, /*r*/ 0, in.roughnessPath, in.roughnessConst,
-              in.tileMinU, in.tileMinV, in.tileMaxU, in.tileMaxV, in.sources.roughness);
+              in.tileMinU, in.tileMinV, in.tileMaxU, in.tileMaxV, in.sources.roughness, false,
+              in.sources.roughnessRemap, in.sources.roughnessAlpha, in.sources.roughnessSRGB);
   BakeChannel(material, stride, x0, y0, in.contentW, in.contentH, /*g*/ 1, in.metallicPath, in.metallicConst,
-              in.tileMinU, in.tileMinV, in.tileMaxU, in.tileMaxV, in.sources.metallic);
+              in.tileMinU, in.tileMinV, in.tileMaxU, in.tileMaxV, in.sources.metallic, in.sources.metallicInvert,
+              GfVec4f(1.0f, 0.0f, 0.0f, 1.0f), false, in.sources.metallicSRGB);
   BakeChannel(material, stride, x0, y0, in.contentW, in.contentH, /*b*/ 2, in.opacityPath, in.opacityConst,
               in.tileMinU, in.tileMinV, in.tileMaxU, in.tileMaxV, in.sources.opacity);
   BakeChannel(material, stride, x0, y0, in.contentW, in.contentH, /*a*/ 3, std::string(), in.opacityThreshold,
               in.tileMinU, in.tileMinV, in.tileMaxU, in.tileMaxV);
 
-  BakeColorChannel(baked.pixels[1].data(), stride, true, x0, y0, in.contentW, in.contentH, in.colorPath, in.colorConst,
-                   in.tileMinU, in.tileMinV, in.tileMaxU, in.tileMaxV);
-  BakeColorChannel(baked.pixels[2].data(), stride, false, x0, y0, in.contentW, in.contentH, in.normalPath,
-                   GfVec3f(0.5f, 0.5f, 1.0f), in.tileMinU, in.tileMinV, in.tileMaxU, in.tileMaxV);
+  BakeColorChannel(baked.pixels[1].data(), stride, !in.sources.colorLinear, x0, y0, in.contentW, in.contentH,
+                   in.colorPath, in.colorConst, in.tileMinU, in.tileMinV, in.tileMaxU, in.tileMaxV, &in.sources);
+  BakeColorChannel(baked.pixels[2].data(), stride, in.sources.normalSRGB, x0, y0, in.contentW, in.contentH, in.normalPath,
+                   GfVec3f(0.5f, 0.5f, 1.0f), in.tileMinU, in.tileMinV, in.tileMaxU, in.tileMaxV, nullptr,
+                   in.sources.normalHeight);
+
+  // turns the normal texels the way a materialx place2d turns the uvs and keeps their tilts as they are
+  const int turns = in.sources.normalQuarterTurns;
+  const bool oneTile = in.tileMinU == in.tileMaxU && in.tileMinV == in.tileMaxV;
+  if (!in.normalPath.empty() && turns != 0 && oneTile && in.contentW == in.contentH) {
+    const int size = in.contentW;
+    std::vector<uint8_t> turned(size_t(size) * size_t(size) * 4);
+    for (int y = 0; y < size; ++y) {
+      for (int x = 0; x < size; ++x) {
+        const int sx = turns == 1 ? y : turns == 2 ? size - 1 - x : size - 1 - y;
+        const int sy = turns == 1 ? size - 1 - x : turns == 2 ? size - 1 - y : x;
+        std::memcpy(&turned[(size_t(y) * size_t(size) + size_t(x)) * 4],
+                    &baked.pixels[2][(size_t(y0 + sy) * stride + size_t(x0 + sx)) * 4],
+                    4);
+      }
+    }
+    for (int y = 0; y < size; ++y) {
+      std::memcpy(&baked.pixels[2][(size_t(y0 + y) * stride + size_t(x0)) * 4], &turned[size_t(y) * size_t(size) * 4], size_t(size) * 4);
+    }
+  }
+
+  // a scaled normal map tilts by its scale, its tangent part scaled and the whole renormalized
+  const float normalScale = in.sources.normalScale;
+  if (!in.normalPath.empty() && in.sources.normalHeight <= 0.0f && std::abs(normalScale - 1.0f) > 1e-3f) {
+    const size_t channels[3] = {
+      size_t(AkariImaging::Atlas::physicalChannel(0)),
+      size_t(AkariImaging::Atlas::physicalChannel(1)),
+      size_t(AkariImaging::Atlas::physicalChannel(2)),
+    };
+    for (int y = 0; y < in.contentH; ++y) {
+      for (int x = 0; x < in.contentW; ++x) {
+        uint8_t *texel = &baked.pixels[2][(size_t(y0 + y) * stride + size_t(x0 + x)) * 4];
+        GfVec3f n(texel[channels[0]] / 127.5f - 1.0f,
+                  texel[channels[1]] / 127.5f - 1.0f,
+                  texel[channels[2]] / 127.5f - 1.0f);
+        n[0] *= normalScale;
+        n[1] *= normalScale;
+        n[2] = std::max(n[2], 1e-3f);
+        n.Normalize();
+        for (int c = 0; c < 3; ++c) {
+          texel[channels[c]] = uint8_t(std::clamp(std::lround((n[c] + 1.0f) * 127.5f), 0L, 255L));
+        }
+      }
+    }
+  }
+
+  // the color map's alpha carries the coat code, zero for a surface without a coat
+  const uint8_t coatByte = uint8_t(std::clamp(in.sources.coatCode, 0, 255));
+  for (int y = 0; y < in.contentH; ++y) {
+    for (int x = 0; x < in.contentW; ++x) {
+      baked.pixels[1][(size_t(y0 + y) * stride + size_t(x0 + x)) * 4 + 3] = coatByte;
+    }
+  }
+
+  // writes the film code into the physical blue channel since the shaders rebuild blue from red and green
+  const uint8_t filmByte = uint8_t(std::clamp(in.filmCode, 0, 255));
+  const size_t blue = size_t(AkariImaging::Atlas::physicalChannel(2));
+  for (int y = 0; y < in.contentH; ++y) {
+    for (int x = 0; x < in.contentW; ++x) {
+      baked.pixels[2][(size_t(y0 + y) * stride + size_t(x0 + x)) * 4 + blue] = filmByte;
+    }
+  }
 
   // the normal map's alpha is free, so a textured material keeps its facing reflectance there
   const float specularLevel = std::max({in.specularConst[0], in.specularConst[1], in.specularConst[2]});
@@ -888,17 +1072,45 @@ HdAkariTextureAtlas::BakeRegion(BakeInputs const &in)
 
 void
 HdAkariTextureAtlas::WriteConstants(int index, GfVec3f const &color, float opacity, float roughness, float metallic,
-                                    float opacityThreshold, GfVec3f const &emissive, GfVec3f const &specular)
+                                    float opacityThreshold, GfVec3f const &emissive, GfVec3f const &specular,
+                                    int coatCode, int filmCode)
 {
+  // the last slot holds the film code, which the uploader adds one to for a glow that lights the scene
   float *row = _constants.data() + size_t(index) * kConstantTexels * 4;
   const float values[kConstantTexels * 4] = {color[0], color[1], color[2], opacity,
-                                             roughness, metallic, opacityThreshold, 0.0f,
+                                             roughness, metallic, opacityThreshold, float(coatCode) / 255.0f,
                                              emissive[0], emissive[1], emissive[2], 0.0f,
-                                             specular[0], specular[1], specular[2], 0.0f};
+                                             specular[0], specular[1], specular[2], float(filmCode)};
 
   std::copy(values, values + kConstantTexels * 4, row);
   _constantsDirtyLo = std::min(_constantsDirtyLo, index);
   _constantsDirtyHi = std::max(_constantsDirtyHi, index + 1);
+}
+
+int
+HdAkariTextureAtlas::FilmCode(HdAkariScalarSources const &sources)
+{
+  if (!(sources.filmThickness > 0.0f)) return 0;
+
+  // films that read the same to a hundredth of a nanometer and a thousandth of index share a slot
+  const float thickness = std::round(sources.filmThickness * 100.0f) / 100.0f;
+  const float ior = std::round(std::max(sources.filmIor, 1.0f) * 1000.0f) / 1000.0f;
+  for (size_t i = 0; i < _films.size() / 2; ++i) {
+    if (_films[i * 2] == thickness && _films[i * 2 + 1] == ior) return int(i + 1) * kFilmStep;
+  }
+
+  if (int(_films.size() / 2) >= kMaxFilms) {
+    if (!_warnedFilms) {
+      _warnedFilms = true;
+      std::fprintf(stderr, "HdAkariTextureAtlas: more than %d thin films, the rest draw without one.\n", kMaxFilms);
+    }
+    return 0;
+  }
+
+  _films.push_back(thickness);
+  _films.push_back(ior);
+  _filmRevision.fetch_add(1, std::memory_order_acq_rel);
+  return int(_films.size() / 2) * kFilmStep;
 }
 
 bool
@@ -930,10 +1142,14 @@ HdAkariTextureAtlas::UpdateConstantMaterial(std::string const &materialKey, GfVe
   auto it = _constantIndex.find(materialKey);
   if (it == _constantIndex.end()) return false;
 
-  // the ptex map id lives in the last constant slot and survives a rewrite
+  // the ptex map id, the coat code and the film code live in spare constant slots and survive a rewrite
   const float ptexMap = _constants[size_t(it->second) * kConstantTexels * 4 + 11];
+  const float coat = _constants[size_t(it->second) * kConstantTexels * 4 + 7];
+  const float film = _constants[size_t(it->second) * kConstantTexels * 4 + 15];
   WriteConstants(it->second, color, opacity, roughness, metallic, opacityThreshold, emissive, specular);
   _constants[size_t(it->second) * kConstantTexels * 4 + 11] = ptexMap;
+  _constants[size_t(it->second) * kConstantTexels * 4 + 7] = coat;
+  _constants[size_t(it->second) * kConstantTexels * 4 + 15] = film;
 
   auto cell = _cells.find(materialKey);
   if (cell != _cells.end()) cell->second.opacityThreshold = opacityThreshold;
@@ -977,7 +1193,8 @@ HdAkariTextureAtlas::SetConstantsPtexMap(std::string const &materialKey, int map
 void
 HdAkariTextureAtlas::BakeChannel(uint8_t *target, int stride, int px0, int py0, int regionW, int regionH,
                                  int channelIndex, std::string const &texPath, float fallbackConst,
-                                 int tileMinU, int tileMinV, int tileMaxU, int tileMaxV, int sourceChannel)
+                                 int tileMinU, int tileMinV, int tileMaxU, int tileMaxV, int sourceChannel,
+                                 bool invert, GfVec4f remap, bool squareRoot, bool decodeSRGB)
 {
   FillChannelRect(target, stride, px0, py0, regionW, regionH, channelIndex, fallbackConst);
   if (texPath.empty() || tileMinU == INT_MAX) return;
@@ -990,10 +1207,22 @@ HdAkariTextureAtlas::BakeChannel(uint8_t *target, int stride, int px0, int py0, 
       std::string tilePath = AkariImaging::Atlas::resolveUdimTile(texPath, tu, tv);
       std::vector<float> srcPixels;
       int srcW = 0, srcH = 0, nComp = 0;
-      if (!DecodeTile(tilePath, false, srcPixels, srcW, srcH, nComp)) continue;
+      if (!DecodeTile(tilePath, decodeSRGB, srcPixels, srcW, srcH, nComp)) continue;
 
       // an alpha read from a texture without one is opaque, so the constant stands
       if (sourceChannel >= nComp && nComp != 1) continue;
+
+      // an inverted mask, then a range or clamp a graph puts after the image
+      const bool remapped = remap != GfVec4f(1.0f, 0.0f, 0.0f, 1.0f);
+      if (invert || remapped || squareRoot) {
+        const size_t channel = size_t(std::min(sourceChannel, nComp - 1));
+        for (size_t i = 0; i < size_t(srcW) * size_t(srcH); ++i) {
+          float &v = srcPixels[i * size_t(nComp) + channel];
+          if (invert) v = 1.0f - v;
+          if (remapped) v = std::clamp(v * remap[0] + remap[1], remap[2], remap[3]);
+          if (squareRoot) v = std::sqrt(std::max(v, 0.0f));
+        }
+      }
 
       const int subX0 = px0 + ((tu - tileMinU) * regionW) / spanU;
       const int subX1 = px0 + ((tu - tileMinU + 1) * regionW) / spanU;
@@ -1014,10 +1243,15 @@ void
 HdAkariTextureAtlas::BakeColorChannel(uint8_t *target, int stride, bool decodeSRGB,
                                       int px0, int py0, int regionW, int regionH,
                                       std::string const &texPath, GfVec3f const &fallbackConst,
-                                      int tileMinU, int tileMinV, int tileMaxU, int tileMaxV)
+                                      int tileMinU, int tileMinV, int tileMaxU, int tileMaxV,
+                                      HdAkariScalarSources const *mask, float heightSlope)
 {
   FillColorRect(target, stride, px0, py0, regionW, regionH, fallbackConst);
   if (texPath.empty() || tileMinU == INT_MAX) return;
+
+  // a mask is data, not color, so it reads raw unless its graph tags it srgb, and blends the two colors it picks between
+  const bool masked = mask && mask->colorMask >= 0;
+  if (masked && !mask->colorHighTexture) decodeSRGB = mask->colorMaskSRGB;
 
   const int spanU = tileMaxU - tileMinU + 1;
   const int spanV = tileMaxV - tileMinV + 1;
@@ -1028,6 +1262,68 @@ HdAkariTextureAtlas::BakeColorChannel(uint8_t *target, int stride, bool decodeSR
       std::vector<float> srcPixels;
       int srcW = 0, srcH = 0, nComp = 0;
       if (!DecodeTile(tilePath, decodeSRGB, srcPixels, srcW, srcH, nComp)) continue;
+
+      if (masked) {
+        const int channel = std::min(mask->colorMask, nComp - 1);
+        std::vector<float> blended(size_t(srcW) * size_t(srcH) * 3);
+        for (size_t i = 0; i < size_t(srcW) * size_t(srcH); ++i) {
+          float const *px = srcPixels.data() + i * size_t(nComp);
+          const float t = std::clamp(px[channel], 0.0f, 1.0f);
+          for (int c = 0; c < 3; ++c) {
+            const float own = mask->colorHighTexture ? px[std::min(c, std::min(nComp, 3) - 1)] : 1.0f;
+            const float high = mask->colorHigh[c] * own;
+            blended[i * 3 + size_t(c)] = mask->colorLow[c] + (high - mask->colorLow[c]) * t;
+          }
+        }
+        srcPixels.swap(blended);
+        nComp = 3;
+      }
+
+      // an acescg map turns to the rec.709 primaries akari shades in
+      if (mask && mask->colorAcesCg && !masked && !(heightSlope > 0.0f) && nComp >= 3) {
+        for (size_t i = 0; i < size_t(srcW) * size_t(srcH); ++i) {
+          float *px = srcPixels.data() + i * size_t(nComp);
+          const GfVec3f c = HdAkariAcesCgToRec709(GfVec3f(px[0], px[1], px[2]));
+          for (int k = 0; k < 3; ++k) px[k] = std::max(c[k], 0.0f);
+        }
+      }
+
+      // a gray image comes out in color once its hue and saturation turn
+      if (mask && mask->colorCorrect && !masked && !(heightSlope > 0.0f)) {
+        const int count = std::min(nComp, 3);
+        std::vector<float> corrected(size_t(srcW) * size_t(srcH) * 3);
+        for (size_t i = 0; i < size_t(srcW) * size_t(srcH); ++i) {
+          float const *px = srcPixels.data() + i * size_t(nComp);
+          GfVec3f c(px[0], px[std::min(1, count - 1)], px[std::min(2, count - 1)]);
+          CorrectColor(c, *mask);
+          for (int k = 0; k < 3; ++k) corrected[i * 3 + size_t(k)] = c[k];
+        }
+        srcPixels.swap(corrected);
+        nComp = 3;
+      }
+
+      // a height map tilts the normal down its slope, wrapping at the edges since it tiles, rows run down while v runs up
+      if (heightSlope > 0.0f) {
+        auto height = [&](int x, int y) {
+          x = (x % srcW + srcW) % srcW;
+          y = (y % srcH + srcH) % srcH;
+          return srcPixels[(size_t(y) * size_t(srcW) + size_t(x)) * size_t(nComp)];
+        };
+        std::vector<float> normals(size_t(srcW) * size_t(srcH) * 3);
+        for (int y = 0; y < srcH; ++y) {
+          for (int x = 0; x < srcW; ++x) {
+            const float du = 0.5f * (height(x + 1, y) - height(x - 1, y)) * heightSlope;
+            const float dv = 0.5f * (height(x, y - 1) - height(x, y + 1)) * heightSlope;
+            const float len = std::sqrt(du * du + dv * dv + 1.0f);
+            float *n = normals.data() + (size_t(y) * size_t(srcW) + size_t(x)) * 3;
+            n[0] = (128.0f - 127.0f * du / len) / 255.0f;
+            n[1] = (128.0f - 127.0f * dv / len) / 255.0f;
+            n[2] = 0.5f + 0.5f / len;
+          }
+        }
+        srcPixels.swap(normals);
+        nComp = 3;
+      }
 
       const int subX0 = px0 + ((tu - tileMinU) * regionW) / spanU;
       const int subX1 = px0 + ((tu - tileMinU + 1) * regionW) / spanU;
