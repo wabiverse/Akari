@@ -54,7 +54,7 @@ import class SwiftCrossUI.Published
 extension Kraken
 {
   /// how an asset sits where it's dropped, read from its `akari:placement` asset info.
-  enum AssetPlacement: String, Codable, Sendable
+  enum AssetPlacement: String, Codable
   {
     /// stands upright on whatever is under it, the floor below when dropped on a wall
     case floor
@@ -65,11 +65,12 @@ extension Kraken
   }
 
   /// one asset in a library, a model placed by reference or a material bound by reference.
-  struct LibraryAsset: Codable, Sendable, Hashable, Identifiable
+  struct LibraryAsset: Codable, Hashable, Identifiable
   {
-    enum Kind: String, Codable, Sendable
+    enum Kind: String, Codable
     {
-      case model, material
+      case model
+      case material
     }
 
     var name: String
@@ -94,9 +95,15 @@ extension Kraken
     /// what the layer holds, naming its cached thumbnail
     var fingerprint = ""
 
-    var id: String { file + "<" + prim + ">" }
+    var id: String
+    {
+      file + "<" + prim + ">"
+    }
 
-    var catalogPath: String { catalog.joined(separator: "/") }
+    var catalogPath: String
+    {
+      catalog.joined(separator: "/")
+    }
 
     /// the prim name a placement or material reference is given
     var primName: String
@@ -116,25 +123,42 @@ extension Kraken
     }
 
     /// whether placing it marks the new prim instanceable, components are and assemblies hold their own instances
-    var instanceable: Bool { kind == .model && modelKind == "component" }
+    var instanceable: Bool
+    {
+      kind == .model && modelKind == "component"
+    }
   }
 
   /// reads assets out of usd layers, their kind, catalog, placement and preview from asset info.
   enum AssetScan
   {
-    nonisolated static let extensions: Set<String> = ["usd", "usda", "usdc", "usdz"]
+    nonisolated static let extensions: Set<String> = [
+      "usd",
+      "usda",
+      "usdc",
+      "usdz",
+    ]
 
     /// every asset in the layers under `root`, its folders the catalog of what doesn't name one
-    nonisolated static func scan(_ root: URL, library: String) -> [LibraryAsset]
+    nonisolated static func scan(_ root: URL,
+                                 library: String) -> [LibraryAsset]
     {
-      guard let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isDirectoryKey],
-                                                        options: [.skipsHiddenFiles, .skipsPackageDescendants])
+      guard let walker = FileManager.default.enumerator(at: root,
+                                                        includingPropertiesForKeys: [.isDirectoryKey],
+                                                        options: [
+                                                          .skipsHiddenFiles,
+                                                          .skipsPackageDescendants,
+                                                        ])
       else { return [] }
       var files: [URL] = []
       for case let url as URL in walker
       {
         // thumbnails and textures sit beside assets, they hold no layers
-        if ["thumbnails", "textures", "maps"].contains(url.lastPathComponent.lowercased())
+        if [
+          "thumbnails",
+          "textures",
+          "maps",
+        ].contains(url.lastPathComponent.lowercased())
         {
           walker.skipDescendants()
           continue
@@ -147,7 +171,9 @@ extension Kraken
       return entries(adoptingSidecars(files)).sorted { $0.path < $1.path }.flatMap
       { url -> [LibraryAsset] in
         let folders = Array(url.standardizedFileURL.deletingLastPathComponent().pathComponents.dropFirst(rootDepth))
-        return describe(url, library: library, folders: folders)
+        return describe(url,
+                        library: library,
+                        folders: folders)
       }
     }
 
@@ -168,8 +194,24 @@ extension Kraken
     /// the layers an asset opens by, its interface file, or the layer named after its folder when there is one
     nonisolated static func entries(_ files: [URL]) -> [URL]
     {
-      let parts: Set<String> = ["payload", "geo", "geom", "geometry", "mtl", "material", "materials", "look", "looks",
-                                "proxy", "render", "sim", "rig", "anim", "class", "classes"]
+      let parts: Set = [
+        "payload",
+        "geo",
+        "geom",
+        "geometry",
+        "mtl",
+        "material",
+        "materials",
+        "look",
+        "looks",
+        "proxy",
+        "render",
+        "sim",
+        "rig",
+        "anim",
+        "class",
+        "classes",
+      ]
       let byFolder = Dictionary(grouping: files) { $0.deletingLastPathComponent().standardizedFileURL.path }
       return byFolder.values.flatMap
       { group -> [URL] in
@@ -179,7 +221,9 @@ extension Kraken
         { url in
           let stem = url.deletingPathExtension().lastPathComponent.lowercased()
           let tail = stem.split(separator: "_").last.map(String.init) ?? stem
-          return !parts.contains(stem) && !parts.contains(tail) && !stem.hasPrefix("lod")
+          return !parts.contains(stem)
+            && !parts.contains(tail)
+            && !stem.hasPrefix("lod")
         }
       }
     }
@@ -187,7 +231,10 @@ extension Kraken
     /// a hash of the layer's bytes, or its size and date for a big layer
     nonisolated static func fingerprint(_ url: URL) -> String
     {
-      let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+      let values = try? url.resourceValues(forKeys: [
+        .fileSizeKey,
+        .contentModificationDateKey,
+      ])
       let size = values?.fileSize ?? 0
       guard size <= 8 << 20, let data = try? Data(contentsOf: url)
       else
@@ -199,24 +246,35 @@ extension Kraken
     }
 
     /// the assets of one layer, the whole layer as one asset when nothing in it says it's an asset
-    nonisolated static func describe(_ url: URL, library: String = "", folders: [String] = []) -> [LibraryAsset]
+    nonisolated static func describe(_ url: URL,
+                                     library: String = "",
+                                     folders: [String] = []) -> [LibraryAsset]
     {
       guard KrakenArgs.usdProblem(url.path) == nil else { return [] }
 
       // payloads stay unloaded, a kit's geometry is only read once an asset is placed or rendered
       let stage = UsdStage.open(url.path, load: .none)
       let fingerprint = Self.fingerprint(url)
-      let base = LibraryAsset(name: "", file: url.path, prim: "", kind: .model,
+      let base = LibraryAsset(name: "",
+                              file: url.path,
+                              prim: "",
+                              kind: .model,
                               isZUp: UsdGeom.getUpAxis(for: stage) == .z,
-                              metersPerUnit: UsdGeom.getMetersPerUnit(for: stage), library: library, fingerprint: fingerprint)
+                              metersPerUnit: UsdGeom.getMetersPerUnit(for: stage),
+                              library: library,
+                              fingerprint: fingerprint)
       var purposes = Pixar.TfTokenVector()
       purposes.push_back(.default_)
       purposes.push_back(.render)
-      var boxes = Pixar.UsdGeomBBoxCache(Pixar.UsdTimeCode.Default(), purposes, true, false)
+      var boxes = Pixar.UsdGeomBBoxCache(Pixar.UsdTimeCode.Default(),
+                                         purposes,
+                                         true,
+                                         false)
       let home = stage.GetDefaultPrim()
       var found: [LibraryAsset] = []
 
-      func visit(_ prim: UsdPrim, depth: Int)
+      func visit(_ prim: UsdPrim,
+                 depth: Int)
       {
         for child in OutlinerScan.children(prim)
         {
@@ -227,13 +285,25 @@ extension Kraken
           let model = kind.string
           if model == "component" || model == "assembly"
           {
-            found.append(asset(child, base, stage, model: model, folders: folders, boxes: &boxes, home: home))
+            found.append(asset(child,
+                               base,
+                               stage,
+                               model: model,
+                               folders: folders,
+                               boxes: &boxes,
+                               home: home))
             continue
           }
 
           if child.isA(.material)
           {
-            found.append(asset(child, base, stage, model: "", folders: folders, boxes: &boxes, home: home))
+            found.append(asset(child,
+                               base,
+                               stage,
+                               model: "",
+                               folders: folders,
+                               boxes: &boxes,
+                               home: home))
             continue
           }
 
@@ -249,22 +319,39 @@ extension Kraken
         .first { $0.isA(.imageable) && !$0.name.string.hasPrefix("__") }
       if let root, root.isValid, !found.contains(where: { $0.kind == .model }), found.isEmpty || draws(root)
       {
-        return [asset(root, base, stage, model: "", folders: folders, boxes: &boxes, home: home)]
+        return [asset(root,
+                      base,
+                      stage,
+                      model: "",
+                      folders: folders,
+                      boxes: &boxes,
+                      home: home)]
       }
 
       return found
     }
 
     /// whether anything under the prim draws, geometry or a payload that brings some in
-    nonisolated private static func draws(_ prim: UsdPrim, depth: Int = 0) -> Bool
+    private nonisolated static func draws(_ prim: UsdPrim,
+                                          depth: Int = 0) -> Bool
     {
-      if prim.isA(.gprim) || prim.isA(.pointInstancer) || prim.HasAuthoredPayloads() { return true }
+      if prim.isA(.gprim)
+        || prim.isA(.pointInstancer)
+        || prim.HasAuthoredPayloads()
+      {
+        return true
+      }
       guard depth < 12 else { return false }
       return OutlinerScan.children(prim).contains { !$0.isA(.material) && draws($0, depth: depth + 1) }
     }
 
-    nonisolated private static func asset(_ prim: UsdPrim, _ base: LibraryAsset, _ stage: UsdStage, model: String, folders: [String],
-                                          boxes: inout Pixar.UsdGeomBBoxCache, home: UsdPrim) -> LibraryAsset
+    private nonisolated static func asset(_ prim: UsdPrim,
+                                          _ base: LibraryAsset,
+                                          _ stage: UsdStage,
+                                          model: String,
+                                          folders: [String],
+                                          boxes: inout Pixar.UsdGeomBBoxCache,
+                                          home: UsdPrim) -> LibraryAsset
     {
       var asset = base
       let path = prim.GetPath().string
@@ -313,15 +400,40 @@ extension Kraken
     }
 
     /// folders that say what a file is rather than what it shows
-    nonisolated static let noiseFolders: Set<String> = ["3d_assets", "assets", "asset", "models", "model", "materials",
-                                                        "material", "geometry", "geo", "usd", "source", "export", "exports"]
+    nonisolated static let noiseFolders: Set<String> = [
+      "3d_assets",
+      "assets",
+      "asset",
+      "models",
+      "model",
+      "materials",
+      "material",
+      "geometry",
+      "geo",
+      "usd",
+      "source",
+      "export",
+      "exports",
+    ]
 
     /// the word a kit starts a model's name with, and the catalog it files it under
-    nonisolated static let groups: [String: String] = ["bldg": "Buildings", "building": "Buildings", "prop": "Props",
-                                                       "veh": "Vehicles", "vehicle": "Vehicles", "char": "Characters",
-                                                       "env": "Environment", "fol": "Plants", "plant": "Plants",
-                                                       "tree": "Plants", "fx": "Effects", "light": "Lights",
-                                                       "furn": "Furniture", "asset": "Sets", "set": "Sets"]
+    nonisolated static let groups: [String: String] = [
+      "bldg": "Buildings",
+      "building": "Buildings",
+      "prop": "Props",
+      "veh": "Vehicles",
+      "vehicle": "Vehicles",
+      "char": "Characters",
+      "env": "Environment",
+      "fol": "Plants",
+      "plant": "Plants",
+      "tree": "Plants",
+      "fx": "Effects",
+      "light": "Lights",
+      "furn": "Furniture",
+      "asset": "Sets",
+      "set": "Sets",
+    ]
 
     /// words of a name, split at underscores and where lower case turns upper, `CyberpunkDJBooth` as cyberpunk dj booth
     nonisolated static func words(_ name: String) -> [String]
@@ -362,8 +474,12 @@ extension Kraken
       var tokens = name.split(separator: "_").map(String.init)
 
       // leading codes are short tokens in capitals and digits, kept when nothing else would be left
-      while tokens.count > 1, let first = tokens.first, first.count <= 5, first == first.uppercased(),
-            first.contains(where: \.isLetter), tokens.dropFirst().contains(where: { $0.contains(where: \.isLowercase) })
+      while tokens.count > 1,
+            let first = tokens.first,
+            first.count <= 5,
+            first == first.uppercased(),
+            first.contains(where: \.isLetter),
+            tokens.dropFirst().contains(where: { $0.contains(where: \.isLowercase) })
       {
         tokens.removeFirst()
       }
@@ -384,17 +500,21 @@ extension Kraken
     nonisolated static func shadingSet(_ name: String) -> Bool
     {
       let lower = name.lowercased()
-      return lower.contains("shading") || lower.contains("material") || lower.contains("look")
+      return lower.contains("shading")
+        || lower.contains("material")
+        || lower.contains("look")
     }
 
     /// a string entry of the prim's asset info, a colon in the key reaching into nested dictionaries
-    nonisolated static func info(_ prim: UsdPrim, _ key: String) -> String
+    nonisolated static func info(_ prim: UsdPrim,
+                                 _ key: String) -> String
     {
       String(Pixar.HdAkariDescribeValue(prim.GetAssetInfoByKey(Tf.Token(key))))
     }
 
     /// an asset path from asset info, absolute against the layer it came from
-    nonisolated static func anchored(_ path: String, to file: String) -> String
+    nonisolated static func anchored(_ path: String,
+                                     to file: String) -> String
     {
       if path.hasPrefix("/") { return path }
       return URL(fileURLWithPath: file).deletingLastPathComponent().appendingPathComponent(path).standardizedFileURL.path
@@ -464,7 +584,9 @@ extension Kraken
         openPicked()
 
         // assets dropped in from the files app show up when kraken comes back
-        NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main)
+        NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification,
+                                               object: nil,
+                                               queue: .main)
         { [weak self] _ in
           MainActor.assumeIsolated { self?.rescan() }
         }
@@ -482,7 +604,8 @@ extension Kraken
         for i in bookmarks.indices
         {
           var stale = false
-          guard let url = try? URL(resolvingBookmarkData: bookmarks[i], bookmarkDataIsStale: &stale) else { continue }
+          guard let url = try? URL(resolvingBookmarkData: bookmarks[i],
+                                   bookmarkDataIsStale: &stale) else { continue }
           _ = url.startAccessingSecurityScopedResource()
           if stale, let fresh = try? url.bookmarkData() { bookmarks[i] = fresh }
           picked.append(url)
@@ -499,9 +622,12 @@ extension Kraken
       scanning = true
       let roots = roots
       DispatchQueue.global(qos: .userInitiated).async
-      {
+      { [weak self] in
         var found: [LibraryAsset] = []
-        for root in roots { found += AssetScan.scan(root.url, library: root.name) }
+        for root in roots
+        {
+          found += AssetScan.scan(root.url, library: root.name)
+        }
         let assets = found
         DispatchQueue.main.async
         { [weak self] in
@@ -577,7 +703,8 @@ extension Kraken
             {
               picked[index].stopAccessingSecurityScopedResource()
               picked.remove(at: index)
-              UserDefaults.standard.set(picked.compactMap { try? $0.bookmarkData() }, forKey: Self.bookmarksKey)
+              UserDefaults.standard.set(picked.compactMap { try? $0.bookmarkData() },
+                                        forKey: Self.bookmarksKey)
             }
           #endif
       }
@@ -609,7 +736,8 @@ extension Kraken
     @Published var catalog: [String] = []
     @Published var search = ""
 
-    private init(kind: LibraryAsset.Kind, title: String)
+    private init(kind: LibraryAsset.Kind,
+                 title: String)
     {
       self.kind = kind
       self.title = title
@@ -653,13 +781,19 @@ extension Kraken
       for asset in all
       {
         let path = path(asset)
-        for depth in stride(from: 1, through: path.count, by: 1) { counts[Array(path.prefix(depth)), default: 0] += 1 }
+        for depth in stride(from: 1,
+                            through: path.count,
+                            by: 1)
+        {
+          counts[Array(path.prefix(depth)), default: 0] += 1
+        }
       }
 
       let paths = counts.keys.sorted { $0.joined(separator: "\u{1}") < $1.joined(separator: "\u{1}") }
       return paths.map
       { path in
-        CatalogRow(path: path, count: counts[path] ?? 0,
+        CatalogRow(path: path,
+                   count: counts[path] ?? 0,
                    hasChildren: paths.contains { $0.count == path.count + 1 && $0.starts(with: path) })
       }
     }

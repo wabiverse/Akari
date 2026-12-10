@@ -531,7 +531,8 @@ import SwiftCrossUI
       return true
     }
 
-    /// command s saves, with shift as a new file, command n starts a scene and command o opens one
+    /// command s saves, with shift as a new file, command n starts a scene, command o opens one and command comma opens
+    /// the preferences
     private func documentKey(_ char: String,
                              shift: Bool) -> Bool
     {
@@ -540,6 +541,7 @@ import SwiftCrossUI
         case "s": shift ? saveAs() : layout.save()
         case "n": layout.newScene()
         case "o": layout.openScene()
+        case ",": layout.showPreferences?()
         default: return false
       }
 
