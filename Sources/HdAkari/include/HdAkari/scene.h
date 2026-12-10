@@ -415,8 +415,30 @@ public:
   void UpdateDome(HdAkariDomeData data)
   {
     std::lock_guard<std::mutex> lock(_mutex);
+
+    // hydra syncs a dome with keyed attributes on every frame, only a real change counts as an edit
+    auto found = _domes.find(data.id);
+    if (found != _domes.end() && SameDome(found->second, data)) {
+      return;
+    }
+
     _domes[data.id] = std::move(data);
     _domeRevision.fetch_add(1, std::memory_order_relaxed);
+  }
+
+  static bool SameDome(HdAkariDomeData const &a, HdAkariDomeData const &b)
+  {
+    return a.transform == b.transform
+      && a.colorR == b.colorR
+      && a.colorG == b.colorG
+      && a.colorB == b.colorB
+      && a.intensity == b.intensity
+      && a.exposure == b.exposure
+      && a.textureFile == b.textureFile
+      && a.textureAcesCg == b.textureAcesCg
+      && a.visible == b.visible
+      && a.cameraVisible == b.cameraVisible
+      && a.refractionVisible == b.refractionVisible;
   }
 
   void RemoveDome(SdfPath const &id)

@@ -83,6 +83,7 @@ struct HdAkariMaterialTextures
   GfVec3f specular = GfVec3f(0.04f); // what the surface reflects facing the eye while it is not a metal
   HdAkariScalarSources sources;   // the r, g, b or a output each scalar texture is read through
   TfToken uvVarname = TfToken("st");
+  GfVec2f uvScale = GfVec2f(1.0f); // how many times a tiled image repeats across the uvs
   bool hasAny = false;
 };
 
@@ -96,18 +97,25 @@ void HdAkariApplyMaterial(HdSceneDelegate *sceneDelegate, SdfPath const &id,
                           float &roughness, float &metallic,
                           float &opacityThreshold,
                           HdAkariMaterialTextures &textures,
-                          SdfPath &materialIdOut);
+                          SdfPath &materialIdOut,
+                          VtVec3fArray const *points = nullptr,
+                          std::string *cellKey = nullptr);
 
-/// reads the preview surface inputs from a given material
+/// reads the preview surface inputs from a material and folds position masks over the mesh points
 void HdAkariApplyMaterialId(HdSceneDelegate *sceneDelegate, SdfPath const &materialId,
                             GfVec3f &color, float &opacity,
                             float &roughness, float &metallic,
                             float &opacityThreshold,
                             HdAkariMaterialTextures &textures,
-                            SdfPath &materialIdOut);
+                            SdfPath &materialIdOut,
+                            VtVec3fArray const *points = nullptr,
+                            std::string *cellKey = nullptr);
 
 /// drops a material's parsed inputs after its network changes
 void HdAkariForgetMaterial(SdfPath const &materialId);
+
+/// whether a material's masks read position, so each mesh bound to it bakes its own cell
+bool HdAkariMaterialIsSpatial(SdfPath const &materialId);
 
 /// the rprims whose triangles last took the material keyed `materialKey`
 std::vector<SdfPath> HdAkariMaterialUsers(std::string const &materialKey);

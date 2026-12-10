@@ -193,9 +193,24 @@ struct HdAkariLightData
   float width = 0.0f;
   float height = 0.0f;
 
+  /// usdlux shaping, the cone in degrees off the light's -z axis, its softness, focus and the color focus fades to
+  float coneAngle = 180.0f;
+  float coneSoftness = 0.0f;
+  float focus = 0.0f;
+  float focusTintR = 0.0f;
+  float focusTintG = 0.0f;
+  float focusTintB = 0.0f;
+
+  /// usdlux shadow, off for a light that casts none, and the color its shadowed light fades to
+  bool shadowEnable = true;
+  float shadowColorR = 0.0f;
+  float shadowColorG = 0.0f;
+  float shadowColorB = 0.0f;
+
   bool hero = false;
   bool visible = true;
   bool cameraVisible = true; // false keeps its glow out of what the camera sees through the fog, it still lights
+  bool refractionVisible = true; // false hides it from what is seen through glass, it still lights
   bool probes = true;        // false leaves it out of the light probes' bounce, for lights that move every frame
   uint64_t dataRevision = 0;
 };
@@ -211,8 +226,10 @@ struct HdAkariDomeData
   float intensity = 1.0f;
   float exposure = 0.0f;
   std::string textureFile;
+  bool textureAcesCg = false; // the texture is tagged acescg and turns to the rec.709 primaries akari shades in
   bool visible = true;
   bool cameraVisible = true; // false keeps it out of the background, it still lights
+  bool refractionVisible = true; // false hides it from what is seen through glass, it still lights
 };
 
 /// a distant light like the sun or moon, `angle` is its apparent diameter in degrees
@@ -227,6 +244,7 @@ struct HdAkariDistantData
   float exposure = 0.0f;
   float angle = 0.53f;
   bool visible = true;
+  bool refractionVisible = true; // false hides it from what is seen through glass, it still lights
 };
 
 /// a light probe authored as a gprim with a volume or sphere light probe primvar, its local bounds give the extent
