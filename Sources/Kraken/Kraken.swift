@@ -184,6 +184,9 @@ struct Kraken: App
     let scripts = args.scripts
     if !isHeadlessRender, scripts.socket { ScriptServer.start(newLayout, shared: true) }
 
+    // the saved preferences reach the caches and the recovery before either is first used
+    _ = Preferences.shared
+
     // keeps a copy of unsaved work, and offers to restore it after a crash
     if !isHeadlessRender { Recovery.start(newLayout) }
     if !isHeadlessRender, !scripts.files.isEmpty
@@ -214,5 +217,15 @@ struct Kraken: App
         .environment(\.colorScheme, .dark)
     }
     .defaultLaunchBehavior(isHeadlessRender ? .suppressed : .presented)
+
+    // the preferences open in a window of their own where the platform has more than one
+    Window("Preferences", id: PreferencesView.windowID)
+    {
+      PreferencesView()
+        .environment(\.colorScheme, .dark)
+    }
+    .defaultSize(width: PreferencesView.defaultWidth,
+                 height: PreferencesView.defaultHeight)
+    .defaultLaunchBehavior(.suppressed)
   }
 }

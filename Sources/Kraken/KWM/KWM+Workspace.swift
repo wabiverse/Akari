@@ -205,6 +205,9 @@ extension Kraken
 
     @State var showsStatistics = true
     @State var showsAbout = false
+    /// the preferences over the workspace, where the platform has only the one window
+    @State var showsPreferences = false
+    @Environment(\.openWindow) var openWindow
     @State var layout: Kraken.Layout
     /// the panel the touch layout shows under or beside the viewport, none for the viewport alone.
     @State var panel: Kraken.TouchPanel?
@@ -260,10 +263,12 @@ extension Kraken
     private func followingScenes(_ content: some View) -> some View
     {
       content
+        .overlay { preferencesLayer }
         .onAppear
         {
           renderJob.startPendingJob()
           startSculptingIfAsked()
+          layout.showPreferences = { openPreferences() }
         }
         .onOpenURL
         { url in
@@ -647,6 +652,36 @@ extension Kraken
       }
     }
 
+    /// opens the preferences window, or shows them over the workspace where there is only the one window
+    func openPreferences()
+    {
+      #if canImport(UIKit)
+        showsPreferences = true
+      #elseif os(Android)
+        showsPreferences = true
+      #else
+        openWindow(id: PreferencesView.windowID)
+      #endif
+    }
+
+    @ViewBuilder
+    var preferencesLayer: some View
+    {
+      if showsPreferences
+      {
+        ZStack
+        {
+          Rectangle()
+            .fill(Color(white: 0, opacity: 0.35))
+            .onTapGesture { showsPreferences = false }
+          PreferencesView()
+            .frame(width: Double(PreferencesView.defaultWidth),
+                   height: Double(PreferencesView.defaultHeight))
+            .cornerRadius(6)
+        }
+      }
+    }
+
     /// the view menu entries that pick what shows under the viewport, the swift console only where it can run
     private var editorEntries: [MenuEntry]
     {
@@ -693,6 +728,8 @@ extension Kraken
           return [
             MenuEntry(title: "Undo", shortcut: "⌘Z") { layout.undo() },
             MenuEntry(title: "Redo", shortcut: "⇧⌘Z") { layout.redo() },
+            MenuEntry.separator,
+            MenuEntry(title: "Preferences…", shortcut: "⌘,") { openPreferences() },
           ]
         case .render:
           let settings = settings
