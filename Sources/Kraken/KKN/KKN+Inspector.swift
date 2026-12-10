@@ -86,6 +86,12 @@ extension Kraken
     @Published var geometry = false
     @Published var isCamera = false
     @Published var isLight = false
+    @Published var cameraVisible = true
+    @Published var refractionVisible = true
+    @Published var lightProbes = true
+    @Published var lightHero = false
+    @Published var lightTexture = ""
+    @Published var lightTextureColorSpace: String? = Inspector.colorSpaces[0].label
     @Published var location = SIMD3<Double>.zero
     @Published var rotation = SIMD3<Double>.zero
     @Published var scale = SIMD3<Double>(repeating: 1)
@@ -116,14 +122,48 @@ extension Kraken
     private var lastCheckpoint = Date.distantPast
     private var lastCheckpointName = ""
 
-    nonisolated static let cameraNames: [Tf.Token] = [.focalLength, .horizontalAperture, .verticalAperture,
-                                                      .horizontalApertureOffset, .verticalApertureOffset, .clippingRange,
-                                                      .fStop, .focusDistance]
-    nonisolated static let lightNames: [Tf.Token] = [.inputsIntensity, .inputsExposure, .inputsColor, .inputsRadius,
-                                                     .inputsWidth, .inputsHeight, .inputsAngle, .inputsLength,
-                                                     .inputsShapingConeAngle, .inputsShapingConeSoftness]
+    nonisolated static let cameraNames: [Tf.Token] = [
+      .focalLength,
+      .horizontalAperture,
+      .verticalAperture,
+      .horizontalApertureOffset,
+      .verticalApertureOffset,
+      .clippingRange,
+      .fStop,
+      .focusDistance,
+    ]
+    nonisolated static let lightNames: [Tf.Token] = [
+      UsdLux.LightAPI.names.inputs.intensity,
+      UsdLux.LightAPI.names.inputs.exposure,
+      UsdLux.LightAPI.names.inputs.color,
+      UsdLux.SphereLight.names.inputs.radius,
+      UsdLux.RectLight.names.inputs.width,
+      UsdLux.RectLight.names.inputs.height,
+      UsdLux.DistantLight.names.inputs.angle,
+      UsdLux.CylinderLight.names.inputs.length,
+      UsdLux.ShapingAPI.names.inputs.shaping.cone.angle,
+      UsdLux.ShapingAPI.names.inputs.shaping.cone.softness,
+      UsdLux.LightAPI.names.inputs.colorTemperature,
+      UsdLux.LightAPI.names.inputs.enableColorTemperature,
+      UsdLux.LightAPI.names.inputs.normalize,
+      UsdLux.LightAPI.names.inputs.diffuse,
+      UsdLux.LightAPI.names.inputs.specular,
+      UsdLux.ShapingAPI.names.inputs.shaping.focus,
+      UsdLux.ShapingAPI.names.inputs.shaping.focusTint,
+      UsdLux.ShadowAPI.names.inputs.shadow.enable,
+      UsdLux.ShadowAPI.names.inputs.shadow.color,
+    ]
     static let purposes: [Tf.Token] = [.default_, .render, .proxy, .guide]
-    static let projections: [(label: String, token: Tf.Token)] = [("Perspective", .perspective), ("Orthographic", .orthographic)]
+    static let projections: [(label: String, token: Tf.Token)] = [
+      ("Perspective", .perspective),
+      ("Orthographic", .orthographic),
+    ]
+    /// the color spaces akari reads a light's texture in, auto leaves the attribute untagged
+    nonisolated static let colorSpaces: [(label: String, token: Tf.Token)] = [
+      ("Auto", Tf.Token("")),
+      ("Linear Rec.709", Tf.Token("lin_rec709")),
+      ("ACEScg", Tf.Token("acescg")),
+    ]
 
     init(hydra: Hydra.RenderEngine)
     {
@@ -155,7 +195,8 @@ extension Kraken
     /// reads the prim at `path`, or clears the tabs for none.
     func load(_ path: String?)
     {
-      guard let path else
+      guard let path
+      else
       {
         self.path = nil
         return
@@ -168,29 +209,36 @@ extension Kraken
         let stage = hydra.stage
         let info = SceneEdit.inspect(stage, path, time)
         guard info.valid else { return }
-        let values = Self.values(Array(SceneEdit.values(stage, path, names, time)))
+        let values = Self.values(Array(SceneEdit.values(stage,
+                                                        path,
+                                                        names,
+                                                        time)))
         let placement = Layout.placement(stage, path, time)
         let keyStates = Self.keyStates(stage, path, time)
-        let fields = { (list: [SceneEdit.Attribute]) in
-          list.map
-          { a -> Field in
-            let v = Array(a.values)
-            return Field(name: a.name, isColor: a.isColor, value: String(a.value), components: Int(a.components),
-                         values: v.count == 3 ? SIMD3(v[0], v[1], v[2]) : .zero, texture: String(a.texture),
-                         label: a.label, page: a.page, options: a.options, checkbox: a.checkbox)
-          }
-        }
-
-        let attributes = fields(Array(info.attributes))
-        let inputs = fields(Array(info.inputs))
-        let typeName = info.typeName, kind = String(info.kind), purpose = info.purpose
-        let camera = info.camera, light = info.light, projection = info.projection
-        let active = info.active, instanceable = info.instanceable, visible = info.visible, geometry = info.geometry
-        let material = info.material, shader = info.shader, route = info.route, materialRoute = info.materialRoute
+        let attributes = Self.fields(Array(info.attributes))
+        let inputs = Self.fields(Array(info.inputs))
+        let typeName = info.typeName
+        let kind = String(info.kind)
+        let purpose = info.purpose
+        let camera = info.camera
+        let light = info.light
+        let projection = info.projection
+        let active = info.active
+        let instanceable = info.instanceable
+        let visible = info.visible
+        let geometry = info.geometry
+        let material = info.material
+        let shader = info.shader
+        let route = info.route
+        let materialRoute = info.materialRoute
         let materials = SceneEdit.materials(stage)
         let variantSets = SceneEdit.variantSets(stage, path)
         let modifiers = Modifiers.read(stage, path)
         let appliedModifiers = Modifiers.applied(stage, path)
+
+        let prim = stage.GetPrimAtPath(Sdf.Path(path))
+        let toggles = Self.lightToggles(prim, time)
+        let (lightTexture, lightTextureColorSpace) = Self.lightTexture(prim, time)
 
         DispatchQueue.main.async
         { [weak self] in
@@ -203,6 +251,12 @@ extension Kraken
           self.purpose = purpose.string
           self.isCamera = camera
           self.isLight = light
+          self.cameraVisible = toggles.camera
+          self.refractionVisible = toggles.glass
+          self.lightProbes = toggles.probes
+          self.lightHero = toggles.hero
+          self.lightTexture = lightTexture
+          self.lightTextureColorSpace = lightTextureColorSpace
           self.active = active
           self.instanceable = instanceable
           self.visible = visible
@@ -231,26 +285,164 @@ extension Kraken
     {
       layout?.world.reloadAnimated()
 
-      guard let path, !keyStates.isEmpty || isCamera || isLight else { return }
+      // any selection rereads, a material it shows may be keyed on another prim
+      guard let path else { return }
       let time = hydra.currentTimeCode
       let names = Self.cameraNames + Self.lightNames
       hydra.performOnFrameQueue
       { [self] in
         let stage = hydra.stage
-        let values = Self.values(Array(SceneEdit.values(stage, path, names, time)))
+        let values = Self.values(Array(SceneEdit.values(stage,
+                                                        path,
+                                                        names,
+                                                        time)))
         let placement = Layout.placement(stage, path, time)
         let keyStates = Self.keyStates(stage, path, time)
+
+        // every field reads at this frame so anything keyed shows the value playback renders with
+        let info = SceneEdit.inspect(stage, path, time)
+        let attributes = info.valid ? Self.fields(Array(info.attributes)) : nil
+        let inputs = info.valid ? Self.fields(Array(info.inputs)) : nil
+        let visible = info.valid ? info.visible : nil
+        let prim = stage.GetPrimAtPath(Sdf.Path(path))
+        let toggles = Self.lightToggles(prim, time)
+        let (lightTexture, _) = Self.lightTexture(prim, time)
         DispatchQueue.main.async
         { [weak self] in
           guard let self, self.path == path else { return }
           self.liveValues = values
+
+          // only what changed is assigned so the panel keeps its layout while playing
+          if let attributes, !Self.sameValues(attributes, self.attributes) { self.attributes = attributes }
+          if let inputs, !Self.sameValues(inputs, self.inputs) { self.inputs = inputs }
+          if let visible, visible != self.visible { self.visible = visible }
+          if toggles.camera != self.cameraVisible { self.cameraVisible = toggles.camera }
+          if toggles.glass != self.refractionVisible { self.refractionVisible = toggles.glass }
+          if toggles.probes != self.lightProbes { self.lightProbes = toggles.probes }
+          if toggles.hero != self.lightHero { self.lightHero = toggles.hero }
+          if lightTexture != self.lightTexture { self.lightTexture = lightTexture }
           if let placement
           {
             let (t, r, s) = Self.euler(placement.local)
-            self.liveTransform = [\.location: t, \.rotation: r, \.scale: s]
+            self.liveTransform = [
+              \.location: t,
+              \.rotation: r,
+              \.scale: s,
+            ]
           }
           if self.keyStates != keyStates { self.keyStates = keyStates }
         }
+      }
+    }
+
+    /// a light's on or off settings at a frame, akari's own visibility wins over renderman's the way the renderer reads them
+    nonisolated static func lightToggles(_ prim: UsdPrim,
+                                         _ time: Double) -> (camera: Bool, glass: Bool, probes: Bool, hero: Bool)
+    {
+      let keyed = prim.at(time)
+      let rays = Akari.StageWorld.rayVisibility(prim, time)
+      return (rays.camera, rays.glass, keyed.akari.light.probes ?? true, keyed.akari.hero ?? false)
+    }
+
+    /// the name a light's ray visibility is authored under, the primvar spelling when the light already has it
+    nonisolated static func rayVisibilityName(_ prim: UsdPrim,
+                                              camera: Bool) -> Tf.Token
+    {
+      let primvar = camera ? Akari.Primvars.shared.light.cameraVisible : Akari.Primvars.shared.light.refractionVisible
+      let plain = camera ? Akari.Properties.shared.light.cameraVisible : Akari.Properties.shared.light.refractionVisible
+      return prim.attribute(named: primvar.name)?.HasAuthoredValue() == true ? primvar.name : plain.name
+    }
+
+    /// writes a light's ray visibility, over the keys in the session layer while it is animated so the edit always shows
+    func setRayVisibility(_ on: Bool,
+                          camera: Bool)
+    {
+      guard let path else { return }
+      checkpoint(camera ? (on ? "Show Light to Camera" : "Hide Light from Camera")
+        : (on ? "Show Light Through Glass" : "Hide Light Through Glass"))
+      let hydra = hydra
+      let keyframes = keyframes
+      hydra.performOnFrameQueue
+      {
+        let stage = hydra.stage
+        let prim = stage.GetPrimAtPath(Sdf.Path(path))
+        let name = Self.rayVisibilityName(prim, camera: camera)
+        let animated = (prim.attribute(named: name)?.GetNumTimeSamples() ?? 0) > 0
+        DispatchQueue.main.async
+        {
+          // keyed or auto keying goes through the keyframe path, which holds it in the session layer
+          if keyframes?.write(path,
+                              name,
+                              [on ? 1 : 0],
+                              type: .bool,
+                              animated: animated) == true
+          {
+            return
+          }
+          hydra.performOnFrameQueue
+          {
+            let stage = hydra.stage
+            _ = SceneEdit.setValue(stage,
+                                   path,
+                                   name,
+                                   [on ? 1 : 0],
+                                   type: Sdf.getValueType(for: .bool))
+            Authoring.inDepartment(stage)
+            {
+              let prim = stage.GetPrimAtPath(Sdf.Path(path))
+              if camera, prim.attributes.renderMan.visibility.camera.isValid { prim.renderMan.visibility.camera = on ? 1 : 0 }
+              if !camera, prim.attributes.renderManLight.visibleInRefractionPath.isValid
+              {
+                prim.renderManLight.visibleInRefractionPath = on
+              }
+            }
+          }
+        }
+      }
+    }
+
+    /// a light's texture at a frame and the label of its color space
+    nonisolated static func lightTexture(_ prim: UsdPrim,
+                                         _ time: Double) -> (file: String, colorSpace: String)
+    {
+      let attribute = prim.attribute(named: UsdLux.RectLight.names.inputs.texture.file)
+      var value = Pixar.VtValue()
+      let file = attribute.map { $0.Get(&value, Pixar.UsdTimeCode(time)) } == true
+        ? String(Pixar.HdAkariDescribeValue(value)) : ""
+      let space = attribute.map { String($0.GetColorSpace().string) } ?? ""
+      return (file, colorSpaceLabel(space))
+    }
+
+    /// the panel's fields for a list of attributes or shader inputs
+    nonisolated static func fields(_ list: [SceneEdit.Attribute]) -> [Field]
+    {
+      list.map
+      { a in
+        let v = Array(a.values)
+        return Field(name: a.name,
+                     isColor: a.isColor,
+                     value: String(a.value),
+                     components: Int(a.components),
+                     values: v.count == 3 ? SIMD3(v[0], v[1], v[2]) : .zero,
+                     texture: String(a.texture),
+                     label: a.label,
+                     page: a.page,
+                     options: a.options,
+                     checkbox: a.checkbox)
+      }
+    }
+
+    /// whether two field lists show the same names and values, what a frame change can alter
+    nonisolated static func sameValues(_ a: [Field],
+                                       _ b: [Field]) -> Bool
+    {
+      a.count == b.count && zip(a, b).allSatisfy
+      {
+        $0.name == $1.name
+          && $0.value == $1.value
+          && $0.values == $1.values
+          && $0.texture == $1.texture
+          && $0.checkbox == $1.checkbox
       }
     }
 
@@ -267,7 +459,9 @@ extension Kraken
     }
 
     /// key states for the decorators. any animated transform op counts for the whole transform.
-    nonisolated static func keyStates(_ stage: UsdStage, _ path: String, _ time: Double) -> [String: KeyState]
+    nonisolated static func keyStates(_ stage: UsdStage,
+                                      _ path: String,
+                                      _ time: Double) -> [String: KeyState]
     {
       var states: [String: KeyState] = [:]
       for channel in SceneEdit.channels(stage, [path])
@@ -303,7 +497,9 @@ extension Kraken
       return (t, SIMD3(x, y, z) * 180 / .pi, s)
     }
 
-    nonisolated static func compose(_ t: SIMD3<Double>, _ degrees: SIMD3<Double>, _ s: SIMD3<Double>) -> simd_double4x4
+    nonisolated static func compose(_ t: SIMD3<Double>,
+                                    _ degrees: SIMD3<Double>,
+                                    _ s: SIMD3<Double>) -> simd_double4x4
     {
       let r = degrees * .pi / 180
       let qx = simd_quatd(angle: r.x, axis: SIMD3(1, 0, 0))
@@ -316,7 +512,11 @@ extension Kraken
     /// over a number field, join the action already started
     func checkpoint(_ name: String)
     {
-      if name != lastCheckpointName || Date().timeIntervalSince(lastCheckpoint) > 1 { layout?.checkpoint(name) }
+      if name != lastCheckpointName
+        || Date().timeIntervalSince(lastCheckpoint) > 1
+      {
+        layout?.checkpoint(name)
+      }
 
       lastCheckpoint = Date()
       lastCheckpointName = name
@@ -329,7 +529,8 @@ extension Kraken
       layout?.setLocals([path: Self.compose(location, rotation, scale)])
     }
 
-    func transform(_ keyPath: ReferenceWritableKeyPath<Inspector, SIMD3<Double>>, _ i: Int) -> Binding<Double>
+    func transform(_ keyPath: ReferenceWritableKeyPath<Inspector, SIMD3<Double>>,
+                   _ i: Int) -> Binding<Double>
     {
       Binding(get: { (self.liveTransform[keyPath] ?? self[keyPath: keyPath])[i] },
               set:
@@ -341,20 +542,60 @@ extension Kraken
     }
 
     /// writes numbers to an attribute of the prim, or of `target`.
-    func write(_ name: Tf.Token, _ numbers: [Double], type: Sdf.ValueTypeNameType = .float, on target: String? = nil)
+    func write(_ name: Tf.Token,
+               _ numbers: [Double],
+               type: Sdf.ValueTypeNameType = .float,
+               on target: String? = nil)
     {
       guard let path = target ?? path else { return }
       checkpoint("Set \(name.string)")
       let animated = keyState(KeyTarget(path: path, name: name.string)) != .none
-      if keyframes?.write(path, name, numbers, type: type, animated: animated) == true { return }
+      if keyframes?.write(path,
+                          name,
+                          numbers,
+                          type: type,
+                          animated: animated) == true
+      {
+        return
+      }
       let hydra = hydra
       hydra.performOnFrameQueue
       {
-        SceneEdit.setValue(hydra.stage, path, name, numbers, type: Sdf.getValueType(for: type))
+        SceneEdit.applyLightSchema(hydra.stage, path, for: name)
+        SceneEdit.setValue(hydra.stage,
+                           path,
+                           name,
+                           numbers,
+                           type: Sdf.getValueType(for: type))
       }
     }
 
-    func token(_ name: Tf.Token, _ value: Tf.Token)
+    /// the menu entry for a light texture's color space tag, any tag akari reads with rec.709 primaries shows as linear rec.709
+    nonisolated static func colorSpaceLabel(_ space: String) -> String
+    {
+      if space.isEmpty { return colorSpaces[0].label }
+
+      let ap1 = Pixar.HdAkariHasAp1Primaries(std.string(space)) && !space.hasPrefix("srgb")
+      return ap1 ? colorSpaces[2].label : colorSpaces[1].label
+    }
+
+    /// tags the light's texture with the color space picked from the menu
+    func pickTextureColorSpace(_ label: String)
+    {
+      guard let path, let space = Self.colorSpaces.first(where: { $0.label == label })?.token else { return }
+      checkpoint("Set Texture Color Space")
+      let hydra = hydra
+      hydra.performOnFrameQueue
+      {
+        SceneEdit.setColorSpace(hydra.stage,
+                                path,
+                                UsdLux.RectLight.names.inputs.texture.file,
+                                space)
+      }
+    }
+
+    func token(_ name: Tf.Token,
+               _ value: Tf.Token)
     {
       guard let path else { return }
       checkpoint("Set \(name.string)")
@@ -362,33 +603,48 @@ extension Kraken
       hydra.performOnFrameQueue { SceneEdit.setToken(hydra.stage, path, name, value) }
     }
 
-    func number(_ name: Tf.Token, _ i: Int = 0, scale: Double = 1, fallback: Double = 0) -> Binding<Double>
+    func number(_ name: Tf.Token,
+                _ i: Int = 0,
+                scale: Double = 1,
+                fallback: Double = 0) -> Binding<Double>
     {
       Binding(get: { ((self.liveValues[name] ?? self.values[name])?[i] ?? fallback) * scale },
               set:
               { value in
                 self.liveValues = [:]
-                var v = self.values[name] ?? [fallback, fallback, fallback]
+                var v = self.values[name] ?? [
+                  fallback,
+                  fallback,
+                  fallback,
+                ]
                 v[i] = value / scale
                 self.values[name] = v
-                self.write(name, name == .clippingRange ? Array(v.prefix(2)) : [v[0]], type: name == .clippingRange ? .float2 : .float)
+                self.write(name,
+                           name == .clippingRange ? Array(v.prefix(2)) : [v[0]],
+                           type: name == .clippingRange ? .float2 : .float)
               })
     }
 
     var lightColor: Binding<SIMD3<Float>>
     {
-      Binding(get: { SIMD3<Float>((self.values[.inputsColor].map { SIMD3($0[0], $0[1], $0[2]) } ?? SIMD3(1, 1, 1))) },
+      Binding(get: { SIMD3<Float>((self.values[UsdLux.LightAPI.names.inputs.color].map { SIMD3($0[0], $0[1], $0[2]) } ?? SIMD3(1, 1, 1))) },
               set:
               { color in
-                let v = [Double(color.x), Double(color.y), Double(color.z)]
-                self.values[.inputsColor] = v
-                self.write(.inputsColor, v, type: .color3f)
+                let v = [
+                  Double(color.x),
+                  Double(color.y),
+                  Double(color.z),
+                ]
+                self.values[UsdLux.LightAPI.names.inputs.color] = v
+                self.write(UsdLux.LightAPI.names.inputs.color, v, type: .color3f)
               })
     }
 
     enum Flag
     {
-      case visible, active, instanceable
+      case visible
+      case active
+      case instanceable
     }
 
     func flag(_ flag: Flag) -> Binding<Bool>
@@ -419,6 +675,102 @@ extension Kraken
                      })
     }
 
+    /// whether the camera sees the light itself, written to akari's attribute and to renderman's where the light has one
+    var lightCameraVisible: Binding<Bool>
+    {
+      Binding(get: { self.cameraVisible },
+              set:
+              { on in
+                self.cameraVisible = on
+                self.setRayVisibility(on, camera: true)
+              })
+    }
+
+    /// whether glass shows the light's light, written to akari's attribute and to renderman's where the light has one
+    var lightRefractionVisible: Binding<Bool>
+    {
+      Binding(get: { self.refractionVisible },
+              set:
+              { on in
+                self.refractionVisible = on
+                self.setRayVisibility(on, camera: false)
+              })
+    }
+
+    /// an on or off attribute of the prim, written as a bool
+    func toggle(_ name: Tf.Token,
+                fallback: Bool) -> Binding<Bool>
+    {
+      Binding(get: { (self.values[name]?[0]).map { $0 != 0 } ?? fallback },
+              set:
+              { on in
+                let v: [Double] = [
+                  on ? 1 : 0,
+                  on ? 1 : 0,
+                  on ? 1 : 0,
+                ]
+                self.values[name] = v
+                self.write(name,
+                           [v[0]],
+                           type: .bool)
+              })
+    }
+
+    /// a color attribute of the prim
+    func color(_ name: Tf.Token,
+               fallback: SIMD3<Float>) -> Binding<SIMD3<Float>>
+    {
+      Binding(get: { self.values[name].map { SIMD3<Float>(Float($0[0]), Float($0[1]), Float($0[2])) } ?? fallback },
+              set:
+              { color in
+                let v = [
+                  Double(color.x),
+                  Double(color.y),
+                  Double(color.z),
+                ]
+                self.values[name] = v
+                self.write(name,
+                           v,
+                           type: .color3f)
+              })
+    }
+
+    /// akari's own light switches, whether a light bounces into the probes and whether it keeps full quality shadows
+    enum AkariLightFlag
+    {
+      case probes
+      case hero
+    }
+
+    func akariLight(_ flag: AkariLightFlag) -> Binding<Bool>
+    {
+      Binding(get: { flag == .probes ? self.lightProbes : self.lightHero },
+              set:
+              { on in
+                switch flag
+                {
+                  case .probes: self.lightProbes = on
+                  case .hero: self.lightHero = on
+                }
+                guard let path = self.path else { return }
+                self.checkpoint(flag == .probes ? "Set Light Probes" : "Set Hero Light")
+                let hydra = self.hydra
+                hydra.performOnFrameQueue
+                {
+                  let stage = hydra.stage
+                  Authoring.inDepartment(stage)
+                  {
+                    let prim = stage.GetPrimAtPath(Sdf.Path(path))
+                    switch flag
+                    {
+                      case .probes: prim.akari.light.probes = on
+                      case .hero: prim.akari.hero = on
+                    }
+                  }
+                }
+              })
+    }
+
     func input(_ i: Int) -> Binding<Double>
     {
       Binding(get: { i < self.inputs.count ? self.inputs[i].values.x : 0 },
@@ -437,7 +789,13 @@ extension Kraken
               { color in
                 guard i < self.inputs.count else { return }
                 self.inputs[i].values = SIMD3<Double>(color)
-                self.write(self.inputs[i].name, [Double(color.x), Double(color.y), Double(color.z)], type: .color3f,
+                self.write(self.inputs[i].name,
+                           [
+                             Double(color.x),
+                             Double(color.y),
+                             Double(color.z),
+                           ],
+                           type: .color3f,
                            on: self.shader)
               })
     }
@@ -446,7 +804,8 @@ extension Kraken
     var pages: [Page]
     {
       guard inputs.contains(where: { !$0.page.isEmpty }) else { return [] }
-      func slot(_ title: String, in pages: inout [Page]) -> Int
+      func slot(_ title: String,
+                in pages: inout [Page]) -> Int
       {
         if let i = pages.firstIndex(where: { $0.title == title }) { return i }
         pages.append(Page(title: title))
@@ -479,7 +838,10 @@ extension Kraken
               { option in
                 guard let option, i < self.inputs.count else { return }
                 self.inputs[i].values.x = option.value
-                self.write(self.inputs[i].name, [option.value], type: .int, on: self.shader)
+                self.write(self.inputs[i].name,
+                           [option.value],
+                           type: .int,
+                           on: self.shader)
               })
     }
 
@@ -490,7 +852,10 @@ extension Kraken
               { on in
                 guard i < self.inputs.count else { return }
                 self.inputs[i].values.x = on ? 1 : 0
-                self.write(self.inputs[i].name, [on ? 1 : 0], type: .int, on: self.shader)
+                self.write(self.inputs[i].name,
+                           [on ? 1 : 0],
+                           type: .int,
+                           on: self.shader)
               })
     }
 

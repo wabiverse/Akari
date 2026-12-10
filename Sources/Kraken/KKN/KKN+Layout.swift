@@ -61,12 +61,18 @@ extension Kraken
   {
     enum Mode
     {
-      case object, edit
+      case object
+      case edit
     }
 
     enum Tool: Int, CaseIterable
     {
-      case select, cursor, move, rotate, scale, transform
+      case select
+      case cursor
+      case move
+      case rotate
+      case scale
+      case transform
     }
 
     enum Tab: String, CaseIterable
@@ -108,19 +114,26 @@ extension Kraken
     @Published var mode: Mode = .object
 
     /// the icons of object, edit and sculpt mode, the same in their menu, the header and the touch bar
-    static let objectSymbol = "cube", editSymbol = "point.3.filled.connected.trianglepath.dotted", sculptSymbol = "hand.draw.fill"
+    static let objectSymbol = "cube"
+    static let editSymbol = "point.3.filled.connected.trianglepath.dotted"
+    static let sculptSymbol = "hand.draw.fill"
 
     /// the icon of the mode the viewport is in
     var modeSymbol: String
     {
       tab == .sculpting ? Self.sculptSymbol : mode == .edit ? Self.editSymbol : Self.objectSymbol
     }
+
     @Published var shading: ViewportShading = .rendered
     @Published var tool: Tool = .select
     @Published var selectMode: SelectMode = .vertex
     @Published var selection: [String] = []
     /// the light probe bake the viewport is waiting on, for the status bar and the touch top bar
-    var probeBake: Akari.RenderEngine.ProbeBake? { bakeWatch.bake }
+    var probeBake: Akari.RenderEngine.ProbeBake?
+    {
+      bakeWatch.bake
+    }
+
     /// its own model, so a progress tick only redraws the progress and not every panel
     let bakeWatch = BakeWatch()
 
@@ -209,6 +222,7 @@ extension Kraken
       sculpt.layout = self
       return sculpt
     }()
+
     let driver: Akari.FrameDriver?
 
     /// the stage up axis and units, kept current as scenes open and change
@@ -226,6 +240,9 @@ extension Kraken
 
     /// toggles in and out of the render camera's view, what numpad 0 does
     var toggleCamera: (@MainActor () -> Void)?
+
+    /// opens the preferences, what command comma does
+    var showPreferences: (@MainActor () -> Void)?
 
     /// whether the orbit view projects parallel rays
     @Published var orthographic = false
@@ -257,16 +274,27 @@ extension Kraken
     /// the current selection. each action stores it so undo and redo can select it again
     private var step: Selection
     {
-      Selection(prims: selection, verts: mesh?.verts ?? [], edges: mesh?.edges ?? [], faces: mesh?.selectedFaces ?? [])
+      Selection(prims: selection,
+                verts: mesh?.verts ?? [],
+                edges: mesh?.edges ?? [],
+                faces: mesh?.selectedFaces ?? [])
     }
 
-    var tabShading: [Tab: ViewportShading] = [.layout: .solid, .assets: .rendered, .modeling: .solid, .shading: .materialPreview, .sculpting: .solid]
+    var tabShading: [Tab: ViewportShading] = [
+      .layout: .solid,
+      .assets: .rendered,
+      .modeling: .solid,
+      .shading: .materialPreview,
+      .sculpting: .solid,
+    ]
     let transformWriter = Writer()
     private let meshWriter = Writer()
     let lightWriter = Writer()
     private var timer: Timer?
 
-    init(engine: Akari.RenderEngine, hydra: Hydra.RenderEngine, driver: any Akari.HydraFrameDriver)
+    init(engine: Akari.RenderEngine,
+         hydra: Hydra.RenderEngine,
+         driver: any Akari.HydraFrameDriver)
     {
       self.engine = engine
       self.hydra = hydra
@@ -293,7 +321,8 @@ extension Kraken
 
       MessageBus.shared.listenToUSD()
 
-      let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
+      let timer = Timer(timeInterval: 0.2, repeats: true)
+      { [weak self] _ in
         MainActor.assumeIsolated
         {
           self?.refresh()
@@ -344,7 +373,8 @@ extension Kraken
       private var pending: (@Sendable (UsdStage) -> Void)?
       private var scheduled = false
 
-      func submit(_ hydra: Hydra.RenderEngine, _ work: @escaping @Sendable (UsdStage) -> Void)
+      func submit(_ hydra: Hydra.RenderEngine,
+                  _ work: @escaping @Sendable (UsdStage) -> Void)
       {
         let schedule = lock.withLock
         {
@@ -427,7 +457,8 @@ extension Kraken
     }
 
     /// moves through the history on the frame queue, then restores the selection, the edit mesh and the panels to match
-    private func restore(else empty: String, _ move: @escaping @Sendable () -> (action: Action, selection: Selection)?)
+    private func restore(else empty: String,
+                         _ move: @escaping @Sendable () -> (action: Action, selection: Selection)?)
     {
       let editing = mode == .edit ? mesh?.path : nil
       let time = hydra.currentTimeCode
@@ -441,7 +472,8 @@ extension Kraken
         { [weak self] in
           guard let self else { return }
 
-          guard let target = moved?.selection else
+          guard let target = moved?.selection
+          else
           {
             self.status = empty
             return
@@ -475,9 +507,11 @@ extension Kraken
     }
 
     /// writes the scene's changed layers. a new scene asks for a file first and `path` saves it as that file instead
-    func save(as path: String? = nil, then done: (@MainActor () -> Void)? = nil)
+    func save(as path: String? = nil,
+              then done: (@MainActor () -> Void)? = nil)
     {
-      guard path != nil || !isUntitled else
+      guard path != nil || !isUntitled
+      else
       {
         askSaveAs(then: done)
         return
@@ -502,7 +536,9 @@ extension Kraken
 
         // the sculpt volumes written so far are what the saved surfaces hash to, so they stay cached
         SculptCache.claimPending()
-        let result = Authoring.save(stage, as: path, timeline: timeline)
+        let result = Authoring.save(stage,
+                                    as: path,
+                                    timeline: timeline)
 
         DispatchQueue.main.async
         { [weak self] in
@@ -514,7 +550,13 @@ extension Kraken
           self.edited = false
 
           // saved under another name, so that file is the scene from now on
-          if let path { self.replaceStage(with: URL(fileURLWithPath: path), asking: false, keepView: true, then: done) }
+          if let path
+          {
+            self.replaceStage(with: URL(fileURLWithPath: path),
+                              asking: false,
+                              keepView: true,
+                              then: done)
+          }
           else
           {
             self.primsChanged()
@@ -527,7 +569,8 @@ extension Kraken
     // MARK: edit mode
 
     /// runs `body` on the edit mesh as one undoable edit, then writes it
-    func editMesh(_ name: String = "Edit Mesh", _ body: (inout EditMesh, simd_double4x4) -> Void)
+    func editMesh(_ name: String = "Edit Mesh",
+                  _ body: (inout EditMesh, simd_double4x4) -> Void)
     {
       guard var current = mesh else { return }
 
@@ -546,16 +589,35 @@ extension Kraken
       let counts = mesh.faces.map { Int32($0.count) }
       let indices = mesh.faces.flatMap { $0.map(Int32.init) }
       let creased = mesh.creases.sorted { ($0.key.a, $0.key.b) < ($1.key.a, $1.key.b) }
-      let creases = creased.flatMap { [Int32($0.key.a), Int32($0.key.b)] }
+      let creases = creased.flatMap
+      {
+        [
+          Int32($0.key.a),
+          Int32($0.key.b),
+        ]
+      }
       let creaseSharpness = creased.map { $0.value * EditMesh.creaseSharpness }
-      let sharp = mesh.sharp.sorted { ($0.a, $0.b) < ($1.a, $1.b) }.flatMap { [Int32($0.a), Int32($0.b)] }
+      let sharp = mesh.sharp.sorted { ($0.a, $0.b) < ($1.a, $1.b) }.flatMap
+      {
+        [
+          Int32($0.a),
+          Int32($0.b),
+        ]
+      }
 
       let time = hydra.currentTimeCode
       meshWriter.submit(hydra)
       { stage in
         // the edit goes onto the cage, so the stacks result comes off first and goes back on after
         Modifiers.clearSession(stage, path)
-        SceneEdit.setMesh(stage, path, flat, counts, indices, creases: creases, creaseSharpness: creaseSharpness, sharp: sharp)
+        SceneEdit.setMesh(stage,
+                          path,
+                          flat,
+                          counts,
+                          indices,
+                          creases: creases,
+                          creaseSharpness: creaseSharpness,
+                          sharp: sharp)
         Modifiers.sync(stage, path, time)
       }
     }

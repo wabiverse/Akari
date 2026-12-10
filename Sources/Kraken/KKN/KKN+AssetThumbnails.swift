@@ -84,7 +84,7 @@ extension Kraken
 
     nonisolated static let size = 256
 
-    /// how many assets one render takes, a few at a time in the app so their textures never all load at once
+    // how many assets one render takes, a few at a time in the app so their textures never all load at once
     #if os(macOS)
       private static let batchSize = Int.max
     #else
@@ -93,8 +93,11 @@ extension Kraken
 
     nonisolated static var cache: URL
     {
-      let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first ?? FileManager.default.temporaryDirectory
-      return caches.appendingPathComponent("foundation.wabi.usd", isDirectory: true).appendingPathComponent("Thumbnails", isDirectory: true)
+      let caches = FileManager.default.urls(for: .cachesDirectory,
+                                            in: .userDomainMask).first ?? FileManager.default.temporaryDirectory
+      return caches.appendingPathComponent("foundation.wabi.usd",
+                                           isDirectory: true).appendingPathComponent("Thumbnails",
+                                                                                     isDirectory: true)
     }
 
     /// the cached render of an asset, named by what its layer holds
@@ -154,10 +157,13 @@ extension Kraken
       DispatchQueue.global(qos: .utility).async
       {
         let loaded = files.compactMap { id, file in PlatformImage(contentsOfFile: file).map { (id, $0) } }
-        nonisolated(unsafe) let images = loaded
+        let images = loaded
         DispatchQueue.main.async
         {
-          for (id, image) in images { self.images[id] = image }
+          for (id, image) in images
+          {
+            self.images[id] = image
+          }
           AssetLibrary.shared.changed()
         }
       }
@@ -193,9 +199,12 @@ extension Kraken
         Self.writeBatch(batch, to: stagePath)
 
         // each frame moves into the cache and shows as soon as it's written
-        let collect: @Sendable (Int) -> Void = { i in
+        let collect: @Sendable (Int) -> Void =
+        { i in
           guard batch.indices.contains(i) else { return }
-          let frame = URL(fileURLWithPath: output.replacingOccurrences(of: "####", with: String(format: "%04d", i + 1)) + ".png")
+          let frame = URL(fileURLWithPath: output.replacingOccurrences(of: "####",
+                                                                       with: String(format: "%04d",
+                                                                                    i + 1)) + ".png")
           let target = Self.cached(batch[i])
           guard FileManager.default.fileExists(atPath: frame.path) else { return }
           try? FileManager.default.removeItem(at: target)
@@ -210,13 +219,20 @@ extension Kraken
         }
 
         #if os(macOS)
-          Self.renderInWorker(executable, stagePath, output: output, frames: batch.count)
+          Self.renderInWorker(executable,
+                              stagePath,
+                              output: output,
+                              frames: batch.count)
           for i in batch.indices
           {
             collect(i)
           }
         #else
-          Self.renderHere(stagePath, output: output, frames: batch.count, sharing: host, written: collect)
+          Self.renderHere(stagePath,
+                          output: output,
+                          frames: batch.count,
+                          sharing: host,
+                          written: collect)
         #endif
 
         try? FileManager.default.removeItem(atPath: stagePath)
@@ -240,12 +256,31 @@ extension Kraken
 
     #if os(macOS)
       /// renders the batch stage in a background kraken, one png per frame
-      nonisolated private static func renderInWorker(_ executable: URL, _ stagePath: String, output: String, frames: Int)
+      private nonisolated static func renderInWorker(_ executable: URL,
+                                                     _ stagePath: String,
+                                                     output: String,
+                                                     frames: Int)
       {
         let process = Process()
         process.executableURL = executable
-        process.arguments = ["--usd", stagePath, "-b", "-a", "-s", "1", "-e", "\(frames)", "-F", "PNG",
-                             "-o", output, "--resolution", "\(size)x\(size)", "--camera", "/Thumbs/Camera"]
+        process.arguments = [
+          "--usd",
+          stagePath,
+          "-b",
+          "-a",
+          "-s",
+          "1",
+          "-e",
+          "\(frames)",
+          "-F",
+          "PNG",
+          "-o",
+          output,
+          "--resolution",
+          "\(size)x\(size)",
+          "--camera",
+          "/Thumbs/Camera",
+        ]
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         do
@@ -260,7 +295,10 @@ extension Kraken
       }
     #else
       /// renders the batch stage in the app with its own akari engine on the viewport's gpu, reporting each frame once written
-      nonisolated private static func renderHere(_ stagePath: String, output: String, frames: Int, sharing host: Hydra.RenderEngine,
+      private nonisolated static func renderHere(_ stagePath: String,
+                                                 output: String,
+                                                 frames: Int,
+                                                 sharing host: Hydra.RenderEngine,
                                                  written: @escaping @Sendable (Int) -> Void)
       {
         let stage = UsdStage.open(stagePath)
@@ -275,7 +313,9 @@ extension Kraken
         {
           made = withAkariRenderer(engine)
           {
-            Hydra.RenderEngine(stage: stage, rendererPluginId: Tf.Token(Akari.rendererPluginId), sharing: host)
+            Hydra.RenderEngine(stage: stage,
+                               rendererPluginId: Tf.Token(Akari.rendererPluginId),
+                               sharing: host)
           }
         }
 
@@ -302,7 +342,8 @@ extension Kraken
     #endif
 
     /// a stage with each asset alone in view on its own frame, scaled to fit the one camera
-    nonisolated private static func writeBatch(_ batch: [LibraryAsset], to path: String)
+    private nonisolated static func writeBatch(_ batch: [LibraryAsset],
+                                               to path: String)
     {
       let stage = UsdStage.createNew(path)
       _ = UsdGeom.setUpAxis(for: stage, to: .y)
@@ -368,7 +409,8 @@ extension Kraken
             scale.columns.2.z = 1 / radius
             let fitted = Pixar.UsdGeomXformable(stage.GetPrimAtPath(model))
             _ = fitted.ClearXformOpOrder()
-            _ = fitted.addXformOp(type: .transform, precision: .double).Set(SceneEdit.matrix(Layout.array(scale * upright * fit)), time)
+            _ = fitted.addXformOp(type: .transform,
+                                  precision: .double).Set(SceneEdit.matrix(Layout.array(scale * upright * fit)), time)
           case .material:
             let materialPath = path.AppendChild(Tf.Token("Material"))
             var references = stage.DefinePrim(materialPath, .material).getReferences()
@@ -396,7 +438,8 @@ extension Kraken
     }
 
     /// a camera transform at `eye` looking at `target`, y up
-    nonisolated static func look(from eye: SIMD3<Double>, at target: SIMD3<Double>) -> simd_double4x4
+    nonisolated static func look(from eye: SIMD3<Double>,
+                                 at target: SIMD3<Double>) -> simd_double4x4
     {
       let back = simd_normalize(eye - target)
       let side = simd_normalize(simd_cross(SIMD3(0, 1, 0), back))

@@ -67,33 +67,57 @@ extension Kraken.LayoutView
       {
         let angle = Double(k) / 32 * 2 * .pi
         let q = camera.project(hit.point + (a * cos(angle) + b * sin(angle)) * radius)
-        if let last, let q { ring += [last, q] }
+        if let last, let q
+        {
+          ring += [
+            last,
+            q,
+          ]
+        }
         last = q
       }
 
       stroke(ring, accent, 2)
       if let base = camera.project(hit.point), let tip = camera.project(hit.point + n * radius * 1.6)
       {
-        stroke([base, tip], accent, 1.5)
+        stroke([
+          base,
+          tip,
+        ], accent, 1.5)
         dot(base, 3, accent)
       }
 
       if drop.asset?.kind == .material, !hit.path.isEmpty
       {
-        stroke(boxEdges(hit.lo, hit.hi, matrix_identity_double4x4, camera), accent.withAlphaComponent(0.9), 1.5, dash: [5, 4])
+        stroke(boxEdges(hit.lo,
+                        hit.hi,
+                        matrix_identity_double4x4,
+                        camera),
+               accent.withAlphaComponent(0.9),
+               1.5,
+               dash: [5, 4])
       }
     }
 
     if let placed = drop.placed, let asset = drop.asset
     {
-      stroke(boxEdges(asset.lo, asset.hi, placed, camera), accent, 1.5)
+      stroke(boxEdges(asset.lo,
+                      asset.hi,
+                      placed,
+                      camera), accent, 1.5)
     }
 
-    text(drop.caption, at: CGPoint(x: drop.point.x + 16, y: drop.point.y + 14), size: 12, color: .white)
+    text(drop.caption,
+         at: CGPoint(x: drop.point.x + 16, y: drop.point.y + 14),
+         size: 12,
+         color: .white)
   }
 
   /// the twelve edges of a box from `lo` to `hi` through `m`, as segment pairs on screen
-  private func boxEdges(_ lo: SIMD3<Double>, _ hi: SIMD3<Double>, _ m: simd_double4x4, _ camera: Kraken.ViewCamera) -> [CGPoint]
+  private func boxEdges(_ lo: SIMD3<Double>,
+                        _ hi: SIMD3<Double>,
+                        _ m: simd_double4x4,
+                        _ camera: Kraken.ViewCamera) -> [CGPoint]
   {
     let corners = (0 ..< 8).map
     { i -> CGPoint? in
@@ -103,9 +127,28 @@ extension Kraken.LayoutView
     }
 
     var segments: [CGPoint] = []
-    for (i, j) in [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7)]
+    for (i, j) in [
+      (0, 1),
+      (2, 3),
+      (4, 5),
+      (6, 7),
+      (0, 2),
+      (1, 3),
+      (4, 6),
+      (5, 7),
+      (0, 4),
+      (1, 5),
+      (2, 6),
+      (3, 7),
+    ]
     {
-      if let a = corners[i], let b = corners[j] { segments += [a, b] }
+      if let a = corners[i], let b = corners[j]
+      {
+        segments += [
+          a,
+          b,
+        ]
+      }
     }
 
     return segments
@@ -125,12 +168,15 @@ extension Kraken.LayoutView
     private func dragged(_ info: NSDraggingInfo) -> (asset: Kraken.LibraryAsset?, file: URL?)?
     {
       let board = info.draggingPasteboard
-      if let data = board.data(forType: .krakenAsset), let asset = try? JSONDecoder().decode(Kraken.LibraryAsset.self, from: data)
+      if let data = board.data(forType: .krakenAsset),
+         let asset = try? JSONDecoder().decode(Kraken.LibraryAsset.self,
+                                               from: data)
       {
         return (asset, nil)
       }
 
-      let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+      let urls = board.readObjects(forClasses: [NSURL.self],
+                                   options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
       if let file = urls.first(where: { Kraken.AssetScan.extensions.contains($0.pathExtension.lowercased()) })
       {
         return (nil, file)
@@ -155,13 +201,14 @@ extension Kraken.LayoutView
       {
         drop.caption = "Reading \(file.lastPathComponent)…"
         DispatchQueue.global(qos: .userInitiated).async
-        {
+        { [weak drop] in
           let assets = Kraken.AssetScan.describe(file)
           let asset = assets.first { $0.kind == .model } ?? assets.first
           DispatchQueue.main.async
           { [weak drop] in
             guard let drop, !drop.finished else { return }
-            guard let asset else
+            guard let asset
+            else
             {
               drop.caption = "\(file.lastPathComponent) has nothing to place"
               return

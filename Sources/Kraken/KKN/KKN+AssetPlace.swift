@@ -49,7 +49,7 @@ extension Kraken
   /// casts rays against what the scene draws, meshes by triangle and other gprims by bounds, reading each mesh only once a ray reaches it
   final class SceneRaycast: @unchecked Sendable
   {
-    struct Hit: Sendable
+    struct Hit
     {
       var point: SIMD3<Double>
       var normal: SIMD3<Double>
@@ -73,7 +73,8 @@ extension Kraken
     private let time: Pixar.UsdTimeCode
     let up: SIMD3<Double>
 
-    init(_ stage: UsdStage, time: Double)
+    init(_ stage: UsdStage,
+         time: Double)
     {
       self.time = Pixar.UsdTimeCode(time)
       up = UsdGeom.getUpAxis(for: stage) == .z ? SIMD3(0, 0, 1) : SIMD3(0, 1, 0)
@@ -88,11 +89,15 @@ extension Kraken
             let range = boxes.ComputeWorldBound(child).ComputeAlignedRange()
             guard !range.IsEmpty() else { continue }
             #if compiler(>=6.4) && canImport(Usd)
-              let lo = SceneEdit.numbers(range.GetMinConsuming()), hi = SceneEdit.numbers(range.GetMaxConsuming())
+              let lo = SceneEdit.numbers(range.GetMinConsuming())
+              let hi = SceneEdit.numbers(range.GetMaxConsuming())
             #else
-              let lo = SceneEdit.numbers(range.GetMin()), hi = SceneEdit.numbers(range.GetMax())
+              let lo = SceneEdit.numbers(range.GetMin())
+              let hi = SceneEdit.numbers(range.GetMax())
             #endif
-            targets.append(Target(path: child.GetPath().string, lo: SIMD3(lo[0], lo[1], lo[2]), hi: SIMD3(hi[0], hi[1], hi[2]),
+            targets.append(Target(path: child.GetPath().string,
+                                  lo: SIMD3(lo[0], lo[1], lo[2]),
+                                  hi: SIMD3(hi[0], hi[1], hi[2]),
                                   mesh: child.isA(.mesh)))
             continue
           }
@@ -105,7 +110,10 @@ extension Kraken
     }
 
     /// the nearest surface along the ray, skipping what's under `excluding`, else the ground plane in front of it
-    func cast(_ stage: UsdStage, _ origin: SIMD3<Double>, _ direction: SIMD3<Double>, excluding: String? = nil,
+    func cast(_ stage: UsdStage,
+              _ origin: SIMD3<Double>,
+              _ direction: SIMD3<Double>,
+              excluding: String? = nil,
               ground: Bool = true) -> Hit?
     {
       let inverse = SIMD3(1 / direction.x, 1 / direction.y, 1 / direction.z)
@@ -113,8 +121,10 @@ extension Kraken
       for (i, target) in targets.enumerated()
       {
         if let excluding, SceneEdit.within(target.path, excluding) { continue }
-        let a = (target.lo - origin) * inverse, b = (target.hi - origin) * inverse
-        let near = simd_min(a, b).max(), far = simd_max(a, b).min()
+        let a = (target.lo - origin) * inverse
+        let b = (target.hi - origin) * inverse
+        let near = simd_min(a, b).max()
+        let far = simd_max(a, b).min()
         if far >= max(near, 0) { candidates.append((max(near, 0), i)) }
       }
 
@@ -130,12 +140,21 @@ extension Kraken
           var i = 0
           while i + 2 < soup.count
           {
-            if let t = Self.intersect(origin, direction, soup[i], soup[i + 1], soup[i + 2]), t < bestT
+            if let t = Self.intersect(origin,
+                                      direction,
+                                      soup[i],
+                                      soup[i + 1],
+                                      soup[i + 2]),
+              t < bestT
             {
               bestT = t
               var n = simd_normalize(simd_cross(soup[i + 1] - soup[i], soup[i + 2] - soup[i]))
               if simd_dot(n, direction) > 0 { n = -n }
-              best = Hit(point: origin + direction * t, normal: n, path: target.path, lo: target.lo, hi: target.hi)
+              best = Hit(point: origin + direction * t,
+                         normal: n,
+                         path: target.path,
+                         lo: target.lo,
+                         hi: target.hi)
             }
 
             i += 3
@@ -144,7 +163,8 @@ extension Kraken
         else
         {
           // other gprims are hit on their bounds, the face the ray enters through giving the normal
-          let a = (target.lo - origin) * inverse, b = (target.hi - origin) * inverse
+          let a = (target.lo - origin) * inverse
+          let b = (target.hi - origin) * inverse
           let lows = simd_min(a, b)
           let t = lows.max()
           guard t > 0, t < bestT else { continue }
@@ -152,29 +172,41 @@ extension Kraken
           var n = SIMD3<Double>.zero
           n[axis] = direction[axis] > 0 ? -1 : 1
           bestT = t
-          best = Hit(point: origin + direction * t, normal: n, path: target.path, lo: target.lo, hi: target.hi)
+          best = Hit(point: origin + direction * t,
+                     normal: n,
+                     path: target.path,
+                     lo: target.lo,
+                     hi: target.hi)
         }
       }
 
       if best == nil, ground, let t = Self.plane(origin, direction, up)
       {
         let p = origin + direction * t
-        best = Hit(point: p, normal: up, path: "", lo: p, hi: p)
+        best = Hit(point: p,
+                   normal: up,
+                   path: "",
+                   lo: p,
+                   hi: p)
       }
 
       return best
     }
 
     /// the mesh's world space triangles, fanned from each face's first corner
-    private func load(_ stage: UsdStage, _ path: String) -> [SIMD3<Double>]
+    private func load(_ stage: UsdStage,
+                      _ path: String) -> [SIMD3<Double>]
     {
       var soup: [SIMD3<Double>] = []
       defer { triangles[path] = soup }
       let prim = stage.GetPrimAtPath(Sdf.Path(path))
       guard prim.isValid else { return soup }
       let mesh = Pixar.UsdGeomMesh(prim)
-      var points = Pixar.VtVec3fArray(), counts = Pixar.VtIntArray(), indices = Pixar.VtIntArray()
-      guard mesh.GetPointsAttr().Get(&points, time), mesh.GetFaceVertexCountsAttr().Get(&counts, time),
+      var points = Pixar.VtVec3fArray()
+      var counts = Pixar.VtIntArray()
+      var indices = Pixar.VtIntArray()
+      guard mesh.GetPointsAttr().Get(&points, time),
+            mesh.GetFaceVertexCountsAttr().Get(&counts, time),
             mesh.GetFaceVertexIndicesAttr().Get(&indices, time),
             let xyz: UnsafePointer<Pixar.GfVec3f> = Overlay.cdata(points),
             let faceCounts: UnsafePointer<Int32> = Overlay.cdata(counts),
@@ -187,7 +219,10 @@ extension Kraken
       let pointCount = points.size()
       let placed = (0 ..< pointCount).map
       { i -> SIMD3<Double> in
-        let p = world * SIMD4(Double(raw[i * 3]), Double(raw[i * 3 + 1]), Double(raw[i * 3 + 2]), 1)
+        let p = world * SIMD4(Double(raw[i * 3]),
+                              Double(raw[i * 3 + 1]),
+                              Double(raw[i * 3 + 2]),
+                              1)
         return SIMD3(p.x, p.y, p.z)
       }
 
@@ -202,9 +237,14 @@ extension Kraken
         let first = Int(faceIndices[offset])
         for k in 1 ..< count - 1
         {
-          let b = Int(faceIndices[offset + k]), c = Int(faceIndices[offset + k + 1])
+          let b = Int(faceIndices[offset + k])
+          let c = Int(faceIndices[offset + k + 1])
           guard first < pointCount, b < pointCount, c < pointCount else { continue }
-          soup += [placed[first], placed[b], placed[c]]
+          soup += [
+            placed[first],
+            placed[b],
+            placed[c],
+          ]
         }
       }
 
@@ -212,10 +252,14 @@ extension Kraken
     }
 
     /// where a ray meets a triangle, its distance along the ray
-    static func intersect(_ o: SIMD3<Double>, _ d: SIMD3<Double>, _ a: SIMD3<Double>, _ b: SIMD3<Double>,
+    static func intersect(_ o: SIMD3<Double>,
+                          _ d: SIMD3<Double>,
+                          _ a: SIMD3<Double>,
+                          _ b: SIMD3<Double>,
                           _ c: SIMD3<Double>) -> Double?
     {
-      let e1 = b - a, e2 = c - a
+      let e1 = b - a
+      let e2 = c - a
       let p = simd_cross(d, e2)
       let det = simd_dot(e1, p)
       guard abs(det) > 1e-14 else { return nil }
@@ -231,7 +275,9 @@ extension Kraken
     }
 
     /// where a ray meets the plane through the origin facing `normal`, in front of it
-    static func plane(_ o: SIMD3<Double>, _ d: SIMD3<Double>, _ normal: SIMD3<Double>) -> Double?
+    static func plane(_ o: SIMD3<Double>,
+                      _ d: SIMD3<Double>,
+                      _ normal: SIMD3<Double>) -> Double?
     {
       let denominator = simd_dot(d, normal)
       guard abs(denominator) > 1e-9 else { return nil }
@@ -245,8 +291,15 @@ extension Kraken
   {
     static func rotation(x angle: Double) -> simd_double4x4
     {
-      let c = cos(angle), s = sin(angle)
-      return simd_double4x4(columns: (SIMD4(1, 0, 0, 0), SIMD4(0, c, s, 0), SIMD4(0, -s, c, 0), SIMD4(0, 0, 0, 1)))
+      let c = cos(angle)
+      let s = sin(angle)
+      return simd_double4x4(columns: (SIMD4(1, 0, 0, 0), SIMD4(0,
+                                                               c,
+                                                               s,
+                                                               0), SIMD4(0,
+                                                                         -s,
+                                                                         c,
+                                                                         0), SIMD4(0, 0, 0, 1)))
     }
 
     static func translation(_ t: SIMD3<Double>) -> simd_double4x4
@@ -257,7 +310,8 @@ extension Kraken
     }
 
     /// a rotation taking the columns of `from` onto the columns of `to`, both orthonormal frames
-    static func turn(from: simd_double3x3, to: simd_double3x3) -> simd_double4x4
+    static func turn(from: simd_double3x3,
+                     to: simd_double3x3) -> simd_double4x4
     {
       let r = to * from.transpose
       return simd_double4x4(columns: (SIMD4(r.columns.0, 0), SIMD4(r.columns.1, 0), SIMD4(r.columns.2, 0), SIMD4(0, 0, 0, 1)))
@@ -271,7 +325,9 @@ extension Kraken
     }
 
     /// the asset turned upright for the scene and scaled to its units, about the asset's own origin
-    static func conform(_ asset: LibraryAsset, zUp: Bool, metersPerUnit: Double) -> simd_double4x4
+    static func conform(_ asset: LibraryAsset,
+                        zUp: Bool,
+                        metersPerUnit: Double) -> simd_double4x4
     {
       let s = asset.metersPerUnit / max(metersPerUnit, 1e-12)
       var scale = matrix_identity_double4x4
@@ -283,10 +339,13 @@ extension Kraken
     }
 
     /// the asset's bounds once conformed, in the scene's axes
-    static func bounds(_ asset: LibraryAsset, _ conformed: simd_double4x4) -> (lo: SIMD3<Double>, hi: SIMD3<Double>)
+    static func bounds(_ asset: LibraryAsset,
+                       _ conformed: simd_double4x4) -> (lo: SIMD3<Double>, hi: SIMD3<Double>)
     {
-      var lo = SIMD3(repeating: Double.infinity), hi = -lo
-      let a = asset.lo, b = asset.hi
+      var lo = SIMD3(repeating: Double.infinity)
+      var hi = -lo
+      let a = asset.lo
+      let b = asset.hi
       for i in 0 ..< 8
       {
         let corner = SIMD3(i & 1 == 0 ? a.x : b.x, i & 2 == 0 ? a.y : b.y, i & 4 == 0 ? a.z : b.z)
@@ -299,14 +358,18 @@ extension Kraken
     }
 
     /// a unit direction in the ground plane, `toward` flattened, else `fallback`
-    static func flat(_ toward: SIMD3<Double>, up: SIMD3<Double>, fallback: SIMD3<Double>) -> SIMD3<Double>
+    static func flat(_ toward: SIMD3<Double>,
+                     up: SIMD3<Double>,
+                     fallback: SIMD3<Double>) -> SIMD3<Double>
     {
       let d = toward - up * simd_dot(toward, up)
       return simd_length(d) > 1e-6 ? simd_normalize(d) : fallback
     }
 
     /// turns `front` about `up` to the nearest eighth of a turn
-    static func snapped(_ front: SIMD3<Double>, up: SIMD3<Double>, base: SIMD3<Double>) -> SIMD3<Double>
+    static func snapped(_ front: SIMD3<Double>,
+                        up: SIMD3<Double>,
+                        base: SIMD3<Double>) -> SIMD3<Double>
     {
       let side = simd_cross(up, base)
       let angle = atan2(simd_dot(front, side), simd_dot(front, base))
@@ -316,19 +379,28 @@ extension Kraken
     }
 
     /// the world transform for `asset` dropped on `hit`, seen from `eye`, `below` finding the floor under a point
-    static func matrix(_ asset: LibraryAsset, hit: SceneRaycast.Hit, eye: SIMD3<Double>, zUp: Bool, metersPerUnit: Double,
+    static func matrix(_ asset: LibraryAsset,
+                       hit: SceneRaycast.Hit,
+                       eye: SIMD3<Double>,
+                       zUp: Bool,
+                       metersPerUnit: Double,
                        below: (SIMD3<Double>) -> SceneRaycast.Hit?) -> simd_double4x4
     {
-      let conformed = conform(asset, zUp: zUp, metersPerUnit: metersPerUnit)
+      let conformed = conform(asset,
+                              zUp: zUp,
+                              metersPerUnit: metersPerUnit)
       let box = bounds(asset, conformed)
       let canonical = frame(zUp: zUp)
-      let up = canonical.columns.1, front = canonical.columns.2
+      let up = canonical.columns.1
+      let front = canonical.columns.2
       let mid = (box.lo + box.hi) / 2
 
       // the bottom center, the side the scene's up comes out of turned under
       let base = mid - up * simd_dot(mid - box.lo, up)
       let n = simd_normalize(hit.normal)
-      let facing = flat(eye - hit.point, up: up, fallback: front)
+      let facing = flat(eye - hit.point,
+                        up: up,
+                        fallback: front)
 
       switch asset.placement
       {
@@ -341,17 +413,23 @@ extension Kraken
           let turn = turn(from: canonical, to: simd_double3x3(columns: (side, upward, n)))
           return translation(hit.point) * turn * translation(-back) * conformed
         case .surface:
-          let ahead = flat(facing, up: n, fallback: simd_cross(SIMD3(1, 0, 0), n))
+          let ahead = flat(facing,
+                           up: n,
+                           fallback: simd_cross(SIMD3(1, 0, 0), n))
           let side = simd_cross(n, ahead)
           let turn = turn(from: canonical, to: simd_double3x3(columns: (side, n, ahead)))
           return translation(hit.point) * turn * translation(-base) * conformed
         case .floor:
           var point = hit.point
-          var ahead = snapped(facing, up: up, base: front)
+          var ahead = snapped(facing,
+                              up: up,
+                              base: front)
           if simd_dot(n, up) < 0.6, !hit.path.isEmpty
           {
             // dropped on a wall it backs onto the wall facing out, standing on the floor below
-            ahead = flat(n, up: up, fallback: facing)
+            ahead = flat(n,
+                         up: up,
+                         fallback: facing)
             let depth = simd_dot(box.hi - box.lo, SIMD3(abs(front.x), abs(front.y), abs(front.z)))
             point = hit.point + ahead * depth * 0.52
             if let floor = below(point + up * simd_dot(box.hi - box.lo, up) * 0.01) { point = floor.point }
@@ -370,7 +448,8 @@ extension Kraken
 extension Kraken.SceneEdit
 {
   /// `file` as an asset path from the layer `from`, relative when they share a folder above them
-  nonisolated static func assetPath(_ file: String, from layer: SdfLayerHandle) -> String
+  nonisolated static func assetPath(_ file: String,
+                                    from layer: SdfLayerHandle) -> String
   {
     // the app folder changes with every install, so the bundled library goes through the search path
     if let portable = Kraken.StageManager.libraryPath(file) { return portable }
@@ -378,7 +457,10 @@ extension Kraken.SceneEdit
     let home = URL(fileURLWithPath: Kraken.Authoring.identifier(layer)).deletingLastPathComponent().standardizedFileURL.pathComponents
     let target = URL(fileURLWithPath: file).standardizedFileURL.pathComponents
     var shared = 0
-    while shared < home.count, shared < target.count, home[shared] == target[shared] { shared += 1 }
+    while shared < home.count, shared < target.count, home[shared] == target[shared]
+    {
+      shared += 1
+    }
 
     // only the root in common, an absolute path reads better
     guard shared > 1 else { return file }
@@ -388,10 +470,15 @@ extension Kraken.SceneEdit
   }
 
   /// a new prim in the department layer referencing `asset`, placed at `world`, giving its path
-  nonisolated static func placeAsset(_ stage: UsdStage, _ asset: Kraken.LibraryAsset, world: simd_double4x4) -> String
+  nonisolated static func placeAsset(_ stage: UsdStage,
+                                     _ asset: Kraken.LibraryAsset,
+                                     world: simd_double4x4) -> String
   {
     let home = stage.GetDefaultPrim()
-    let nested = home.isValid && home.isA(.xformable) && !home.isInstance && !home.IsInstanceProxy()
+    let nested = home.isValid
+      && home.isA(.xformable)
+      && !home.isInstance
+      && !home.IsInstanceProxy()
     let parent: Pixar.SdfPath = nested ? home.GetPath() : Sdf.Path.absoluteRootPath()
     let path = uniqueChild(stage, parent, asset.primName)
 
@@ -417,13 +504,16 @@ extension Kraken.SceneEdit
       // the placement replaces whatever transform the asset's root carries
       let xformable = Pixar.UsdGeomXformable(prim)
       _ = xformable.ClearXformOpOrder()
-      _ = xformable.addXformOp(type: .transform, precision: .double).Set(matrix(Kraken.Layout.array(local)), Pixar.UsdTimeCode.Default())
+      _ = xformable.addXformOp(type: .transform,
+                               precision: .double).Set(matrix(Kraken.Layout.array(local)), Pixar.UsdTimeCode.Default())
       return path.string
     }
   }
 
   /// a prim's bounds in its own space, min then max, nil when it draws nothing
-  nonisolated static func localBounds(_ stage: UsdStage, _ path: String, _ time: Double) -> [Double]?
+  nonisolated static func localBounds(_ stage: UsdStage,
+                                      _ path: String,
+                                      _ time: Double) -> [Double]?
   {
     guard let prim = prim(stage, path) else { return nil }
     var cache = bboxCache(Pixar.UsdTimeCode(time))
@@ -437,7 +527,10 @@ extension Kraken.SceneEdit
   }
 
   /// moves a placed asset to `world`
-  nonisolated static func movePlaced(_ stage: UsdStage, _ path: String, world: simd_double4x4, _ time: Double)
+  nonisolated static func movePlaced(_ stage: UsdStage,
+                                     _ path: String,
+                                     world: simd_double4x4,
+                                     _ time: Double)
   {
     guard let placed = transform(stage, path, time) else { return }
     setTransform(stage, path, Kraken.Layout.array(Kraken.Layout.matrix(placed.parent).inverse * world))
@@ -450,7 +543,8 @@ extension Kraken.SceneEdit
   }
 
   /// the material for `asset` in the scene, a prim in the looks scope referencing it, made when not there yet
-  nonisolated static func referenceMaterial(_ stage: UsdStage, _ asset: Kraken.LibraryAsset) -> String
+  nonisolated static func referenceMaterial(_ stage: UsdStage,
+                                            _ asset: Kraken.LibraryAsset) -> String
   {
     let home = stage.GetDefaultPrim()
     let owner: Pixar.SdfPath = home.isValid && !home.isInstance ? home.GetPath() : Sdf.Path.absoluteRootPath()
@@ -471,7 +565,8 @@ extension Kraken.SceneEdit
   }
 
   /// removes the bindings a drop authored at and below `path` from the department layer so variants can switch the look again
-  nonisolated static func clearBindings(_ stage: UsdStage, under path: String)
+  nonisolated static func clearBindings(_ stage: UsdStage,
+                                        under path: String)
   {
     guard let root = prim(stage, path), !root.IsInstanceProxy() else { return }
     let name = Tf.Token("material:binding")
@@ -490,16 +585,24 @@ extension Kraken.SceneEdit
   }
 
   /// puts a dropped material on what it hit, the matching shading variant if there is one, else the material bound over the prim or its instance
-  nonisolated static func applyMaterial(_ stage: UsdStage, _ asset: Kraken.LibraryAsset, to hitPath: String) -> String
+  nonisolated static func applyMaterial(_ stage: UsdStage,
+                                        _ asset: Kraken.LibraryAsset,
+                                        to hitPath: String) -> String
   {
     let object = object(for: hitPath, stage)
-    let keys: Set<String> = [lookKey(asset.primName), lookKey(asset.name)]
+    let keys: Set<String> = [
+      lookKey(asset.primName),
+      lookKey(asset.name),
+    ]
     for set in variantSets(stage, object) where Kraken.AssetScan.shadingSet(set.name)
     {
       if let variant = set.variants.first(where: { keys.contains(lookKey($0)) })
       {
         clearBindings(stage, under: object)
-        selectVariant(stage, object, set: set.name, variant: variant)
+        selectVariant(stage,
+                      object,
+                      set: set.name,
+                      variant: variant)
         return "\(object.split(separator: "/").last ?? "") \(set.name) set to \(variant)"
       }
     }
@@ -515,7 +618,8 @@ extension Kraken.SceneEdit
 
       // a binding an earlier drop put over the whole instance would still win over the part's own
       var bound = root
-      Kraken.Authoring.inDepartment(stage, for: root.GetPath()) { _ = bound.RemoveProperty(Tf.Token("material:binding")) }
+      Kraken.Authoring.inDepartment(stage,
+                                    for: root.GetPath()) { _ = bound.RemoveProperty(Tf.Token("material:binding")) }
     }
     let target = prim(stage, hitPath).map { $0.IsInstanceProxy() ? instance : hitPath } ?? instance
     let bound = Kraken.Authoring.edit(stage, target)
@@ -563,7 +667,8 @@ extension Kraken
     private var began = false
     weak var view: LayoutView?
 
-    init(layout: Layout, asset: LibraryAsset?)
+    init(layout: Layout,
+         asset: LibraryAsset?)
     {
       self.layout = layout
       self.asset = asset
@@ -589,19 +694,25 @@ extension Kraken
     }
 
     /// follows the pointer, at `point` in the viewport's top down coordinates
-    func move(to point: CGPoint, in view: LayoutView)
+    func move(to point: CGPoint,
+              in view: LayoutView)
     {
       self.point = point
       self.view = view
       guard began, let asset, let camera = view.camera else { return }
       let ray = camera.ray(point)
       let eye = camera.eye
-      let zUp = layout.isZUp, units = layout.metersPerUnit, time = layout.hydra.currentTimeCode
+      let zUp = layout.isZUp
+      let units = layout.metersPerUnit
+      let time = layout.hydra.currentTimeCode
       let shared = shared
       writer.submit(layout.hydra)
-      { stage in
+      { [weak self] stage in
         guard let raycast = shared.raycast else { return }
-        let hit = raycast.cast(stage, ray.origin, ray.direction, excluding: shared.path)
+        let hit = raycast.cast(stage,
+                               ray.origin,
+                               ray.direction,
+                               excluding: shared.path)
         var world: simd_double4x4?
         var created: String?
         var sized = asset
@@ -619,10 +730,20 @@ extension Kraken
             sized.bounds = measured
           }
 
-          let m = AssetPlace.matrix(sized, hit: hit, eye: eye, zUp: zUp, metersPerUnit: units)
+          let m = AssetPlace.matrix(sized,
+                                    hit: hit,
+                                    eye: eye,
+                                    zUp: zUp,
+                                    metersPerUnit: units)
           { p in raycast.cast(stage, p, -raycast.up, excluding: shared.path, ground: true) }
           world = m
-          if let path = shared.path { SceneEdit.movePlaced(stage, path, world: m, time) }
+          if let path = shared.path
+          {
+            SceneEdit.movePlaced(stage,
+                                 path,
+                                 world: m,
+                                 time)
+          }
           else
           {
             let path = SceneEdit.placeAsset(stage, asset, world: m)
@@ -631,7 +752,7 @@ extension Kraken
           }
         }
 
-        nonisolated(unsafe) let placed = world
+        let placed = world
         let bounds = sized.bounds
         DispatchQueue.main.async
         { [weak self] in
@@ -639,8 +760,8 @@ extension Kraken
           self.hit = hit
           self.placed = placed
           if bounds.count == 6 { self.asset?.bounds = bounds }
-          if created != nil { self.layout.primsChanged() }
-          self.caption = self.describe(hit)
+          if created != nil { layout.primsChanged() }
+          caption = describe(hit)
           self.view?.invalidate()
         }
       }
@@ -665,7 +786,8 @@ extension Kraken
     /// lands the asset where it is now
     func drop()
     {
-      guard let asset, began, !finished else
+      guard let asset, began, !finished
+      else
       {
         cancel()
         return
@@ -682,7 +804,8 @@ extension Kraken
             let path = shared.path
             DispatchQueue.main.async
             {
-              guard let path else
+              guard let path
+              else
               {
                 layout.status = "Nothing under the pointer to place \(asset.name) on"
                 return
@@ -694,7 +817,8 @@ extension Kraken
             }
           }
         case .material:
-          guard let target = hit?.path, !target.isEmpty else
+          guard let target = hit?.path, !target.isEmpty
+          else
           {
             layout.status = "Drop \(asset.name) on an object"
             return
@@ -755,7 +879,8 @@ extension Kraken.Layout
     guard let view = viewport else { return }
     if asset.kind == .material
     {
-      guard let target = active else
+      guard let target = active
+      else
       {
         status = "Select an object to put \(asset.name) on"
         return

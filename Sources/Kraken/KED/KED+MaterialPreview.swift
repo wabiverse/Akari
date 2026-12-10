@@ -73,7 +73,11 @@ extension Kraken
     {
       self.host = host
       var settings = RenderSettings(quality: .high)
-      settings.features.subtract([.dynamicResolution, .lightProbes, .volumetrics, .hardwareRayTracing])
+      settings.features.subtract([
+        .dynamicResolution,
+        .lightProbes,
+        .volumetrics,
+      ])
       settings.upscaler = .taaResolve
       nonisolated(unsafe) let engine = Akari.RenderEngine(settings: settings)
       self.engine = engine
@@ -86,7 +90,9 @@ extension Kraken
         engine.adoptColorManagement(of: stage)
         let hydra = withAkariRenderer(engine)
         {
-          Hydra.RenderEngine(stage: stage, rendererPluginId: Tf.Token(Akari.rendererPluginId), sharing: host)
+          Hydra.RenderEngine(stage: stage,
+                             rendererPluginId: Tf.Token(Akari.rendererPluginId),
+                             sharing: host)
         }
 
         Self.frame(hydra)
@@ -160,11 +166,18 @@ extension Kraken
       let backdrop = Sdf.Path(root).AppendChild(Tf.Token("Backdrop"))
       _ = UsdGeom.Xform.define(stage, path: backdrop)
       let squares = PreviewShape.backdrop()
-      for (name, mesh, albedo) in [("Light", squares.light, Float(0.6)), ("Dark", squares.dark, Float(0.2))]
+      for (name, mesh, albedo) in [
+        ("Light", squares.light, Float(0.6)),
+        ("Dark", squares.dark, Float(0.2)),
+      ]
       {
         let path = backdrop.AppendChild(Tf.Token(name))
-        let prim = define(mesh, at: path, on: stage)
-        _ = UsdShade.MaterialBindingAPI.apply(prim).bind(matte(albedo, at: path.AppendChild(Tf.Token("Material")), on: stage))
+        let prim = define(mesh,
+                          at: path,
+                          on: stage)
+        _ = UsdShade.MaterialBindingAPI.apply(prim).bind(matte(albedo,
+                                                               at: path.AppendChild(Tf.Token("Material")),
+                                                               on: stage))
       }
 
       author(shape, on: stage)
@@ -172,7 +185,9 @@ extension Kraken
     }
 
     /// a rough, plain colored surface for the backdrop.
-    private nonisolated static func matte(_ albedo: Float, at path: Pixar.SdfPath, on stage: UsdStage) -> UsdShade.Material
+    private nonisolated static func matte(_ albedo: Float,
+                                          at path: Pixar.SdfPath,
+                                          on stage: UsdStage) -> UsdShade.Material
     {
       let material = UsdShade.Material.define(stage, path: path)
       var shader = UsdShade.Shader.define(stage, path: path.AppendChild(Tf.Token("PxrSurface")))
@@ -180,11 +195,14 @@ extension Kraken
       shader.createInput(for: .diffuseColor, type: .color3f).set(Pixar.GfVec3f(albedo, albedo, albedo))
       shader.createInput(for: .specularFaceColor, type: .color3f).set(Pixar.GfVec3f(0, 0, 0))
       shader.createInput(for: .specularRoughness, type: .float).set(Float(1))
-      material.createSurfaceOutput(renderContext: .riRenderContext).connectTo(source: shader.createOutput(for: .out, type: .token))
+      material.createSurfaceOutput(renderContext: .riRenderContext).connectTo(source: shader.createOutput(for: .out,
+                                                                                                          type: .token))
       return material
     }
 
-    private nonisolated static func define(_ m: PreviewShape.Mesh, at path: Pixar.SdfPath, on stage: UsdStage) -> UsdPrim
+    private nonisolated static func define(_ m: PreviewShape.Mesh,
+                                           at path: Pixar.SdfPath,
+                                           on stage: UsdStage) -> UsdPrim
     {
       let any = Pixar.VtValue()
       let time = Pixar.UsdTimeCode.Default()
@@ -204,7 +222,8 @@ extension Kraken
     }
 
     /// puts `shape` in place of the one shown, bound to the previewed material.
-    private nonisolated static func author(_ shape: PreviewShape, on stage: UsdStage)
+    private nonisolated static func author(_ shape: PreviewShape,
+                                           on stage: UsdStage)
     {
       let base = Sdf.Path(shapePath)
       _ = stage.RemovePrim(base)
@@ -219,7 +238,9 @@ extension Kraken
         switch part
         {
           case let .mesh(m):
-            prim = define(m, at: path, on: stage)
+            prim = define(m,
+                          at: path,
+                          on: stage)
           case let .curves(c):
             var curves = UsdGeom.BasisCurves.define(stage, path: path)
             _ = curves.CreateTypeAttr(any, false).Set(Tf.Token.linear, time)
@@ -265,7 +286,8 @@ extension Kraken
     var body: some View
     {
       // the shape buttons centered between the preview and the panel's edge.
-      let gap = 13.0, side = Double(Properties.width - 30 - 26) - gap
+      let gap = 13.0
+      let side = Double(Properties.width - 30 - 26) - gap
       return HStack(alignment: .top, spacing: Int(gap))
       {
         if let hydra = preview.hydra
@@ -286,7 +308,9 @@ extension Kraken
         {
           ForEach(PreviewShape.allCases, id: \.self)
           { shape in
-            SymbolIcon(Self.symbol(shape), size: 11, white: preview.shape == shape ? 1 : 0.76)
+            SymbolIcon(Self.symbol(shape),
+                       size: 11,
+                       white: preview.shape == shape ? 1 : 0.76)
               .frame(width: 26, height: 22)
               .background(RoundedRectangle(cornerRadius: 4).fill(preview.shape == shape ? Properties.accent : Properties.field))
               .onTapGesture { preview.show(shape) }
