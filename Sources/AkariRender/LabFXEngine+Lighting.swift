@@ -66,7 +66,8 @@ extension Akari.LabFXEngine
 
     // the stage dome and sun hand over to the procedural sunset and then the moon as sun height goes down
     let sunHeight = effectiveSunHeight(light)
-    environment.domeWeight = authoredSunDirection == nil || !light.overridesStageSun ? 1 : Akari.Math.smoothstep(0.05, 0.3, sunHeight)
+    environment.domeWeight = authoredSunDirection == nil
+      || !light.overridesStageSun ? 1 : Akari.Math.smoothstep(0.05, 0.3, sunHeight)
     setFloat(.sunHeight, sunHeight)
     setFloat(.sunAzimuth, light.sunAzimuth)
 
@@ -78,18 +79,36 @@ extension Akari.LabFXEngine
     }
 
     let sun = worldSpaceSunDirection(light)
-    setVector(.sunDirection, SIMD4(sun.x, sun.y, sun.z, effectiveSunAngle(light) * 0.5))
+    setVector(.sunDirection, SIMD4(sun.x,
+                                   sun.y,
+                                   sun.z,
+                                   effectiveSunAngle(light) * 0.5))
     setVector(.sunIrradiance, SIMD4(sunIrradiance(light, iblEnabled: iblEnabled), 0))
     setVector(.skyDisk, skyDisk(light, iblEnabled: iblEnabled))
 
     applyAtmosphere(sun: sun)
     applyVolumes(sun: sun)
     applyTransparency(projection: projection, view: view)
-    applyWaterCaustics(sun: sun, sunAngle: effectiveSunAngle(light) * 0.5, view: view, projection: projection, rendered: shading == .rendered)
+
+    // a scene with no water and no planet resolves through the shader that leaves their code out, the pixels come out the same
+    let lean = water == nil && atmosphere.planet == nil
+    if lean != resolveIsLean
+    {
+      runtime.setPassShader(Pass.resolve.rawValue, lean ? Akari.RenderGraph.DeferredShadeShader.leanName : nil)
+      resolveIsLean = lean
+    }
+
+    applyWaterCaustics(sun: sun,
+                       sunAngle: effectiveSunAngle(light) * 0.5,
+                       view: view,
+                       projection: projection,
+                       rendered: shading == .rendered)
 
     // the viewport traces caustics toward the gliding shadow sun so they move with the shadows, final renders use their own time's sun
     let causticSun = shadows.glidesSun ? shadowAtlas.sunMotion.smoothDirection : sun
-    applyGlassShadow(sun: causticSun, sunAngle: effectiveSunAngle(light) * 0.5, castsShadows: shadowsEnabled && shadows.ready)
+    applyGlassShadow(sun: causticSun,
+                     sunAngle: effectiveSunAngle(light) * 0.5,
+                     castsShadows: shadowsEnabled && shadows.ready)
 
     setFloat(.shadowEnabled, shadowsEnabled && shadows.ready ? 1 : 0)
     setFloat(.zUp, stageIsZUp ? 1 : 0)
@@ -116,8 +135,22 @@ extension Akari.LabFXEngine
 
     uploadPointLights()
 
-    setVector(.viewShading, SIMD4(Float(3 - shading.rawValue), 0.05, 0, 0))
-    setVector(.viewGrid, SIMD4(grid ? 1 : 0, 1 / max(stageMetersPerUnit, 1e-6), 0, 0))
+    // a light hidden from refraction is gone from the mirrors seen through glass, the dome's own sun goes with the dome
+    let domeThroughGlass: Float = dome?.refractionVisible == false ? 0 : 1
+    let sunThroughGlass: Float = environment.distantSun == nil ? domeThroughGlass : environment.distantSunRefractionVisible ? 1 : 0
+    setVector(.throughGlass, SIMD4(pointLights.lit.contains { !$0.refractionVisible } ? 1 : 0,
+                                   domeThroughGlass,
+                                   sunThroughGlass,
+                                   0))
+
+    setVector(.viewShading, SIMD4(Float(3 - shading.rawValue),
+                                  0.05,
+                                  0,
+                                  0))
+    setVector(.viewGrid, SIMD4(grid ? 1 : 0,
+                               1 / max(stageMetersPerUnit, 1e-6),
+                               0,
+                               0))
 
     // the grid draws over the final image with the unjittered camera so its lines hold still
     setMatrix(.gridInvProj, (gridProjection ?? projection).inverse())
@@ -128,14 +161,20 @@ extension Akari.LabFXEngine
     if shading == .materialPreview
     {
       let key = view.simd.inverse * SIMD4(simd_normalize(SIMD3<Float>(-0.45, 0.65, 0.6)), 0)
-      setVector(.sunDirection, SIMD4(key.x, key.y, key.z, light.sunAngle * 0.5))
+      setVector(.sunDirection, SIMD4(key.x,
+                                     key.y,
+                                     key.z,
+                                     light.sunAngle * 0.5))
       setVector(.sunIrradiance, SIMD4(2.5, 2.5, 2.5, 0))
       setFloat(.pointLightCount, 0)
     }
   }
 
-  /// texels per light, six for every light then a glowing mesh's outline points
-  static let pointLightTexels = 6 + Akari.Lux.PointLight.maxOutlinePoints
+  /// texels per light, six for every light then a glowing mesh's outline points, then three of usdlux shaping
+  static let pointLightTexels = shapingTexel + 3
+
+  /// where a light's shaping starts, its axis and focus, its focus tint and cutoff, then where its soft edge starts
+  static let shapingTexel = 6 + Akari.Lux.PointLight.maxOutlinePoints
 
   /// uploads every lit point light for the lighting pass, a row of texels per light
   private func uploadPointLights()
@@ -144,11 +183,21 @@ extension Akari.LabFXEngine
     {
       gl.genTextures(count: 1, textures: &pointLights.texture)
       gl.bindTexture(target: GL_TEXTURE_2D, texture: pointLights.texture)
-      gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_MIN_FILTER, param: GLint(GL_NEAREST))
-      gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_MAG_FILTER, param: GLint(GL_NEAREST))
-      gl.texImage2D(target: GL_TEXTURE_2D, level: 0, internalFormat: GL_RGBA32F,
-                    width: GLsizei(Self.pointLightTexels), height: GLsizei(Self.maxPointLights), border: 0,
-                    format: GL_RGBA, type: GL_FLOAT, pixels: nil)
+      gl.texParameter(target: GL_TEXTURE_2D,
+                      pname: GL_TEXTURE_MIN_FILTER,
+                      param: GLint(GL_NEAREST))
+      gl.texParameter(target: GL_TEXTURE_2D,
+                      pname: GL_TEXTURE_MAG_FILTER,
+                      param: GLint(GL_NEAREST))
+      gl.texImage2D(target: GL_TEXTURE_2D,
+                    level: 0,
+                    internalFormat: GL_RGBA32F,
+                    width: GLsizei(Self.pointLightTexels),
+                    height: GLsizei(Self.maxPointLights),
+                    border: 0,
+                    format: GL_RGBA,
+                    type: GL_FLOAT,
+                    pixels: nil)
     }
 
     guard pointLights.texture != 0 else { return }
@@ -162,24 +211,64 @@ extension Akari.LabFXEngine
       let shape = light.halfWidth != .zero ? SIMD4(light.halfWidth, outline.isEmpty ? -1 : -2) : SIMD4(light.halfAxis, light.tubeRadius)
       let points: [Float] = outline.flatMap { [$0.x, $0.y, $0.z, 0] }
       let padding = [Float](repeating: 0, count: (Akari.Lux.PointLight.maxOutlinePoints - outline.count) * 4)
-      let shapeTexels: [Float] = [shape.x, shape.y, shape.z, shape.w,
-                                  light.halfHeight.x, light.halfHeight.y, light.halfHeight.z, light.moved,
-                                  light.cameraVisible ? 1 : 0, Float(outline.count), light.twoSided ? 1 : 0, 0]
+      let shapeTexels: [Float] = [
+        shape.x,
+        shape.y,
+        shape.z,
+        shape.w,
+        light.halfHeight.x,
+        light.halfHeight.y,
+        light.halfHeight.z,
+        light.moved,
+        light.cameraVisible ? 1 : 0,
+        Float(outline.count),
+        light.twoSided ? 1 : 0,
+        light.refractionVisible ? 0 : 1,
+      ]
 
-      let head: [Float] = [light.position.x, light.position.y, light.position.z, light.intensity,
-                           light.color.x, light.color.y, light.color.z, light.radius,
-                           light.diffuse, light.specular,
-                           shadowed ? shadowAtlas.lodBias(slot: slot) : 0,
-                           shadowed && shadowAtlas.mainSlots.contains(slot) ? 1 : 0]
-      return head + shapeTexels + points + padding
+      let head: [Float] = [
+        light.position.x,
+        light.position.y,
+        light.position.z,
+        light.intensity,
+        light.color.x,
+        light.color.y,
+        light.color.z,
+        light.radius,
+        light.diffuse,
+        light.specular,
+        shadowed ? shadowAtlas.lodBias(slot: slot) : 0,
+        shadowed && shadowAtlas.mainSlots.contains(slot) ? 1 : 0,
+      ]
+      let shaping: [Float] = [
+        light.axis.x,
+        light.axis.y,
+        light.axis.z,
+        light.axisFocus,
+        light.focusTint.x,
+        light.focusTint.y,
+        light.focusTint.z,
+        light.coneCutoff,
+        light.coneSmoothStart,
+        light.shadowColor.x,
+        light.shadowColor.y,
+        light.shadowColor.z,
+      ]
+      return head + shapeTexels + points + padding + shaping
     }
 
     if !texels.isEmpty
     {
       gl.bindTexture(target: GL_TEXTURE_2D, texture: pointLights.texture)
-      gl.texSubImage2D(target: GL_TEXTURE_2D, level: 0, xOffset: 0, yOffset: 0,
-                       width: GLsizei(Self.pointLightTexels), height: GLsizei(pointLights.lit.count),
-                       format: GL_RGBA, type: GL_FLOAT, pixels: texels)
+      gl.texSubImage2D(target: GL_TEXTURE_2D,
+                       level: 0,
+                       xOffset: 0,
+                       yOffset: 0,
+                       width: GLsizei(Self.pointLightTexels),
+                       height: GLsizei(pointLights.lit.count),
+                       format: GL_RGBA,
+                       type: GL_FLOAT,
+                       pixels: texels)
     }
 
     setSampler(.pointLightData, pointLights.texture)
@@ -208,12 +297,27 @@ extension Akari.LabFXEngine
         for (index, name) in names.enumerated()
         {
           gl.bindTexture(target: GL_TEXTURE_2D, texture: name)
-          gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_MIN_FILTER, param: GLint(GL_LINEAR))
-          gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_MAG_FILTER, param: GLint(GL_LINEAR))
-          gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_WRAP_S, param: GLint(GL_CLAMP_TO_EDGE))
-          gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_WRAP_T, param: GLint(GL_CLAMP_TO_EDGE))
-          gl.texImage2D(target: GL_TEXTURE_2D, level: 0, internalFormat: GL_RGBA32F, width: GLsizei(n), height: GLsizei(n),
-                        border: 0, format: GL_RGBA, type: GL_FLOAT, pixels: bytes.baseAddress! + index * n * n * 4 * MemoryLayout<Float>.size)
+          gl.texParameter(target: GL_TEXTURE_2D,
+                          pname: GL_TEXTURE_MIN_FILTER,
+                          param: GLint(GL_LINEAR))
+          gl.texParameter(target: GL_TEXTURE_2D,
+                          pname: GL_TEXTURE_MAG_FILTER,
+                          param: GLint(GL_LINEAR))
+          gl.texParameter(target: GL_TEXTURE_2D,
+                          pname: GL_TEXTURE_WRAP_S,
+                          param: GLint(GL_CLAMP_TO_EDGE))
+          gl.texParameter(target: GL_TEXTURE_2D,
+                          pname: GL_TEXTURE_WRAP_T,
+                          param: GLint(GL_CLAMP_TO_EDGE))
+          gl.texImage2D(target: GL_TEXTURE_2D,
+                        level: 0,
+                        internalFormat: GL_RGBA32F,
+                        width: GLsizei(n),
+                        height: GLsizei(n),
+                        border: 0,
+                        format: GL_RGBA,
+                        type: GL_FLOAT,
+                        pixels: bytes.baseAddress! + index * n * n * 4 * MemoryLayout<Float>.size)
         }
       }
 

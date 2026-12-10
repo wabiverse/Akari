@@ -38,7 +38,6 @@
  *  . x x x . o o o . x x x . : : : .    o  x  o    . : : : .
  * ----------------------------------------------------------------- */
 
-
 import AkariCore
 
 extension Akari.RenderGraph
@@ -65,6 +64,7 @@ extension Akari.RenderGraph
       Uniforms.taa
       Uniforms.ssr
       Uniforms.halfScale
+      Uniforms.taaJitter
     }
 
     let fragmentGLSL = #"""
@@ -133,7 +133,7 @@ extension Akari.RenderGraph
 
         // with little history to lean on, the neighbourhood's average stands in for the lone noisy sample
         current = mix(current, mean, (offscreen || revealed) ? 1.0 : 0.25 * settle);
-        float alpha = (u_taa.y > 0.5 || u_ssr.w > 0.5 || offscreen || revealed) ? 1.0 : max(clamp(u_taa.z, 0.05, 0.1), max(0.12 * settle, 0.2 * carried));
+        float alpha = (u_taa.y > 0.5 || u_ssr.w > 0.5 || offscreen || revealed) ? 1.0 : max(max(clamp(u_taa.z, 0.05, 0.1), u_taaJitter.z), max(0.12 * settle, 0.2 * carried));
         o_ssrAccum_texture = mix(history, current, alpha);
       }
       """#
@@ -217,7 +217,7 @@ extension Akari.RenderGraph
             current = mix(current, mean, (offscreen || revealed) ? 1.0 : 0.25 * settle);
 
             // the main resolve shortens its history whenever the camera moves, but reflections follow their own motion here so they keep ten frames
-            float alpha = (u_taa.y > 0.5 || u_ssr.w > 0.5 || offscreen || revealed) ? 1.0 : max(clamp(u_taa.z, 0.05, 0.1), max(0.12 * settle, 0.2 * carried));
+            float alpha = (u_taa.y > 0.5 || u_ssr.w > 0.5 || offscreen || revealed) ? 1.0 : max(max(clamp(u_taa.z, 0.05, 0.1), u_taaJitter.z), max(0.12 * settle, 0.2 * carried));
             o_ssrAccum_texture = mix(history, current, alpha);
           }
         }

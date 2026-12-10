@@ -68,13 +68,17 @@ extension Akari.RenderGraph
 
     var stages: [Stage]
     {
-      Stage(.vertex, glsl: vertexGLSL, msl: vertexMSL)
+      Stage(.vertex,
+            glsl: vertexGLSL,
+            msl: vertexMSL)
       {
         Attribute<SIMD3<Float>>("a_position", .position)
         Attribute<SIMD4<Float>>("a_color", .color)
         Attribute<SIMD2<Float>>("a_uv", .texcoord)
       }
-      Stage(.fragment, glsl: fragmentGLSL, msl: fragmentMSL)
+      Stage(.fragment,
+            glsl: fragmentGLSL,
+            msl: fragmentMSL)
     }
 
     let vertexGLSL = #"""
@@ -99,9 +103,13 @@ extension Akari.RenderGraph
       """#
 
     let fragmentGLSL = #"""
+      \#(ShaderLibrary.atlasPlaceGLSL)
+
       void main()
       {
-        vec4 mat = texture(u_material_atlas, var.uv);
+        vec2 atlasScale;
+        vec2 auv = atlasPlace(var.uv, atlasScale);
+        vec4 mat = textureGrad(u_material_atlas, auv, dFdx(var.uv) * atlasScale, dFdy(var.uv) * atlasScale);
         int row = int(-var.uv.x + 0.5) - 1;
         if (row >= 0)
         {
@@ -142,9 +150,13 @@ extension Akari.RenderGraph
       """#
 
     let fragmentMSL = #"""
+      \#(ShaderLibrary.atlasPlaceMSL)
+
       //@main
       {
-        float4 mat = texture(u_material_atlas, var.uv);
+        float2 atlasScale;
+        float2 auv = atlasPlace(var.uv, u_materialConstants, atlasScale);
+        float4 mat = u_material_atlas.sample(u_material_atlas_smp, auv, gradient2d(dfdx(var.uv) * atlasScale, dfdy(var.uv) * atlasScale));
         int row = int(-var.uv.x + 0.5) - 1;
         if (row >= 0)
         {

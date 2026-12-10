@@ -289,6 +289,7 @@ extension Akari.RenderGraph
 
     let fragmentMSL = #"""
       \#(ShaderLibrary.cameraMSL)
+      \#(ShaderLibrary.lightShapingMSL)
       constexpr constant float PI = 3.14159265358979;
 
       float phaseHG(float cosTheta, float g)
@@ -442,7 +443,8 @@ extension Akari.RenderGraph
             // a light kept from the camera lights the fog around it, but not the hot core that reads as its shape.
             float shown = u_pointLightData.read(uint2(5, i)).x > 0.5 ? 1.0
                         : smoothstep(2.0 * colorRadius.w, 2.0 * colorRadius.w + max(3.0 * colorRadius.w, 0.6), d);
-            light += shown * colorRadius.xyz * posIntensity.w * PI * rSqr * falloff
+            light += shown * colorRadius.xyz * lightShaping(u_pointLightData, i, -toCenter / max(length(toCenter), 1e-6))
+                   * posIntensity.w * PI * rSqr * falloff
 
                    // a strong forward lobe for the rims and shafts toward the light, a little back scatter.
                    * mix(phaseHG(dot(toLight / max(d, 1e-6), rayDir), u_volume.y), phaseHG(dot(toLight / max(d, 1e-6), rayDir), -0.3), 0.2)

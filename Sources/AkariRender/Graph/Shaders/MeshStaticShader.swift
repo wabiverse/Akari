@@ -47,7 +47,10 @@ extension Akari.RenderGraph
   {
     var layer: MeshLayer = .front
 
-    var name: String { layer == .back ? "mesh-static-back" : "mesh-static" }
+    var name: String
+    {
+      layer == .back ? "mesh-static-back" : "mesh-static"
+    }
 
     var uniforms: [Declaration]
     {
@@ -81,7 +84,9 @@ extension Akari.RenderGraph
 
     var stages: [Stage]
     {
-      Stage(.vertex, glsl: vertexGLSL, msl: vertexMSL)
+      Stage(.vertex,
+            glsl: vertexGLSL,
+            msl: vertexMSL)
       {
         Attribute<SIMD4<Float>>("a_position", .position)
         Attribute<SIMD4<Float>>("a_color", .color)
@@ -89,7 +94,9 @@ extension Akari.RenderGraph
         Attribute<SIMD2<Float>>("a_uv", .texcoord)
         Attribute<SIMD4<Float>>("a_tangent", .tangent)
       }
-      Stage(.fragment, glsl: layer == .back ? ShaderLibrary.metalOnly : fragmentGLSL, msl: fragmentMSL)
+      Stage(.fragment,
+            glsl: layer == .back ? ShaderLibrary.metalOnly : fragmentGLSL,
+            msl: fragmentMSL)
     }
 
     let vertexGLSL = #"""
@@ -132,6 +139,8 @@ extension Akari.RenderGraph
       """#
 
     let fragmentGLSL = #"""
+      \#(ShaderLibrary.atlasPlaceGLSL)
+
       void main()
       {
         vec3 posWorld = (u_eyeToWorld * vec4(var.posEye, 1.0)).xyz;
@@ -142,13 +151,28 @@ extension Akari.RenderGraph
         vec2 duv1 = dFdx(var.uv);
         vec2 duv2 = dFdy(var.uv);
 
-        vec4 mat = texture(u_material_atlas, var.uv);
+        // samples the atlas with the packed uv derivatives so mip levels stay smooth across texture seams
+        vec2 atlasScale;
+        vec2 auv = atlasPlace(var.uv, atlasScale);
+        vec2 adx = duv1 * atlasScale;
+        vec2 ady = duv2 * atlasScale;
+
+        vec4 mat = textureGrad(u_material_atlas, auv, adx, ady);
 
         // an untextured material keeps its constants row in the uv and reads that instead of the atlas
         int row = int(-var.uv.x + 0.5) - 1;
 
         // a textured material keeps its facing reflectance in the normal map's alpha, a constant one in its row
-        vec3 specular = vec3(texture(u_normal_atlas, var.uv).a);
+        vec4 normalTexel = textureGrad(u_normal_atlas, auv, adx, ady);
+        vec3 specular = vec3(normalTexel.a);
+
+        // the color map alpha holds the coat code
+        vec4 colorTexel = textureGrad(u_color_atlas, auv, adx, ady);
+        float coat = colorTexel.a;
+
+        // the normal map blue holds the film code in steps of eight
+        vec3 tc = normalTexel.rgb;
+        float filmCode = tc.z * 255.0;
         vec4 c0 = vec4(0.0), c2 = vec4(0.0);
         if (row >= 0)
         {
@@ -160,15 +184,18 @@ extension Akari.RenderGraph
           c2 = texelFetch(u_materialConstants, ivec2(base + 2, line), 0);
           vec4 c3 = texelFetch(u_materialConstants, ivec2(base + 3, line), 0);
           mat = vec4(c1.r, c1.g, c0.a, c1.b);
+          coat = c1.a;
           specular = c3.rgb;
+          filmCode = c3.a;
         }
+        float film = min(floor(filmCode / 8.0 + 0.4), 31.0);
 
         // a threshold cuts out, without one opacity dithers and the temporal resolve blends it
         float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * float(frameIndex % 64)
                                                     + var.primId * vec2(17.31, 11.87), vec2(0.06711056, 0.00583715))));
         if (mat.a > 0.0 ? mat.b < mat.a : mat.b < 0.98 && mat.b <= dither) discard;
 
-        vec3 albedo = texture(u_color_atlas, var.uv).rgb;
+        vec3 albedo = colorTexel.rgb;
         if (row >= 0) albedo = c0.rgb;
 
         vec3 N = normalize(var.normalEye);
@@ -178,25 +205,27 @@ extension Akari.RenderGraph
         if (dot(Ng, var.posEye) > 0.0) Ng = -Ng;
         if (dot(N, Ng) < 0.0) N = -N;
 
-        vec3 tn = texture(u_normal_atlas, var.uv).rgb * 2.0 - 1.0;
+        // rebuilds the normal from its red and green tilt since blue holds the film code
+        vec2 tilt = clamp((tc.xy * 255.0 - 128.0) / 127.0, -1.0, 1.0);
+        vec3 tn = vec3(tilt, sqrt(max(1.0 - dot(tilt, tilt), 1e-6)));
         if (row >= 0) tn = vec3(0.0, 0.0, 1.0);
         float handedness = sign(duv1.x * duv2.y - duv2.x * duv1.y);
         vec3 T = (dp1 * duv2.y - dp2 * duv1.y) * handedness;
         vec3 B = (dp2 * duv1.x - dp1 * duv2.x) * handedness;
         T -= N * dot(N, T);
         B -= N * dot(N, B);
-        // each axis on its own, the atlas stretches a non square texture's u and v by different amounts
+        // normalizes each axis separately because the atlas can stretch u and v by different amounts
         float tt = dot(T, T), bb = dot(B, B);
         vec3 normalEye = min(tt, bb) > 1e-30 ? normalize(T * (tn.x * inversesqrt(tt)) + B * (tn.y * inversesqrt(bb)) + N * tn.z) : N;
 
-        vec4 emissive = texture(u_emissive_atlas, var.uv);
+        vec4 emissive = textureGrad(u_emissive_atlas, auv, adx, ady);
         vec3 emission = row >= 0 ? c2.rgb : emissive.rgb / max(emissive.a, 1.0 / 255.0);
 
         o_diffuse_texture = vec4(albedo, emission.b);
         o_position_texture = vec4(var.posEye, var.primId);
-        o_normal_texture = vec4(normalEye, 1.0);
+        o_normal_texture = vec4(normalEye, 1.0 + film);
         o_material_texture = vec4(mat.r, mat.g, emission.r, emission.g);
-        o_specular_texture = vec4(specular, 1.0);
+        o_specular_texture = vec4(specular, coat);
 
         vec2 motion = (var.prevClip.xy / var.prevClip.w - currClip.xy / currClip.w) * 0.5;
         o_velocity_texture = vec4(motion, 0.0, 0.0);
@@ -208,6 +237,7 @@ extension Akari.RenderGraph
       #"""
       \#(ShaderLibrary.cameraMSL)
       \#(ShaderLibrary.styleMSL)
+      \#(ShaderLibrary.atlasPlaceMSL)
 
       /// atlas slot of the streamed tile keyed by a and b, all ones when it is not resident
       inline uint ptexSlot(texture2d_array<uint> hash, uint a, uint b, int4 params)
@@ -262,13 +292,27 @@ extension Akari.RenderGraph
 
         \#(layer.keeps("o_ptexA_texture = int4(0);\n        o_ptexB_texture = int4(0);"))
 
-        float4 mat = texture(u_material_atlas, var.uv);
+        // samples the atlas with the packed uv derivatives so mip levels stay smooth across texture seams
+        float2 atlasScale;
+        float2 auv = atlasPlace(var.uv, u_materialConstants, atlasScale);
+        gradient2d atlasGrad = gradient2d(duv1 * atlasScale, duv2 * atlasScale);
+
+        float4 mat = u_material_atlas.sample(u_material_atlas_smp, auv, atlasGrad);
 
         // an untextured material keeps its constants row in the uv and reads that instead of the atlas
         int row = int(-var.uv.x + 0.5) - 1;
 
         // a textured material keeps its facing reflectance in the normal map's alpha, a constant one in its row
-        float3 specular = float3(texture(u_normal_atlas, var.uv).a);
+        float4 normalTexel = u_normal_atlas.sample(u_normal_atlas_smp, auv, atlasGrad);
+        float3 specular = float3(normalTexel.a);
+
+        // the color map alpha holds the coat code
+        float4 colorTexel = u_color_atlas.sample(u_color_atlas_smp, auv, atlasGrad);
+        float coat = colorTexel.a;
+
+        // the normal map blue holds the film code in steps of eight
+        float3 tc = normalTexel.rgb;
+        float filmCode = tc.z * 255.0;
         float4 c0 = float4(0.0), c2 = float4(0.0);
         if (row >= 0)
         {
@@ -280,8 +324,11 @@ extension Akari.RenderGraph
           c2 = u_materialConstants.read(uint2(base + 2u, line));
           float4 c3 = u_materialConstants.read(uint2(base + 3u, line));
           mat = float4(c1.r, c1.g, c0.a, c1.b);
+          coat = c1.a;
           specular = c3.rgb;
+          filmCode = c3.a;
         }
+        float film = min(floor(filmCode / 8.0 + 0.4), 31.0);
 
         // a threshold cuts out, without one opacity dithers and the temporal resolve blends it
         float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * float(frameIndex % 64)
@@ -289,24 +336,26 @@ extension Akari.RenderGraph
         float see = styleTexel(u_primStyle, var.primId, 4).y;
         if (mat.a > 0.0 ? mat.b < mat.a : mat.b < 0.98 && (see > 0.5 || mat.b <= dither)) discard_fragment();
 
-        float3 albedo = texture(u_color_atlas, var.uv).rgb;
+        float3 albedo = colorTexel.rgb;
         if (row >= 0) albedo = c0.rgb;
 
         float3 N = normalize(var.normalEye);
         \#(layer.facingMSL)
 
-        float3 tn = texture(u_normal_atlas, var.uv).rgb * 2.0 - 1.0;
+        // rebuilds the normal from its red and green tilt since blue holds the film code
+        float2 tilt = clamp((tc.xy * 255.0 - 128.0) / 127.0, -1.0, 1.0);
+        float3 tn = float3(tilt, sqrt(max(1.0 - dot(tilt, tilt), 1e-6)));
         if (row >= 0) tn = float3(0.0, 0.0, 1.0);
         float handedness = sign(duv1.x * duv2.y - duv2.x * duv1.y);
         float3 T = (dp1 * duv2.y - dp2 * duv1.y) * handedness;
         float3 B = (dp2 * duv1.x - dp1 * duv2.x) * handedness;
         T -= N * dot(N, T);
         B -= N * dot(N, B);
-        // each axis on its own, the atlas stretches a non square texture's u and v by different amounts
+        // normalizes each axis separately because the atlas can stretch u and v by different amounts
         float tt = dot(T, T), bb = dot(B, B);
         float3 normalEye = min(tt, bb) > 1e-30 ? normalize(T * (tn.x * rsqrt(tt)) + B * (tn.y * rsqrt(bb)) + N * tn.z) : N;
 
-        float4 emissive = texture(u_emissive_atlas, var.uv);
+        float4 emissive = u_emissive_atlas.sample(u_emissive_atlas_smp, auv, atlasGrad);
         float3 emission = row >= 0 ? c2.rgb : emissive.rgb / max(emissive.a, 1.0 / 255.0);
 
         float4 style0 = styleTexel(u_primStyle, var.primId, 0);
@@ -395,13 +444,18 @@ extension Akari.RenderGraph
       """#
     }
   }
+
   /// which surfaces a mesh pass keeps, the nearest of either side for the gbuffer or only back faces for the reflection back layer
-  enum MeshLayer: Sendable
+  enum MeshLayer
   {
-    case front, back
+    case front
+    case back
 
     /// a line the gbuffer writes and the back layer leaves out
-    func keeps(_ line: String) -> String { self == .front ? line : "" }
+    func keeps(_ line: String) -> String
+    {
+      self == .front ? line : ""
+    }
 
     /// how the shading normal is oriented, and for the back layer which faces are dropped
     var facingMSL: String
@@ -409,25 +463,25 @@ extension Akari.RenderGraph
       switch self
       {
         case .front:
-          return """
-            // a mesh authored single sided shows only its front, both sides of the rest render
-                    if (!gl_FrontFacing && styleTexel(u_primStyle, var.primId, 5).x > 0.5) discard_fragment();
+          """
+          // a mesh authored single sided shows only its front, both sides of the rest render
+                  if (!gl_FrontFacing && styleTexel(u_primStyle, var.primId, 5).x > 0.5) discard_fragment();
 
-                    // a back face shades with its normal turned toward the eye
-                    float3 Ng = cross(dp1, dp2);
-                    if (dot(Ng, var.posEye) > 0.0) Ng = -Ng;
-                    if (dot(N, Ng) < 0.0) N = -N;
-            """
+                  // a back face shades with its normal turned toward the eye
+                  float3 Ng = cross(dp1, dp2);
+                  if (dot(Ng, var.posEye) > 0.0) Ng = -Ng;
+                  if (dot(N, Ng) < 0.0) N = -N;
+          """
         case .back:
-          return """
-            // only faces the rasterizer sees from behind stay, the vertex normals cannot tell since they are turned toward the eye
-                    if (gl_FrontFacing) discard_fragment();
+          """
+          // only faces the rasterizer sees from behind stay, the vertex normals cannot tell since they are turned toward the eye
+                  if (gl_FrontFacing) discard_fragment();
 
-                    // facing out of their object, away from the eye, so they can be lit as its hidden side
-                    float3 Ng = cross(dp1, dp2);
-                    if (dot(Ng, var.posEye) < 0.0) Ng = -Ng;
-                    if (dot(N, Ng) < 0.0) N = -N;
-            """
+                  // facing out of their object, away from the eye, so they can be lit as its hidden side
+                  float3 Ng = cross(dp1, dp2);
+                  if (dot(Ng, var.posEye) < 0.0) Ng = -Ng;
+                  if (dot(N, Ng) < 0.0) N = -N;
+          """
       }
     }
 
@@ -437,26 +491,26 @@ extension Akari.RenderGraph
       switch self
       {
         case .front:
-          return """
-            o_diffuse_texture = float4(albedo, emission.b);
-                    o_position_texture = float4(var.posEye, var.primId);
-                    o_normal_texture = float4(normalEye, 1.0);
-                    o_material_texture = float4(mat.r, mat.g, emission.r, emission.g);
-                    o_specular_texture = float4(specular, 1.0);
+          """
+          o_diffuse_texture = float4(albedo, emission.b);
+                  o_position_texture = float4(var.posEye, var.primId);
+                  o_normal_texture = float4(normalEye, 1.0 + film);
+                  o_material_texture = float4(mat.r, mat.g, emission.r, emission.g);
+                  o_specular_texture = float4(specular, coat);
 
-                    float2 motion = (var.prevClip.xy / var.prevClip.w - \(clip).xy / \(clip).w) * 0.5;
+                  float2 motion = (var.prevClip.xy / var.prevClip.w - \(clip).xy / \(clip).w) * 0.5;
 
-                    // a vertex that was behind the eye or unset last frame gives no motion, and motion stops at one screen
-                    bool usable = var.prevClip.w > 1e-6 && all(isfinite(motion));
-                    o_velocity_texture = float4(usable ? clamp(motion, float2(-1.0), float2(1.0)) : float2(0.0), 0.0, 0.0);
-            """
+                  // a vertex that was behind the eye or unset last frame gives no motion, and motion stops at one screen
+                  bool usable = var.prevClip.w > 1e-6 && all(isfinite(motion));
+                  o_velocity_texture = float4(usable ? clamp(motion, float2(-1.0), float2(1.0)) : float2(0.0), 0.0, 0.0);
+          """
         case .back:
-          return """
-            o_backDiffuse_texture = float4(albedo, emission.b);
-                    o_backPosition_texture = float4(var.posEye, var.primId);
-                    o_backNormal_texture = float4(normalEye, 1.0);
-                    o_backMaterial_texture = float4(mat.r, mat.g, emission.r, emission.g);
-            """
+          """
+          o_backDiffuse_texture = float4(albedo, emission.b);
+                  o_backPosition_texture = float4(var.posEye, var.primId);
+                  o_backNormal_texture = float4(normalEye, 1.0);
+                  o_backMaterial_texture = float4(mat.r, mat.g, emission.r, emission.g);
+          """
       }
     }
   }

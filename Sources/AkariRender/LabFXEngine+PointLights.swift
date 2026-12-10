@@ -79,7 +79,16 @@ extension Akari.LabFXEngine
     /// the linearly transformed cosine tables area light highlights shade with, its inverse matrices then its amplitudes
     var ltc: (matrix: GLuint, amplitude: GLuint) = (0, 0)
     var onScreen = OnScreen()
+
+    /// whether the screen space point shadow and its blurs run, off while no light casts a shadow
+    var passesActive = true
   }
+
+  static let pointShadowPassNames: [Pass] = [
+    .pointShadows,
+    .pointShadowBlurH,
+    .pointShadowBlurV,
+  ]
 
   /// the gpu pass that measures each shadowed light on screen, read back a few frames late
   struct OnScreen

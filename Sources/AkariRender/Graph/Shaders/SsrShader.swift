@@ -62,6 +62,9 @@ extension Akari.RenderGraph
       Sampler(BackGBuffer.backDiffuse)
       Sampler(BackGBuffer.backMaterial)
       Sampler(IrradianceBuffer.irradiance, .samplerCube)
+      Samplers.skyMap
+      Samplers.skyViews
+      Uniforms.skyMaps
       Samplers.probeVolume
       Uniforms.probeGridMin
       Uniforms.probeGridMax
@@ -366,6 +369,7 @@ extension Akari.RenderGraph
 
       \#(ShaderLibrary.cameraMSL)
       \#(ShaderLibrary.probeVolumeMSL)
+      \#(ShaderLibrary.skyVisibilityMSL)
 
       \#(ShaderLibrary.hizAtlasMSL)
 
@@ -670,6 +674,10 @@ extension Akari.RenderGraph
           float4 material = u_backMaterial_texture.read(hiddenPixel);
           float3 sky = mix(worldN, float3(worldN.x, worldN.z, -worldN.y), u_zUp);
           float3 fallback = texture(u_irradiance_texture, sky).rgb * u_iblTint.rgb * u_iblEnabled;
+
+          // a face the camera never saw is often inside something, like a roof's lining, so the sky maps say how much dome reaches it
+          float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * float(frameIndex % 64), float2(0.06711056, 0.00583715))));
+          fallback *= skyVisibility(worldPos, worldN, noise, u_skyMap, u_skyViews, _u);
           float3 irradiance = probeVolumeIrradiance(worldPos, worldN, fallback, u_probe_volume, _u);
           float3 lit = albedo.rgb * (1.0 - saturate(material.g)) * irradiance + float3(material.b, material.a, albedo.a);
           radiance.rgb = finiteColor(lit);
