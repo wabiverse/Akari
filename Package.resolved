@@ -1,5 +1,5 @@
 {
-  "originHash" : "b7272bcc980472f387a0971f700793573305f041cb11c3f0da477539dd582357",
+  "originHash" : "83a42d796b7028448e3e2c4f18a223c2550aa7b9232e7299ce65781b4aa28ec1",
   "pins" : [
     {
       "identity" : "androidkit",
@@ -537,8 +537,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/furbytm/SwiftLabGL.git",
       "state" : {
-        "revision" : "d5ef0dd0acddbadebf64de31b74ba00527f1fc35",
-        "version" : "0.3.5"
+        "revision" : "f37f7e64fc78df9aa5a55216b8908198d977195f",
+        "version" : "0.3.6"
       }
     },
     {

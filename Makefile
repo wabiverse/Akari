@@ -140,12 +140,14 @@ dev: install
 	$(OPEN_FILES) $(SOURCE_ENV) $(DEV_BUILD)
 	@for lib in $(DEV_PRODUCTS)/*.dylib; do \
 		into=$(APP_BUNDLE)/Contents/Libraries/$$(basename $$lib); \
-		if [ -f $$into ] && [ $$lib -nt $$into ]; then cp $$lib $$into && codesign --force --sign - $$into 2>/dev/null && echo "updated $$(basename $$lib)"; fi; \
+		if [ -f $$into ] && [ $$lib -nt $$into ]; then cp $$lib $$into.new && codesign --force --sign - $$into.new 2>/dev/null && mv -f $$into.new $$into && echo "updated $$(basename $$lib)"; fi; \
 	done
+	@# a running kraken keeps its mapped copy, so the new binary is written beside it and renamed over, never copied into it
 	@if [ $(DEV_PRODUCTS)/$(APP_NAME) -nt $(APP_BUNDLE)/Contents/MacOS/$(APP_NAME) ]; then \
-		cp $(DEV_PRODUCTS)/$(APP_NAME) $(APP_BUNDLE)/Contents/MacOS/$(APP_NAME) && \
+		cp $(DEV_PRODUCTS)/$(APP_NAME) $(APP_BUNDLE)/Contents/MacOS/$(APP_NAME).new && \
 		install_name_tool -add_rpath @executable_path/../Frameworks -add_rpath @executable_path/../Libraries \
-			$(APP_BUNDLE)/Contents/MacOS/$(APP_NAME) 2>/dev/null; \
+			$(APP_BUNDLE)/Contents/MacOS/$(APP_NAME).new 2>/dev/null; \
+		mv -f $(APP_BUNDLE)/Contents/MacOS/$(APP_NAME).new $(APP_BUNDLE)/Contents/MacOS/$(APP_NAME) && \
 		echo "updated $(APP_NAME)"; \
 	fi
 	$(HARDEN)
