@@ -78,6 +78,8 @@ extension Akari.LightProbes
       texture2d<float> t [[texture(0)]];
     };
 
+    \(Akari.RenderGraph.ShaderLibrary.atlasPlaceMSL)
+
     float3x3 probe_normal_matrix(float4x4 world)
     {
       float3x3 m = float3x3(world[0].xyz, world[1].xyz, world[2].xyz);
@@ -168,7 +170,10 @@ extension Akari.LightProbes
                                constant AtlasTexture& constants [[buffer(5)]])
     {
       constexpr sampler smp(filter::linear, mip_filter::linear, address::clamp_to_edge);
-      float4 mat = material.t.sample(smp, in.uv);
+      float2 atlasScale;
+      float2 auv = atlasPlace(in.uv, constants.t, atlasScale);
+      gradient2d atlasGrad = gradient2d(dfdx(in.uv) * atlasScale, dfdy(in.uv) * atlasScale);
+      float4 mat = material.t.sample(smp, auv, atlasGrad);
       int row = int(-in.uv.x + 0.5) - 1;
       float4 c0 = float4(0.0), c2 = float4(0.0);
       if (row >= 0)
@@ -182,7 +187,8 @@ extension Akari.LightProbes
         mat = float4(c1.r, c1.g, c0.a, c1.b);
 
         // a glow that lights the scene as a mesh light already shades directly, gathering it too would count it twice
-        if (constants.t.read(uint2(base + 3u, line)).a > 0.5) c2.rgb = float3(0.0);
+        // the slot also holds the film code in steps of eight, the glow mark is the one on top
+        if (fmod(constants.t.read(uint2(base + 3u, line)).a, 8.0) > 0.5) c2.rgb = float3(0.0);
       }
       if (mat.b < (mat.a > 0.0 ? mat.a : 0.5)) discard_fragment();
       FragOut out;
@@ -194,10 +200,10 @@ extension Akari.LightProbes
         return out;
       }
       float len = length(in.normal);
-      float3 albedo = color.t.sample(smp, in.uv).rgb;
+      float3 albedo = color.t.sample(smp, auv, atlasGrad).rgb;
       out.albedo = float4(row >= 0 ? c0.rgb : albedo, front ? 1.0 : -1.0);
       out.normal = float4(len > 1e-8 ? in.normal / len : float3(0.0, 1.0, 0.0), in.position.z);
-      float4 e = emissive.t.sample(smp, in.uv);
+      float4 e = emissive.t.sample(smp, auv, atlasGrad);
       out.emission = float4(row >= 0 ? c2.rgb : e.rgb / max(e.a, 1.0 / 255.0), mat.g);
       return out;
     }

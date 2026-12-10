@@ -56,13 +56,20 @@ public extension Akari
       public var isSphere: Bool
       /// volume probe counts per axis, zero picks them from the settings.
       public var resolution: SIMD3<Int32>
+      /// a sphere fitted around glass for the view through it, which lights no surface
+      public var lensOnly: Bool
 
-      public init(min: SIMD3<Float>, max: SIMD3<Float>, isSphere: Bool, resolution: SIMD3<Int32> = .zero)
+      public init(min: SIMD3<Float>,
+                  max: SIMD3<Float>,
+                  isSphere: Bool,
+                  resolution: SIMD3<Int32> = .zero,
+                  lensOnly: Bool = false)
       {
         self.min = min
         self.max = max
         self.isSphere = isSphere
         self.resolution = resolution
+        self.lensOnly = lensOnly
       }
     }
 
@@ -92,6 +99,9 @@ public extension Akari
       var dims = SIMD3<Int32>(repeating: 0)
       /// center and radius, largest first so smaller ones blend over them
       var spheres: [SIMD4<Float>] = []
+
+      /// the count of spheres that light surfaces, the lens only spheres come after them
+      var shadedSpheres = 0
 
       var volumeCount: Int
       {
@@ -124,7 +134,11 @@ public extension Akari
 
     enum Kernel: Akari.ComputeKernelName
     {
-      case clear, project, sphereBase, sphereFilter, combine
+      case clear
+      case project
+      case sphereBase
+      case sphereFilter
+      case combine
 
       static let label = "probe"
 
@@ -158,6 +172,11 @@ public extension Akari
     static let octTile = SIMD2<Int>(196, 130)
     static let octTilesPerRow = 4
     static let sunResolution = 2048
+    /// directions across the sky the scene is drawn from, a tile each, to tell how much of the dome reaches a point
+    static let skyViews = 16
+    static let skyPerRow = 4
+    static let skyTile = Akari.GPU.Capabilities.current.memory >= 16 << 30 ? 1024 : 512
+    static let skyResolution = skyTile * skyPerRow
     static let shProbesPerRow = 256
     /// width and height of a texture holding the volume probes' spherical harmonics.
     static let shTextureSize = SIMD2(shProbesPerRow * 4, maxVolumeProbes / shProbesPerRow)
@@ -214,6 +233,15 @@ public extension Akari
     var sunMatrix = Akari.Matrix4.identity
     var sunTexelWorld: Float = 0
     var sunDepthPerWorld: Float = 0
+    var skyTarget: GLuint = 0
+    var skyDepth: GLuint = 0
+    var skyMap: GLuint = 0
+    /// a row per sky view, its matrix columns then its direction
+    var skyViewTable: GLuint = 0
+    var skyTexelWorld: Float = 0
+    var skyDepthPerWorld: Float = 0
+    /// the scene the sky maps were drawn from, nil until they are
+    var skyMapKey: UInt64?
     var sh: [GLuint] = [0, 0]
     var shIndex = 0
     var amplification = Akari.ShadowAtlas.Amplification()
@@ -296,10 +324,13 @@ public extension Akari
           uploadSphereInfo()
           for tex in sh
           {
-            clear(tex, width: Self.shTextureSize.x, height: Self.shTextureSize.y)
+            clear(tex,
+                  width: Self.shTextureSize.x,
+                  height: Self.shTextureSize.y)
           }
 
-          clear(sphereAtlas, width: Self.octTile.x * Self.octTilesPerRow,
+          clear(sphereAtlas,
+                width: Self.octTile.x * Self.octTilesPerRow,
                 height: Self.octTile.y * Self.maxSphereProbes / Self.octTilesPerRow)
         }
 
@@ -307,7 +338,9 @@ public extension Akari
         near = max((extent * extent).sum().squareRoot() * 1e-4, 1e-4)
         for tex in captureTextures
         {
-          clear(tex, width: Self.atlasWidth, height: Self.atlasHeight)
+          clear(tex,
+                width: Self.atlasWidth,
+                height: Self.atlasHeight)
         }
 
         captured = 0
@@ -319,13 +352,19 @@ public extension Akari
       if captured < total
       {
         let count = min(total - captured, max(settings.captureViewsPerFrame, 1))
-        drawCapture(captures, views: captured ..< captured + count, materials: materials)
+        drawCapture(captures,
+                    views: captured ..< captured + count,
+                    materials: materials)
         captured += count
         guard captured == total else { return isReady }
       }
 
-      return updateLayers(captures, sceneBounds: sceneBounds, materials: materials, environment: environment,
-                          lighting: lighting, bounces: settings.bounces)
+      return updateLayers(captures,
+                          sceneBounds: sceneBounds,
+                          materials: materials,
+                          environment: environment,
+                          lighting: lighting,
+                          bounces: settings.bounces)
     }
 
     /// where a capture view lands in the capture atlas
@@ -335,15 +374,18 @@ public extension Akari
       if probe < layout.volumeCount
       {
         let perRow = Self.atlasWidth / Self.volumeFace
-        return SIMD4(Int32((view % perRow) * Self.volumeFace), Int32((view / perRow) * Self.volumeFace),
-                     Int32(Self.volumeFace), Int32(Self.volumeFace))
+        return SIMD4(Int32((view % perRow) * Self.volumeFace),
+                     Int32((view / perRow) * Self.volumeFace),
+                     Int32(Self.volumeFace),
+                     Int32(Self.volumeFace))
       }
 
       let tile = view - layout.volumeCount * 6
       let perRow = Self.atlasWidth / Self.sphereFace
       return SIMD4(Int32((tile % perRow) * Self.sphereFace),
                    Int32(Self.volumeRegionHeight + (tile / perRow) * Self.sphereFace),
-                   Int32(Self.sphereFace), Int32(Self.sphereFace))
+                   Int32(Self.sphereFace),
+                   Int32(Self.sphereFace))
     }
 
     func probePosition(_ probe: Int) -> SIMD3<Float>
@@ -373,7 +415,7 @@ public extension Akari
       (SIMD3(0, 1, 0), SIMD3(0, 0, -1)),
       (SIMD3(0, -1, 0), SIMD3(0, 0, 1)),
       (SIMD3(0, 0, 1), SIMD3(0, 1, 0)),
-      (SIMD3(0, 0, -1), SIMD3(0, 1, 0))
+      (SIMD3(0, 0, -1), SIMD3(0, 1, 0)),
     ]
 
     /// the authored volume's grid, and the authored sphere probes.
@@ -393,7 +435,11 @@ public extension Akari
         var dims: [Int]
         if requested.x > 0, requested.y > 0, requested.z > 0
         {
-          dims = [Int(requested.x), Int(requested.y), Int(requested.z)].map { min(max($0, 2), 32) }
+          dims = [
+            Int(requested.x),
+            Int(requested.y),
+            Int(requested.z),
+          ].map { min(max($0, 2), 32) }
         }
         else
         {
@@ -415,15 +461,39 @@ public extension Akari
         layout.dims = SIMD3(Int32(dims[0]), Int32(dims[1]), Int32(dims[2]))
       }
 
-      let spheres = overrides.filter(\.isSphere).map
-      { probe -> SIMD4<Float> in
-        let center = (probe.min + probe.max) * 0.5
-        return SIMD4(center, ((probe.max - probe.min) * 0.5).max())
+      func spheres(lensOnly: Bool) -> [SIMD4<Float>]
+      {
+        let picked = overrides.filter { $0.isSphere && $0.lensOnly == lensOnly }.map
+        { probe -> SIMD4<Float> in
+          let center = (probe.min + probe.max) * 0.5
+          return SIMD4(center, ((probe.max - probe.min) * 0.5).max())
+        }
+
+        // hydra hands meshes over in a different order each run, so equal sizes fall back to position and the order never changes
+        return picked.sorted(by: Self.largerSphere)
       }
 
-      layout.spheres = Array(spheres.sorted { $0.w > $1.w }.prefix(maxSphereProbes))
+      let shaded = spheres(lensOnly: false)
+      layout.spheres = Array((shaded + spheres(lensOnly: true)).prefix(maxSphereProbes))
+      layout.shadedSpheres = min(shaded.count, maxSphereProbes)
 
       return layout
+    }
+
+    /// orders sphere probes largest first, then by position so the same spheres always come out in the same order
+    static func largerSphere(_ a: SIMD4<Float>,
+                             _ b: SIMD4<Float>) -> Bool
+    {
+      for i in [
+        3,
+        0,
+        1,
+        2,
+      ] where a[i] != b[i]
+      {
+        return i == 3 ? a[i] > b[i] : a[i] < b[i]
+      }
+      return false
     }
 
     /// forgets the scene the probes were captured in so the next update places, captures and lights them again
@@ -434,19 +504,39 @@ public extension Akari
       isReady = false
       captured = 0
       sunKey = nil
+      skyMapKey = nil
       lastLighting = nil
       resetLayers()
     }
 
     public func release()
     {
-      for target in [captureTarget, sunTarget] where target != 0
+      for target in [
+        captureTarget,
+        sunTarget,
+        skyTarget,
+      ] where target != 0
       {
         gl.deleteRenderTarget(target)
       }
 
       resetLayers()
-      for var tex in captureTextures + sh + bounceScratch + [skyLayer, localLayer, skySpheres, localSpheres, captureDepth, sunMap, sunDepth, sphereAtlas, sphereInfo]
+      let skyTextures = [
+        skyMap,
+        skyDepth,
+        skyViewTable,
+      ]
+      for var tex in captureTextures + sh + bounceScratch + skyTextures + [
+        skyLayer,
+        localLayer,
+        skySpheres,
+        localSpheres,
+        captureDepth,
+        sunMap,
+        sunDepth,
+        sphereAtlas,
+        sphereInfo,
+      ]
         where tex != 0
       {
         gl.deleteTextures(count: 1, textures: &tex)
@@ -467,11 +557,26 @@ public extension Akari
         gl.deleteInstanceViewports(count: 1, handles: &handle)
       }
 
-      captureTarget = 0; captureDepth = 0; captureTextures = []
-      sunTarget = 0; sunDepth = 0; sunMap = 0
-      sh = [0, 0]; shIndex = 0
-      skyLayer = 0; localLayer = 0; skySpheres = 0; localSpheres = 0; bounceScratch = [0, 0]
-      sphereAtlas = 0; sphereInfo = 0
+      captureTarget = 0
+      captureDepth = 0
+      captureTextures = []
+      sunTarget = 0
+      sunDepth = 0
+      sunMap = 0
+      skyTarget = 0
+      skyDepth = 0
+      skyMap = 0
+      skyViewTable = 0
+      skyMapKey = nil
+      sh = [0, 0]
+      shIndex = 0
+      skyLayer = 0
+      localLayer = 0
+      skySpheres = 0
+      localSpheres = 0
+      bounceScratch = [0, 0]
+      sphereAtlas = 0
+      sphereInfo = 0
       captureShader = 0
       captureViewXf = 0
       amplification = Akari.ShadowAtlas.Amplification()
@@ -491,7 +596,9 @@ public extension Akari
       guard captureShader == 0, !failed else { return }
 
       kernels = .precompile()
-      captureShader = Akari.ShaderSource.shader("akari-probe-capture", msl: Self.captureMSL, owner: self)
+      captureShader = Akari.ShaderSource.shader("akari-probe-capture",
+                                                msl: Self.captureMSL,
+                                                owner: self)
       { owner, fresh in
         defer { owner.captureShader = fresh }
         return owner.captureShader
@@ -522,13 +629,30 @@ public extension Akari
 
       captureTextures = (0 ..< 3).map
       { _ in
-        makeTexture(width: Self.atlasWidth, height: Self.atlasHeight, internalFormat: GLint(GL_RGBA16F))
+        makeTexture(width: Self.atlasWidth,
+                    height: Self.atlasHeight,
+                    internalFormat: GLint(GL_RGBA16F))
       }
 
       // both passes draw the whole scene into many views, so their depth stays in memory for the gpu to spill tiles.
-      captureDepth = makeTexture(width: Self.atlasWidth, height: Self.atlasHeight, internalFormat: GLint(GL_DEPTH_COMPONENT32F))
-      sunMap = makeTexture(width: Self.sunResolution, height: Self.sunResolution, internalFormat: GLint(GL_R32F))
-      sunDepth = makeTexture(width: Self.sunResolution, height: Self.sunResolution, internalFormat: GLint(GL_DEPTH_COMPONENT32F))
+      captureDepth = makeTexture(width: Self.atlasWidth,
+                                 height: Self.atlasHeight,
+                                 internalFormat: GLint(GL_DEPTH_COMPONENT32F))
+      sunMap = makeTexture(width: Self.sunResolution,
+                           height: Self.sunResolution,
+                           internalFormat: GLint(GL_R32F))
+      sunDepth = makeTexture(width: Self.sunResolution,
+                             height: Self.sunResolution,
+                             internalFormat: GLint(GL_DEPTH_COMPONENT32F))
+      skyMap = makeTexture(width: Self.skyResolution,
+                           height: Self.skyResolution,
+                           internalFormat: GLint(GL_R32F))
+      skyDepth = makeTexture(width: Self.skyResolution,
+                             height: Self.skyResolution,
+                             internalFormat: GLint(GL_DEPTH_COMPONENT32F))
+      skyViewTable = makeTexture(width: 5,
+                                 height: Self.skyViews,
+                                 internalFormat: GL_RGBA32F)
       sh = (0 ..< 2).map { _ in makeSHTexture() }
 
       bounceScratch = (0 ..< 2).map { _ in makeSHTexture() }
@@ -538,11 +662,25 @@ public extension Akari
       sphereAtlas = makeSphereAtlas()
       skySpheres = makeSphereAtlas()
       localSpheres = makeSphereAtlas()
-      sphereInfo = makeTexture(width: Self.maxSphereProbes, height: 2, internalFormat: GL_RGBA32F)
+      sphereInfo = makeTexture(width: Self.maxSphereProbes,
+                               height: 2,
+                               internalFormat: GL_RGBA32F)
       guard
-        !captureTextures.contains(0), !sh.contains(0), !bounceScratch.contains(0), skyLayer != 0, localLayer != 0,
-        captureDepth != 0, sunMap != 0, sunDepth != 0,
-        sphereAtlas != 0, sphereInfo != 0, skySpheres != 0, localSpheres != 0
+        !captureTextures.contains(0),
+        !sh.contains(0),
+        !bounceScratch.contains(0),
+        skyLayer != 0,
+        localLayer != 0,
+        captureDepth != 0,
+        sunMap != 0,
+        sunDepth != 0,
+        skyMap != 0,
+        skyDepth != 0,
+        skyViewTable != 0,
+        sphereAtlas != 0,
+        sphereInfo != 0,
+        skySpheres != 0,
+        localSpheres != 0
       else { return fail("probe texture allocation failed") }
 
       var rt: GLuint = 0
@@ -550,33 +688,84 @@ public extension Akari
       guard rt != 0 else { return fail("glGenRenderTarget failed") }
       for (slot, tex) in captureTextures.enumerated()
       {
-        gl.renderTargetTexture(target: rt, attachment: GLenum(GL_COLOR_ATTACHMENT0) + GLenum(slot), texture: tex)
+        gl.renderTargetTexture(target: rt,
+                               attachment: GLenum(GL_COLOR_ATTACHMENT0) + GLenum(slot),
+                               texture: tex)
       }
 
-      gl.renderTargetTexture(target: rt, attachment: GLenum(GL_DEPTH_ATTACHMENT), texture: captureDepth)
+      gl.renderTargetTexture(target: rt,
+                             attachment: GLenum(GL_DEPTH_ATTACHMENT),
+                             texture: captureDepth)
       captureTarget = rt
 
       rt = 0
       gl.genRenderTarget(hasDepth: GLboolean(1), target: &rt)
       guard rt != 0 else { return fail("glGenRenderTarget failed") }
-      gl.renderTargetTexture(target: rt, attachment: GLenum(GL_COLOR_ATTACHMENT0), texture: sunMap)
-      gl.renderTargetTexture(target: rt, attachment: GLenum(GL_DEPTH_ATTACHMENT), texture: sunDepth)
+      gl.renderTargetTexture(target: rt,
+                             attachment: GLenum(GL_COLOR_ATTACHMENT0),
+                             texture: sunMap)
+      gl.renderTargetTexture(target: rt,
+                             attachment: GLenum(GL_DEPTH_ATTACHMENT),
+                             texture: sunDepth)
       sunTarget = rt
+
+      rt = 0
+      gl.genRenderTarget(hasDepth: GLboolean(1), target: &rt)
+      guard rt != 0 else { return fail("glGenRenderTarget failed") }
+      gl.renderTargetTexture(target: rt,
+                             attachment: GLenum(GL_COLOR_ATTACHMENT0),
+                             texture: skyMap)
+      gl.renderTargetTexture(target: rt,
+                             attachment: GLenum(GL_DEPTH_ATTACHMENT),
+                             texture: skyDepth)
+      skyTarget = rt
 
       precompileCaptureVariants()
       resourcesReady = true
       return true
     }
 
+    /// draws the sky maps again when the scene they were drawn from changed, true once they hold the scene
+    func updateSkyMaps(captures: [OpaquePointer],
+                       sceneBounds: (min: SIMD3<Float>, max: SIMD3<Float>),
+                       up: SIMD3<Float>,
+                       key: UInt64,
+                       materials: (material: GLuint, color: GLuint, emissive: GLuint, constants: GLuint)) -> Bool
+    {
+      if skyMapKey == key { return true }
+      guard
+        !captures.isEmpty,
+        materials.material != 0,
+        materials.color != 0,
+        materials.emissive != 0,
+        ensureResources()
+      else { return false }
+
+      drawSkyMaps(captures,
+                  sceneBounds: sceneBounds,
+                  up: up,
+                  materials: materials)
+      skyMapKey = key
+      return true
+    }
+
     /// every amplified run the capture and sun passes replay, direct and indirect.
     private func precompileCaptureVariants()
     {
-      let runs = [(captureTarget, Akari.ShadowAtlas.maxAmplificationViews), (sunTarget, 1)]
+      let runs = [
+        (captureTarget, Akari.ShadowAtlas.maxAmplificationViews),
+        (sunTarget, 1),
+        (skyTarget, Akari.ShadowAtlas.maxAmplificationViews),
+      ]
       for (target, maxCount) in runs
       {
         for count in 1 ... maxCount
         {
-          for flags in [0, LGL_SHADER_VARIANT_INDIRECT, LGL_SHADER_VARIANT_INSTANCED]
+          for flags in [
+            0,
+            LGL_SHADER_VARIANT_INDIRECT,
+            LGL_SHADER_VARIANT_INSTANCED,
+          ]
           {
             gl.precompileShaderVariant(captureShader,
                                        renderTarget: target,
@@ -629,20 +818,32 @@ public extension Akari
 
     func makeSHTexture() -> GLuint
     {
-      makeTexture(width: Self.shTextureSize.x, height: Self.shTextureSize.y, internalFormat: GLint(GL_RGBA16F))
+      makeTexture(width: Self.shTextureSize.x,
+                  height: Self.shTextureSize.y,
+                  internalFormat: GLint(GL_RGBA16F))
     }
 
-    private func makeTexture(width: Int, height: Int, internalFormat: GLint) -> GLuint
+    private func makeTexture(width: Int,
+                             height: Int,
+                             internalFormat: GLint) -> GLuint
     {
       var tex: GLuint = 0
       gl.genTextures(count: 1, textures: &tex)
       guard tex != 0 else { return 0 }
 
       gl.bindTexture(target: GL_TEXTURE_2D, texture: tex)
-      gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_MIN_FILTER, param: GLint(GL_LINEAR))
-      gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_MAG_FILTER, param: GLint(GL_LINEAR))
-      gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_WRAP_S, param: GLint(GL_CLAMP_TO_EDGE))
-      gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_WRAP_T, param: GLint(GL_CLAMP_TO_EDGE))
+      gl.texParameter(target: GL_TEXTURE_2D,
+                      pname: GL_TEXTURE_MIN_FILTER,
+                      param: GLint(GL_LINEAR))
+      gl.texParameter(target: GL_TEXTURE_2D,
+                      pname: GL_TEXTURE_MAG_FILTER,
+                      param: GLint(GL_LINEAR))
+      gl.texParameter(target: GL_TEXTURE_2D,
+                      pname: GL_TEXTURE_WRAP_S,
+                      param: GLint(GL_CLAMP_TO_EDGE))
+      gl.texParameter(target: GL_TEXTURE_2D,
+                      pname: GL_TEXTURE_WRAP_T,
+                      param: GLint(GL_CLAMP_TO_EDGE))
       gl.texImage2D(target: GL_TEXTURE_2D,
                     level: 0,
                     internalFormat: internalFormat,

@@ -44,9 +44,9 @@ import LabFX
 import LabGL
 import OpenUSDKit
 
-extension Akari.LabFXEngine
+public extension Akari.LabFXEngine
 {
-  struct Volumetrics
+  internal struct Volumetrics
   {
     var stage: Pixar.HdAkariStageVolume?
     var world = Akari.StageWorld()
@@ -79,7 +79,7 @@ extension Akari.LabFXEngine
 
   private static let volumePassNames: [Pass] = [
     .volumeScatter,
-    .volumeIntegrate
+    .volumeIntegrate,
   ]
 
   /// the froxel grid is 8x8 depth slices packed into the half resolution volume atlas.
@@ -87,7 +87,8 @@ extension Akari.LabFXEngine
   private static let volumeAtlasScale = 2
 
   /// turns on froxel volumetrics for this frame.
-  public func setVolumetrics(camera: Akari.Camera, volume: VolumeSettings)
+  func setVolumetrics(camera: Akari.Camera,
+                      volume: VolumeSettings)
   {
     volumetrics.simRequest?()
 
@@ -131,7 +132,10 @@ extension Akari.LabFXEngine
                                 min(max(volume.anisotropy, -0.95), 0.95),
                                 1,
                                 volume.shadows ? 1 : 0)
-    volumetrics.pendingRange = SIMD4(clipNear, far, grid.x, grid.y)
+    volumetrics.pendingRange = SIMD4(clipNear,
+                                     far,
+                                     grid.x,
+                                     grid.y)
     volumetrics.pendingSunLevelBias = Float(sunLevelBias)
     volumetrics.grid = gridSize
     volumetrics.viewProjection = camera.projection * camera.view
@@ -146,7 +150,8 @@ extension Akari.LabFXEngine
   }
 
   /// the fog's noise, flow, ground layer and disturbers for the scatter pass, all in world units.
-  private func applyFogShape(unitsPerMeter: Float, haze: Float)
+  private func applyFogShape(unitsPerMeter: Float,
+                             haze: Float)
   {
     let stage = usdVolume
     let amount = Float(min(max(stage?.noiseAmount ?? 0, 0), 1))
@@ -156,21 +161,40 @@ extension Akari.LabFXEngine
     let wind = SIMD3(Float(stage?.windX ?? 0), Float(stage?.windY ?? 0), Float(stage?.windZ ?? 0)) * unitsPerMeter
     let falloff = Float(max(stage?.heightFalloff ?? 0, 0)) * unitsPerMeter
     let count = min(volumetrics.disturbers.count / 8, Self.maxFogDisturbers)
-    setVector(.volumeNoise, SIMD4(amount, scale, octaves, swirl))
+    setVector(.volumeNoise, SIMD4(amount,
+                                  scale,
+                                  octaves,
+                                  swirl))
     setVector(.volumeFlow, SIMD4(wind, Float(stage?.seconds ?? 0)))
-    setVector(.volumeLayer, SIMD4(Float(stage?.floorHeight ?? 0), falloff, haze, Float(count)))
-    setVector(.volumeLook, SIMD4(Float(max(stage?.ambient ?? 1, 0)), Float(max(stage?.sunScatter ?? 1, 0)), 0, 0))
+    setVector(.volumeLayer, SIMD4(Float(stage?.floorHeight ?? 0),
+                                  falloff,
+                                  haze,
+                                  Float(count)))
+    setVector(.volumeLook, SIMD4(Float(max(stage?.ambient ?? 1, 0)),
+                                 Float(max(stage?.sunScatter ?? 1, 0)),
+                                 0,
+                                 0))
     fogSim.computeVisibility(lights: Array(pointLights.lit.prefix(4)))
 
     if volumetrics.disturberTexture == 0
     {
       gl.genTextures(count: 1, textures: &volumetrics.disturberTexture)
       gl.bindTexture(target: GL_TEXTURE_2D, texture: volumetrics.disturberTexture)
-      gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_MIN_FILTER, param: GLint(GL_NEAREST))
-      gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_MAG_FILTER, param: GLint(GL_NEAREST))
-      gl.texImage2D(target: GL_TEXTURE_2D, level: 0, internalFormat: GL_RGBA32F,
-                    width: 2, height: GLsizei(Self.maxFogDisturbers), border: 0,
-                    format: GL_RGBA, type: GL_FLOAT, pixels: nil)
+      gl.texParameter(target: GL_TEXTURE_2D,
+                      pname: GL_TEXTURE_MIN_FILTER,
+                      param: GLint(GL_NEAREST))
+      gl.texParameter(target: GL_TEXTURE_2D,
+                      pname: GL_TEXTURE_MAG_FILTER,
+                      param: GLint(GL_NEAREST))
+      gl.texImage2D(target: GL_TEXTURE_2D,
+                    level: 0,
+                    internalFormat: GL_RGBA32F,
+                    width: 2,
+                    height: GLsizei(Self.maxFogDisturbers),
+                    border: 0,
+                    format: GL_RGBA,
+                    type: GL_FLOAT,
+                    pixels: nil)
     }
 
     if count > 0
@@ -184,8 +208,15 @@ extension Akari.LabFXEngine
       }
 
       gl.bindTexture(target: GL_TEXTURE_2D, texture: volumetrics.disturberTexture)
-      gl.texSubImage2D(target: GL_TEXTURE_2D, level: 0, xOffset: 0, yOffset: 0, width: 2, height: GLsizei(count),
-                       format: GL_RGBA, type: GL_FLOAT, pixels: texels)
+      gl.texSubImage2D(target: GL_TEXTURE_2D,
+                       level: 0,
+                       xOffset: 0,
+                       yOffset: 0,
+                       width: 2,
+                       height: GLsizei(count),
+                       format: GL_RGBA,
+                       type: GL_FLOAT,
+                       pixels: texels)
     }
 
     setSampler(.fogDisturbers, volumetrics.disturberTexture)
@@ -197,19 +228,34 @@ extension Akari.LabFXEngine
       {
         gl.genTextures(count: 1, textures: &volumetrics.emptySim)
         gl.bindTexture(target: GLenum(GL_TEXTURE_3D), texture: volumetrics.emptySim)
-        gl.texImage3D(target: GLenum(GL_TEXTURE_3D), level: 0, internalFormat: GLint(GL_R16F),
-                      width: 1, height: 1, depth: 1, border: 0, format: GLenum(GL_RED), type: GLenum(GL_HALF_FLOAT),
+        gl.texImage3D(target: GLenum(GL_TEXTURE_3D),
+                      level: 0,
+                      internalFormat: GLint(GL_R16F),
+                      width: 1,
+                      height: 1,
+                      depth: 1,
+                      border: 0,
+                      format: GLenum(GL_RED),
+                      type: GLenum(GL_HALF_FLOAT),
                       pixels: [UInt16(0)])
       }
 
       simTexture = volumetrics.emptySim
     }
 
-    runtime.setUniform(.fogSim, type: GLenum(GL_SAMPLER_3D), data: &simTexture)
-    var simVelocity = fogSim.isActive && fogSim.velocityTexture != 0 ? fogSim.velocityTexture : volumetrics.emptySim
-    runtime.setUniform(.fogSimVelocity, type: GLenum(GL_SAMPLER_3D), data: &simVelocity)
-    var simVisibility = fogSim.isActive && fogSim.visibilityTexture != 0 ? fogSim.visibilityTexture : volumetrics.emptySim
-    runtime.setUniform(.fogSimVisibility, type: GLenum(GL_SAMPLER_3D), data: &simVisibility)
+    runtime.setUniform(.fogSim,
+                       type: GLenum(GL_SAMPLER_3D),
+                       data: &simTexture)
+    var simVelocity = fogSim.isActive
+      && fogSim.velocityTexture != 0 ? fogSim.velocityTexture : volumetrics.emptySim
+    runtime.setUniform(.fogSimVelocity,
+                       type: GLenum(GL_SAMPLER_3D),
+                       data: &simVelocity)
+    var simVisibility = fogSim.isActive
+      && fogSim.visibilityTexture != 0 ? fogSim.visibilityTexture : volumetrics.emptySim
+    runtime.setUniform(.fogSimVisibility,
+                       type: GLenum(GL_SAMPLER_3D),
+                       data: &simVisibility)
     setVector(.fogSimMin, SIMD4(fogSim.boundsMin, fogSim.isActive ? 1 : 0))
     setVector(.fogSimMax, SIMD4(fogSim.boundsMax, fogSim.densityCellSize))
     if fogSim.isActive != volumetrics.simPassActive
@@ -220,52 +266,55 @@ extension Akari.LabFXEngine
     }
   }
 
-  static let maxFogDisturbers = 8
+  internal static let maxFogDisturbers = 8
 
   /// brings the fog simulation to this frame, run inside the next render once the gpu is up.
-  public var fogSimRequest: (() -> Void)?
+  var fogSimRequest: (() -> Void)?
   {
     get { volumetrics.simRequest }
     set { volumetrics.simRequest = newValue }
   }
 
   /// the fog disturbers the stage authors this frame, eight floats each.
-  public var usdFogDisturbers: [Float]
+  var usdFogDisturbers: [Float]
   {
     get { volumetrics.disturbers }
     set { volumetrics.disturbers = newValue }
   }
 
   /// the shape of the fog the stage's render settings prim authors this frame, over the render settings own.
-  public var usdVolume: Pixar.HdAkariStageVolume?
+  var usdVolume: Pixar.HdAkariStageVolume?
   {
     get { volumetrics.stage }
     set { volumetrics.stage = newValue }
   }
 
   /// the sky and fog the stage authors this frame, over the render settings own.
-  public var usdWorld: Akari.StageWorld
+  var usdWorld: Akari.StageWorld
   {
     get { volumetrics.world }
     set { volumetrics.world = newValue }
   }
 
   /// takes the sky and fog the stage authors at `timeCode`
-  public func syncWorld(_ stage: UsdStage, at timeCode: Double)
+  func syncWorld(_ stage: UsdStage,
+                 at timeCode: Double)
   {
     let settings = Akari.StageWorld.settingsPath(stage)
     usdWorld = Akari.StageWorld(stage, settings, at: timeCode)
     usdVolume = Pixar.HdAkariStageVolumeAt(stage, settings ?? Sdf.Path(), timeCode)
+    syncDomeVisibility(stage, at: timeCode)
   }
 
-  func attachVolumetrics()
+  internal func attachVolumetrics()
   {
-    runtime.setPassCallback(.volumeIntegrate, callback: akariVolumeIntegrateCallback,
+    runtime.setPassCallback(.volumeIntegrate,
+                            callback: akariVolumeIntegrateCallback,
                             userdata: Unmanaged.passUnretained(self).toOpaque())
   }
 
   /// pushes this frame's volume state into the graph before it renders.
-  func syncVolumetrics()
+  internal func syncVolumetrics()
   {
     let thisFrame = volumetrics.thisFrame
     if thisFrame != volumetrics.passesActive
@@ -315,7 +364,9 @@ extension Akari.LabFXEngine
   }
 }
 
-private func akariVolumeIntegrateCallback(_ userdata: UnsafeMutableRawPointer?, _: Int32, _: Int32)
+private func akariVolumeIntegrateCallback(_ userdata: UnsafeMutableRawPointer?,
+                                          _: Int32,
+                                          _: Int32)
 {
   guard let userdata else { return }
   Unmanaged<Akari.LabFXEngine>.fromOpaque(userdata).takeUnretainedValue().integrateVolume()
