@@ -136,6 +136,12 @@ extension Akari.ShadowAtlas
     """
   }
 
+  /// keeps a stale point light tile in use until it is drawn so its face does not redraw every frame
+  static let holdStaleBody = """
+      if (tilemapBase < \(maxPunctualTilemaps * tilesPerTilemap) && !tile.is_used && tile.do_update && tile.is_allocated
+          && !tile.is_dynamic) { tile.is_used = true; }
+    """
+
   static let freeGLSL = glslBuffers() + freeOpsGLSL + """
     layout(local_size_x = \(tilemapRes * tilemapRes), local_size_y = 1, local_size_z = 1) in;
     void main()
@@ -151,6 +157,7 @@ extension Akari.ShadowAtlas
         {
           int tile_index = tilemapBase + int(tile_start + local_tile);
           Tile tile = shadow_tile_unpack(tiles_buf[tile_index]);
+          \(holdStaleBody)
           bool is_orphaned = !tile.is_used && (tile.do_update || tile.is_dynamic);
           if (is_orphaned)
           {
@@ -395,6 +402,7 @@ extension Akari.ShadowAtlas
         {
           int tile_index = tilemapBase + int(tile_start + local_tile);
           Tile tile = shadow_tile_unpack(tiles_buf[tile_index]);
+          \(holdStaleBody)
           bool is_orphaned = !tile.is_used && (tile.do_update || tile.is_dynamic);
           if (is_orphaned)
           {

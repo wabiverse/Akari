@@ -84,6 +84,9 @@ extension Akari.ShadowAtlas
       float  primId [[user(akari_prim)]];
     };
     struct U { int u_viewBase; int u_alphaTest; int u_glassSun; int u_glassSlots; };
+
+    \(Akari.RenderGraph.ShaderLibrary.atlasPlaceMSL)
+
     inline void clipToRect(thread VertOut& out, const device uint* render_rect, uint view)
     {
       uint rect = render_rect[view];
@@ -250,6 +253,10 @@ extension Akari.ShadowAtlas
                             constant MaterialImages& materials [[buffer(6)]],
                             constant MaterialImages& styles [[buffer(7)]])
     {
+      // the uv's derivatives are taken before any branch so the atlas lookup below picks its level from the whole quad
+      float2 duvX = dfdx(in.uv);
+      float2 duvY = dfdy(in.uv);
+
       // texel 4's w is 2 for prims whose material never cuts holes, so skip the alpha test.
       bool solid = false;
       if ((u.u_alphaTest & 2) != 0)
@@ -294,7 +301,9 @@ extension Akari.ShadowAtlas
         else
         {
           constexpr sampler linear(filter::linear, mip_filter::linear, address::clamp_to_edge);
-          mat = materials.atlas.sample(linear, in.uv);
+          float2 scale;
+          float2 auv = atlasPlace(in.uv, constants.atlas, scale);
+          mat = materials.atlas.sample(linear, auv, gradient2d(duvX * scale, duvY * scale));
         }
         if (mat.b < (mat.a > 0.0 ? mat.a : 0.5)) return;
       }

@@ -182,6 +182,7 @@ extension Akari.ShadowAtlas
       let published = raw.assumingMemoryBound(to: UInt32.self)
       var dirty = Set<UInt32>()
       for i in 0 ..< Self.maxDirectionalTilemaps where published[i] != .max
+        && published[i] & Self.waitingBit == 0
       {
         dirty.insert(published[i] & ~Self.backlogBit)
       }
@@ -196,7 +197,7 @@ extension Akari.ShadowAtlas
           dirty.contains(UInt32(Self.directionalTilemapBase + directionalSlots[$0]))
       }
 
-      views += punctualViews.filter { published[$0] != .max }
+      views += punctualViews.filter { published[$0] != .max && published[$0] & Self.waitingBit == 0 }
     }
 
     return views

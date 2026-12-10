@@ -128,120 +128,6 @@ extension Akari.ShadowAtlas
     exp2(Float(level))
   }
 
-  static func resolveTechnique(camera: Akari.Camera) -> ShadowSettings.Technique
-  {
-    camera.isPerspective ? .clipmap : .cascaded
-  }
-
-  static func fitCascades(camera: Akari.Camera,
-                          lightDirection: SIMD3<Float>,
-                          sceneCorners: [SIMD3<Float>],
-                          settings: ShadowSettings) -> DirectionalFit
-  {
-    let clip = camera.clipRange(within: nil)
-    let clipNear = max(clip.near, 1e-3)
-    let clipFar = max(min(clip.far, camera.world(meters: settings.maxDistance)), clipNear)
-
-    let inverseView = camera.view.inverse()
-    let cameraWorldPos = inverseView.transform(.zero)
-    let cameraForward = Akari.Matrix.normalize(inverseView.transform(SIMD3(0, 0, -1)) - cameraWorldPos)
-
-    let travel = Akari.Matrix.normalize(-lightDirection)
-    let up = abs(travel.y) > 0.99 ? SIMD3<Float>(0, 0, 1) : SIMD3<Float>(0, 1, 0)
-    let rotation = Akari.Matrix4.lookAt(eye: .zero, target: travel, up: up)
-
-    let farPoint = rotation.transform(cameraWorldPos - cameraForward * clipFar)
-    let nearPoint = rotation.transform(cameraWorldPos - cameraForward * clipNear)
-
-    let maxTilemapPerShadows: Float = 16
-    let dx = farPoint.x - nearPoint.x, dy = farPoint.y - nearPoint.y
-    let depthRangeInShadowSpace = (dx * dx + dy * dy).squareRoot()
-    guard
-      depthRangeInShadowSpace.isFinite
-    else { return DirectionalFit(cascades: [], rotation: rotation, isClipmap: false) }
-    let minDepthTilemapSize = 2 * (depthRangeInShadowSpace / maxTilemapPerShadows)
-
-    // the view diagonal per unit depth over the clip range, or the constant diagonal of an orthographic view
-    var minDiagonalTilemapSize = camera.isPerspective
-      ? 2 * simd_length(camera.halfSize(at: 1)) * clipFar / clipNear
-      : 2 * simd_length(camera.halfSize(at: clipFar))
-    minDiagonalTilemapSize = max(minDiagonalTilemapSize, 0.5)
-
-    let level = Int((log2(max(minDepthTilemapSize, minDiagonalTilemapSize)) + 0.5).rounded(.up))
-    let perTilemapCoverage = Self.coverageGet(level) * 0.5
-    guard
-      perTilemapCoverage > 1e-6
-    else { return DirectionalFit(cascades: [], rotation: rotation, isClipmap: false) }
-
-    var tilemapLen = Int((0.5 + depthRangeInShadowSpace / perTilemapCoverage).rounded(.up))
-    tilemapLen = max(1, min(tilemapLen, Self.maxDirectionalTilemaps))
-
-    let halfSize = Self.coverageGet(level) / 2
-    let tileSize = Self.coverageGet(level) / Float(Self.tilemapRes)
-
-    let dirLen = (dx * dx + dy * dy).squareRoot()
-    let localDirX = dirLen > 1e-6 ? dx / dirLen : 1
-    let localDirY = dirLen > 1e-6 ? dy / dirLen : 0
-    let farthestCenterX = localDirX * halfSize * Float(tilemapLen - 1)
-    let farthestCenterY = localDirY * halfSize * Float(tilemapLen - 1)
-
-    let originOffsetX = (nearPoint.x / tileSize).rounded()
-    let originOffsetY = (nearPoint.y / tileSize).rounded()
-    let offsetVectorX = (farthestCenterX / tileSize).rounded()
-    let offsetVectorY = (farthestCenterY / tileSize).rounded()
-    let denom = Float(max(tilemapLen - 1, 1))
-
-    var sceneNear = Float.greatestFiniteMagnitude
-    var sceneFar = -Float.greatestFiniteMagnitude
-    for p in sceneCorners
-    {
-      let z = rotation.transform(p).z
-      sceneNear = min(sceneNear, z)
-      sceneFar = max(sceneFar, z)
-    }
-
-    guard
-      sceneFar > sceneNear
-    else { return DirectionalFit(cascades: [], rotation: rotation, isClipmap: false) }
-    let margin = max((sceneFar - sceneNear) * 0.01, 1)
-    let eyeDepth = sceneFar + margin
-    let depthFar = sceneFar - sceneNear + 2 * margin
-
-    var cascades: [Cascade] = []
-    cascades.reserveCapacity(tilemapLen)
-    for i in 0 ..< tilemapLen
-    {
-      let levelOffsetX = originOffsetX + (offsetVectorX * Float(i) / denom).rounded()
-      let levelOffsetY = originOffsetY + (offsetVectorY * Float(i) / denom).rounded()
-      let centerX = levelOffsetX * tileSize
-      let centerY = levelOffsetY * tileSize
-
-      let view = Akari.Matrix4.translation(SIMD3(-centerX, -centerY, -eyeDepth)) * rotation
-      let projectionMatrix = Akari.Matrix4.ortho(left: -halfSize,
-                                                 right: halfSize,
-                                                 bottom: -halfSize,
-                                                 top: halfSize,
-                                                 near: margin,
-                                                 far: depthFar)
-      let viewProjection = projectionMatrix * view
-
-      cascades.append(Cascade(view: view,
-                              projection: projectionMatrix,
-                              viewProjection: viewProjection,
-                              splitFar: halfSize,
-                              key: Self.fingerprint(viewProjection),
-                              absoluteLevel: Int32(level + i),
-                              gridOffsetX: Self.gridCoordinate(levelOffsetX),
-                              gridOffsetY: Self.gridCoordinate(levelOffsetY)))
-    }
-
-    return DirectionalFit(cascades: cascades,
-                          rotation: rotation,
-                          eyeToLightRotation: rotation * inverseView,
-                          refOffset: rotation.transform(-cameraForward * clipNear),
-                          isClipmap: false)
-  }
-
   static func quantize(_ direction: SIMD3<Float>) -> SIMD3<Float>
   {
     let quantStep: Float = 1.0 / 65536.0
@@ -250,78 +136,58 @@ extension Akari.ShadowAtlas
                  (direction.z / quantStep).rounded() * quantStep)
   }
 
-  static func fitLevels(camera: Akari.Camera,
-                        lightDirection: SIMD3<Float>,
-                        sceneCorners: [SIMD3<Float>],
-                        settings: ShadowSettings) -> DirectionalFit
+  /// one level over the whole scene, centered on its bounds as the light sees them, so the sun's pages hold the same depth
+  /// wherever the camera is. only the offsets the lookup reads relative to the camera follow it
+  static func fitScene(camera: Akari.Camera,
+                       lightDirection: SIMD3<Float>,
+                       sceneCorners: [SIMD3<Float>],
+                       levelBias: Int) -> DirectionalFit
   {
-    let quantizedDirection = quantize(lightDirection)
-
-    let travel = Akari.Matrix.normalize(-quantizedDirection)
+    let travel = Akari.Matrix.normalize(-quantize(lightDirection))
     let up = abs(travel.y) > 0.99 ? SIMD3<Float>(0, 0, 1) : SIMD3<Float>(0, 1, 0)
     let rotation = Akari.Matrix4.lookAt(eye: .zero, target: travel, up: up)
     guard
       !sceneCorners.isEmpty,
-      let depthRange = lightDepthRange(sceneCorners, rotation: rotation)
+      let (sceneNear, sceneFar) = lightDepthRange(sceneCorners, rotation: rotation)
     else
     {
       return DirectionalFit(cascades: [], rotation: rotation, isClipmap: true)
     }
 
-    let (sceneNear, sceneFar) = depthRange
+    var lightMin = SIMD2<Float>(repeating: .greatestFiniteMagnitude)
+    var lightMax = SIMD2<Float>(repeating: -.greatestFiniteMagnitude)
+    for corner in sceneCorners
+    {
+      let p = rotation.transform(corner)
+      lightMin = pointwiseMin(lightMin, SIMD2(p.x, p.y))
+      lightMax = pointwiseMax(lightMax, SIMD2(p.x, p.y))
+    }
+
+    // the center snaps to a tile, so the level is a tile wider than the scene on each side
+    let extent = max(lightMax.x - lightMin.x, lightMax.y - lightMin.y, 1e-3)
+    var level = Int(ceil(log2(extent)))
+    if extent + 2 * coverageGet(level) / Float(tilemapRes) > coverageGet(level) { level += 1 }
+    level += max(levelBias, 0)
 
     let margin = max((sceneFar - sceneNear) * 0.01, 1)
     let eyeDepth = sceneFar + margin
     let depthFar = sceneFar - sceneNear + 2 * margin
-
     let inverseView = camera.view.inverse()
+    let cameraLight = rotation.transform(inverseView.transform(.zero))
 
-    var boundsMin = sceneCorners[0], boundsMax = sceneCorners[0]
-    for p in sceneCorners
-    {
-      boundsMin = pointwiseMin(boundsMin, p)
-      boundsMax = pointwiseMax(boundsMax, p)
-    }
+    let cascade = clipmapLevel(level,
+                               around: (lightMin + lightMax) / 2,
+                               cameraLight: cameraLight,
+                               rotation: rotation,
+                               eyeDepth: eyeDepth,
+                               margin: margin,
+                               depthFar: depthFar)
 
-    let clip = camera.clipRange(within: (boundsMin, boundsMax))
-    let nearClip = max(clip.near, 1e-3)
-    let farClip = max(clip.far, nearClip)
-
-    let frustum = viewFrustumSphere(camera, nearClip: nearClip, farClip: farClip)
-    let frustumCenterWorld = inverseView.transform(frustum.center)
-    let frustumRadius = frustum.radius
-    let cameraWorldPos = cameraPosition(camera)
-    let toFrustumCenter = frustumCenterWorld - cameraWorldPos
-    let distanceToFrustumCenter = sqrt(Akari.Matrix.dot(toFrustumCenter, toFrustumCenter))
-
-    let bias = Int(settings.levelLodBias.rounded())
-
-    // finest a 1m level, however big the world unit.
-    let metricLevel = Int(floor(log2(camera.world(meters: 1))))
-    let minLevel = max(metricLevel, Int(floor(log2(max(nearClip, 1e-3))))) + bias
-    var maxLevel = Int(ceil(log2(max(frustumRadius + distanceToFrustumCenter, 1)))) + bias
-    maxLevel = max(minLevel, maxLevel) + 1
-
-    let count = settings.resolvedLevelCount
-    let usedMinLevel = max(minLevel, maxLevel - count + 1)
-
-    let windowCenterLightPos = rotation.transform(cameraWorldPos)
-    let depthOffset = windowCenterLightPos.z - eyeDepth
-    let zScale = -2 / (depthFar - margin)
-    let zBias = -(depthFar + margin) / (depthFar - margin)
-
-    var levels: [Cascade] = []
-    levels.reserveCapacity(count)
-
-    for level in usedMinLevel ... maxLevel
-    {
-      levels.append(clipmapLevel(level, around: windowCenterLightPos, rotation: rotation, eyeDepth: eyeDepth,
-                                 margin: margin, depthFar: depthFar, depthOffset: depthOffset, zScale: zScale, zBias: zBias))
-    }
-
-    return DirectionalFit(cascades: levels, rotation: rotation,
+    return DirectionalFit(cascades: [cascade],
+                          rotation: rotation,
                           eyeToLightRotation: rotation * inverseView,
-                          refOffset: .zero, isClipmap: true)
+                          refOffset: .zero,
+                          isClipmap: true)
   }
 
   /// the scene's depth along the light, snapped to an eighth of its power of two extent so it holds still.
@@ -345,68 +211,28 @@ extension Akari.ShadowAtlas
     return (sceneNear, sceneFar)
   }
 
-  /// the bounding sphere of the camera's frustum, in eye space.
-  private static func viewFrustumSphere(_ camera: Akari.Camera, nearClip: Float, farClip: Float)
-    -> (center: SIMD3<Float>, radius: Float)
-  {
-    let near = camera.halfSize(at: nearClip)
-    let far = camera.halfSize(at: farClip)
-    let corners = [
-      SIMD3<Float>(-near.x, -near.y, -nearClip),
-      SIMD3<Float>(near.x, -near.y, -nearClip),
-      SIMD3<Float>(near.x, near.y, -nearClip),
-      SIMD3<Float>(-near.x, near.y, -nearClip),
-      SIMD3<Float>(-far.x, -far.y, -farClip),
-      SIMD3<Float>(far.x, -far.y, -farClip),
-      SIMD3<Float>(far.x, far.y, -farClip),
-      SIMD3<Float>(-far.x, far.y, -farClip),
-    ]
-    var frustumCenter = SIMD3<Float>(repeating: 0)
-    for c in corners
-    {
-      frustumCenter += c
-    }
-
-    frustumCenter /= 8
-    var frustumRadius: Float = 0
-    for c in corners
-    {
-      frustumRadius = max(frustumRadius, sqrt(Akari.Matrix.dot(c - frustumCenter, c - frustumCenter)))
-    }
-
-    return (frustumCenter, frustumRadius)
-  }
-
-  private static func cameraPosition(_ camera: Akari.Camera) -> SIMD3<Float>
-  {
-    let v = camera.view.simd
-    let c0 = SIMD3(v.columns.0.x, v.columns.0.y, v.columns.0.z)
-    let c1 = SIMD3(v.columns.1.x, v.columns.1.y, v.columns.1.z)
-    let c2 = SIMD3(v.columns.2.x, v.columns.2.y, v.columns.2.z)
-    let t = SIMD3(v.columns.3.x, v.columns.3.y, v.columns.3.z)
-    return SIMD3(
-      -(Akari.Matrix.dot(c0, t)),
-      -(Akari.Matrix.dot(c1, t)),
-      -(Akari.Matrix.dot(c2, t))
-    )
-  }
-
-  /// one clipmap level, a light view 2^level across snapped to its own tiles.
-  private static func clipmapLevel(_ level: Int, around windowCenterLightPos: SIMD3<Float>, rotation: Akari.Matrix4,
-                                   eyeDepth: Float, margin: Float, depthFar: Float, depthOffset: Float,
-                                   zScale: Float, zBias: Float) -> Cascade
+  /// one clipmap level, a light view 2^level across snapped to its own tiles around a light space center. the lookup
+  /// rotates eye positions into light space without moving them, so its offsets are taken from the camera
+  private static func clipmapLevel(_ level: Int,
+                                   around sceneCenter: SIMD2<Float>,
+                                   cameraLight: SIMD3<Float>,
+                                   rotation: Akari.Matrix4,
+                                   eyeDepth: Float,
+                                   margin: Float,
+                                   depthFar: Float) -> Cascade
   {
     let radius = exp2(Float(level)) / 2
 
     let tileSize = 2 * radius / Float(Self.tilemapRes)
-    var center = windowCenterLightPos
-    let gridX = (center.x / tileSize).rounded()
-    let gridY = (center.y / tileSize).rounded()
-    center.x = gridX * tileSize
-    center.y = gridY * tileSize
+    let gridX = (sceneCenter.x / tileSize).rounded()
+    let gridY = (sceneCenter.y / tileSize).rounded()
+    let center = SIMD2<Float>(gridX * tileSize, gridY * tileSize)
 
-    let tileOffset = SIMD2<Float>(windowCenterLightPos.x - center.x,
-                                  windowCenterLightPos.y - center.y)
+    let tileOffset = SIMD2<Float>(cameraLight.x - center.x,
+                                  cameraLight.y - center.y)
+    let depthOffset = cameraLight.z - eyeDepth
+    let zScale = -2 / (depthFar - margin)
+    let zBias = -(depthFar + margin) / (depthFar - margin)
 
     let view = Akari.Matrix4.translation(SIMD3(-center.x, -center.y, -eyeDepth)) * rotation
     let projectionMatrix = Akari.Matrix4.ortho(left: -radius, right: radius,
