@@ -70,7 +70,10 @@ extension Akari.LabFXEngine
     {
       $0.withMemoryRebound(to: integer_t.self, capacity: Int(count))
       {
-        task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+        task_info(mach_task_self_,
+                  task_flavor_t(TASK_VM_INFO),
+                  $0,
+                  &count)
       }
     }
 
@@ -87,8 +90,20 @@ extension Akari.LabFXEngine
     meshes.reduce(UInt64(meshes.count))
     { sum, mesh in
       var key: UInt64 = 14_695_981_039_346_656_037
-      let values = [mesh.key, mesh.dataRevision, UInt64(mesh.tris.size()), mesh.instancesKey]
-        + mesh.instanceDraws.flatMap { [$0.key, UInt64($0.count), UInt64($0.lod.x.bitPattern) << 32 | UInt64($0.lod.y.bitPattern)] }
+      let values = [
+        mesh.key,
+        mesh.dataRevision,
+        UInt64(mesh.tris.size()),
+        mesh.instancesKey,
+      ]
+        + mesh.instanceDraws.flatMap
+        {
+          [
+            $0.key,
+            UInt64($0.count),
+            UInt64($0.lod.x.bitPattern) << 32 | UInt64($0.lod.y.bitPattern),
+          ]
+        }
 
       for value in values
       {
@@ -145,6 +160,9 @@ extension Akari.LabFXEngine
   /// one triangle per this many covered pixels is as fine as the screen can show.
   private static let pixelsPerTriangle = 2.0
 
+  /// a refined mesh too fine to draw whole keeps its smooth shape at one triangle per this many covered pixels, still a round outline
+  private static let refinedPixelsPerTriangle = 8.0
+
   /// an instance level is measured against its bounding disk, which its triangles only partly cover, so it needs more pixels a triangle
   static let instancePixelsPerTriangle = 12.0
 
@@ -153,15 +171,21 @@ extension Akari.LabFXEngine
   private static let silhouetteMinimumPixels = 16384.0
 
   /// every large shape in view keeps its outline level, the rest of the budget goes to the meshes covering the most screen per triangle
-  static func budgetGeometry(_ meshes: [Akari.Geom.Recorder.RawMesh], budget: Int,
-                                     area: [(total: Double, largest: Double?)])
+  static func budgetGeometry(_ meshes: [Akari.Geom.Recorder.RawMesh],
+                             budget: Int,
+                             area: [(total: Double, largest: Double?)])
     -> [(mesh: Akari.Geom.Recorder.RawMesh, triangles: Int)]
   {
-    func level(_ mesh: Akari.Geom.Recorder.RawMesh, _ area: (total: Double, largest: Double?), _ pixels: Double) -> Int
+    func level(_ mesh: Akari.Geom.Recorder.RawMesh,
+               _ area: (total: Double, largest: Double?),
+               _ pixels: Double) -> Int
     {
       let full = mesh.tris.size()
       let uvCount = mesh.uvs.size()
-      guard let largest = area.largest, uvCount <= 1 || uvCount == full * 3 || uvCount == mesh.points.size() else { return full }
+      guard let largest = area.largest,
+            uvCount <= 1
+            || uvCount == full * 3
+            || uvCount == mesh.points.size() else { return full }
 
       let wanted = max(64, Int(min(largest / pixels, Double(Int32.max))))
       let picked = min(full, 1 << (Int.bitWidth - (wanted - 1).leadingZeroBitCount))
@@ -169,7 +193,11 @@ extension Akari.LabFXEngine
       // a refined mesh draws in full only when the screen can show at least half its triangles.
       guard mesh.hasCoarse else { return picked }
 
-      return wanted * 2 >= full ? full : min(picked, mesh.coarseTris.size())
+      guard wanted * 2 < full else { return full }
+
+      // past that it keeps its smooth shape more sparsely, apply detail swaps in the cage once that is no finer
+      let smooth = max(64, Int(min(largest / max(pixels, refinedPixelsPerTriangle), Double(Int32.max))))
+      return min(full, 1 << (Int.bitWidth - (smooth - 1).leadingZeroBitCount))
     }
 
     // a shape with a significant silhouette on screen draws in full, only the rest take levels.
@@ -204,10 +232,12 @@ extension Akari.LabFXEngine
 
   /// simplifies each mesh to its triangle count in parallel, reusing the cache, and gathers every drawn level into `details`
   static func applyDetail(_ meshes: [(mesh: Akari.Geom.Recorder.RawMesh, triangles: Int)],
-                                  cache: [UInt64: Detail], into details: inout [UInt64: Detail])
+                          cache: [UInt64: Detail],
+                          into details: inout [UInt64: Detail])
     -> [Akari.Geom.Recorder.RawMesh]
   {
-    func detailKey(_ mesh: Akari.Geom.Recorder.RawMesh, _ triangles: Int) -> UInt64
+    func detailKey(_ mesh: Akari.Geom.Recorder.RawMesh,
+                   _ triangles: Int) -> UInt64
     {
       ((mesh.contentKey == 0 ? mesh.key : mesh.contentKey) ^ UInt64(triangles)) &* 1_099_511_628_211
     }
@@ -215,7 +245,8 @@ extension Akari.LabFXEngine
     // a refined mesh limited to the triangle count of its cage or fewer draws the cage instead.
     let meshes = meshes.map
     { entry in
-      guard entry.triangles < entry.mesh.tris.size(), entry.triangles <= entry.mesh.coarseTris.size(),
+      guard entry.triangles < entry.mesh.tris.size(),
+            entry.triangles <= entry.mesh.coarseTris.size(),
             let coarse = entry.mesh.coarse
       else { return entry }
 
@@ -239,7 +270,9 @@ extension Akari.LabFXEngine
     var built = [Detail?](repeating: nil, count: pending.count)
     built.withUnsafeMutableBufferPointer
     { buffer in
-      let box = DetailBox(buffer: buffer, meshes: meshes, pending: pending)
+      let box = DetailBox(buffer: buffer,
+                          meshes: meshes,
+                          pending: pending)
       DispatchQueue.concurrentPerform(iterations: pending.count)
       { i in
         let entry = box.meshes[box.pending[i].index]
@@ -248,10 +281,19 @@ extension Akari.LabFXEngine
         var uvs = Pixar.VtVec2fArray()
         var sources = Pixar.VtIntArray()
 
-        if Pixar.HdAkariDecimate(entry.mesh.points, entry.mesh.tris, entry.mesh.uvs, entry.triangles,
-                                 &points, &tris, &uvs, &sources)
+        if Pixar.HdAkariDecimate(entry.mesh.points,
+                                 entry.mesh.tris,
+                                 entry.mesh.uvs,
+                                 entry.triangles,
+                                 &points,
+                                 &tris,
+                                 &uvs,
+                                 &sources)
         {
-          box.buffer[i] = Detail(points: points, tris: tris, uvs: uvs, sources: sources)
+          box.buffer[i] = Detail(points: points,
+                                 tris: tris,
+                                 uvs: uvs,
+                                 sources: sources)
         }
       }
     }

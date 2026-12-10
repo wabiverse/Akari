@@ -70,7 +70,10 @@ extension Akari.LabFXEngine
 
   enum CullKernel: Akari.ComputeKernelName
   {
-    case early, late, hzbFirst, hzbReduce
+    case early
+    case late
+    case hzbFirst
+    case hzbReduce
 
     static let label = "camera-cull"
 
@@ -362,14 +365,16 @@ extension Akari.LabFXEngine
     """
 
   /// culls the static draws to the view and last frame's survivors for the early gbuffer replay, which draws everything when this fails
-  func cullStaticGeometry(projection: Akari.Matrix4, view: Akari.Matrix4)
+  func cullStaticGeometry(projection: Akari.Matrix4,
+                          view: Akari.Matrix4)
   {
     let viewProjection = projection * view
     labgl.captureInstanceCullReuse(Akari.LiveInstances.isEmpty ? 1 : 0)
     geometry.cameraCull.viewProjection = viewProjection
     geometry.cameraCull.perspective = projection[2, 3] < -0.5
     geometry.cameraCull.encoded = encodeCameraCull(viewProjection)
-    runtime.setMeshCaptureCulledSlot(.meshStatic, slot: geometry.cameraCull.encoded ? Self.cameraCullSlot : -1)
+    runtime.setMeshCaptureCulledSlot(.meshStatic,
+                                     slot: geometry.cameraCull.encoded ? Self.cameraCullSlot : -1)
     geometry.dynamicCulled = encodeDynamicCull(viewProjection)
 
     // each instance draws the level of detail its size needs from the camera, at full output resolution.
@@ -387,9 +392,14 @@ extension Akari.LabFXEngine
       lodScale *= reach
     }
 
+    // a final render draws every instance at its finest level, however small or far it is
+    if isFinalRender { lodScale = Self.finalRenderLodScale }
+
     geometry.instanceLOD.pixelScale = projection[1, 1] * Float(sizes.render.height) * 0.5
-    geometry.instancesCulled = cullInstances(viewProjection, pixelScale: geometry.instanceLOD.pixelScale,
-                                             eye: [eye.x, eye.y, eye.z], lodScale: lodScale)
+    geometry.instancesCulled = cullInstances(viewProjection,
+                                             pixelScale: geometry.instanceLOD.pixelScale,
+                                             eye: [eye.x, eye.y, eye.z],
+                                             lodScale: lodScale)
   }
 
   /// the instance cull slot that only picks each level of detail, for replays that cull nothing.
@@ -400,21 +410,40 @@ extension Akari.LabFXEngine
   /// instances with a screen radius smaller than this are not drawn.
   static let instanceMinPixels: Float = 1
 
+  /// the level pick scale of a final render. it is large enough to always land on the finest level and still stays finite
+  static let finalRenderLodScale: Float = 1e30
+
   /// keeps the instances in front of the camera, in its frustum and covering part of a pixel, for the instanced gbuffer pass
-  private func cullInstances(_ viewProjection: Akari.Matrix4, pixelScale: Float, eye: [Float], lodScale: Float) -> Bool
+  private func cullInstances(_ viewProjection: Akari.Matrix4,
+                             pixelScale: Float,
+                             eye: [Float],
+                             lodScale: Float) -> Bool
   {
     guard !geometry.instancedBatch.isEmpty, let capture = geometry.staticInstancedCapture else { return false }
 
+    // a final render keeps instances of any size
+    let minPixels: Float = isFinalRender ? 0 : Self.instanceMinPixels
+
     labgl.captureLodView(eye: eye, pixelScale: lodScale / Self.instanceLevelCoarsening)
-    let levels = labgl.captureCullInstances(capture, viewProjections: nil, pixelScales: nil, viewCount: 0, minPixels: 1,
-                                            rects: 0, rectIndices: nil, rectGrids: nil, slot: Self.instanceLevelSlot) != 0
+    let levels = labgl.captureCullInstances(capture,
+                                            viewProjections: nil,
+                                            pixelScales: nil,
+                                            viewCount: 0,
+                                            minPixels: minPixels,
+                                            rects: 0,
+                                            rectIndices: nil,
+                                            rectGrids: nil,
+                                            slot: Self.instanceLevelSlot) != 0
     labgl.captureInstanceFallbackSlot(levels ? Self.instanceLevelSlot : ~0)
 
     labgl.captureLodView(eye: eye, pixelScale: lodScale)
     let queued = viewProjection.withUnsafeFloats
     {
-      labgl.captureCullInstances(capture, viewProjection: $0.baseAddress, pixelScale: pixelScale,
-                                 minPixels: Self.instanceMinPixels, slot: 0) != 0
+      labgl.captureCullInstances(capture,
+                                 viewProjection: $0.baseAddress,
+                                 pixelScale: pixelScale,
+                                 minPixels: minPixels,
+                                 slot: 0) != 0
     }
 
     // the camera cull and the level cull run as one pass.
@@ -435,7 +464,11 @@ extension Akari.LabFXEngine
       let visibility = geometry.deformer.cameraVisibility(viewProjection)
     else { return false }
 
-    return labgl.captureEncodeCulled(capture, visibility: visibility, offset: 0, slot: Self.dynamicCameraSlot, instanceStride: 0) != 0
+    return labgl.captureEncodeCulled(capture,
+                                     visibility: visibility,
+                                     offset: 0,
+                                     slot: Self.dynamicCameraSlot,
+                                     instanceStride: 0) != 0
   }
 
   private func encodeCameraCull(_ viewProjection: Akari.Matrix4) -> Bool
@@ -470,17 +503,24 @@ extension Akari.LabFXEngine
         let bounds
       else { return false }
 
+      // frames still on the gpu cull their own draws with the old bounds, so the new ones go in a fresh buffer instead of over them
+      if cull.bounds != 0 { gl.deleteBuffer(cull.bounds) }
+      cull.bounds = gl.createBuffer(usage: LGL_BUFFER_COMPUTE_READ | LGL_BUFFER_MAP_WRITE,
+                                    sizeBytes: GLsizei(count * 6 * MemoryLayout<Float>.size))
+
       if count > cull.capacity
       {
-        for buffer in [cull.bounds, cull.visibility, cull.lateVisibility, cull.lastVisible] where buffer != 0
+        for buffer in [
+          cull.visibility,
+          cull.lateVisibility,
+          cull.lastVisible,
+        ] where buffer != 0
         {
           gl.deleteBuffer(buffer)
         }
 
         let flags = LGL_BUFFER_COMPUTE_READ | LGL_BUFFER_COMPUTE_WRITE
         let size = GLsizei(count * MemoryLayout<UInt32>.size)
-        cull.bounds = gl.createBuffer(usage: LGL_BUFFER_COMPUTE_READ | LGL_BUFFER_MAP_WRITE,
-                                      sizeBytes: GLsizei(count * 6 * MemoryLayout<Float>.size))
         cull.visibility = gl.createBuffer(usage: flags, sizeBytes: size)
         cull.lateVisibility = gl.createBuffer(usage: flags, sizeBytes: size)
         cull.lastVisible = gl.createBuffer(usage: flags, sizeBytes: size)
@@ -504,12 +544,18 @@ extension Akari.LabFXEngine
 
     let kernel = cull.kernels[.early]
     kernel.set(.viewProj, viewProjection)
-    kernel.set(.params, SIMD4<Int32>(Int32(cull.count), cull.reset ? 1 : 0, 0, 0))
+    kernel.set(.params, SIMD4<Int32>(Int32(cull.count),
+                                     cull.reset ? 1 : 0,
+                                     0,
+                                     0))
     kernel.bind(cull.bounds, cull.visibility, cull.lastVisible)
     kernel.dispatch((cull.count + 63) / 64)
 
-    return labgl.captureEncodeCulled(capture, visibility: cull.visibility, offset: 0,
-                                     slot: UInt32(Self.cameraCullSlot), instanceStride: 0) != 0
+    return labgl.captureEncodeCulled(capture,
+                                     visibility: cull.visibility,
+                                     offset: 0,
+                                     slot: UInt32(Self.cameraCullSlot),
+                                     instanceStride: 0) != 0
   }
 
   /// after the early replay, builds its hi z, tests every draw in the frustum and encodes the ones it missed for the late replay
@@ -536,7 +582,10 @@ extension Akari.LabFXEngine
     let first = cull.levels[0]
     let hzbFirst = cull.kernels[.hzbFirst]
     let hzbReduce = cull.kernels[.hzbReduce]
-    hzbFirst.set(.params, SIMD4<Int32>(Int32(sizes.render.width), Int32(sizes.render.height), first.y, first.z))
+    hzbFirst.set(.params, SIMD4<Int32>(Int32(sizes.render.width),
+                                       Int32(sizes.render.height),
+                                       first.y,
+                                       first.z))
     hzbFirst.bind(cull.hzb)
     hzbFirst.sample(position, at: 1)
     hzbFirst.dispatch(Int(first.y + 7) / 8, Int(first.z + 7) / 8)
@@ -551,14 +600,28 @@ extension Akari.LabFXEngine
 
     let kernel = cull.kernels[.late]
     kernel.set(.viewProj, cull.viewProjection)
-    kernel.set(.params, SIMD4<Int32>(Int32(cull.count), Int32(cull.levels.count), cull.perspective ? 1 : 0, 0))
-    kernel.set(.screen, SIMD4<Float>(Float(sizes.render.width), Float(sizes.render.height), 0, 0))
-    kernel.bind(cull.bounds, cull.visibility, cull.lastVisible, cull.lateVisibility, cull.hzb, cull.levelBuffer)
+    kernel.set(.params, SIMD4<Int32>(Int32(cull.count),
+                                     Int32(cull.levels.count),
+                                     cull.perspective ? 1 : 0,
+                                     0))
+    kernel.set(.screen, SIMD4<Float>(Float(sizes.render.width),
+                                     Float(sizes.render.height),
+                                     0,
+                                     0))
+    kernel.bind(cull.bounds,
+                cull.visibility,
+                cull.lastVisible,
+                cull.lateVisibility,
+                cull.hzb,
+                cull.levelBuffer)
     kernel.dispatch((cull.count + 63) / 64)
     cull.reset = false
 
-    return labgl.captureEncodeCulled(capture, visibility: cull.lateVisibility, offset: 0,
-                                     slot: UInt32(Self.cameraLateCullSlot), instanceStride: 0) != 0
+    return labgl.captureEncodeCulled(capture,
+                                     visibility: cull.lateVisibility,
+                                     offset: 0,
+                                     slot: UInt32(Self.cameraLateCullSlot),
+                                     instanceStride: 0) != 0
   }
 
   /// lays out the hi z levels for the render size, from half of it down to one texel.
@@ -574,7 +637,10 @@ extension Akari.LabFXEngine
 
     while true
     {
-      levels.append(SIMD4(Int32(offset), Int32(w), Int32(h), 0))
+      levels.append(SIMD4(Int32(offset),
+                          Int32(w),
+                          Int32(h),
+                          0))
       offset += w * h
       if w == 1, h == 1 { break }
 
@@ -590,11 +656,10 @@ extension Akari.LabFXEngine
       cull.hzbCapacity = cull.hzb != 0 ? offset : 0
     }
 
-    if cull.levelBuffer == 0
-    {
-      cull.levelBuffer = gl.createBuffer(usage: LGL_BUFFER_COMPUTE_READ | LGL_BUFFER_MAP_WRITE,
-                                         sizeBytes: GLsizei(32 * MemoryLayout<SIMD4<Int32>>.size))
-    }
+    // a frame still on the gpu reads the old levels, so the new ones go in a fresh buffer instead of over them
+    if cull.levelBuffer != 0 { gl.deleteBuffer(cull.levelBuffer) }
+    cull.levelBuffer = gl.createBuffer(usage: LGL_BUFFER_COMPUTE_READ | LGL_BUFFER_MAP_WRITE,
+                                       sizeBytes: GLsizei(32 * MemoryLayout<SIMD4<Int32>>.size))
 
     guard
       cull.hzb != 0,

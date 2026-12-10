@@ -53,6 +53,13 @@ public extension Akari
     private var colorTexture: GLuint = 0
     private var normalTexture: GLuint = 0
     private var emissiveTexture: GLuint = 0
+
+    /// the normal maps, zero until the first upload
+    var normals: GLuint
+    {
+      normalTexture
+    }
+
     /// the block format each compressed texture uploads as, a quarter of rgba8's memory, their mips built here
     private var compressedTextures: [GLuint: Akari.GPU.Capabilities.TextureCompression] = [:]
     /// each atlas texture's storage size, so a resized atlas gets new storage.
@@ -82,18 +89,28 @@ public extension Akari
     {
       if atlas.ConsumeDirty()
       {
-        let width = Int(atlas.Width()), height = Int(atlas.Height())
+        let width = Int(atlas.Width())
+        let height = Int(atlas.Height())
         let count = Int(atlas.TakeBakedRegions())
         if count > 0
         {
-          for (index, texture) in [\MaterialAtlas.materialTexture, \.colorTexture, \.normalTexture, \.emissiveTexture].enumerated()
+          for (index, texture) in [
+            \MaterialAtlas.materialTexture,
+            \.colorTexture,
+            \.normalTexture,
+            \.emissiveTexture,
+          ].enumerated()
           {
-            ensureStorage(texture, width: width, height: height)
+            ensureStorage(texture,
+                          width: width,
+                          height: height)
             for i in 0 ..< count
             {
               let region = atlas.BakedRegion(Int32(i))
               guard let pixels = atlas.BakedPixels(Int32(i), Int32(index)) else { continue }
-              upload(self[keyPath: texture], pixels: pixels, region: region)
+              upload(self[keyPath: texture],
+                     pixels: pixels,
+                     region: region)
             }
 
             // labgl only writes level 0 of an uncompressed texture, so its mips are built on the gpu from the uploaded level
@@ -111,10 +128,11 @@ public extension Akari
         }
       }
 
-      // roughness 1, metallic 0, opaque, white, a flat normal and no emission, in the bgra order labgl lays out
+      // roughness 1, metallic 0, opaque, white without a coat, a flat normal and no emission, in the bgra order labgl lays out
       if materialTexture == 0 { materialTexture = placeholder([255, 0, 255, 0]) }
-      if colorTexture == 0 { colorTexture = placeholder([255, 255, 255, 255]) }
-      if normalTexture == 0 { normalTexture = placeholder([255, 128, 128, 255]) }
+      if colorTexture == 0 { colorTexture = placeholder([255, 255, 255, 0]) }
+      // blue carries the film code, the shaders rebuild the normal's own blue from red and green
+      if normalTexture == 0 { normalTexture = placeholder([0, 128, 128, 255]) }
       if emissiveTexture == 0 { emissiveTexture = placeholder([0, 0, 0, 255]) }
       return (materialTexture, colorTexture, normalTexture, emissiveTexture)
     }
@@ -124,12 +142,73 @@ public extension Akari
       var texture: GLuint = 0
       gl.genTextures(count: 1, textures: &texture)
       gl.bindTexture(target: GL_TEXTURE_2D, texture: texture)
-      gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_MIN_FILTER, param: GL_LINEAR)
-      gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_MAG_FILTER, param: GL_LINEAR)
-      gl.texImage2D(target: GL_TEXTURE_2D, level: 0, internalFormat: GL_RGBA, width: 4, height: 4, border: 0,
-                    format: GL_RGBA, type: GL_UNSIGNED_BYTE, pixels: Array([[UInt8]](repeating: texel, count: 16).joined()))
+      gl.texParameter(target: GL_TEXTURE_2D,
+                      pname: GL_TEXTURE_MIN_FILTER,
+                      param: GL_LINEAR)
+      gl.texParameter(target: GL_TEXTURE_2D,
+                      pname: GL_TEXTURE_MAG_FILTER,
+                      param: GL_LINEAR)
+      gl.texImage2D(target: GL_TEXTURE_2D,
+                    level: 0,
+                    internalFormat: GL_RGBA,
+                    width: 4,
+                    height: 4,
+                    border: 0,
+                    format: GL_RGBA,
+                    type: GL_UNSIGNED_BYTE,
+                    pixels: Array([[UInt8]](repeating: texel, count: 16).joined()))
       placeholders.insert(texture)
       return texture
+    }
+
+    /// each thin film's thickness in nanometers and index, a row a film with row zero for none
+    private var filmTexture: GLuint = 0
+    private var filmRevision: Int32 = -1
+
+    /// the most films the table holds plus its empty first row
+    static let filmRows = Int(Pixar.HdAkariMaxFilms()) + 1
+
+    /// uploads the film table when a film joined it since the last call
+    public func uploadFilms(_ atlas: Pixar.HdAkariTextureAtlas) -> GLuint
+    {
+      if filmTexture == 0
+      {
+        gl.genTextures(count: 1, textures: &filmTexture)
+        gl.bindTexture(target: GL_TEXTURE_2D, texture: filmTexture)
+        gl.texParameter(target: GL_TEXTURE_2D,
+                        pname: GL_TEXTURE_MIN_FILTER,
+                        param: GLint(GL_NEAREST))
+        gl.texParameter(target: GL_TEXTURE_2D,
+                        pname: GL_TEXTURE_MAG_FILTER,
+                        param: GLint(GL_NEAREST))
+        gl.texImage2D(target: GL_TEXTURE_2D,
+                      level: 0,
+                      internalFormat: GL_RGBA32F,
+                      width: GLsizei(Self.filmRows),
+                      height: 1,
+                      border: 0,
+                      format: GL_RGBA,
+                      type: GL_FLOAT,
+                      pixels: [Float](repeating: 0, count: Self.filmRows * 4))
+      }
+
+      let revision = atlas.FilmRevision()
+      guard revision != filmRevision else { return filmTexture }
+
+      filmRevision = revision
+      var rows = [Float](repeating: 0, count: Self.filmRows * 4)
+      rows.withUnsafeMutableBufferPointer { atlas.CopyFilms($0.baseAddress!, Int32(Self.filmRows)) }
+      gl.bindTexture(target: GL_TEXTURE_2D, texture: filmTexture)
+      gl.texSubImage2D(target: GL_TEXTURE_2D,
+                       level: 0,
+                       xOffset: 0,
+                       yOffset: 0,
+                       width: GLsizei(Self.filmRows),
+                       height: 1,
+                       format: GL_RGBA,
+                       type: GL_FLOAT,
+                       pixels: rows)
+      return filmTexture
     }
 
     /// uploads the constant rows written since the last call, every row when the table outgrew the texture, 0 until there's a row
@@ -153,11 +232,21 @@ public extension Akari
 
         gl.genTextures(count: 1, textures: &constantsTexture)
         gl.bindTexture(target: GL_TEXTURE_2D, texture: constantsTexture)
-        gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_MIN_FILTER, param: GLint(GL_NEAREST))
-        gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_MAG_FILTER, param: GLint(GL_NEAREST))
-        gl.texImage2D(target: GL_TEXTURE_2D, level: 0, internalFormat: GL_RGBA32F,
-                      width: GLsizei(lineTexels), height: GLsizei(constantsRows / perLine), border: 0,
-                      format: GL_RGBA, type: GL_FLOAT, pixels: nil)
+        gl.texParameter(target: GL_TEXTURE_2D,
+                        pname: GL_TEXTURE_MIN_FILTER,
+                        param: GLint(GL_NEAREST))
+        gl.texParameter(target: GL_TEXTURE_2D,
+                        pname: GL_TEXTURE_MAG_FILTER,
+                        param: GLint(GL_NEAREST))
+        gl.texImage2D(target: GL_TEXTURE_2D,
+                      level: 0,
+                      internalFormat: GL_RGBA32F,
+                      width: GLsizei(lineTexels),
+                      height: GLsizei(constantsRows / perLine),
+                      border: 0,
+                      format: GL_RGBA,
+                      type: GL_FLOAT,
+                      pixels: nil)
         range.first = 0
         range.count = Int32(count)
       }
@@ -192,21 +281,29 @@ public extension Akari
         atlas.CopyConstants(Int32(lineFirst), Int32(lineRows), $0.baseAddress!)
       }
 
-      // the last texel's alpha marks a glow that lights the scene directly
+      // the last texel's alpha holds the film code in steps of eight and gains one for a glow that lights the scene directly
       for row in directRows where row >= lineFirst && row < lineFirst + lineRows
       {
-        rows[(row - lineFirst) * texels * 4 + texels * 4 - 1] = 1
+        rows[(row - lineFirst) * texels * 4 + texels * 4 - 1] += 1
       }
 
       gl.bindTexture(target: GL_TEXTURE_2D, texture: constantsTexture)
-      gl.texSubImage2D(target: GL_TEXTURE_2D, level: 0, xOffset: 0, yOffset: GLint(firstLine),
-                       width: GLsizei(lineTexels), height: GLsizei(lineCount),
-                       format: GL_RGBA, type: GL_FLOAT, pixels: rows)
+      gl.texSubImage2D(target: GL_TEXTURE_2D,
+                       level: 0,
+                       xOffset: 0,
+                       yOffset: GLint(firstLine),
+                       width: GLsizei(lineTexels),
+                       height: GLsizei(lineCount),
+                       format: GL_RGBA,
+                       type: GL_FLOAT,
+                       pixels: rows)
       return constantsTexture
     }
 
     /// gives `texture` empty storage for the whole atlas, in the best block format this device samples
-    private func ensureStorage(_ texture: ReferenceWritableKeyPath<MaterialAtlas, GLuint>, width: Int, height: Int)
+    private func ensureStorage(_ texture: ReferenceWritableKeyPath<MaterialAtlas, GLuint>,
+                               width: Int,
+                               height: Int)
     {
       var name = self[keyPath: texture]
       if name != 0, placeholders.remove(name) == nil, storageSize[name] == SIMD2(width, height) { return }
@@ -226,10 +323,16 @@ public extension Akari
         let (w, h, levels) = (Int32(width), Int32(height), Int32(Self.levels))
         switch Akari.GPU.Capabilities.current.textureCompression
         {
-          case .bc7 where labgl.textureImageBC7(name, width: w, height: h, levels: levels) != 0:
+          case .bc7 where labgl.textureImageBC7(name,
+                                                width: w,
+                                                height: h,
+                                                levels: levels) != 0:
             compressedTextures[name] = .bc7
             return
-          case .astc where ASTC.isAvailable && labgl.textureImageASTC(name, width: w, height: h, levels: levels) != 0:
+          case .astc where ASTC.isAvailable && labgl.textureImageASTC(name,
+                                                                      width: w,
+                                                                      height: h,
+                                                                      levels: levels) != 0:
             compressedTextures[name] = .astc
             return
           default:
@@ -238,23 +341,42 @@ public extension Akari
       }
 
       gl.bindTexture(target: GL_TEXTURE_2D, texture: name)
-      gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_MIN_FILTER, param: GL_LINEAR_MIPMAP_LINEAR)
-      gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_MAG_FILTER, param: GL_LINEAR)
-      gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_WRAP_S, param: GL_CLAMP_TO_EDGE)
-      gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_WRAP_T, param: GL_CLAMP_TO_EDGE)
-      gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_MAX_LEVEL, param: GLint(Self.levels - 1))
+      gl.texParameter(target: GL_TEXTURE_2D,
+                      pname: GL_TEXTURE_MIN_FILTER,
+                      param: GL_LINEAR_MIPMAP_LINEAR)
+      gl.texParameter(target: GL_TEXTURE_2D,
+                      pname: GL_TEXTURE_MAG_FILTER,
+                      param: GL_LINEAR)
+      gl.texParameter(target: GL_TEXTURE_2D,
+                      pname: GL_TEXTURE_WRAP_S,
+                      param: GL_CLAMP_TO_EDGE)
+      gl.texParameter(target: GL_TEXTURE_2D,
+                      pname: GL_TEXTURE_WRAP_T,
+                      param: GL_CLAMP_TO_EDGE)
+      gl.texParameter(target: GL_TEXTURE_2D,
+                      pname: GL_TEXTURE_MAX_LEVEL,
+                      param: GLint(Self.levels - 1))
       for level in 0 ..< Self.levels
       {
-        gl.texImage2D(target: GL_TEXTURE_2D, level: GLint(level), internalFormat: GL_RGBA,
-                      width: GLsizei(width >> level), height: GLsizei(height >> level), border: 0,
-                      format: GL_RGBA, type: GL_UNSIGNED_BYTE, pixels: nil)
+        gl.texImage2D(target: GL_TEXTURE_2D,
+                      level: GLint(level),
+                      internalFormat: GL_RGBA,
+                      width: GLsizei(width >> level),
+                      height: GLsizei(height >> level),
+                      border: 0,
+                      format: GL_RGBA,
+                      type: GL_UNSIGNED_BYTE,
+                      pixels: nil)
       }
     }
 
     /// uploads one baked region, with its mips when block compressed, whole cells keep every level on whole 4x4 blocks
-    private func upload(_ texture: GLuint, pixels: UnsafePointer<UInt8>, region: Pixar.HdAkariAtlasRegion)
+    private func upload(_ texture: GLuint,
+                        pixels: UnsafePointer<UInt8>,
+                        region: Pixar.HdAkariAtlasRegion)
     {
-      let width = Int(region.width), height = Int(region.height)
+      let width = Int(region.width)
+      let height = Int(region.height)
       let format = compressedTextures[texture]
       let compressed = format != nil
       if !compressed { gl.bindTexture(target: GL_TEXTURE_2D, texture: texture) }
@@ -262,20 +384,30 @@ public extension Akari
       var blocks: [UInt8] = []
       for level in 0 ..< (compressed ? Self.levels : 1)
       {
-        let w = width >> level, h = height >> level
+        let w = width >> level
+        let h = height >> level
         guard w > 0, h > 0 else { break }
-        let x = Int(region.x) >> level, y = Int(region.y) >> level
+        let x = Int(region.x) >> level
+        let y = Int(region.y) >> level
         if level > 0
         {
           mip = [UInt8](repeating: 0, count: w * h * 4)
           mip.withUnsafeMutableBufferPointer
           {
-            Self.downsample(pixels, width: width, height: height, level: level, x0: 0, y0: 0, w: w, h: h,
+            Self.downsample(pixels,
+                            width: width,
+                            height: height,
+                            level: level,
+                            x0: 0,
+                            y0: 0,
+                            w: w,
+                            h: h,
                             into: $0.baseAddress!)
           }
         }
 
-        let encode = { (source: UnsafePointer<UInt8>) in
+        let encode =
+        { (source: UnsafePointer<UInt8>) in
           if let format
           {
             // both formats pack a 4x4 block into 16 bytes, so the blocks take a byte per texel
@@ -284,32 +416,56 @@ public extension Akari
             {
               if format == .astc
               {
-                if !ASTC.encode(source, stride: w, width: w, height: h, into: $0.baseAddress!)
+                if !ASTC.encode(source,
+                                stride: w,
+                                width: w,
+                                height: h,
+                                into: $0.baseAddress!)
                 {
                   Akari.Log.error("atlas", "astc encode of a \(w)x\(h) region failed, it samples as black")
                 }
               }
               else
               {
-                BC7.encode(source, stride: w, width: w, height: h, into: $0.baseAddress!)
+                BC7.encode(source,
+                           stride: w,
+                           width: w,
+                           height: h,
+                           into: $0.baseAddress!)
               }
             }
 
             if format == .astc
             {
-              _ = labgl.textureSubImageASTC(texture, level: Int32(level), x: Int32(x), y: Int32(y),
-                                            width: Int32(w), height: Int32(h), blocks: blocks)
+              _ = labgl.textureSubImageASTC(texture,
+                                            level: Int32(level),
+                                            x: Int32(x),
+                                            y: Int32(y),
+                                            width: Int32(w),
+                                            height: Int32(h),
+                                            blocks: blocks)
             }
             else
             {
-              _ = labgl.textureSubImageBC7(texture, level: Int32(level), x: Int32(x), y: Int32(y),
-                                           width: Int32(w), height: Int32(h), blocks: blocks)
+              _ = labgl.textureSubImageBC7(texture,
+                                           level: Int32(level),
+                                           x: Int32(x),
+                                           y: Int32(y),
+                                           width: Int32(w),
+                                           height: Int32(h),
+                                           blocks: blocks)
             }
           }
           else
           {
-            gl.texSubImage2D(target: GL_TEXTURE_2D, level: GLint(level), xOffset: GLint(x), yOffset: GLint(y),
-                             width: GLsizei(w), height: GLsizei(h), format: GL_RGBA, type: GL_UNSIGNED_BYTE,
+            gl.texSubImage2D(target: GL_TEXTURE_2D,
+                             level: GLint(level),
+                             xOffset: GLint(x),
+                             yOffset: GLint(y),
+                             width: GLsizei(w),
+                             height: GLsizei(h),
+                             format: GL_RGBA,
+                             type: GL_UNSIGNED_BYTE,
                              pixels: UnsafeRawPointer(source))
           }
         }
@@ -319,12 +475,20 @@ public extension Akari
     }
 
     /// the box filtered mip `level` of a region, straight from level 0.
-    private static func downsample(_ pixels: UnsafePointer<UInt8>, width: Int, height: Int, level: Int,
-                                   x0: Int, y0: Int, w: Int, h: Int, into dst: UnsafeMutablePointer<UInt8>)
+    private static func downsample(_ pixels: UnsafePointer<UInt8>,
+                                   width: Int,
+                                   height: Int,
+                                   level: Int,
+                                   x0: Int,
+                                   y0: Int,
+                                   w: Int,
+                                   h: Int,
+                                   into dst: UnsafeMutablePointer<UInt8>)
     {
       let f = 1 << level
       let count = UInt32(f * f)
-      nonisolated(unsafe) let pixels = pixels, dst = dst
+      nonisolated(unsafe) let pixels = pixels
+      nonisolated(unsafe) let dst = dst
       DispatchQueue.concurrentPerform(iterations: h)
       { row in
         let sy = (y0 + row) * f
@@ -337,7 +501,10 @@ public extension Akari
             var p = pixels + (yy * width + sx) * 4
             for _ in sx ..< min(sx + f, width)
             {
-              sum &+= SIMD4(UInt32(p[0]), UInt32(p[1]), UInt32(p[2]), UInt32(p[3]))
+              sum &+= SIMD4(UInt32(p[0]),
+                            UInt32(p[1]),
+                            UInt32(p[2]),
+                            UInt32(p[3]))
               p += 4
             }
           }

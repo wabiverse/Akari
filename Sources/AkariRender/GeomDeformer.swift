@@ -92,9 +92,14 @@ public extension Akari.Geom
 
       func same(as other: Input) -> Bool
       {
-        topologyRevision == other.topologyRevision && flipWinding == other.flipWinding && pointCount == other.pointCount
-          && skinRevision == other.skinRevision && skinInfluencesPerPoint == other.skinInfluencesPerPoint && jointCount == other.jointCount
-          && cagePointCount == other.cagePointCount && stencilCount == other.stencilCount
+        topologyRevision == other.topologyRevision
+          && flipWinding == other.flipWinding
+          && pointCount == other.pointCount
+          && skinRevision == other.skinRevision
+          && skinInfluencesPerPoint == other.skinInfluencesPerPoint
+          && jointCount == other.jointCount
+          && cagePointCount == other.cagePointCount
+          && stencilCount == other.stencilCount
           && authoredNormals == other.authoredNormals
       }
     }
@@ -166,7 +171,12 @@ public extension Akari.Geom
     public internal(set) var glassBounds: [(min: SIMD3<Float>, max: SIMD3<Float>)] = []
     /// the constant color and opacity of each glass mesh, in the same order as their bounds
     public internal(set) var glassTints: [SIMD4<Float>] = []
-    public var hasGlass: Bool { !glassBounds.isEmpty }
+    /// how many times each glass mesh was synced, so an edit names its maps afresh while a reload starts from the same count
+    public internal(set) var glassRevisions: [UInt64] = []
+    public var hasGlass: Bool
+    {
+      !glassBounds.isEmpty
+    }
 
     var kernels = Akari.ComputeKernels<Kernel>()
     var buffers = Buffers()
@@ -243,7 +253,13 @@ public extension Akari.Geom
     /// the compute kernels that deform, skin and settle the meshes, and write their vertices.
     enum Kernel: Akari.ComputeKernelName
     {
-      case face, point, emit, shadow, settle, skin, subdivide
+      case face
+      case point
+      case emit
+      case shadow
+      case settle
+      case skin
+      case subdivide
 
       static let label = "deform"
 
@@ -311,7 +327,10 @@ public extension Akari.Geom
         guard old.topologyRevision != meshes[i].topologyRevision else { continue }
 
         // a resync can bump the revision with the same triangles, only a real change relays out.
-        guard Pixar.HdAkariSameTopology(old.tris, meshes[i].tris, old.uvs, meshes[i].uvs) else { return true }
+        guard Pixar.HdAkariSameTopology(old.tris,
+                                        meshes[i].tris,
+                                        old.uvs,
+                                        meshes[i].uvs) else { return true }
         inputs[key]?.topologyRevision = meshes[i].topologyRevision
         if let cached = topologies[key] { topologies[key] = (meshes[i].topologyRevision, cached.topology) }
       }
@@ -320,13 +339,15 @@ public extension Akari.Geom
     }
 
     /// lays `meshes` out and records their draws into `capture`, keeping the place of meshes already laid out
-    public func rebuild(_ meshes: [Recorder.RawMesh], into capture: OpaquePointer)
+    public func rebuild(_ meshes: [Recorder.RawMesh],
+                        into capture: OpaquePointer)
     {
       relayout = false
       guard ensureKernels() else { return }
       self.capture = capture
       undrawn = []
-      let order = Dictionary(self.meshes.indices.map { (self.meshes[$0].key, $0) }, uniquingKeysWith: { a, _ in a })
+      let order = Dictionary(self.meshes.indices.map { (self.meshes[$0].key, $0) },
+                             uniquingKeysWith: { a, _ in a })
       let meshes = Self.unique(meshes).sorted { (order[$0.key] ?? .max) < (order[$1.key] ?? .max) }
       let next = Dictionary(meshes.map { ($0.key, Self.input($0)) }, uniquingKeysWith: { a, _ in a })
       let byKey = Dictionary(meshes.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
@@ -380,53 +401,113 @@ public extension Akari.Geom
 
         guard count > 0, block.triCount > 0 else { continue }
         let joints = mesh.skinPalette.count / 12
-        let skinned = mesh.skinInfluencesPerPoint > 0 && joints > 0 && mesh.skinInfluences.size() == count * mesh.skinInfluencesPerPoint
+        let skinned = mesh.skinInfluencesPerPoint > 0
+          && joints > 0
+          && mesh.skinInfluences.size() == count * mesh.skinInfluencesPerPoint
 
         // a skin whose palette or weights lag its points is laid out unskinned and tried again next frame
         if mesh.skinInfluencesPerPoint > 0, !skinned, skinRetries > 0 { incomplete = true }
         append(block, mesh, skinned: skinned)
       }
 
-      if incomplete { relayout = true; skinRetries -= 1 } else { skinRetries = 8 }
+      if incomplete
+      {
+        relayout = true
+        skinRetries -= 1
+      }
+      else { skinRetries = 8 }
       guard cornerCount > 0 else { return }
 
       let read = LGL_BUFFER_COMPUTE_READ | LGL_BUFFER_MAP_WRITE
-      store(&buffers.faces, arrays.faces, from: start.faces, usage: read)
-      store(&buffers.corners, arrays.corners, from: start.corners, usage: read)
-      store(&buffers.uvs, arrays.uvs, from: start.uvs, usage: read)
-      store(&buffers.cornerNormals, arrays.cornerNormals, from: start.cornerNormals, usage: read)
-      store(&buffers.restNormals, arrays.restNormals, from: start.restNormals, usage: read)
-      store(&buffers.faceStart, arrays.starts, from: start.starts, usage: read)
-      store(&buffers.faceList, arrays.list.isEmpty ? [0] : arrays.list, from: start.list, usage: read)
-      store(&buffers.pointMesh, arrays.meshOfPoint, from: start.points, usage: read)
+      store(&buffers.faces,
+            arrays.faces,
+            from: start.faces,
+            usage: read)
+      store(&buffers.corners,
+            arrays.corners,
+            from: start.corners,
+            usage: read)
+      store(&buffers.uvs,
+            arrays.uvs,
+            from: start.uvs,
+            usage: read)
+      store(&buffers.cornerNormals,
+            arrays.cornerNormals,
+            from: start.cornerNormals,
+            usage: read)
+      store(&buffers.restNormals,
+            arrays.restNormals,
+            from: start.restNormals,
+            usage: read)
+      store(&buffers.faceStart,
+            arrays.starts,
+            from: start.starts,
+            usage: read)
+      store(&buffers.faceList,
+            arrays.list.isEmpty ? [0] : arrays.list,
+            from: start.list,
+            usage: read)
+      store(&buffers.pointMesh,
+            arrays.meshOfPoint,
+            from: start.points,
+            usage: read)
       if jointCount > 0
       {
-        store(&buffers.restPoints, arrays.rest, from: start.rest, usage: read)
-        store(&buffers.skinRanges, arrays.ranges, from: start.ranges, usage: read)
-        store(&buffers.skinWeights, arrays.weights.isEmpty ? [0, 0] : arrays.weights, from: start.weights, usage: read)
+        store(&buffers.restPoints,
+              arrays.rest,
+              from: start.rest,
+              usage: read)
+        store(&buffers.skinRanges,
+              arrays.ranges,
+              from: start.ranges,
+              usage: read)
+        store(&buffers.skinWeights,
+              arrays.weights.isEmpty ? [0, 0] : arrays.weights,
+              from: start.weights,
+              usage: read)
         if buffers.palettes.isEmpty { buffers.palettes = [GLuint](repeating: 0, count: Self.ring) }
         for i in buffers.palettes.indices
         {
-          reserve(&buffers.palettes[i], bytes: jointCount * 48, usage: read)
+          reserve(&buffers.palettes[i],
+                  bytes: jointCount * 48,
+                  usage: read)
         }
       }
 
       if !arrays.stencilTargets.isEmpty
       {
-        store(&buffers.stencilTargets, arrays.stencilTargets, from: start.stencilTargets, usage: read)
-        store(&buffers.stencilStarts, arrays.stencilStarts, from: start.stencilStarts, usage: read)
-        store(&buffers.stencilIndices, arrays.stencilIndices, from: start.stencilTerms, usage: read)
-        store(&buffers.stencilWeights, arrays.stencilWeights, from: start.stencilTerms, usage: read)
+        store(&buffers.stencilTargets,
+              arrays.stencilTargets,
+              from: start.stencilTargets,
+              usage: read)
+        store(&buffers.stencilStarts,
+              arrays.stencilStarts,
+              from: start.stencilStarts,
+              usage: read)
+        store(&buffers.stencilIndices,
+              arrays.stencilIndices,
+              from: start.stencilTerms,
+              usage: read)
+        store(&buffers.stencilWeights,
+              arrays.stencilWeights,
+              from: start.stencilTerms,
+              usage: read)
         if buffers.cages.isEmpty { buffers.cages = [GLuint](repeating: 0, count: Self.ring) }
         for i in buffers.cages.indices
         {
-          reserve(&buffers.cages[i], bytes: cagePointCount * 12, usage: read)
+          reserve(&buffers.cages[i],
+                  bytes: cagePointCount * 12,
+                  usage: read)
         }
       }
 
       let scratch = LGL_BUFFER_COMPUTE_READ | LGL_BUFFER_COMPUTE_WRITE
-      reserve(&buffers.faceNormals, bytes: faceCount * 16, usage: scratch)
-      reserve(&buffers.pointNormals, bytes: pointCount * 16, usage: scratch)
+      reserve(&buffers.faceNormals,
+              bytes: faceCount * 16,
+              usage: scratch)
+      reserve(&buffers.pointNormals,
+              bytes: pointCount * 16,
+              usage: scratch)
       if buffers.points.isEmpty { buffers.points = [GLuint](repeating: 0, count: Self.ring) }
       if buffers.transforms.isEmpty { buffers.transforms = [GLuint](repeating: 0, count: Self.ring) }
       if buffers.glassDraws.isEmpty { buffers.glassDraws = [GLuint](repeating: 0, count: Self.ring) }
@@ -435,29 +516,45 @@ public extension Akari.Geom
       written = []
       for i in 0 ..< Self.ring
       {
-        reserve(&buffers.glassDraws[i], bytes: max(self.meshes.count, 1) * 4, usage: read)
-        reserve(&buffers.points[i], bytes: pointCount * 12, usage: read)
-        reserve(&buffers.transforms[i], bytes: self.meshes.count * Self.xfStride * 4, usage: read)
+        reserve(&buffers.glassDraws[i],
+                bytes: max(self.meshes.count, 1) * 4,
+                usage: read)
+        reserve(&buffers.points[i],
+                bytes: pointCount * 12,
+                usage: read)
+        reserve(&buffers.transforms[i],
+                bytes: self.meshes.count * Self.xfStride * 4,
+                usage: read)
       }
 
-      buffers.vertices = record(into: capture, vertexCount: cornerCount, indices: Array(0 ..< Int32(cornerCount)))
+      buffers.vertices = record(into: capture,
+                                vertexCount: cornerCount,
+                                indices: Array(0 ..< Int32(cornerCount)))
       hasHistory = false
       settled = true
       if let shadowCapture
       {
-        buffers.shadowVertices = record(into: shadowCapture, vertexCount: pointCount, indices: arrays.shadow)
+        buffers.shadowVertices = record(into: shadowCapture,
+                                        vertexCount: pointCount,
+                                        indices: arrays.shadow)
       }
     }
 
     /// adds `block` for `mesh` to the end of the layout.
-    func append(_ block: Block, _ mesh: Recorder.RawMesh, skinned: Bool)
+    func append(_ block: Block,
+                _ mesh: Recorder.RawMesh,
+                skinned: Bool)
     {
       let count = block.pointCount
-      let pointBase = Int32(pointCount), faceBase = Int32(faceCount), cornerBase = cornerCount
+      let pointBase = Int32(pointCount)
+      let faceBase = Int32(faceCount)
+      let cornerBase = cornerCount
       let meshIndex = Int32(meshes.count)
       arrays.faces.reserveCapacity(arrays.faces.count + block.faces.count)
       arrays.shadow.reserveCapacity(arrays.shadow.count + block.triCount * 3)
-      for f in stride(from: 0, to: block.faces.count, by: 4)
+      for f in stride(from: 0,
+                      to: block.faces.count,
+                      by: 4)
       {
         let valid = block.faces[f] >= 0
         for k in 0 ..< 3
@@ -470,7 +567,9 @@ public extension Akari.Geom
       }
 
       arrays.corners.reserveCapacity(arrays.corners.count + block.corners.count)
-      for c in stride(from: 0, to: block.corners.count, by: 2)
+      for c in stride(from: 0,
+                      to: block.corners.count,
+                      by: 2)
       {
         arrays.corners.append(block.corners[c] + pointBase)
         arrays.corners.append(block.corners[c + 1] + faceBase)
@@ -547,7 +646,8 @@ public extension Akari.Geom
     }
 
     /// adds a refined mesh's stencils, its rows writing its points from `pointBase` on. returns its cage point count.
-    private func appendStencils(_ mesh: Recorder.RawMesh, pointBase: Int32) -> Int
+    private func appendStencils(_ mesh: Recorder.RawMesh,
+                                pointBase: Int32) -> Int
     {
       let offsets: UnsafePointer<Int32>? = Overlay.cdata(mesh.stencilOffsets)
       let indices: UnsafePointer<Int32>? = Overlay.cdata(mesh.stencilIndices)
@@ -596,7 +696,9 @@ public extension Akari.Geom
     /// whether the mesh shades with its own normals, one per triangle corner.
     static func authoredNormals(_ mesh: Recorder.RawMesh) -> Bool
     {
-      !mesh.smooth && !mesh.normals.empty() && mesh.normals.size() == mesh.tris.size() * 3
+      !mesh.smooth
+        && !mesh.normals.empty()
+        && mesh.normals.size() == mesh.tris.size() * 3
     }
 
     /// how the emit kernel shades a mesh, kept in its transform slot 38.
@@ -608,26 +710,41 @@ public extension Akari.Geom
     }
 
     /// writes `values` from `start` on into `buffer`, which grows by half again once they no longer fit.
-    private func store<T>(_ buffer: inout GLuint, _ values: [T], from start: Int, usage: GLuint)
+    private func store<T>(_ buffer: inout GLuint,
+                          _ values: [T],
+                          from start: Int,
+                          usage: GLuint)
     {
       let size = MemoryLayout<T>.stride
       var from = start
       if buffer == 0 || capacities[buffer, default: 0] < values.count * size
       {
-        reserve(&buffer, bytes: values.count * size, usage: usage)
+        reserve(&buffer,
+                bytes: values.count * size,
+                usage: usage)
         from = 0
       }
 
       guard from < values.count, let p = gl.mapBuffer(buffer) else { return }
-      values.withUnsafeBytes { (p + from * size).copyMemory(from: $0.baseAddress! + from * size, byteCount: (values.count - from) * size) }
+      values.withUnsafeBytes
+      {
+        (p + from * size).copyMemory(from: $0.baseAddress! + from * size,
+                                     byteCount: (values.count - from) * size)
+      }
       gl.unmapBuffer(buffer)
     }
 
     /// makes `buffer` hold at least `bytes`, half again more when it has to grow, its contents lost.
-    private func reserve(_ buffer: inout GLuint, bytes: Int, usage: GLuint)
+    private func reserve(_ buffer: inout GLuint,
+                         bytes: Int,
+                         usage: GLuint)
     {
       if buffer != 0, capacities[buffer, default: 0] >= bytes { return }
-      if buffer != 0 { gl.deleteBuffer(buffer); capacities[buffer] = nil }
+      if buffer != 0
+      {
+        gl.deleteBuffer(buffer)
+        capacities[buffer] = nil
+      }
       let capacity = max(bytes + bytes / 2, 16)
       buffer = gl.createBuffer(usage: usage, sizeBytes: GLsizei(capacity))
       capacities[buffer] = capacity

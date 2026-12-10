@@ -52,11 +52,28 @@ public extension Akari
 
     /// turns the fog on or off
     public let volumetrics = Usd.Property<Bool?>()
+    /// a light that always keeps full quality shadows
+    public let hero = Usd.Property<Bool?>()
     public let sun = Sun()
     public let volume = Volume()
+    public let light = Light()
 
     public init()
     {}
+
+    /// what a light shows besides the light it gives
+    public struct Light: Usd.Namespace
+    {
+      /// whether the camera sees the light itself, a dome hidden from it still lights the scene
+      public let cameraVisible = Usd.Property<Bool?>()
+      /// false hides the light itself from what is seen through glass, it still lights what lies behind the glass
+      public let refractionVisible = Usd.Property<Bool?>()
+      /// false leaves the light out of the light probes' bounce, for lights that move every frame
+      public let probes = Usd.Property<Bool?>()
+
+      public init()
+      {}
+    }
 
     /// the default sky's sun
     public struct Sun: Usd.Namespace
@@ -87,9 +104,79 @@ public extension Akari
   }
 }
 
+public extension Akari
+{
+  /// renderman's per prim attributes that mean the same thing to akari, usdlux has no camera visibility of its own
+  struct RenderManAttributes: Usd.Namespace
+  {
+    public static let namespace = "primvars:ri:attributes"
+
+    public let visibility = Visibility()
+
+    public init()
+    {}
+
+    public struct Visibility: Usd.Namespace
+    {
+      /// zero hides the prim from the camera
+      public let camera = Usd.Property<Int32?>()
+
+      public init()
+      {}
+    }
+  }
+}
+
+public extension Akari
+{
+  /// renderman's light inputs that mean the same thing to akari
+  struct RenderManLight: Usd.Namespace
+  {
+    public static let namespace = "inputs:ri:light"
+
+    /// false leaves the light out of what is seen through glass
+    public let visibleInRefractionPath = Usd.Property<Bool?>()
+
+    public init()
+    {}
+  }
+}
+
+public extension Akari
+{
+  /// akari's light settings spelled as primvars, the renderer reads these before the plain akari ones
+  struct Primvars: Usd.Namespace
+  {
+    public static let namespace = "primvars:akari"
+
+    public let light = Properties.Light()
+
+    public init()
+    {}
+  }
+}
+
 public extension Usd.Properties
 {
-  var akari: Akari.Properties { .shared }
+  var akari: Akari.Properties
+  {
+    .shared
+  }
+
+  var akariPrimvars: Akari.Primvars
+  {
+    .shared
+  }
+
+  var renderMan: Akari.RenderManAttributes
+  {
+    .shared
+  }
+
+  var renderManLight: Akari.RenderManLight
+  {
+    .shared
+  }
 }
 
 public extension Akari
@@ -110,7 +197,9 @@ public extension Akari
     {}
 
     /// reads the world at `timeCode` from the prim at `settings`
-    public init(_ stage: UsdStage, _ settings: Sdf.Path?, at timeCode: Double)
+    public init(_ stage: UsdStage,
+                _ settings: Sdf.Path?,
+                at timeCode: Double)
     {
       guard let settings else { return }
 
@@ -128,8 +217,28 @@ public extension Akari
       maxDistance = Self.number(akari.volume.maxDistance, at: time)
     }
 
+    /// a light's camera and glass visibility at a frame, akari's own wins over renderman's the way the renderer reads them
+    public static func rayVisibility(_ prim: UsdPrim,
+                                     _ time: Double) -> (camera: Bool, glass: Bool)
+    {
+      let keyed = prim.at(time)
+      let renderManCamera: Int32? = keyed.renderMan.visibility.camera
+      let primvarCamera: Bool? = keyed.akariPrimvars.light.cameraVisible
+      let plainCamera: Bool? = keyed.akari.light.cameraVisible
+      let camera: Bool = primvarCamera
+        ?? plainCamera
+        ?? renderManCamera.map { $0 != 0 }
+        ?? true
+      let glass: Bool = keyed.akariPrimvars.light.refractionVisible
+        ?? keyed.akari.light.refractionVisible
+        ?? keyed.renderManLight.visibleInRefractionPath
+        ?? true
+      return (camera, glass)
+    }
+
     /// reads a float, or a double from a file that authored one
-    private static func number(_ attribute: Usd.Attribute, at time: Usd.TimeCode) -> Float?
+    private static func number(_ attribute: Usd.Attribute,
+                               at time: Usd.TimeCode) -> Float?
     {
       guard attribute.isValid else { return nil }
       return attribute.get(Float.self, at: time) ?? attribute.get(Double.self, at: time).map { Float($0) }
@@ -138,7 +247,10 @@ public extension Akari
     /// the prim that holds the world, nil while the stage has none
     public static func settingsPath(_ stage: UsdStage) -> Sdf.Path?
     {
-      let candidates = [Sdf.Path("/World/RenderSettings"), newSettingsPath(stage)]
+      let candidates = [
+        Sdf.Path("/World/RenderSettings"),
+        newSettingsPath(stage),
+      ]
       return candidates.first { stage.GetPrimAtPath($0).IsValid() }
     }
 
