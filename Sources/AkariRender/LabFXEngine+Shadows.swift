@@ -82,11 +82,16 @@ public extension Akari.LabFXEngine
     let sunlight = sunIrradiance(settings.light, iblEnabled: settings.features.contains(.imageBasedLighting))
     shadowAtlas.sunMotion.jumps = sunlight.max() < Self.darkSunlight
 
+    // a final frame has no later frames to finish the tiles in, so it draws every stale one now and never holds one back
+    shadowAtlas.drawsEveryTile = isFinalRender
+    shadowAtlas.holdsFiner = isPlaying && !isFinalRender
+    shadowAtlas.streamsPages = settings.streamsShadowPages
+    shadowAtlas.timelineFrame = isPlaying && !isFinalRender ? playbackFrame : nil
+
     shadowAtlas.markPageUsage(gbufferPosition: posTex,
                               camera: camera,
                               screenWidth: sizes.render.width,
                               screenHeight: sizes.render.height,
-                              footprintHeight: max(sizes.render.height, sizes.target.height),
                               lightDirection: Akari.Math.normalize(worldSpaceSunDirection(settings.light)),
                               sceneBounds: sceneBounds,
                               settings: sunShadowSettings(settings.light),
@@ -96,11 +101,11 @@ public extension Akari.LabFXEngine
                               staticCasters: shadows.staticCasters,
                               dynamicCasters: shadows.dynamicCasters,
                               volume: volumetrics.froxels,
-                              snapSun: isFinalRender)
-    shadows.glidesSun = !isFinalRender
+                              snapSun: isFinalRender || isPlaying,
+                              gbufferView: gbufferView)
 
-    // a final frame has no later frames to finish the tiles in, so it draws every stale one now
-    shadowAtlas.drawsEveryTile = isFinalRender
+    // playback lands on each frame's sun, so every loop draws the same sun pages and streams them after the first
+    shadows.glidesSun = !isFinalRender && !isPlaying
   }
 
   /// sunlight too dim for its shadows to show
@@ -295,7 +300,7 @@ public extension Akari.LabFXEngine
     guard textures.allSatisfy({ $0 != 0 }) else { return }
 
     let kernel = pointLights.onScreen.kernel
-    kernel.set(.invView, camera.view.inverse())
+    kernel.set(.invView, (gbufferView ?? camera.view).inverse())
 
     if pointLights.onScreen.boxes.isEmpty
     {

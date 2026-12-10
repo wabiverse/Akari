@@ -64,6 +64,7 @@ extension Akari.RenderGraph
       Uniforms.taa
       Uniforms.ssgi
       Uniforms.ssgiSize
+      Uniforms.taaJitter
     }
 
     let fragmentGLSL = #"""
@@ -99,7 +100,7 @@ extension Akari.RenderGraph
         float wsum = 0.0;
         for (int y = -1; y <= 1; ++y) {
           for (int x = -1; x <= 1; ++x) {
-            ivec2 h = clamp(hp + ivec2(x, y) * 2, ivec2(0), halfSize - 1);
+            ivec2 h = clamp(hp + ivec2(x, y) * (u_taaJitter.z > 0.3 ? 4 : 2), ivec2(0), halfSize - 1);
             float zs = texelFetch(u_ssgiDepth_texture, h, 0).x;
             if (zs >= 0.0) continue;
             vec3 ps = viewPosition((vec2(h * 2) + 0.5) * u_ssgiSize.zw, zs);
@@ -137,7 +138,7 @@ extension Akari.RenderGraph
         vec4 specHistory = texture(u_ssgiSpecHistory_texture, clamp(prevUV, 0.0, 1.0));
         specHistory = clamp(vec4(finiteColor(specHistory.rgb), finiteColor(specHistory.aaa).x),
                             specMean - 1.5 * specSigma, specMean + 1.5 * specSigma);
-        float blend = (u_taa.y > 0.5 || u_ssgi.w > 0.5 || offscreen) ? 1.0 : 0.1;
+        float blend = (u_taa.y > 0.5 || u_ssgi.w > 0.5 || offscreen) ? 1.0 : max(0.1, u_taaJitter.z);
         o_ssgiAccum_texture = mix(history, current, blend);
         o_ssgiSpecAccum_texture = mix(specHistory, specMean, blend);
         o_ssgiBentAccum_texture = texelFetch(u_ssgiBentRaw_texture, hp, 0);
@@ -176,7 +177,7 @@ extension Akari.RenderGraph
           float wsum = 0.0;
           for (int y = -1; y <= 1; ++y) {
             for (int x = -1; x <= 1; ++x) {
-              int2 h = clamp(hp + int2(x, y) * 2, int2(0), halfSize - 1);
+              int2 h = clamp(hp + int2(x, y) * (u_taaJitter.z > 0.3 ? 4 : 2), int2(0), halfSize - 1);
               float zs = u_ssgiDepth_texture.read(uint2(h)).x;
               if (zs >= 0.0) continue;
               float3 ps = viewPosition((float2(h * 2) + 0.5) * u_ssgiSize.zw, zs, u_proj);
@@ -220,7 +221,7 @@ extension Akari.RenderGraph
             float4 specHistory = texture(u_ssgiSpecHistory_texture, clamp(prevUV, 0.0, 1.0));
             specHistory = clamp(float4(finiteColor(specHistory.rgb), finiteColor(specHistory.aaa).x),
                                 specMean - 1.5 * specSigma, specMean + 1.5 * specSigma);
-            float blend = (u_taa.y > 0.5 || u_ssgi.w > 0.5 || offscreen) ? 1.0 : 0.1;
+            float blend = (u_taa.y > 0.5 || u_ssgi.w > 0.5 || offscreen) ? 1.0 : max(0.1, u_taaJitter.z);
             o_ssgiAccum_texture = mix(history, current, blend);
             o_ssgiSpecAccum_texture = mix(specHistory, specMean, blend);
             o_ssgiBentAccum_texture = mix(texture(u_ssgiBentHistory_texture, clamp(prevUV, 0.0, 1.0)), bentMean, blend);

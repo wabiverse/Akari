@@ -47,14 +47,22 @@ extension Akari.RenderGraph
   {
     let axis: BlurAxis
 
-    var name: String { "point-shadow-blur-\(axis.suffix)" }
+    var name: String
+    {
+      "point-shadow-blur-\(axis.suffix)"
+    }
 
     /// raw shadows feed the horizontal pass and the horizontal blur feeds the vertical one
     var layers: [TextureRef]
     {
       switch axis
       {
-        case .horizontal: [PointShadowRawBuffer.pointShadowRaw0, .pointShadowRaw1, .pointShadowRaw2, .pointShadowRaw3].map(\.ref)
+        case .horizontal: [
+            PointShadowRawBuffer.pointShadowRaw0,
+            .pointShadowRaw1,
+            .pointShadowRaw2,
+            .pointShadowRaw3,
+          ].map(\.ref)
         case .vertical: PointShadowBlurBuffer.allCases.map(\.ref)
       }
     }
@@ -70,7 +78,10 @@ extension Akari.RenderGraph
 
     var uniforms: [Declaration]
     {
-      for layer in layers { Sampler(layer) }
+      for layer in layers
+      {
+        Sampler(layer)
+      }
       Sampler(PointShadowRawBuffer.pointShadowGuide)
     }
 

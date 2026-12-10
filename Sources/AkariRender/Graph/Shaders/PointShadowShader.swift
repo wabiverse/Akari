@@ -65,6 +65,7 @@ extension Akari.RenderGraph
       Uniforms.shadowedPointLightCount
       Samplers.pointLightData
       Uniforms.frameIndex
+      Uniforms.taa
       Sampler(GlassNearBuffer.glassNear)
       Sampler(GlassNearBuffer.glassNearNormal)
       Samplers.glassLights
@@ -138,7 +139,7 @@ extension Akari.RenderGraph
       }
 
       float punctualShadow(int lightIdx, vec3 worldPos, vec3 N, vec3 lightPos, float lightRadius, float NoL,
-                           float noise, float filmFootprint, float lodBias, int tapCount)
+                           float noise, float lodBias, int tapCount)
       {
         if (u_punctualShadowEnabled < 0.5) return 1.0;
         vec3 lL = worldPos - lightPos;
@@ -151,14 +152,13 @@ extension Akari.RenderGraph
         vec2 uvBase = clamp(fL.xy / receiverZ * 0.5 + 0.5, 0.0, 0.999999);
         vec2 nearFar = texelFetch(u_shadow_data, ivec2(5, tilemapIndex), 0).xy;
 
-        float ratio = clamp(2.0 * 1.4142135 / 8192.0 / max(filmFootprint / distanceToLight, 1e-8), 1e-8, 1.0);
-        int start = int(clamp(-log2(ratio) + 1.0 + lodBias, 0.0, 5.0));
+        // every face draws at one level whatever the camera sees, a page still streaming in falls back coarser
+        int start = min(\#(Akari.ShadowAtlas.punctualLevel) + int(lodBias), 5);
         int lod = -1;
         int tilesPerSide = 32;
         int cacheKey = -1;
         vec4 cacheSlot = vec4(0.0);
-        for (int i = 0; i <= 5; ++i) {
-          int l = i <= start ? start - i : i;
+        for (int l = start; l <= 5; ++l) {
           tilesPerSide = 32 >> l;
           ivec2 tile = clamp(ivec2(uvBase * float(tilesPerSide)), ivec2(0), ivec2(tilesPerSide - 1));
           cacheKey = face * 2048 + punctualTileOffset(tile, l);
@@ -179,6 +179,8 @@ extension Akari.RenderGraph
         float blockerSum = 0.0;
         int blockers = 0;
         float searchRadius = clamp(lightRadius, texelWorld, worldPerTile);
+        int found = 0;
+        int open = 0;
         vec2 spiral = vec2(cos(noise * 6.2831853), sin(noise * 6.2831853));
         for (int i = 0; i < tapCount; ++i) {
           vec2 offset = spiral * sqrt((float(i) + 0.5) / float(tapCount)) * searchRadius;
@@ -186,6 +188,10 @@ extension Akari.RenderGraph
           vec2 t = punctualTap(lL + tangent * offset.x + bitangent * offset.y, lightIdx, lod, nearFar, biasWorld,
                                cacheKey, cacheSlot);
           if (t.x >= 0.0 && t.x < t.y) { blockerSum += punctualLinearDepth(t.x, nearFar); blockers++; }
+          if (t.x >= 0.0) {
+            found++;
+            if (t.y <= t.x) open++;
+          }
         }
         if (blockers == 0) return 1.0;
 
@@ -193,6 +199,9 @@ extension Akari.RenderGraph
         float penumbra = lightRadius * max(receiverZ - blockerZ, 0.0) / max(blockerZ, 1e-4);
         float filterRadius = clamp(penumbra, texelWorld, worldPerTile);
         if (blockers == tapCount && filterRadius <= searchRadius) return 0.0;
+
+        // a filter as wide as the search lands on the very same taps, so it takes their answers instead of looking again
+        if (filterRadius == searchRadius) return found > 0 ? float(open) / float(found) : 1.0;
 
         float lit = 0.0;
         float taps = 0.0;
@@ -253,24 +262,18 @@ extension Akari.RenderGraph
         vec3 worldPos = (invView * vec4(posEye, 1.0)).xyz;
         vec3 N = normalize(mat3(invView) * n.xyz);
 
-        vec2 noisePixel = gl_FragCoord.xy + 5.588238 * float(frameIndex % 64);
-        float noise = fract(52.9829189 * fract(dot(noisePixel, vec2(0.06711056, 0.00583715))));
-
         // an orthographic view's pixels are the same size at every depth, its inverse has no perspective term
         float filmFootprint = (u_invProj[2][3] == 0.0 ? 1.0 : abs(posEye.z)) * 2.0 * u_invProj[1][1] / max(float(fullSize.y), float(fullSize.y) / max(u_renderScale.y, 1e-4));
+
+        // the taps stay pinned to the surface while the view moves so a pixel never flips between lit and shadowed, a still view turns them each frame to converge
+        float cellSize = exp2(floor(log2(max(filmFootprint, 1e-6))));
+        float turn = u_taa.z < 0.095 ? 0.618034 * float(frameIndex % 64) : 0.0;
+        float noise = fract(fract(sin(dot(floor(worldPos / cellSize), vec3(12.9898, 78.233, 37.719))) * 43758.5453) + turn);
 
         mat4 shadows = mat4(vec4(1.0), vec4(1.0), vec4(1.0), vec4(1.0));
         int count = int(min(u_shadowedPointLightCount, 16.0));
 
-        // a secondary light's shadow only matters where it brings a fair share of the direct light
-        float total = 0.0;
-        for (int i = 0; i < count; ++i) {
-          vec4 pi = pointLightPosIntensity(i);
-          vec4 cr = pointLightColorRadius(i);
-          vec3 tl = pi.xyz - worldPos;
-          float dd = max(dot(tl, tl), cr.w * cr.w);
-          total += pi.w * max(cr.x, max(cr.y, cr.z)) * cr.w * cr.w / dd * max(dot(N, tl * inversesqrt(dd)), 0.0);
-        }
+        // every light in reach is looked up however faint, where the bright ones are blocked a faint one is all the light there is
         for (int i = 0; i < count; ++i) {
           vec4 posIntensity = pointLightPosIntensity(i);
           vec4 colorRadius = pointLightColorRadius(i);
@@ -282,12 +285,9 @@ extension Akari.RenderGraph
 
           float NoL = dot(N, toLight / max(d, 1e-6));
           if (NoL < -colorRadius.w / max(d, 1e-6)) continue;
-          float share = posIntensity.w * max(colorRadius.x, max(colorRadius.y, colorRadius.z)) * colorRadius.w * colorRadius.w
-                      / max(d * d, colorRadius.w * colorRadius.w) * max(NoL, 0.0);
-          if (tier.w < 0.5 && share < 0.04 * total) continue;
 
           shadows[i >> 2][i & 3] = punctualShadow(i, worldPos, N, posIntensity.xyz, colorRadius.w, max(NoL, 0.0),
-                                                  noise, filmFootprint, tier.z, tier.w > 0.5 ? 6 : 4);
+                                                  noise, tier.z, tier.w > 0.5 ? 6 : 4);
           if (shadows[i >> 2][i & 3] > 0.01) {
             float spread = colorRadius.w / sqrt(max(d * d - colorRadius.w * colorRadius.w, 1e-8));
             vec3 lightEye = normalize((u_view * vec4(toLight, 0.0)).xyz);
@@ -362,7 +362,7 @@ extension Akari.RenderGraph
       }
 
       float punctualShadow(int lightIdx, float3 worldPos, float3 N, float3 lightPos, float lightRadius, float NoL,
-                           float noise, float filmFootprint, float lodBias, int tapCount,
+                           float noise, float lodBias, int tapCount,
                            texture2d_array<uint> atlasTex, sampler atlasSmp,
                            texture2d<float> dataTex, texture2d<float> pageTableTex,
                            constant Uniforms& u, float ignoreNear, float moved)
@@ -381,14 +381,13 @@ extension Akari.RenderGraph
         // a tube's own hilt and the hand holding it sit inside its length, where the map from its center would make a hard disc
         float nearCut = ignoreNear > nearFar.x ? nearFar.y * (ignoreNear - nearFar.x) / ((nearFar.y - nearFar.x) * ignoreNear) : -1.0;
 
-        float ratio = clamp(2.0 * 1.4142135 / 8192.0 / max(filmFootprint / distanceToLight, 1e-8), 1e-8, 1.0);
-        int start = int(clamp(-log2(ratio) + 1.0 + lodBias, 0.0, 5.0));
+        // every face draws at one level whatever the camera sees, a page still streaming in falls back coarser
+        int start = min(\#(Akari.ShadowAtlas.punctualLevel) + int(lodBias), 5);
         int lod = -1;
         int tilesPerSide = 32;
         int cacheKey = -1;
         float4 cacheSlot = float4(0.0);
-        for (int i = 0; i <= 5; ++i) {
-          int l = i <= start ? start - i : i;
+        for (int l = start; l <= 5; ++l) {
           tilesPerSide = 32 >> l;
           int2 tile = clamp(int2(uvBase * float(tilesPerSide)), int2(0), int2(tilesPerSide - 1));
           cacheKey = face * 2048 + punctualTileOffset(tile, l);
@@ -411,6 +410,8 @@ extension Akari.RenderGraph
         float blockerSum = 0.0;
         int blockers = 0;
         float searchRadius = clamp(lightRadius, texelWorld, worldPerTile);
+        int found = 0;
+        int open = 0;
         float2 spiral = float2(cos(noise * 6.2831853), sin(noise * 6.2831853));
         for (int i = 0; i < tapCount; ++i) {
           float2 offset = spiral * sqrt((float(i) + 0.5) / float(tapCount)) * searchRadius;
@@ -418,6 +419,10 @@ extension Akari.RenderGraph
           float2 t = punctualTap(lL + tangent * offset.x + bitangent * offset.y, lightIdx, lod, nearFar, biasWorld,
                                  cacheKey, cacheSlot, atlasTex, pageTableTex);
           if (t.x >= 0.0 && t.x < t.y && t.x > nearCut) { blockerSum += punctualLinearDepth(t.x, nearFar); blockers++; }
+          if (t.x >= 0.0) {
+            found++;
+            if (t.y <= t.x || t.x <= nearCut) open++;
+          }
         }
         if (blockers == 0) return 1.0;
 
@@ -425,6 +430,9 @@ extension Akari.RenderGraph
         float penumbra = lightRadius * max(receiverZ - blockerZ, 0.0) / max(blockerZ, 1e-4);
         float filterRadius = clamp(penumbra, texelWorld, worldPerTile);
         if (blockers == tapCount && filterRadius <= searchRadius) return 0.0;
+
+        // a filter as wide as the search lands on the very same taps, so it takes their answers instead of looking again
+        if (filterRadius == searchRadius) return found > 0 ? float(open) / float(found) : 1.0;
 
         float lit = 0.0;
         float taps = 0.0;
@@ -492,24 +500,18 @@ extension Akari.RenderGraph
           float3 worldPos = invView * (posEye - float3(u_view[3][0], u_view[3][1], u_view[3][2]));
           float3 N = normalize(invView * n.xyz);
 
-          float2 noisePixel = gl_FragCoord.xy + 5.588238 * float(frameIndex % 64);
-          float noise = fract(52.9829189 * fract(dot(noisePixel, float2(0.06711056, 0.00583715))));
-
           // an orthographic view's pixels are the same size at every depth, its inverse has no perspective term
           float filmFootprint = (u_invProj[2][3] == 0.0 ? 1.0 : abs(posEye.z)) * 2.0 * u_invProj[1][1] / max(float(fullSize.y), float(fullSize.y) / max(u_renderScale.y, 1e-4));
+
+          // the taps stay pinned to the surface while the view moves so a pixel never flips between lit and shadowed, a still view turns them each frame to converge
+          float cellSize = exp2(floor(log2(max(filmFootprint, 1e-6))));
+          float turn = u_taa.z < 0.095 ? 0.618034 * float(frameIndex % 64) : 0.0;
+          float noise = fract(fract(sin(dot(floor(worldPos / cellSize), float3(12.9898, 78.233, 37.719))) * 43758.5453) + turn);
 
           float4x4 shadows = float4x4(float4(1.0), float4(1.0), float4(1.0), float4(1.0));
           int count = int(min(u_shadowedPointLightCount, 16.0));
 
-          // a secondary light's shadow only matters where it brings a fair share of the direct light
-          float total = 0.0;
-          for (int i = 0; i < count; ++i) {
-            float4 pi = u_pointLightData.read(uint2(0, i));
-            float4 cr = u_pointLightData.read(uint2(1, i));
-            float3 tl = pi.xyz - worldPos;
-            float dd = max(dot(tl, tl), cr.w * cr.w);
-            total += pi.w * max(cr.x, max(cr.y, cr.z)) * cr.w * cr.w / dd * max(dot(N, tl * rsqrt(dd)), 0.0);
-          }
+          // every light in reach is looked up however faint, where the bright ones are blocked a faint one is all the light there is
           for (int i = 0; i < count; ++i) {
             float4 posIntensity = u_pointLightData.read(uint2(0, i));
             float4 colorRadius = u_pointLightData.read(uint2(1, i));
@@ -518,44 +520,39 @@ extension Akari.RenderGraph
             float4 tier = u_pointLightData.read(uint2(2, i));
             float range = colorRadius.w * colorRadius.w * posIntensity.w
                         * max(colorRadius.x, max(colorRadius.y, colorRadius.z)) * (tier.w > 0.5 ? 1000.0 : 100.0);
-            if (d * d > range) continue;
-
             float NoL = dot(N, toLight / max(d, 1e-6));
-            if (NoL < -colorRadius.w / max(d, 1e-6)) continue;
-            float share = posIntensity.w * max(colorRadius.x, max(colorRadius.y, colorRadius.z)) * colorRadius.w * colorRadius.w
-                        / max(d * d, colorRadius.w * colorRadius.w) * max(NoL, 0.0);
-            if (tier.w < 0.5 && share < 0.02 * total) continue;
+            if (d * d > range || NoL < -colorRadius.w / max(d, 1e-6)) continue;
 
             // ease the shadow out toward where it stops being looked up so it has no hard edge
-            float keep = (1.0 - smoothstep(0.5, 1.0, d * d / range))
-                       * (tier.w > 0.5 ? 1.0 : smoothstep(0.02, 0.06, share / max(total, 1e-12)));
+            float keep = 1.0 - smoothstep(0.5, 1.0, d * d / range);
             float4 tube = u_pointLightData.read(uint2(3, i));
-
-            shadows[i >> 2][i & 3] = punctualShadow(i, worldPos, N, posIntensity.xyz, colorRadius.w, max(NoL, 0.0),
-                                                    noise, filmFootprint, tier.z, tier.w > 0.5 ? 6 : 4,
-                                                    u_shadow_atlas, u_shadow_atlas_smp,
-                                                    u_shadow_data, u_shadow_pagetable, _u,
-                                                    tube.w > 0.0 ? length(tube.xyz) * 1.25 : 0.0,
-                                                    u_pointLightData.read(uint2(4, i)).w);
-            if (shadows[i >> 2][i & 3] > 0.01) {
+            float visible = punctualShadow(i, worldPos, N, posIntensity.xyz, colorRadius.w, max(NoL, 0.0),
+                                           noise, tier.z, tier.w > 0.5 ? 6 : 4,
+                                           u_shadow_atlas, u_shadow_atlas_smp,
+                                           u_shadow_data, u_shadow_pagetable, _u,
+                                           tube.w > 0.0 ? length(tube.xyz) * 1.25 : 0.0,
+                                           u_pointLightData.read(uint2(4, i)).w);
+            if (visible > 0.01) {
               float spread = colorRadius.w / sqrt(max(d * d - colorRadius.w * colorRadius.w, 1e-8));
               float3 lightEye = normalize((u_view * float4(toLight, 0.0)).xyz);
               float3 startEye = posEye + normalize(n.xyz) * (0.002 * abs(posEye.z));
-              shadows[i >> 2][i & 3] *= contactShadow(startEye, lightEye, min(0.25 * max(u_viewGrid.y, 1e-6), 0.5 * d), spread, noise,
-                                                      u_position_texture, u_normal_texture, _u);
+              visible *= contactShadow(startEye, lightEye, min(0.25 * max(u_viewGrid.y, 1e-6), 0.5 * d), spread, noise,
+                                       u_position_texture, u_normal_texture, _u);
             }
 
             // glass between here and the light blocks it too, so its shadow filters and blends like opaque ones
-            if (i < \#(GlassAtlas.localLights)) {
+            if (i < \#(GlassAtlas.localLights) && visible > 0.0) {
               float behind;
-              shadows[i >> 2][i & 3] *= glassVisible(worldPos, \#(GlassAtlas.localTile(slot: 0)) + i, u_glassLights,
-                                                     u_glassNear_texture, u_glassNearNormal_texture, noise, behind);
+              visible *= glassVisible(worldPos, \#(GlassAtlas.localTile(slot: 0)) + i, u_glassLights,
+                                      u_glassNear_texture, u_glassNearNormal_texture, noise, behind);
             }
 
-            shadows[i >> 2][i & 3] = mix(1.0, shadows[i >> 2][i & 3], keep);
+            visible = mix(1.0, visible, keep);
 
             // a tube's ends light past the terminator its center map sees, so only trust the map when facing the center
-            if (tube.w > 0.0) shadows[i >> 2][i & 3] = max(shadows[i >> 2][i & 3], saturate(1.0 - NoL * 10.0));
+            if (tube.w > 0.0) visible = max(visible, saturate(1.0 - NoL * 10.0));
+
+            shadows[i >> 2][i & 3] = visible;
           }
 
           o_pointShadowRaw0_texture = shadows[0];
