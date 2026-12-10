@@ -67,6 +67,7 @@
 #endif
 
 #include "HdAkari/materialBinding.h"
+#include "HdAkari/mtlxSurface.h"
 #include "HdAkari/ptex.h"
 #include "HdAkari/pxrSurface.h"
 #include "HdAkari/scene.h"
@@ -216,10 +217,12 @@ void HdAkariApplyMaterial(HdSceneDelegate *sceneDelegate, SdfPath const &id,
                           float &roughness, float &metallic,
                           float &opacityThreshold,
                           HdAkariMaterialTextures &textures,
-                          SdfPath &materialIdOut)
+                          SdfPath &materialIdOut,
+                          VtVec3fArray const *points,
+                          std::string *cellKey)
 {
   HdAkariApplyMaterialId(sceneDelegate, sceneDelegate->GetMaterialId(id), color, opacity, roughness, metallic,
-                         opacityThreshold, textures, materialIdOut);
+                         opacityThreshold, textures, materialIdOut, points, cellKey);
 
   // the gprim's own display opacity dims the material, which is how the viewport ghosts a mesh while its cage is edited
   const VtValue display = sceneDelegate->Get(id, HdTokens->displayOpacity);
@@ -238,16 +241,23 @@ struct ParsedMaterial
   GfVec3f color;
   float opacity, roughness, metallic, opacityThreshold;
   HdAkariMaterialTextures textures;
+  /// a mask in its graph reads position, so each mesh folds it over its own points
+  bool spatial = false;
 };
 
 std::shared_mutex parsedMutex;
 std::unordered_map<SdfPath, ParsedMaterial, SdfPath::Hash> parsedMaterials;
 
+/// bumped each time a material changes, the cells folded per mesh are keyed by it so none outlives an edit
+std::unordered_map<SdfPath, int, SdfPath::Hash> spatialRevisions;
+
 void ParseMaterial(HdSceneDelegate *sceneDelegate, SdfPath const &materialId,
                    GfVec3f &color, float &opacity,
                    float &roughness, float &metallic,
                    float &opacityThreshold,
-                   HdAkariMaterialTextures &textures)
+                   HdAkariMaterialTextures &textures,
+                   VtVec3fArray const *points = nullptr,
+                   std::vector<float> *spatialMeans = nullptr)
 {
   const VtValue matResource = sceneDelegate->GetMaterialResource(materialId);
   if (!matResource.IsHolding<HdMaterialNetworkMap>()) {
@@ -261,6 +271,20 @@ void ParseMaterial(HdSceneDelegate *sceneDelegate, SdfPath const &materialId,
   }
 
   const HdMaterialNetwork &network = netIt->second;
+
+  // a materialx graph folds down to the same look a preview surface gives, no shader is generated for it
+  HdAkariSurfaceLook mtlx;
+  auto displacementIt = networkMap.map.find(HdMaterialTerminalTokens->displacement);
+  HdMaterialNetwork const *displacement = displacementIt == networkMap.map.end() ? nullptr : &displacementIt->second;
+  if (HdAkariApproximateMtlxSurface(network, displacement, mtlx, textures, points, spatialMeans)) {
+    color = mtlx.color;
+    metallic = mtlx.metallic;
+    roughness = mtlx.roughness;
+    opacity = mtlx.opacity;
+    textures.emissiveColor = mtlx.emissive;
+    textures.specular = mtlx.specular;
+    return;
+  }
 
   static const TfToken kUsdPreviewSurface("UsdPreviewSurface");
   static const TfToken kDiffuseColor("diffuseColor");
@@ -457,16 +481,20 @@ void HdAkariApplyMaterialId(HdSceneDelegate *sceneDelegate, SdfPath const &mater
                             float &roughness, float &metallic,
                             float &opacityThreshold,
                             HdAkariMaterialTextures &textures,
-                            SdfPath &materialIdOut)
+                            SdfPath &materialIdOut,
+                            VtVec3fArray const *points,
+                            std::string *cellKey)
 {
   if (materialId.IsEmpty()) {
     return;
   }
 
   materialIdOut = materialId;
+  if (cellKey) *cellKey = materialId.GetString();
 
   ParsedMaterial parsed;
   bool found = false;
+  int revision = 0;
   {
     std::shared_lock<std::shared_mutex> lock(parsedMutex);
     const auto it = parsedMaterials.find(materialId);
@@ -474,15 +502,32 @@ void HdAkariApplyMaterialId(HdSceneDelegate *sceneDelegate, SdfPath const &mater
       parsed = it->second;
       found = true;
     }
+    const auto rev = spatialRevisions.find(materialId);
+    if (rev != spatialRevisions.end()) revision = rev->second;
   }
 
+  const float unset = NAN;
   if (!found) {
-    const float unset = NAN;
     parsed = {GfVec3f(unset), unset, unset, unset, unset, {}};
+    std::vector<float> means;
     ParseMaterial(sceneDelegate, materialId, parsed.color, parsed.opacity, parsed.roughness, parsed.metallic,
-                  parsed.opacityThreshold, parsed.textures);
+                  parsed.opacityThreshold, parsed.textures, nullptr, &means);
+    parsed.spatial = !means.empty();
     std::unique_lock<std::shared_mutex> lock(parsedMutex);
     parsedMaterials.emplace(materialId, parsed);
+  }
+
+  // a mask reading position folds over this mesh's own points, meshes covered alike share a cell
+  if (parsed.spatial && points && !points->empty()) {
+    ParsedMaterial own = {GfVec3f(unset), unset, unset, unset, unset, {}, true};
+    std::vector<float> means;
+    ParseMaterial(sceneDelegate, materialId, own.color, own.opacity, own.roughness, own.metallic, own.opacityThreshold,
+                  own.textures, points, &means);
+    parsed = own;
+    if (cellKey) {
+      *cellKey += "#" + std::to_string(revision);
+      for (float mean : means) *cellKey += "," + std::to_string(int(std::lround(mean * 8.0f)));
+    }
   }
 
   if (!std::isnan(parsed.color[0])) color = parsed.color;
@@ -497,6 +542,14 @@ void HdAkariForgetMaterial(SdfPath const &materialId)
 {
   std::unique_lock<std::shared_mutex> lock(parsedMutex);
   parsedMaterials.erase(materialId);
+  ++spatialRevisions[materialId];
+}
+
+bool HdAkariMaterialIsSpatial(SdfPath const &materialId)
+{
+  std::shared_lock<std::shared_mutex> lock(parsedMutex);
+  const auto it = parsedMaterials.find(materialId);
+  return it != parsedMaterials.end() && it->second.spatial;
 }
 
 namespace {
@@ -566,8 +619,17 @@ void HdAkariComputeAtlasUvs(HdSceneDelegate *sceneDelegate, SdfPath const &id, H
     return;
   }
 
-  outUvs.assign(cornerCount == 0 ? 0 : 1, GfVec2f((cell.u0 + cell.u1) * 0.5f, (cell.v0 + cell.v1) * 0.5f));
+  // an atlas uv drawn as it is sits in the step of row zero, half a unit in like every packed uv
+  const float inset = 0.5f;
+  outUvs.assign(cornerCount == 0 ? 0 : 1,
+                GfVec2f((cell.u0 + cell.u1) * 0.5f + inset, (cell.v0 + cell.v1) * 0.5f + inset));
   if (!textures.hasAny) return;
+
+  // the cell's rect row plus one, split into the whole steps the shaders read it back from
+  const int packedRow = cell.rectIndex + 1;
+  const bool packs = cell.rectIndex >= 0 && packedRow < kAtlasUvRows * kAtlasUvRows;
+  const GfVec2f stepBase(float((packs ? packedRow : 0) / kAtlasUvRows * kAtlasUvStep),
+                         float((packs ? packedRow : 0) % kAtlasUvRows * kAtlasUvStep));
 
   auto findInterpolation = [&](TfToken const &varname, HdInterpolation &out) -> bool {
     for (int i = 0; i < HdInterpolationCount; ++i) {
@@ -635,19 +697,38 @@ void HdAkariComputeAtlasUvs(HdSceneDelegate *sceneDelegate, SdfPath const &id, H
     for (size_t t = 0; t < triangleIndices.size(); ++t) {
       GfVec2f local[3];
       for (int c = 0; c < 3; ++c) {
-        local[c] = GfVec2f((rawUvs[t * 3 + c][0] - cell.tileU0) / std::max(cell.tileUSpan, 1e-6f),
-                           (rawUvs[t * 3 + c][1] - cell.tileV0) / std::max(cell.tileVSpan, 1e-6f));
+        const GfVec2f uv(rawUvs[t * 3 + c][0] * textures.uvScale[0], rawUvs[t * 3 + c][1] * textures.uvScale[1]);
+        local[c] = GfVec2f((uv[0] - cell.tileU0) / std::max(cell.tileUSpan, 1e-6f),
+                           (uv[1] - cell.tileV0) / std::max(cell.tileVSpan, 1e-6f));
       }
 
-      // a repeating texture wraps the whole triangle by one tile, so a corner on 1.0 stays the far edge, not 0.
+      // shifts the whole triangle by the tile its middle lies in so corners near a tile edge stay together
       for (int a = 0; a < 2 && !isUdim; ++a) {
-        const float shift = std::floor(std::min({local[0][a], local[1][a], local[2][a]}) + 1e-5f);
+        const float shift = std::floor((local[0][a] + local[1][a] + local[2][a]) / 3.0f);
         for (int c = 0; c < 3; ++c) local[c][a] -= shift;
+      }
+
+      // a packed triangle keeps its corners unclamped, the shaders repeat the texture per pixel across a seam
+      if (packs) {
+        for (int a = 0; a < 2; ++a) {
+          // udim maps clamp to their tiles, a repeating map moves up whole tiles so its lowest corner is at or above zero
+          float low = 0.0f;
+          if (isUdim) {
+            for (int c = 0; c < 3; ++c) local[c][a] = std::clamp(local[c][a], 0.0f, 1.0f);
+          } else {
+            low = std::floor(std::min({local[0][a], local[1][a], local[2][a]}));
+          }
+          for (int c = 0; c < 3; ++c) {
+            const float place = std::clamp(local[c][a] - low, 0.0f, kAtlasUvReach);
+            outUvs[t * 3 + c][a] = stepBase[a] + inset + place;
+          }
+        }
+        continue;
       }
 
       for (int c = 0; c < 3; ++c) {
         const float u = std::clamp(local[c][0], 0.0f, 1.0f), v = std::clamp(local[c][1], 0.0f, 1.0f);
-        outUvs[t * 3 + c] = GfVec2f(cell.u0 + u * (cell.u1 - cell.u0), cell.v0 + v * (cell.v1 - cell.v0));
+        outUvs[t * 3 + c] = GfVec2f(cell.u0 + u * (cell.u1 - cell.u0) + inset, cell.v0 + v * (cell.v1 - cell.v0) + inset);
       }
     }
 
@@ -731,8 +812,9 @@ void HdAkariSyncMaterial(HdSceneDelegate *sceneDelegate, SdfPath const &id,
   HdAkariMaterialTextures textures;
   SdfPath materialId;
   float opacityThreshold = 0.0f;
+  std::string ownKey;
   HdAkariApplyMaterial(sceneDelegate, id, data.displayColor, data.opacity,
-                       data.roughness, data.metallic, opacityThreshold, textures, materialId);
+                       data.roughness, data.metallic, opacityThreshold, textures, materialId, &data.points, &ownKey);
   const HdAkariSurface surface = HdAkariClassifySurface(textures, data.displayColor, data.opacity, opacityThreshold);
   data.transparent = surface.transparent;
   data.unbound = materialId.IsEmpty();
@@ -743,8 +825,8 @@ void HdAkariSyncMaterial(HdSceneDelegate *sceneDelegate, SdfPath const &id,
 
   // bakes or looks up this material's shared atlas cell
   if (atlas) {
-    const std::string cellKey = materialId.IsEmpty() ? id.GetString() : materialId.GetString();
-    noteUser(cellKey, id);
+    const std::string cellKey = materialId.IsEmpty() ? id.GetString() : ownKey;
+    noteUser(materialId.IsEmpty() ? id.GetString() : materialId.GetString(), id);
     HdAkariAtlasCell cell = atlas->GetOrBakeCell(cellKey,
                                                  textures.roughnessPath, data.roughness,
                                                  textures.metallicPath, data.metallic,

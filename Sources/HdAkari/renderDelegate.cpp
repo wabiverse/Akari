@@ -89,6 +89,7 @@ PXR_NAMESPACE_OPEN_SCOPE
 
 TF_DEFINE_PRIVATE_TOKENS(_tokens,
   (glslfx)
+  (mtlx)
   (openvdbAsset)
   (ri)
 );
@@ -222,8 +223,8 @@ HdResourceRegistrySharedPtr HdAkariRenderDelegate::GetResourceRegistry() const {
 
 TfTokenVector HdAkariRenderDelegate::GetMaterialRenderContexts() const
 {
-  // renderman materials come first so a look shades the way renderman renders it
-  return {_tokens->ri, TfToken(), _tokens->glslfx};
+  // renderman materials come first so a look shades the way renderman renders it, then a materialx graph over its preview fallback
+  return {_tokens->ri, _tokens->mtlx, TfToken(), _tokens->glslfx};
 }
 
 HdRenderParam *HdAkariRenderDelegate::GetRenderParam() const { return _renderParam.get(); }

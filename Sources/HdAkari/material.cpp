@@ -114,7 +114,9 @@ HdAkariMaterial::Sync(HdSceneDelegate *sceneDelegate,
   const bool untextured = textures.roughnessPath.empty() && textures.metallicPath.empty()
                        && textures.opacityPath.empty() && textures.colorPath.empty()
                        && textures.normalPath.empty() && textures.emissivePath.empty();
-  if (constant && untextured) {
+
+  // a material folded over each mesh's points has a cell per mesh, so its meshes sync again to bake fresh ones
+  if (constant && untextured && !HdAkariMaterialIsSpatial(GetId())) {
     // the meshes classify on these, only a change of class needs them synced again.
     auto emitter = [](GfVec3f const &c, GfVec3f const &e, float a) {
       const float glow = std::max({e[0], e[1], e[2]});
