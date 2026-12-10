@@ -61,6 +61,288 @@ extension Akari.LabFXEngine
       var threadgroup: SIMD3<Int> { SIMD3(64, 1, 1) }
     }
 
+    /// draws each grid cell's two triangles between the points where its corners landed on the gbuffer. Rays that gather together
+    /// shrink the triangles and make them brighter.
+    static let meshMSL = #"""
+      #include <metal_stdlib>
+      using namespace metal;
+
+      \#(Akari.RenderGraph.ShaderLibrary.cameraMSL)
+
+      struct VertIn
+      {
+        float4 a_position [[attribute(0)]];
+        float4 a_color    [[attribute(1)]];
+        float2 a_texcoord [[attribute(2)]];
+        float3 a_normal   [[attribute(3)]];
+      };
+
+      struct U
+      {
+        float4x4 view;
+        float4x4 proj;
+        float4 light;
+        float4 params;
+        float4 strength;
+        float4 water;
+      };
+
+      struct Bundle
+      {
+        float4 hit;
+        float4 power;
+        float4 normal;
+        float4 acrossX;
+        float4 acrossY;
+      };
+
+      // the cell's corners b, c and d relative to a in the plane of the surface through a, along with each triangle's sweeps and
+      // light.
+      struct VertOut
+      {
+        float4 position [[position]];
+        float3 a [[flat]];
+        float2 b [[flat]];
+        float2 c [[flat]];
+        float2 d [[flat]];
+        float4 sweep0 [[flat]];
+        float4 sweep1 [[flat]];
+        float3 planeX [[flat]];
+        float3 planeY [[flat]];
+        float3 irradiance0 [[flat]];
+        float3 irradiance1 [[flat]];
+        float2 q;
+        float slack [[flat]];
+      };
+
+      struct GBufferImage
+      {
+        texture2d<float> image [[id(0)]];
+      };
+
+      constant float2 bounds[6] = { float2(0.0, 0.0), float2(1.0, 0.0), float2(1.0, 1.0),
+                                    float2(0.0, 0.0), float2(1.0, 1.0), float2(0.0, 1.0) };
+
+      static float cross2(float2 a, float2 b) { return a.x * b.y - a.y * b.x; }
+
+      // corners that lie on surfaces facing different ways, or that are spread far apart, straddle a gap instead of lying on one
+      // surface.
+      static bool onOneSurface(Bundle a, Bundle b, Bundle c, float reach)
+      {
+        if (min(a.hit.w, min(b.hit.w, c.hit.w)) < 0.5) return false;
+        if (min(dot(a.normal.xyz, b.normal.xyz), min(dot(a.normal.xyz, c.normal.xyz), dot(b.normal.xyz, c.normal.xyz))) < 0.8) return false;
+        return max(distance(a.hit.xyz, b.hit.xyz), max(distance(a.hit.xyz, c.hit.xyz), distance(b.hit.xyz, c.hit.xyz))) <= reach;
+      }
+
+      // the corners only sweep when every one of them was traced, so the triangle moves as one piece.
+      static float3 sweepOf(float4 a, float4 b, float4 c, float3x3 rotate)
+      {
+        return min(a.w, min(b.w, c.w)) > 0.5 ? rotate * (a.xyz + b.xyz + c.xyz) / 3.0 : float3(0.0);
+      }
+
+      vertex VertOut vert_main(VertIn in [[stage_in]],
+                               constant U& u [[buffer(2)]],
+                               const device Bundle* bundles [[buffer(5)]])
+      {
+        VertOut out = {};
+        int grid = int(u.params.w);
+        int index = int(in.a_position.x);
+        int slot = int(in.a_position.y);
+        int2 cell = int2(index % grid, index / grid);
+        if (cell.x >= grid - 1 || cell.y >= grid - 1) return out;
+
+        int base = cell.y * grid + cell.x;
+        Bundle a = bundles[base];
+        Bundle b = bundles[base + 1];
+        Bundle c = bundles[base + grid + 1];
+        Bundle d = bundles[base + grid];
+        // water cells are spaced as far apart as the grid lands them, so a gap is a few of their own widths.
+        float reach = u.strength.w < 0.0 ? u.params.z * max(max(a.power.w, b.power.w), max(c.power.w, d.power.w)) : u.params.z;
+        bool first = onOneSurface(a, b, c, reach);
+        bool second = onOneSurface(a, c, d, reach);
+        if (!first && !second) return out;
+
+        // everything is in eye space, in the plane of the surface the corners landed on.
+        float3x3 rotate = float3x3(u.view[0].xyz, u.view[1].xyz, u.view[2].xyz);
+        float3 A = (u.view * float4(a.hit.xyz, 1.0)).xyz;
+        float3 B = (u.view * float4(b.hit.xyz, 1.0)).xyz;
+        float3 C = (u.view * float4(c.hit.xyz, 1.0)).xyz;
+        float3 D = (u.view * float4(d.hit.xyz, 1.0)).xyz;
+        float3 normal = normalize((first ? b.normal.xyz : float3(0.0)) + (second ? d.normal.xyz : float3(0.0)) + a.normal.xyz + c.normal.xyz);
+        float3 helper = abs(normal.y) < 0.99 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
+        float3 px = normalize(cross(helper, normal));
+        float3 py = cross(normal, px);
+        float2 b2 = float2(dot(B - A, px), dot(B - A, py));
+        float2 c2 = float2(dot(C - A, px), dot(C - A, py));
+        float2 d2 = float2(dot(D - A, px), dot(D - A, py));
+
+        float3 sx0 = first ? sweepOf(a.acrossX, b.acrossX, c.acrossX, rotate) : float3(0.0);
+        float3 sy0 = first ? sweepOf(a.acrossY, b.acrossY, c.acrossY, rotate) : float3(0.0);
+        float3 sx1 = second ? sweepOf(a.acrossX, c.acrossX, d.acrossX, rotate) : float3(0.0);
+        float3 sy1 = second ? sweepOf(a.acrossY, c.acrossY, d.acrossY, rotate) : float3(0.0);
+        float4 sweep0 = float4(dot(sx0, px), dot(sx0, py), dot(sy0, px), dot(sy0, py));
+        float4 sweep1 = float4(dot(sx1, px), dot(sx1, py), dot(sy1, px), dot(sy1, py));
+
+        // one quad that covers both triangles at every point of their sweep. It is a pixel wider so that no edge gets cut off.
+        float pixel = pixelSizeAt(abs(A.z), u.proj, u.params.y);
+        float2 spread = 0.5 * max(abs(sweep0.xy) + abs(sweep0.zw), abs(sweep1.xy) + abs(sweep1.zw)) + pixel;
+        float2 lo = float2(0.0), hi = float2(0.0);
+        if (first) { lo = min(lo, min(b2, c2)); hi = max(hi, max(b2, c2)); }
+        if (second) { lo = min(lo, min(c2, d2)); hi = max(hi, max(c2, d2)); }
+        float2 corner = mix(lo - spread, hi + spread, bounds[slot]);
+        float4 clip = u.proj * float4(A + px * corner.x + py * corner.y, 1.0);
+        if (clip.w <= 1e-4) return out;
+
+        // spreads half of a cell's light over each triangle's area, with a small floor for triangles that have collapsed.
+        float minimum = 0.02 * pixel * pixel;
+        out.position = clip;
+        out.a = A;
+        out.b = b2;
+        out.c = c2;
+        out.d = d2;
+        out.sweep0 = sweep0;
+        out.sweep1 = sweep1;
+        out.planeX = px;
+        out.planeY = py;
+        out.irradiance0 = first ? (a.power.rgb + b.power.rgb + c.power.rgb) / 6.0 / max(0.5 * abs(cross2(b2, c2)), minimum) : float3(0.0);
+        out.q = corner;
+        out.slack = 2.0 * pixel;
+        out.irradiance1 = second ? (a.power.rgb + c.power.rgb + d.power.rgb) / 6.0 / max(0.5 * abs(cross2(c2, d2)), minimum) : float3(0.0);
+        return out;
+      }
+
+      // narrows a segment's span to the part on the kept side of one line.
+      static void keep(thread float& t0, thread float& t1, float a, float b)
+      {
+        if (abs(b) < 1e-12) { if (a < 0.0) t1 = -1e30; }
+        else if (b > 0.0) t0 = max(t0, -a / b);
+        else t1 = min(t1, -a / b);
+      }
+
+      // the share of the light's square that lies inside all three lines. It is summed along the square's boundary, so nothing that
+      // leaves the square is counted.
+      static float squareInside(float3 l, float2 g0, float2 g1, float2 g2)
+      {
+        float2 g[3] = { g0, g1, g2 };
+        float area = 0.0;
+        const float2 corners[4] = { float2(-0.5, -0.5), float2(0.5, -0.5), float2(0.5, 0.5), float2(-0.5, 0.5) };
+        for (int k = 0; k < 4; ++k) {
+          float2 p = corners[k], d = corners[(k + 1) & 3] - p;
+          float t0 = 0.0, t1 = 1.0;
+          for (int i = 0; i < 3; ++i) keep(t0, t1, l[i] + dot(g[i], p), dot(g[i], d));
+          if (t1 > t0) area += cross2(p + t0 * d, p + t1 * d);
+        }
+        for (int i = 0; i < 3; ++i) {
+          float gg = dot(g[i], g[i]);
+          if (gg < 1e-16) continue;
+          float2 p = -l[i] * g[i] / gg, d = float2(g[i].y, -g[i].x);
+          float t0 = -1e30, t1 = 1e30;
+          keep(t0, t1, 0.5 - p.x, -d.x);
+          keep(t0, t1, 0.5 + p.x, d.x);
+          keep(t0, t1, 0.5 - p.y, -d.y);
+          keep(t0, t1, 0.5 + p.y, d.y);
+          for (int j = 0; j < 3; ++j) if (j != i) keep(t0, t1, l[j] + dot(g[j], p), dot(g[j], d));
+          if (t1 > t0) area += cross2(p + t0 * d, p + t1 * d);
+        }
+        return saturate(0.5 * area);
+      }
+
+      // the share of the light whose sweeping triangle covers p, as the light's width and height move it.
+      static float coverage(float2 p, float2 e1, float2 e2, float4 sweep)
+      {
+        float det = cross2(e1, e2);
+        if (abs(det) < 1e-12) return 0.0;
+        float2x2 inverse = float2x2(float2(e2.y, -e1.y), float2(-e2.x, e1.x)) / det;
+        float2 at = inverse * p;
+        float2 alongX = -(inverse * sweep.xy);
+        float2 alongY = -(inverse * sweep.zw);
+
+        // only pixels on the soft border of a caustic need the exact share.
+        float3 edge = float3(at.x, at.y, 1.0 - at.x - at.y);
+        float2 gx = float2(alongX.x, alongY.x);
+        float2 gy = float2(alongX.y, alongY.y);
+        float2 gz = -float2(alongX.x + alongX.y, alongY.x + alongY.y);
+        float3 reach = 0.5 * float3(abs(gx.x) + abs(gx.y), abs(gy.x) + abs(gy.y), abs(gz.x) + abs(gz.y));
+        if (any(edge + reach < 0.0)) return 0.0;
+        if (all(edge - reach >= 0.0)) return 1.0;
+
+        return squareInside(edge, gx, gy, gz);
+      }
+
+      // whether the swept triangle can reach p at all, widened a little on the surface.
+      static bool reaches(float2 p, float2 e1, float2 e2, float4 sweep, float slack)
+      {
+        float det = cross2(e1, e2);
+        if (abs(det) < 1e-12) return false;
+        float2x2 inverse = float2x2(float2(e2.y, -e1.y), float2(-e2.x, e1.x)) / det;
+        float2 at = inverse * p;
+        float2 alongX = -(inverse * sweep.xy);
+        float2 alongY = -(inverse * sweep.zw);
+        float3 edge = float3(at.x, at.y, 1.0 - at.x - at.y);
+        float2 gx = float2(alongX.x, alongY.x);
+        float2 gy = float2(alongX.y, alongY.y);
+        float2 gz = -float2(alongX.x + alongX.y, alongY.x + alongY.y);
+        float3 reach = 0.5 * float3(abs(gx.x) + abs(gx.y), abs(gy.x) + abs(gy.y), abs(gz.x) + abs(gz.y));
+
+        // how far the slack moves each barycentric coordinate.
+        float2 r0 = float2(inverse[0][0], inverse[1][0]);
+        float2 r1 = float2(inverse[0][1], inverse[1][1]);
+        float3 widen = slack * float3(length(r0), length(r1), length(r0 + r1));
+        return all(edge + reach + widen >= 0.0);
+      }
+
+      fragment float4 frag_main(VertOut in [[stage_in]],
+                                constant U& u [[buffer(2)]],
+                                constant GBufferImage& positions [[buffer(5)]],
+                                constant GBufferImage& normals [[buffer(6)]])
+      {
+        // the caustic texture has its own size and the gbuffer has the render's size. The quad's plane rules out most pixels before
+        // any gbuffer read.
+        bool may0 = any(in.irradiance0 > 0.0) && reaches(in.q, in.b, in.c, in.sweep0, in.slack);
+        bool may1 = any(in.irradiance1 > 0.0) && reaches(in.q, in.c, in.d, in.sweep1, in.slack);
+        if (!may0 && !may1) discard_fragment();
+
+        float2 gbufferSize = float2(positions.image.get_width(), positions.image.get_height());
+        float2 perCausticPixel = gbufferSize / max(u.params.xy, float2(1.0));
+        uint2 pixel = uint2(clamp(in.position.xy * perCausticPixel, float2(0.0), gbufferSize - 1.0));
+        float4 n = normals.image.read(pixel);
+        if (n.a < 0.5) discard_fragment();
+        float3 x = positions.image.read(pixel).xyz;
+        float3 offset = x - in.a;
+
+        // only draws on the surface the cell lies on, not on whatever stands in front of or behind it. The surface may be off by a
+        // centimeter plus a little more with distance, and the water's meters per unit turns that centimeter into stage units.
+        float centimeter = 0.01 / max(u.water.y, 1e-6);
+        if (abs(dot(offset, cross(in.planeX, in.planeY))) > centimeter + 0.02 * abs(x.z)) discard_fragment();
+
+        float2 p = float2(dot(offset, in.planeX), dot(offset, in.planeY));
+        float cover0 = may0 ? coverage(p, in.b, in.c, in.sweep0) : 0.0;
+        float cover1 = may1 ? coverage(p, in.c, in.d, in.sweep1) : 0.0;
+        float3 irradiance = in.irradiance0 * cover0 + in.irradiance1 * cover1;
+        if (all(irradiance <= 0.0)) discard_fragment();
+
+        // water keeps how much of the pixel its cells covered and at what depth, so the shading knows where it has caustics.
+        if (u.strength.w < 0.0) {
+          float cover = cover0 + cover1;
+          return float4(irradiance.r, cover, cover * log2(max(-x.z, 1e-4)), 0.0);
+        }
+
+        float3 toLight = u.light.w > 0.5 ? (u.view * float4(u.light.xyz, 1.0)).xyz - x : (u.view * float4(u.light.xyz, 0.0)).xyz;
+        float3 light;
+        if (u.strength.w > 0.0) {
+          // a local light's caustics add up with every other light's as irradiance, faded the same way the lighting pass fades its
+          // light.
+          float reach = length_squared(toLight) / u.strength.w;
+          float window = saturate(1.0 - reach * reach);
+          light = irradiance * u.strength.rgb * window * window;
+        } else {
+          // the sun's caustics are stored as a fraction of the light it would bring without the glass.
+          light = irradiance / max(dot(normalize(n.xyz), normalize(toLight)), 0.05);
+        }
+        return float4(min(light, float3(60000.0)), 0.0);
+      }
+      """#
+
     private var kernels = Akari.ComputeKernels<Kernel>()
     private var meshShader: GLuint = 0
     private var cells: GLuint = 0
@@ -82,7 +364,7 @@ extension Akari.LabFXEngine
     {
       guard kernels.isEmpty, !failed else { return }
       kernels = .precompile()
-      meshShader = Akari.ShaderSource.shader("akari-water-mesh", msl: GlassCaustics.meshMSL, owner: self)
+      meshShader = Akari.ShaderSource.shader("akari-water-mesh", msl: WaterCaustics.meshMSL, owner: self)
       { owner, fresh in
         defer { owner.meshShader = fresh }
         return owner.meshShader
@@ -146,6 +428,7 @@ extension Akari.LabFXEngine
       // a triangle wider than a few grid cells spans a gap between surfaces, negative strength marks the water
       gl.setShaderUniform(meshShader, .params, SIMD4<Float>(size.x, size.y, 6, Float(grid)))
       gl.setShaderUniform(meshShader, .strength, SIMD4<Float>(1, 1, 1, -1))
+      gl.setShaderUniform(meshShader, .glassWater, water.plane)
       gl.setShaderVertexBuffer(meshShader, index: 5, buffer: bundles)
       gl.setShaderImageArgument(meshShader, bufferIndex: 5, texture: gbuffer.position)
       gl.setShaderImageArgument(meshShader, bufferIndex: 6, texture: gbuffer.normal)

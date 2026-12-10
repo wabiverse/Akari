@@ -64,7 +64,17 @@ extension Akari.RenderGraph
       SIMD2(tile % columns, tile / columns) &* Self.tile
     }
 
-    /// texels in each light's row of glass data, the map matrix, whether it ran and its size, then the sun direction or light position
-    static let dataWidth = 6
+    /// the number of texels in each light's row of glass data. The row holds the map matrix, whether the map ran and its size, and
+    /// the sun direction or light position. After those come the caustic matrix and the share of the caustic tile's samples traced
+    /// so far, as `causticColumn` describes.
+    static let dataWidth = 11
+    /// the texel where the caustic matrix's four columns begin. The texel after them holds the share of the tile's samples traced
+    /// so far in x, and how far the shading softens the caustics in y.
+    static let causticColumn = 6
+    static let causticFillColumn = 10
+
+    /// how much wider than the glass map's widest side a caustic tile reaches. A lens can spread light well past the glass, so the
+    /// tile is made square and much wider to keep that light from being cut off at its edge.
+    static let causticWidening: Float = 2.5
   }
 }

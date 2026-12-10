@@ -63,26 +63,26 @@ extension Akari.LabFXEngine
     /// each glass light's map matrix and light, one row per tile, see `GlassAtlas.dataWidth`
     var glassLights: GLuint = 0
 
-    /// a hash of everything the caustic trace reads so rays already traced are reused instead of traced again
-    var causticKey: UInt64 = 0
+    /// what each glass light's tile of the caustic atlas holds, keyed by its tile, so a tile is only drawn again when its glass map
+    /// or the shadow pages its rays land on change.
+    var causticTiles: [Int: Akari.LabFXEngine.CausticTile] = [:]
 
-    /// whether the waiting rays came from every light and not just a share of them while the view moved
-    var causticsFull = false
+    /// the caustic tiles this frame clears, fades, traces and adds to, decided before the graph runs.
+    var causticWork = Akari.LabFXEngine.CausticWork()
 
-    /// whether any light has rays waiting, false until the first trace lands
-    var causticsTraced = false
+    /// counts each time the glass maps are redrawn or streamed in, since each of those starts every caustic tile over.
+    var causticGeneration: UInt64 = 0
 
-    /// how many points of the light a still view has traced, and how many the viewport traced in all
-    var causticsWalked = 0
-    var causticSteps: UInt64 = 0
+    /// counts the frames a final render traced, so each of its samples shifts the ray grid to a new place.
+    var causticFrame: UInt64 = 0
 
-    /// the point of the light this viewport frame traces from, nil for the center
-    var walkSample: (point: SIMD2<Float>, spread: Float)?
+    /// a hash of what the glass views are traced from, including the camera, so a still view knows to keep averaging them.
+    var glassViewKey: UInt64 = 0
 
     /// how many frames the view has held still with glass in it
     var stillGlass = 0
 
-    /// the camera the gbuffer was drawn with, which the caustic trace marches against
+    /// the camera the gbuffer was drawn with, which tells us which local lights reach the view.
     var view: Akari.Matrix4 = .identity
     var projection: Akari.Matrix4 = .identity
 
@@ -92,16 +92,11 @@ extension Akari.LabFXEngine
     /// whether the glass maps were drawn since the caustic trace last gathered their id ranges
     var glassRangesStale = true
 
-    /// the local glass lights traced this frame, and the ones whose caustics can reach the view and are splatted
-    var tracedTiles: Set<Int> = []
-    var splatTiles: Set<Int> = []
-
     /// the local lights playback picked to trace, nil when every light traces
     var playbackCausticTiles: Set<Int>?
 
     /// the local lights whose reach met the view last frame, so a light coming into view is told from one already there
     var reachingTiles: Set<Int> = []
-    var traceTurn: UInt64 = 0
     var waterTime: Double = 0
   }
 

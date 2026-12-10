@@ -99,6 +99,7 @@ extension Akari
     case mode = "u_mode"
     case noise
     case origin
+    case pages = "u_pages"
     case params = "u_params"
     case proj = "u_proj"
     case resident = "u_resident"
@@ -121,6 +122,7 @@ extension Akari
     case viewBase = "u_viewBase"
     case viewProj = "u_viewProj"
     case volume = "u_volume"
+    case weight = "u_weight"
     case wind
 
     func name(_ index: Int? = nil) -> String

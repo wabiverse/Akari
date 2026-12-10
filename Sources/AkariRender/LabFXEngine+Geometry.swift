@@ -392,9 +392,7 @@ extension Akari.LabFXEngine
     pointLights.positions = [:]
     pointLights.following = []
     shadowAtlas.mainSlots = []
-    transparency.causticKey = 0
-    transparency.causticsTraced = false
-    transparency.causticsFull = false
+    forgetGlassCaustics()
     transparency.glassMapKey = 0
     transparency.glassMapsDrawn = false
 

@@ -49,7 +49,7 @@ extension Akari.LabFXEngine
   final class CausticStore
   {
     /// bumped whenever the caustics are traced or drawn differently, so that older files are never read.
-    static let version: UInt64 = 1
+    static let version: UInt64 = 3
     /// the number of frames a tile must stay finished before it is written, so a tile that is traced again every frame never goes
     /// to disk.
     static let settleFrames = 2

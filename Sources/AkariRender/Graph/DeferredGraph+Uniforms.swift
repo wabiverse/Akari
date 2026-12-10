@@ -77,10 +77,9 @@ extension Akari.RenderGraph
     static let frameIndex = Uniform<Int32>("frameIndex")
     /// the view transform's display gamma, shared with the labgl tonemap
     static let gamma = Uniform<Float>("gamma")
-    /// glass maps for the sun in x and local lights in y, glass to see through in z, the still caustic blend in w
+    /// x is 1 when the sun has glass maps and y is 1 when any local light has them. z is 1 when there is glass to see through. Each
+    /// bit of w marks a glass atlas tile that holds caustics.
     static let glass = Uniform<SIMD4<Float>>("u_glass")
-    /// how far the glass caustics soften in meters in x, less for a final render
-    static let causticSoft = Uniform<SIMD4<Float>>("u_causticSoft")
     /// how much of this frame's glass a still view blends in, 1 keeps nothing from before
     static let glassStill = Uniform<SIMD4<Float>>("u_glassStill")
     /// lights hidden from what is seen through glass, x one when a local light is, y and z zero when the dome or the sun is
