@@ -96,6 +96,10 @@ done
 /usr/libexec/PlistBuddy -c "Delete :UIRequiredDeviceCapabilities" "$app/Info.plist" 2>/dev/null || true
 /usr/libexec/PlistBuddy -c "Add :UIRequiredDeviceCapabilities array" -c "Add :UIRequiredDeviceCapabilities:0 string arm64" "$app/Info.plist"
 
+# python is special, apparently.
+chmod u+w "$app"/Frameworks/Python.framework/Python
+codesign --force --sign "$identity" --timestamp "$app"/Frameworks/Python.framework/Python
+
 for framework in "$app"/Frameworks/*.framework; do
   codesign --force --sign "$identity" "$framework"
 done
