@@ -156,11 +156,41 @@ public extension Akari.LabFXEngine
     labgl.present(windowHandle)
 
     // hand the graph's final color, id and depth textures to the aovs through hgi
+    presentedTextures = PresentedTextures(color: outlinedTexture,
+                                          primId: runtime.texture(.aov, named: .aovPrimId),
+                                          instanceId: runtime.texture(.aov, named: .aovInstanceId),
+                                          depth: runtime.texture(.aov, named: .aovDepth))
+    handOutputs(to: target)
+  }
+
+  /// the textures a drawn frame handed to the aovs, which hold its image until the next frame draws
+  struct PresentedTextures
+  {
+    var color: GLuint
+    var primId: GLuint
+    var instanceId: GLuint
+    var depth: GLuint
+  }
+
+  /// hands the last drawn frame to the aovs again without drawing, false when no frame has been drawn yet
+  func representLastFrame(target: Akari.GPU.HydraTarget) -> Bool
+  {
+    guard windowHandle != nil, presentedTextures != nil else { return false }
+
+    handOutputs(to: target)
+    return true
+  }
+
+  /// wraps the presented color, id and depth textures into the aovs hydra reads
+  private func handOutputs(to target: Akari.GPU.HydraTarget)
+  {
+    guard let textures = presentedTextures else { return }
+
     let outputs = [
-      (target.color, outlinedTexture),
-      (target.primId, runtime.texture(.aov, named: .aovPrimId)),
-      (target.instanceId, runtime.texture(.aov, named: .aovInstanceId)),
-      (target.depth, runtime.texture(.aov, named: .aovDepth)),
+      (target.color, textures.color),
+      (target.primId, textures.primId),
+      (target.instanceId, textures.instanceId),
+      (target.depth, textures.depth),
     ]
 
     for case let (renderBuffer?, texture) in outputs where texture != 0

@@ -307,6 +307,14 @@ public:
   /// true once new cells have been baked since the last call.
   bool ConsumeDirty() { return _dirty.exchange(false, std::memory_order_acq_rel); }
 
+  /// whether baked cells or changed constants are waiting for the uploader, without taking them
+  bool HasPendingUploads() const
+  {
+    if (_dirty.load(std::memory_order_acquire)) return true;
+    std::lock_guard<std::mutex> lock(_mutex);
+    return _constantsDirtyHi > _constantsDirtyLo;
+  }
+
   /// hands the regions baked since the last call to the uploader, so the atlas never holds a full size copy
   int TakeBakedRegions();
 

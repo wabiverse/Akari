@@ -240,6 +240,9 @@ public extension Akari
     /// agx look tables, uploaded the first time each is used
     var agxLooks: [Akari.Color.Look: GLuint] = [:]
 
+    /// the textures the last drawn frame handed to the aovs, a frame that reuses it hands them over again
+    var presentedTextures: PresentedTextures?
+
     /// the last tonemap operator given to the tonemap pass
     var lastTonemap = GLenum(0)
 

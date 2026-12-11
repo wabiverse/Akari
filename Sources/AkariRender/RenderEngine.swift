@@ -144,6 +144,12 @@ public extension Akari
     private var lastTargetSize = (width: 0, height: 0)
     private var lastStatsRevision: UInt64 = 0
     private var lastCamera: (view: [Float], projection: [Float])?
+    /// what the last drawn viewport frame was drawn from, a converged view with the same inputs hands that frame over again
+    private var drawnInputs: FrameInputs?
+    /// when the viewport last drew a frame instead of handing the last one over again
+    private var lastDrawnAt: Double = 0
+    /// a view that reuses its frame still draws one this often, which catches any change the inputs do not cover
+    private static let reuseRefresh = 0.5
     private let viewportCameraLock = NSLock()
     private var _viewportCamera: (view: simd_float4x4, projection: simd_float4x4)?
 
@@ -295,6 +301,34 @@ public extension Akari
       else { return }
 
       if !isFinalRender, width > 1, height > 1 { viewportSize = (width, height) }
+
+      // another frame of a converged view would come out the same, so while nothing it is drawn from has changed the last
+      // frame is handed to hydra again and the whole graph is skipped. A final render draws into the same buffers, so it
+      // always draws and the viewport draws again after it. Playback moves time every frame, so it always draws too.
+      let inputs = isFinalRender || labfx.isPlaying ? nil : frameInputs(renderParam: renderParam,
+                                                                        view: view,
+                                                                        projection: projection,
+                                                                        width: width,
+                                                                        height: height)
+      let now = ProcessInfo.processInfo.systemUptime
+      if let inputs,
+         isConverged,
+         inputs == drawnInputs,
+         now - lastDrawnAt < Self.reuseRefresh,
+         labfx.representLastFrame(target: Akari.GPU.HydraTarget(color: color,
+                                                                depth: depth,
+                                                                primId: primId,
+                                                                instanceId: instanceId,
+                                                                width: width,
+                                                                height: height))
+      {
+        viewportFrames += 1
+        return
+      }
+
+      drawnInputs = inputs
+      lastDrawnAt = now
+
       labfx.loadsInBackground = !isFinalRender
       logSceneStats(renderParam)
 
@@ -318,7 +352,6 @@ public extension Akari
 
       labfx.cameraShutter = SIMD2(Float(renderParam.GetShutterOpen()), Float(renderParam.GetShutterClose()))
       // a view held still a moment refines at full resolution, a brief pause while navigating keeps the moving scale
-      let now = ProcessInfo.processInfo.systemUptime
       labfx.viewStill = refinesStillView
         && !isFinalRender
         && !cameraMoved
@@ -421,6 +454,128 @@ public extension Akari
           && !labfx.isSettling
           && !labfx.shadowTilesPending
       }
+    }
+
+    /// everything a viewport frame is drawn from besides the settings, which count as scene edits when they change
+    private struct FrameInputs: Equatable
+    {
+      var view: [Float]
+      var projection: [Float]
+      var width: Int
+      var height: Int
+      var sceneEdits: UInt64
+      var revisions: [UInt64]
+      var flags: [Bool]
+      var values: [Double]
+      var selection: [Int32]?
+    }
+
+    /// gathers this frame's inputs from the scene, the stage values the views read and the selection
+    private func frameInputs(renderParam: Pixar.HdAkariRenderParam,
+                             view: [Float],
+                             projection: [Float],
+                             width: Int,
+                             height: Int) -> FrameInputs
+    {
+      var revisions: [UInt64] = []
+      if let scene = renderParam.GetScene()
+      {
+        revisions = [
+          scene.Id(),
+          scene.Revision(),
+          scene.PrimIdRevision(),
+          scene.LightRevision(),
+          scene.DomeRevision(),
+          scene.ProbeRevision(),
+          scene.AtmosphereRevision(),
+          scene.VolumeRevision(),
+          scene.StyleRevision(),
+        ]
+      }
+
+      var flags = [
+        labfx.isPlaying,
+        labfx.isEditing,
+        labfx.reloadPending,
+        labfx.forceDomeReload,
+        Akari.LiveInstances.isEmpty,
+        labfx.dome?.cameraVisible ?? true,
+        labfx.dome?.refractionVisible ?? true,
+      ]
+
+      // a texture baked or a material constant changed waits for the next drawn frame to upload it
+      if let atlas = renderParam.GetTextureAtlas()
+      {
+        revisions.append(UInt64(truncatingIfNeeded: atlas.FilmRevision()))
+        flags.append(atlas.HasPendingUploads())
+      }
+
+      var values = [
+        renderParam.GetShutterOpen(),
+        renderParam.GetShutterClose(),
+        labfx.focusObjectDistance ?? -1,
+      ]
+
+      if let lens = labfx.usdCameraLens
+      {
+        values += [
+          lens.fStop,
+          lens.focusDistance,
+          lens.focalLength,
+          lens.horizontalAperture,
+          lens.bloom,
+          lens.hasBloom ? 1 : 0,
+          lens.streak,
+          lens.flare,
+        ]
+      }
+
+      if let volume = labfx.usdVolume
+      {
+        values += [
+          volume.hasDensity ? volume.density : -1,
+          volume.hasAnisotropy ? volume.anisotropy : -1,
+          volume.hasMaxDistance ? volume.maxDistance : -1,
+          volume.hasEnabled ? (volume.enabled ? 1 : 0) : -1,
+          volume.noiseAmount,
+          volume.noiseScale,
+          volume.noiseOctaves,
+          volume.windX,
+          volume.windY,
+          volume.windZ,
+          volume.swirl,
+          volume.heightFalloff,
+          volume.floorHeight,
+          volume.hazeDensity,
+          volume.ambient,
+          volume.sunScatter,
+          volume.seconds,
+        ]
+      }
+
+      // the outline follows the selection, its labels array is shared from frame to frame so comparing it is cheap
+      let outlined = showsSelectionOutline ? selection : nil
+      if let outlined
+      {
+        values += [
+          outlined.all ? 1 : 0,
+          Double(outlined.color.x),
+          Double(outlined.color.y),
+          Double(outlined.color.z),
+          Double(outlined.color.w),
+          Double(outlined.width),
+        ]
+      }
+
+      return FrameInputs(view: view,
+                         projection: projection,
+                         width: width,
+                         height: height,
+                         sceneEdits: labfx.sceneEdits,
+                         revisions: revisions,
+                         flags: flags,
+                         values: values,
+                         selection: outlined?.labels)
     }
 
     /// the radical inverse of index in base, which spreads samples evenly from 0 to 1
