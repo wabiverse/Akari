@@ -138,7 +138,13 @@ extension Kraken
     private nonisolated static func toolchainFolders() -> [URL]
     {
       let env = ProcessInfo.processInfo.environment
-      let home = FileManager.default.homeDirectoryForCurrentUser
+      
+      #if os(macOS) || os(Linux) || os(Windows) || os(Android)
+        let home = FileManager.default.homeDirectoryForCurrentUser
+      #else
+        let home = URL.documentsDirectory
+      #endif
+
       var folders: [URL] = []
 
       if let swiftly = env["SWIFTLY_BIN_DIR"] { folders.append(URL(fileURLWithPath: swiftly)) }
