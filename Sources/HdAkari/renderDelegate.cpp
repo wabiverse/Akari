@@ -77,6 +77,7 @@
 #include "HdAkari/light.h"
 #include "HdAkari/material.h"
 #include "HdAkari/scene.h"
+#include "HdAkari/stageInfo.h"
 #include "HdAkari/textureAtlas.h"
 #include "HdAkari/akariBridge.h"
 #include "HdAkari/akariBridgeDelegateCalls.h"
@@ -388,6 +389,9 @@ HdAkariRenderDelegate::CommitResources(HdChangeTracker * /*tracker*/)
 {
   // the engine uploads resources each frame, here the array bins only age
   HdAkariPruneArrayBins();
+
+  // the sync is over here, so the meshes a material sync asked for can be sent to hydra safely
+  HdAkariSendMaterialUsersDirty();
 }
 
 HdAovDescriptor

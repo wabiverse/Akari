@@ -112,8 +112,12 @@ void HdAkariPrimLightLobes(SdfPath const &path, float *diffuse, float *specular)
 /// asks hydra to sync the mesh at `path` again for edits it doesn't track, from the thread hydra renders on
 HDAKARI_API void HdAkariMarkMeshDirty(std::string const &path);
 
-/// asks hydra to sync these meshes' materials again, after their material changed how they draw
+/// asks hydra to sync these meshes' materials again, after their material changed how they draw. the meshes are
+/// held until `HdAkariSendMaterialUsersDirty` runs, because a material changes in the middle of a sync.
 HDAKARI_API void HdAkariMarkMaterialUsersDirty(SdfPathVector const &paths);
+
+/// sends the meshes `HdAkariMarkMaterialUsersDirty` held on to hydra, called once a sync is over
+HDAKARI_API void HdAkariSendMaterialUsersDirty();
 
 /// the stage's time codes per second, without walking it like `HdAkariInspectStage`
 HDAKARI_API double HdAkariTimeCodesPerSecond(UsdStage *stage);

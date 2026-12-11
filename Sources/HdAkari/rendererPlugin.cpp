@@ -189,9 +189,35 @@ HdAkariMarkMeshDirty(std::string const &path)
   markDirty({SdfPath(path)}, locators, true);
 }
 
+namespace {
+
+/// meshes whose material changed during a sync, held until the sync is over
+std::mutex materialUsersLock;
+SdfPathSet materialUsers;
+
+}
+
 void
 HdAkariMarkMaterialUsersDirty(SdfPathVector const &paths)
 {
+  // a material changes while hydra syncs it, and a dirty notice sent then reaches a render index in the middle of its
+  // sync. so the meshes wait here, and the render delegate sends them once the sync is over.
+  std::lock_guard<std::mutex> lock(materialUsersLock);
+  materialUsers.insert(paths.begin(), paths.end());
+}
+
+void
+HdAkariSendMaterialUsersDirty()
+{
+  SdfPathVector paths;
+  {
+    std::lock_guard<std::mutex> lock(materialUsersLock);
+    if (materialUsers.empty()) return;
+
+    paths.assign(materialUsers.begin(), materialUsers.end());
+    materialUsers.clear();
+  }
+
   markDirty(paths, HdDataSourceLocatorSet{HdMaterialBindingsSchema::GetDefaultLocator()}, false);
 }
 
