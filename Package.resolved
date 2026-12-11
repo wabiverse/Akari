@@ -1,5 +1,5 @@
 {
-  "originHash" : "83a42d796b7028448e3e2c4f18a223c2550aa7b9232e7299ce65781b4aa28ec1",
+  "originHash" : "b60fa918b9ff8b5d5607bb8e96fa0542dd321a58beec33bc36d1f4710f3bb9c8",
   "pins" : [
     {
       "identity" : "androidkit",
@@ -429,8 +429,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-log.git",
       "state" : {
-        "revision" : "c7413d967b97aae67c46452bf7645bdb7b200e8e",
-        "version" : "1.17.2"
+        "revision" : "a8e21d20ba39cdcbd148faf0ea78c7c28206449c",
+        "version" : "1.18.0"
       }
     },
     {
@@ -483,8 +483,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-system",
       "state" : {
-        "revision" : "640e5755b5826f4437eaeedd366fd776737db62c",
-        "version" : "1.9.0"
+        "revision" : "97add3185a407c9c2a8b5a09578c49bda2706dba",
+        "version" : "1.9.1"
       }
     },
     {
@@ -492,8 +492,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/wabiverse/swift-usd.git",
       "state" : {
-        "revision" : "be3fbf99247f9a1d0cc91625242390f2ec613a37",
-        "version" : "26.11.14"
+        "revision" : "b397c11aba8bed0ee79356310624736f6773295d",
+        "version" : "26.11.15"
       }
     },
     {
@@ -1365,8 +1365,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/mxcl/Version.git",
       "state" : {
-        "revision" : "3043fcd2a50375db76d89ff206a612471833d1c2",
-        "version" : "2.2.1"
+        "revision" : "21e1814ddf9ab8aa5cc44ff1eb5cfb55e0e384ab",
+        "version" : "2.2.2"
       }
     },
     {
