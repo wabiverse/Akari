@@ -83,7 +83,16 @@ extension Akari.LabFXEngine
                                    sun.y,
                                    sun.z,
                                    effectiveSunAngle(light) * 0.5))
-    setVector(.sunIrradiance, SIMD4(sunIrradiance(light, iblEnabled: iblEnabled), 0))
+    let sunLight = sunIrradiance(light, iblEnabled: iblEnabled)
+    setVector(.sunIrradiance, SIMD4(sunLight, 0))
+
+    // a dark sun lights nothing, so its five full resolution shadow passes are skipped. A planet's sun takes its color from the
+    // atmosphere instead, and the material preview lights with a sun of its own, so both keep them. Freshly built buffers are
+    // filled once first, since the resolve still reads them before it multiplies by the dark sun.
+    setSunShadowPasses(active: sunLight != .zero
+      || atmosphere.planet != nil
+      || shading == .materialPreview
+      || shadows.sunBuffersFresh)
     setVector(.skyDisk, skyDisk(light, iblEnabled: iblEnabled))
 
     applyAtmosphere(sun: sun)

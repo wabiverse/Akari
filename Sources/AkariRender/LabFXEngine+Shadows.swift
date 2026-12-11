@@ -63,6 +63,31 @@ public extension Akari.LabFXEngine
 
     /// how many of the sun's levels the atlas drew. The glass caustics land their sun rays on these levels.
     var sunLevels = 0
+
+    /// whether the screen space sun shadow passes run. They are off while the sun gives no light, since the resolve multiplies
+    /// their result by the sun's color and nothing else reads it.
+    var sunPassesActive = true
+
+    /// the sun shadow buffers were just built and hold nothing yet, so the passes run once to fill them even under a dark sun
+    var sunBuffersFresh = true
+  }
+
+  /// the full resolution passes that turn the sun's shadow pages into the soft screen space shadow the resolve reads
+  internal static let sunShadowPassNames: [Pass] = [
+    .sunShadow,
+    .sunShadowTemporal,
+    .sunShadowHistory,
+    .sunShadowBlurH,
+    .sunShadowBlurV,
+  ]
+
+  /// turns the sun shadow passes on or off, only touching the graph when that changes
+  internal func setSunShadowPasses(active: Bool)
+  {
+    guard active != shadows.sunPassesActive else { return }
+
+    setPasses(Self.sunShadowPassNames, active: active)
+    shadows.sunPassesActive = active
   }
 
   /// fits the shadow views to this frame and marks the pages it uses, final renders snap the sun instead of gliding
