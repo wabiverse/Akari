@@ -177,7 +177,7 @@ import HydraKit
         case .orbit:
           // the release speed keeps the view turning, as a coast at the flick timer's rate.
           let velocity = gesture.velocity(in: self)
-          layout.hydra.flick(deltaYaw: Double(velocity.x) / 60 * 0.4, deltaPitch: Double(velocity.y) / 60 * 0.4)
+          layout.flick(yaw: Double(velocity.x) / 60 * 0.4, pitch: Double(velocity.y) / 60 * 0.4)
         case .press:
           _ = pressEnded()
         case .pie:

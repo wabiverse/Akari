@@ -587,12 +587,13 @@ extension Kraken
         {
           case .began, .changed:
             hydra.stopFlick()
+            // The drag turns the asset as if the finger grabs it, so the engine's yaw and pitch are negated.
             let d = gesture.translation(in: self)
             gesture.setTranslation(.zero, in: self)
-            hydra.orbit(deltaYaw: Double(d.x) * 0.4, deltaPitch: Double(d.y) * 0.4)
+            hydra.orbit(deltaYaw: -Double(d.x) * 0.4, deltaPitch: -Double(d.y) * 0.4)
           case .ended:
             let velocity = gesture.velocity(in: self)
-            hydra.flick(deltaYaw: Double(velocity.x) / 60 * 0.4, deltaPitch: Double(velocity.y) / 60 * 0.4)
+            hydra.flick(deltaYaw: -Double(velocity.x) / 60 * 0.4, deltaPitch: -Double(velocity.y) / 60 * 0.4)
           default:
             break
         }

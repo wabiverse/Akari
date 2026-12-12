@@ -60,7 +60,11 @@ extension Kraken.Layout
     setOrthographic(!orthographic)
   }
 
-  /// orbits the view, an orthographic view from an axis snap turns back to perspective first
+  /// orbits the view by a drag along the screen, and an orthographic view from an axis snap turns back to perspective first.
+  ///
+  /// The drag turns the scene as if the pointer grabs it: dragging right turns the scene to the right and dragging
+  /// down tips its top toward the viewer. The engine's own yaw and pitch move the camera with the pointer instead,
+  /// so both are negated here.
   func orbit(yaw: Double, pitch: Double)
   {
     if axisOrthographic
@@ -69,7 +73,13 @@ extension Kraken.Layout
       setOrthographic(false)
     }
 
-    hydra.orbit(deltaYaw: yaw, deltaPitch: pitch)
+    hydra.orbit(deltaYaw: -yaw, deltaPitch: -pitch)
+  }
+
+  /// keeps the view turning after a drag is let go, in the same direction as `orbit(yaw:pitch:)`.
+  func flick(yaw: Double, pitch: Double)
+  {
+    hydra.flick(deltaYaw: -yaw, deltaPitch: -pitch)
   }
 
   private func setOrthographic(_ on: Bool)
