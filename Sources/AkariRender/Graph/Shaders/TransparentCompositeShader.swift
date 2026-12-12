@@ -795,7 +795,11 @@ extension Akari.RenderGraph
         float hiddenBy = 0.0;
         float seenZ = from.z;
         float hiddenAt = 0.0;
-        float2 hiddenPixel = float2(0.0);
+        bool seen = false;
+        float seenAt = 0.0;
+        float3 seenPos = from;
+        float3 hiderPos = float3(0.0);
+        float3 hiderNormal = float3(0.0);
 
         for (int i = 1; i <= steps; ++i) {
           float s = float(i) / float(steps);
@@ -836,6 +840,15 @@ extension Akari.RenderGraph
               t = sceneMeet;
               glassId = 0.0;
               glassPixel = scenePixel;
+              return 1;
+            }
+
+            // a ray that leaves the screen while a nearer surface hides it lands where it was last in sight, as it does when the
+            // march ends.
+            if (wasHidden) {
+              t = seen ? seenAt : hiddenAt;
+              glassId = 0.0;
+              glassPixel = lensPixel(from + out * t, proj, size, flipY);
               return 1;
             }
 
@@ -895,22 +908,53 @@ extension Akari.RenderGraph
 
             // a ray that goes out of sight behind a nearer surface, such as a post in front of a wall, can reach the wall while the
             // post hides it. When it comes back into view already behind the wall, it was in front of the wall when it went out of
-            // sight, so it hit the wall somewhere behind the post. It lands on the wall where it came back into view, rather than
-            // marching on as though it had gone behind the wall and finding nothing but the sky. A surface no farther than the one
-            // that hid the ray, like another texel of the same post, only hides it further.
-            if (behind && !opaque && wasHidden && seenZ >= scenePos.z && scenePos.z < hiddenBy - thickness) {
-              t = step;
+            // sight, so it hit the wall somewhere behind the post. A surface no farther than the one that hid the ray, like another
+            // texel of the same post, only hides it further.
+            //
+            // the floor behind a post is hidden the same way, but the ray comes back into view over the floor in front of the post,
+            // which is nearer than the post. So a ray also lands on a surface other than the one that hid it when it was on the near
+            // side of that surface's plane where it was last in sight and is on the far side now. It crossed the plane while it was
+            // hidden, so it hit that surface somewhere out of sight.
+            float3 n = normalize(sceneNormal);
+            bool hider = abs(dot(scenePos - hiderPos, hiderNormal)) < 0.01 + 0.005 * abs(scenePos.z);
+            bool farther = seenZ >= scenePos.z && scenePos.z < hiddenBy - thickness;
+            bool crossed = !hider && dot(seenPos - scenePos, n) > 0.0 && dot(q - scenePos, n) < 0.0;
+            if (behind && !opaque && wasHidden && (farther || crossed)) {
+              // the ray lands where that surface first shows between the last step and this one, along the edge of the surface that
+              // hid it, rather than at this step. The steps grow along the march, so landing at the step would cut the edge into stairs.
+              float lo = before, hi = step;
+              for (int k = 0; k < 6; ++k) {
+                float mid = 0.5 * (lo + hi);
+                float2 mp = lensPixel(from + out * mid, proj, size, flipY);
+                float3 midPos, midNormal;
+                bool shows = onScreen(mp, size) && sceneTexel(mp, size, positions, normals, midPos, midNormal) &&
+                             abs(dot(midPos - scenePos, n)) < 0.01 + 0.005 * abs(midPos.z);
+                if (shows) {
+                  hi = mid;
+                } else {
+                  lo = mid;
+                }
+              }
+
+              t = hi;
               glassId = 0.0;
-              glassPixel = sp;
+              glassPixel = lensPixel(from + out * hi, proj, size, flipY);
               return 1;
             }
-            wasHidden = behind && !opaque;
+            bool hides = behind && !opaque;
+            if (hides && !wasHidden) {
+              hiddenAt = step;
+              hiderPos = scenePos;
+              hiderNormal = n;
+            }
+            wasHidden = hides;
             if (wasHidden) {
               hiddenBy = scenePos.z;
-              hiddenAt = step;
-              hiddenPixel = sp;
             } else {
               seenZ = q.z;
+              seen = true;
+              seenAt = step;
+              seenPos = q;
             }
 
             wasInFront = !behind;
@@ -933,6 +977,7 @@ extension Akari.RenderGraph
             havePlane = false;
             wasHidden = false;
             seenZ = q.z;
+            seenPos = q;
           }
 
           if (glass || opaque) {
@@ -966,12 +1011,14 @@ extension Akari.RenderGraph
           before = step;
         }
 
-        // a ray that is still out of sight when the march ends never showed what it reached, so it takes the surface that hides it.
-        // That is a better guess than the sky, which it would otherwise show.
+        // a ray that is still out of sight when the march ends never showed what it reached. What lies behind the surface that hid it
+        // most likely carries on from what the ray last passed in front of, such as the floor or wall beside a post, so it lands where
+        // it was last in sight. A ray that was hidden from its first step takes the surface that hid it. Either is a better guess than
+        // the sky, which it would otherwise show.
         if (wasHidden) {
-          t = hiddenAt;
+          t = seen ? seenAt : hiddenAt;
           glassId = 0.0;
-          glassPixel = hiddenPixel;
+          glassPixel = lensPixel(from + out * t, proj, size, flipY);
           return 1;
         }
 
