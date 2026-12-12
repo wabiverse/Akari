@@ -461,6 +461,10 @@ public extension Akari
         // a buffer rebuild wipes the baked ibl, so the ibl passes run again next frame to rebake
         environment.iblNeedsBake = true
         environment.dfgNeedsBake = true
+
+        // playback splits a bake over two frames, and a rebuild between them wipes the filtered environment the first one drew,
+        // so the split bake starts over instead of finishing with only the irradiance.
+        environment.playbackBakePhase = .idle
         volumes.bakedShadow = []
         temporal.prevViewProjection = nil
         volumetrics.previousViewProjection = nil
