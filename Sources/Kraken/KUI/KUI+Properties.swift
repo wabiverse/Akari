@@ -131,6 +131,27 @@ extension Kraken
       }
     }
 
+    /// a slider row for a render setting the stage keeps under `key`, with the key decorator that animates it
+    @MainActor
+    static func slider(_ label: String, _ binding: Binding<Double>, in range: ClosedRange<Double>, step: Double,
+                       keyed key: String, world: WorldState?, _ format: @escaping (Double) -> String) -> some View
+    {
+      let target = world?.target(key), state = world?.keyState(key) ?? .none
+
+      return HStack(spacing: 4)
+      {
+        row(label)
+        {
+          SliderField(value: binding, range: range, step: step, live: state != .none, key: target, format: format)
+        }
+
+        if let world, let target
+        {
+          KeyDecorator(state: state) { world.layout?.keyframes.toggle(target, keyed: state == .keyed) }
+        }
+      }
+    }
+
     /// a dim note under the controls, lined up with the control column
     @MainActor
     static func note(_ text: String) -> some View

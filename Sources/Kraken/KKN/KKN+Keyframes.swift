@@ -247,6 +247,26 @@ extension Kraken
       return true
     }
 
+    /// the same for an edit that writes its own value, `assign` running in whichever layer the edit belongs in
+    func write(_ target: KeyTarget, animated: Bool, _ assign: @escaping @Sendable (UsdStage) -> Bool) -> Bool
+    {
+      guard animated || autoKey, let layout else { return false }
+
+      let auto = autoKey, time = time
+      if !auto { held.insert(target) }
+
+      layout.onStage
+      { [weak self] stage in
+        if animated { Authoring.inSession(stage) { _ = assign(stage) } }
+        else { _ = Authoring.edit(stage, target.path) { _, stage in assign(stage) } }
+        if auto { SceneEdit.insertKey(stage, target.path, target.name, time) }
+
+        DispatchQueue.main.async { [weak self] in self?.changed(reload: auto) }
+      }
+
+      return true
+    }
+
     /// drops unkeyed edits when the frame changes and reloads the inspector, only its animated values while playing
     func frameChanged(playing: Bool)
     {

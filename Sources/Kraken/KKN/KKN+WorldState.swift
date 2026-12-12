@@ -49,7 +49,7 @@ import class SwiftCrossUI.Published
 
 extension Kraken
 {
-  /// the sky and fog the world tab edits, in the render settings until they are keyed and on the stage from then on
+  /// the sky, fog and render settings a scene keeps on its render settings prim, read back at each frame so they can animate
   @MainActor
   final class WorldState: ObservableObject
   {
@@ -60,8 +60,6 @@ extension Kraken
       let key: KeyPath<Akari.Properties, Usd.Property<Float?>> & Sendable
       let authored: WritableKeyPath<Akari.StageWorld, Float?> & Sendable
       let setting: WritableKeyPath<RenderSettings, Float> & Sendable
-      /// makes an edit in the render settings win over the stage's own sun
-      var override: @Sendable (inout RenderSettings) -> Void = { _ in }
       /// what the render settings value is multiplied by on the stage
       var scale: Float = 1
       var isFog = false
@@ -72,11 +70,11 @@ extension Kraken
       }
 
       static let sunHeight = Property(label: "Sun Height", key: \.sun.height, authored: \.sunHeight,
-                                      setting: \.light.sunHeight, override: { $0.light.overridesStageSun = true })
+                                      setting: \.light.sunHeight)
       static let sunAngle = Property(label: "Sun Angle", key: \.sun.angle, authored: \.sunAngle,
-                                     setting: \.light.sunAngle, override: { $0.light.overridesSunAngle = true }, scale: 180 / .pi)
+                                     setting: \.light.sunAngle, scale: 180 / .pi)
       static let sunAzimuth = Property(label: "Sun Azimuth", key: \.sun.azimuth, authored: \.sunAzimuth,
-                                       setting: \.light.sunAzimuth, override: { $0.light.overridesStageSun = true }, scale: 180 / .pi)
+                                       setting: \.light.sunAzimuth, scale: 180 / .pi)
       static let density = Property(label: "Density", key: \.volume.density, authored: \.density,
                                     setting: \.volume.density, isFog: true)
       static let anisotropy = Property(label: "Anisotropy", key: \.volume.anisotropy, authored: \.anisotropy,
@@ -87,8 +85,11 @@ extension Kraken
       static let all = [sunHeight, sunAngle, sunAzimuth, density, anisotropy, maxDistance]
     }
 
-    /// the prim that holds the world, or the one its first key makes
+    /// the prim that holds the world, or the one its first edit makes
     private(set) var path = ""
+
+    /// whether the stage has the prim yet
+    private var exists = false
 
     /// what the stage authors on the current frame
     @Published private var authored = Akari.StageWorld()
@@ -125,14 +126,16 @@ extension Kraken
     func reload()
     {
       read
-      { [weak self] path, world, fog, states in
+      { [weak self] path, exists, world, fog, states in
         guard let self else { return }
 
         self.live = nil
         self.path = path
+        self.exists = exists
         if self.authored != world { self.authored = world }
         if self.fog != fog { self.fog = fog }
         if self.keyStates != states { self.keyStates = states }
+        self.layout?.settings?.adopt(world, live: false)
       }
     }
 
@@ -142,15 +145,16 @@ extension Kraken
       guard !keyStates.isEmpty else { return }
 
       read
-      { [weak self] _, world, _, states in
+      { [weak self] _, _, world, _, states in
         guard let self else { return }
 
         self.live = world
         if self.keyStates != states { self.keyStates = states }
+        self.layout?.settings?.adopt(world, live: true)
       }
     }
 
-    private func read(_ done: @escaping @MainActor @Sendable (String, Akari.StageWorld, Bool?, [String: KeyState]) -> Void)
+    private func read(_ done: @escaping @MainActor @Sendable (String, Bool, Akari.StageWorld, Bool?, [String: KeyState]) -> Void)
     {
       guard let layout else { return }
 
@@ -164,7 +168,7 @@ extension Kraken
         let path = (settings ?? Akari.StageWorld.newSettingsPath(stage)).string
         let states = settings == nil ? [:] : Inspector.keyStates(stage, path, time)
 
-        DispatchQueue.main.async { done(path, world, fog, states) }
+        DispatchQueue.main.async { done(path, settings != nil, world, fog, states) }
       }
     }
 
@@ -196,23 +200,14 @@ extension Kraken
     {
       guard let layout else { return }
 
+      // the stage keeps the world from its first edit, so it is saved with the scene
       let isAuthored = authored[keyPath: property.authored] != nil
-      guard isAuthored || layout.keyframes.autoKey else
-      {
-        layout.settings?.edit
-        {
-          $0[keyPath: property.setting] = value / property.scale
-          property.override(&$0)
-        }
-
-        return
-      }
-
       layout.inspector.checkpoint("Set \(property.label)")
       if !isAuthored { layout.onStage(author(property, value)) }
 
       live = nil
       authored[keyPath: property.authored] = value
+      layout.settings?.adopt(authored, live: false)
 
       let path = path, name = property.name, numbers = [Double(value)]
       if layout.keyframes.write(path, name, numbers, type: .float, animated: keyState(property) != .none) { return }
@@ -224,27 +219,111 @@ extension Kraken
     {
       guard let layout else { return }
 
-      guard fog != nil else
-      {
-        layout.settings?.edit { if on { $0.features.insert(.volumetrics) } else { $0.features.remove(.volumetrics) } }
-        return
-      }
-
       layout.inspector.checkpoint("Turn \(on ? "On" : "Off") Volume")
+      if !exists { layout.onStage(prepare()) }
       fog = on
+      authored.volumetrics = on
+      layout.settings?.adopt(authored, live: false)
 
       let path = path
       layout.onStage { SceneEdit.setValue($0, path, Akari.Properties.shared.volumetrics.name, [on ? 1 : 0], type: Sdf.getValueType(for: .bool)) }
     }
 
+    func target(_ key: String) -> KeyTarget
+    {
+      KeyTarget(path: path, name: key)
+    }
+
+    func keyState(_ key: String) -> KeyState
+    {
+      keyStates[target(key).id] ?? .none
+    }
+
+    /// authors render settings the render tab changed, held or keyed where they animate the way the inspector edits are
+    func setSettings(_ values: [(key: String, value: Akari.RenderEngine.HydraSetting.Value)])
+    {
+      guard let layout, !values.isEmpty else { return }
+
+      let label = values.count == 1 ? Akari.RenderEngine.HydraSetting.named(values[0].key)?.name ?? "Render Setting" : "Render Settings"
+      layout.inspector.checkpoint("Set \(label)")
+      if !exists { layout.onStage(prepare()) }
+
+      live = nil
+      for (key, value) in values
+      {
+        guard let setting = Akari.RenderEngine.HydraSetting.named(key) else { continue }
+        authored.settings[key] = value
+
+        let assign = Self.assign(path, setting, value)
+        if layout.keyframes.write(target(key), animated: keyState(key) != .none, assign) { continue }
+
+        let path = path
+        layout.onStage { stage in _ = Authoring.edit(stage, path) { _, stage in assign(stage) } }
+      }
+
+      layout.settings?.adopt(authored, live: false)
+    }
+
+    /// writes `value` as the setting's value on the prim at `path`, in whatever layer the caller aims the stage at
+    private nonisolated static func assign(_ path: String, _ setting: Akari.RenderEngine.HydraSetting,
+                                           _ value: Akari.RenderEngine.HydraSetting.Value) -> @Sendable (UsdStage) -> Bool
+    {
+      let key = setting.key, type = setting.type, parts = value.parts
+      let write: @Sendable (UsdStage) -> Bool =
+      { stage in
+        Pixar.HdAkariSetRenderSetting(stage, std.string(path), std.string(key), std.string(type),
+                                      parts.numbers.x, parts.numbers.y, parts.numbers.z, std.string(parts.text), .nan)
+      }
+
+      return write
+    }
+
+    /// makes the render settings prim when there is none, and names it as the one the stage renders with when the stage
+    /// names none, so hosts that read the stage only through hydra find it
+    private func prepare() -> @Sendable (UsdStage) -> Void
+    {
+      exists = true
+      let path = path
+
+      let create: @Sendable (UsdStage) -> Void =
+      { [weak self] stage in
+        let isNew = !stage.GetPrimAtPath(Sdf.Path(path)).IsValid()
+        if isNew { Authoring.inDepartment(stage) { _ = UsdRender.Settings.define(stage, path: path) } }
+        _ = Pixar.HdAkariNameStageRenderSettings(stage, std.string(path))
+
+        guard isNew else { return }
+        DispatchQueue.main.async { [weak self] in self?.layout?.primsChanged() }
+      }
+
+      return create
+    }
+
     /// puts the value `target` names on the stage so it can be keyed, nil when it is already there or isn't the world's
     func seed(_ target: KeyTarget) -> (@Sendable (UsdStage) -> Void)?
     {
-      guard target.path == path,
-            let property = Property.all.first(where: { $0.name.string == target.name }),
-            authored[keyPath: property.authored] == nil else { return nil }
+      guard target.path == path else { return nil }
 
-      return author(property, setting(property))
+      if let property = Property.all.first(where: { $0.name.string == target.name })
+      {
+        guard authored[keyPath: property.authored] == nil else { return nil }
+        return author(property, setting(property))
+      }
+
+      // a render setting the stage doesn't author yet gets the value the frame draws with
+      guard let setting = Akari.RenderEngine.HydraSetting.named(target.name), authored.settings[target.name] == nil,
+            let shown = layout?.settings?.shown else { return nil }
+
+      let value = setting.get(shown)
+      authored.settings[target.name] = value
+
+      let create = exists ? nil : prepare(), assign = Self.assign(path, setting, value)
+      let write: @Sendable (UsdStage) -> Void =
+      { stage in
+        create?(stage)
+        _ = Authoring.edit(stage, target.path) { _, stage in assign(stage) }
+      }
+
+      return write
     }
 
     /// writes `value` as the property's default on the stage, making the render settings prim when there is none
@@ -255,6 +334,7 @@ extension Kraken
       // fog that is keyed while it shows has to show in the saved scene too
       let showsFog = property.isFog && fog == nil && fogBinding.wrappedValue
 
+      exists = true
       let write: @Sendable (UsdStage) -> Void =
       { [weak self] stage in
         let isNew = !stage.GetPrimAtPath(Sdf.Path(path)).IsValid()
@@ -266,6 +346,8 @@ extension Kraken
           prim.akari[dynamicMember: key] = value
           if showsFog { prim.akari.volumetrics = true }
         }
+
+        _ = Pixar.HdAkariNameStageRenderSettings(stage, std.string(path))
 
         guard isNew else { return }
         DispatchQueue.main.async { [weak self] in self?.layout?.primsChanged() }

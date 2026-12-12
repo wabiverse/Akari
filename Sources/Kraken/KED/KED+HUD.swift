@@ -253,7 +253,8 @@ extension Kraken
               Properties.slider("Samples",
                                 state.binding(\.samples),
                                 in: 1 ... 64,
-                                step: 1) { "\(Int($0))" }
+                                step: 1,
+                                keyed: "akari:samples", world: state.world) { "\(Int($0))" }
               Properties.check("Temporal Reprojection", state.binding(for: .temporalAA))
             }
 
@@ -262,7 +263,8 @@ extension Kraken
               Properties.slider("Samples",
                                 state.binding(\.renderSamples),
                                 in: 1 ... 128,
-                                step: 1) { "\(Int($0))" }
+                                step: 1,
+                                keyed: "akari:renderSamples", world: state.world) { "\(Int($0))" }
             }
           }
 
@@ -273,7 +275,8 @@ extension Kraken
               Properties.slider("Max Subdivision",
                                 state.binding(\.subdivision),
                                 in: 0 ... 6,
-                                step: 1) { "\(Int($0))" }
+                                step: 1,
+                                keyed: "akari:subdivision", world: state.world) { "\(Int($0))" }
             }
 
             PropertiesPanel("Render", nested: true)
@@ -281,7 +284,8 @@ extension Kraken
               Properties.slider("Max Subdivision",
                                 state.binding(\.renderSubdivision),
                                 in: 0 ... 6,
-                                step: 1) { "\(Int($0))" }
+                                step: 1,
+                                keyed: "akari:renderSubdivision", world: state.world) { "\(Int($0))" }
             }
           }
 
@@ -295,7 +299,8 @@ extension Kraken
             Properties.slider("Supersampling",
                               state.binding(\.supersampling),
                               in: 1 ... 2,
-                              step: 0.01)
+                              step: 0.01,
+                              keyed: "akari:supersampling", world: state.world)
             {
               String(format: "%.2f×", RenderSettings.supersamplingStep(Float($0)))
             }
@@ -308,7 +313,8 @@ extension Kraken
             Properties.slider("Clipmap LOD Bias",
                               state.binding(\.light.shadow.levelLodBias),
                               in: -4 ... 4,
-                              step: 1)
+                              step: 1,
+                              keyed: "akari:shadow:lodBias", world: state.world)
             {
               String(format: "%+.0f", $0)
             }
@@ -316,7 +322,8 @@ extension Kraken
             Properties.slider("Max Distance",
                               state.binding(\.light.shadow.maxDistance),
                               in: 2 ... 200,
-                              step: 1)
+                              step: 1,
+                              keyed: "akari:shadow:maxDistance", world: state.world)
             {
               String(format: "%.0f m", $0)
             }
@@ -332,7 +339,8 @@ extension Kraken
             Properties.slider("Max Roughness",
                               state.binding(\.reflection.maxRoughness),
                               in: 0 ... 1,
-                              step: 0.01)
+                              step: 0.01,
+                              keyed: "akari:ssr:maxRoughness", world: state.world)
             {
               String(format: "%.2f", $0)
             }
@@ -347,15 +355,18 @@ extension Kraken
             Properties.slider("Threshold",
                               state.binding(\.bloom.threshold),
                               in: 0 ... 10,
-                              step: 0.01) { String(format: "%.2f", $0) }
+                              step: 0.01,
+                              keyed: "akari:bloom:threshold", world: state.world) { String(format: "%.2f", $0) }
             Properties.slider("Smoothness",
                               state.binding(\.bloom.smoothness),
                               in: 0 ... 1,
-                              step: 0.01) { String(format: "%.2f", $0) }
+                              step: 0.01,
+                              keyed: "akari:bloom:smoothness", world: state.world) { String(format: "%.2f", $0) }
             Properties.slider("Maximum",
                               state.binding(\.bloom.maximum),
                               in: 0 ... 100,
-                              step: 0.1)
+                              step: 0.1,
+                              keyed: "akari:bloom:maximum", world: state.world)
             {
               $0 > 0 ? String(format: "%.1f", $0) : "None"
             }
@@ -363,11 +374,13 @@ extension Kraken
             Properties.slider("Strength",
                               state.binding(\.bloom.strength),
                               in: 0 ... 4,
-                              step: 0.01) { String(format: "%.2f", $0) }
+                              step: 0.01,
+                              keyed: "akari:bloom:strength", world: state.world) { String(format: "%.2f", $0) }
             Properties.slider("Saturation",
                               state.binding(\.bloom.saturation),
                               in: 0 ... 2,
-                              step: 0.01) { String(format: "%.2f", $0) }
+                              step: 0.01,
+                              keyed: "akari:bloom:saturation", world: state.world) { String(format: "%.2f", $0) }
             Properties.row("Tint")
             {
               ColorField(color: state.binding(\.bloom.tint))
@@ -376,11 +389,13 @@ extension Kraken
             Properties.slider("Streaks",
                               state.binding(\.bloom.streaks),
                               in: 0 ... 1,
-                              step: 0.01) { String(format: "%.2f", $0) }
+                              step: 0.01,
+                              keyed: "akari:bloom:streaks", world: state.world) { String(format: "%.2f", $0) }
             Properties.slider("Ghosts",
                               state.binding(\.bloom.ghosts),
                               in: 0 ... 1,
-                              step: 0.01) { String(format: "%.2f", $0) }
+                              step: 0.01,
+                              keyed: "akari:bloom:ghosts", world: state.world) { String(format: "%.2f", $0) }
           }
 
           PropertiesPanel("Depth of Field",
@@ -399,7 +414,8 @@ extension Kraken
                               state.binding(\.depthOfField.focusDistance,
                                             marking: \.depthOfField.overridesCamera),
                               in: 0.1 ... 200,
-                              step: 0.1)
+                              step: 0.1,
+                              keyed: "akari:dof:focusDistance", world: state.world)
             {
               String(format: "%.1f m", $0)
             }
@@ -409,13 +425,15 @@ extension Kraken
               Properties.slider("F-Stop",
                                 state.binding(\.depthOfField.fStop, marking: \.depthOfField.overridesCamera),
                                 in: 0.5 ... 32,
-                                step: 0.1) { String(format: "%.1f", $0) }
+                                step: 0.1,
+                                keyed: "akari:dof:fStop", world: state.world) { String(format: "%.1f", $0) }
             }
 
             Properties.slider("Max Size",
                               state.binding(\.depthOfField.maxSize),
                               in: 4 ... 48,
-                              step: 1) { String(format: "%.0f px", $0) }
+                              step: 1,
+                              keyed: "akari:dof:maxSize", world: state.world) { String(format: "%.0f px", $0) }
           }
 
           PropertiesPanel("Color Management")
@@ -427,7 +445,7 @@ extension Kraken
             }
 
             // a look grades agx alone, the other views ignore it
-            if state.current.color.viewTransform == .agx
+            if state.shown.color.viewTransform == .agx
             {
               Properties.row("Look")
               {
@@ -439,7 +457,8 @@ extension Kraken
             Properties.slider("Exposure",
                               state.binding(\.color.exposure),
                               in: -4 ... 4,
-                              step: 0.1)
+                              step: 0.1,
+                              keyed: "akari:exposure", world: state.world)
             {
               String(format: "%+.1f EV", $0)
             }
@@ -447,7 +466,8 @@ extension Kraken
             Properties.slider("Gamma",
                               state.binding(\.color.gamma),
                               in: 0.4 ... 2.5,
-                              step: 0.01)
+                              step: 0.01,
+                              keyed: "akari:gamma", world: state.world)
             {
               String(format: "%.2f", $0)
             }

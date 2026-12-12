@@ -165,6 +165,9 @@ extension Kraken
 
     /// the render settings the hud edits, for scripts
     var settings: HUDState?
+    {
+      didSet { settings?.world = world }
+    }
     @Published var xray = false
     @Published var showsToolbar = true
 

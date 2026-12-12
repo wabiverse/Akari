@@ -64,18 +64,36 @@ extension Kraken
     }
   }
 
-  /// the live render settings the hud edits, each edit written straight through to the engine.
+  /// the render settings the hud edits. the ones a scene can keep are authored on its render settings prim, and the
+  /// engine's own settings keep the rest along with the defaults the stage falls back to.
   @MainActor
   final class HUDState: ObservableObject
   {
-    /// the engine's settings as the HUD's last edit left them.
+    /// the settings the frame draws with, the engine's own with what the stage authors laid over them.
     @Published private(set) var current: RenderSettings
     /// the eyedropper is waiting for a click in the viewport.
     @Published var pickingFocus = false
 
+    /// the world tab's state, which authors the settings on the stage and reads them back at each frame.
+    weak var world: WorldState?
+
     private let engine: Akari.RenderEngine
     private let hydra: Hydra.RenderEngine
     let planet: PlanetPropertiesState
+
+    /// what the stage authors at the current frame, as the world tab last read it.
+    private var stageWorld = Akari.StageWorld()
+
+    /// the newest settings during playback, unpublished so the panel isn't laid out again every frame.
+    private var live: RenderSettings?
+
+    /// the subdivision level hydra was last told about, so a frame that leaves it alone doesn't touch hydra.
+    private var complexitySubdivision: Int?
+
+    /// the sun and its override are the world tab's to author, so the render tab leaves them to the engine.
+    private static let engineOnly: Set<String> = [
+      "akari:sun:override", "akari:sun:height", "akari:sun:angle", "akari:sun:azimuth",
+    ]
 
     init(engine: Akari.RenderEngine, hydra: Hydra.RenderEngine)
     {
@@ -86,7 +104,7 @@ extension Kraken
       engine.labfx.onAuthoredSun = { [weak self] height, angle in
         DispatchQueue.main.async
         {
-          self?.edit
+          self?.editEngine
           {
             $0.light.sunHeight = height
             $0.light.sunAngle = angle
@@ -97,19 +115,88 @@ extension Kraken
       }
     }
 
+    /// the settings the controls show, the live ones while playback animates them.
+    var shown: RenderSettings
+    {
+      live ?? current
+    }
+
     /// rereads the engine's settings after something other than the hud changed them, like a scene adopting its color management
     func refresh()
     {
-      current = engine.settings
+      adopt(stageWorld, live: false)
     }
 
-    /// changes the engine's settings as they are now, so edits made elsewhere stay.
+    /// takes what the stage authors at the current frame, `live` during playback so the panel isn't laid out every frame
+    func adopt(_ world: Akari.StageWorld, live isLive: Bool)
+    {
+      stageWorld = world
+
+      var settings = engine.settings
+      world.apply(to: &settings)
+      if isLive { live = settings }
+      else
+      {
+        live = nil
+        current = settings
+      }
+
+      updateComplexity(settings)
+    }
+
+    /// changes the settings as they are now. what the stage can keep is authored there, keyed where it animates, and the
+    /// engine's own copy of those settings stays as it was, so undoing the stage edit brings the old value back.
     func edit(_ change: (inout RenderSettings) -> Void)
+    {
+      let before = shown
+      var after = before
+      change(&after)
+
+      let original = engine.settings
+      var changed = original
+      change(&changed)
+
+      guard let world, world.layout != nil else
+      {
+        engine.settings = changed
+        adopt(stageWorld, live: false)
+        return
+      }
+
+      var authored: [(key: String, value: Akari.RenderEngine.HydraSetting.Value)] = []
+      for setting in Akari.RenderEngine.HydraSetting.all where !Self.engineOnly.contains(setting.key)
+      {
+        let value = setting.get(after)
+        if value != setting.get(before) { authored.append((setting.key, value)) }
+      }
+
+      // the settings go back in table order, so a quality tier that resets the features lands before them
+      let keys = Set(authored.map(\.key))
+      var restored = changed
+      for setting in Akari.RenderEngine.HydraSetting.all
+      {
+        let wanted = keys.contains(setting.key) ? setting.get(original) : setting.get(changed)
+        if setting.get(restored) != wanted { setting.set(&restored, wanted) }
+      }
+
+      engine.settings = restored
+      if authored.isEmpty { adopt(stageWorld, live: false) }
+      else { world.setSettings(authored) }
+    }
+
+    /// changes only the engine's own settings, for what the stage itself reports, like the sun it authors
+    func editEngine(_ change: (inout RenderSettings) -> Void)
     {
       var settings = engine.settings
       change(&settings)
       engine.settings = settings
-      current = settings
+      adopt(stageWorld, live: false)
+    }
+
+    private func updateComplexity(_ settings: RenderSettings)
+    {
+      guard complexitySubdivision != settings.subdivision else { return }
+      complexitySubdivision = settings.subdivision
       hydra.complexity = RenderSettings.complexity(subdivision: settings.subdivision)
     }
 
@@ -118,7 +205,7 @@ extension Kraken
                  marking flag: WritableKeyPath<RenderSettings, Bool>? = nil) -> Binding<Double>
     {
       Binding(
-        get: { Double(self.current[keyPath: keyPath]) * scale },
+        get: { Double(self.shown[keyPath: keyPath]) * scale },
         set: { value in
           self.edit
           {
@@ -132,7 +219,7 @@ extension Kraken
     func binding(_ keyPath: WritableKeyPath<RenderSettings, Int>) -> Binding<Double>
     {
       Binding(
-        get: { Double(self.current[keyPath: keyPath]) },
+        get: { Double(self.shown[keyPath: keyPath]) },
         set: { value in self.edit { $0[keyPath: keyPath] = Int(value) } }
       )
     }
@@ -140,7 +227,7 @@ extension Kraken
     func binding<Value>(_ keyPath: WritableKeyPath<RenderSettings, Value>) -> Binding<Value>
     {
       Binding(
-        get: { self.current[keyPath: keyPath] },
+        get: { self.shown[keyPath: keyPath] },
         set: { value in self.edit { $0[keyPath: keyPath] = value } }
       )
     }
@@ -149,7 +236,7 @@ extension Kraken
     func selection<Value>(_ keyPath: WritableKeyPath<RenderSettings, Value>) -> Binding<Value?>
     {
       Binding(
-        get: { self.current[keyPath: keyPath] },
+        get: { self.shown[keyPath: keyPath] },
         set: { value in
           guard let value else { return }
           self.edit { $0[keyPath: keyPath] = value }
@@ -161,7 +248,7 @@ extension Kraken
     func binding(for feature: RenderFeatures) -> Binding<Bool>
     {
       Binding(
-        get: { self.current.features.contains(feature) },
+        get: { self.shown.features.contains(feature) },
         set: { on in
           self.edit
           {
@@ -176,7 +263,7 @@ extension Kraken
     var volumeShadowsBinding: Binding<Bool>
     {
       Binding(
-        get: { self.current.volume.shadows },
+        get: { self.shown.volume.shadows },
         set: { on in
           self.edit
           {
@@ -201,7 +288,7 @@ extension Kraken
     var qualitySelection: Binding<RenderQuality?>
     {
       Binding(
-        get: { self.current.quality },
+        get: { self.shown.quality },
         set: { quality in
           guard let quality else { return }
           self.applyPreset(quality)
@@ -274,7 +361,7 @@ extension Kraken
     /// the focus object's name, as the field shows it.
     var focusObjectName: String
     {
-      current.depthOfField.focusObject.split(separator: "/").last.map(String.init) ?? ""
+      shown.depthOfField.focusObject.split(separator: "/").last.map(String.init) ?? ""
     }
 
     /// arms the eyedropper, the next click in the viewport picks the focus object.
