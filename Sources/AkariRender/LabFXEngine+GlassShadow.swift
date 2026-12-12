@@ -272,10 +272,18 @@ extension Akari.LabFXEngine
     } ?? true
     transparency.causticCamera = causticCamera
 
+    // the caustic tiles only start over when the maps come from different glass, materials or lights. Maps drawn again from the
+    // same ones, such as after an edit somewhere else in the scene or while the animation plays, hold the same glass, so the tiles
+    // keep what they traced and never stream their files in again. Glass that is still assembling changes on every frame it is drawn.
+    let mapContent = glassMapContent(frames)
+    let mapsChanged = (drawsMaps || streamed.loaded)
+      && (assembling || mapContent != transparency.causticMapContent)
+    if drawsMaps || streamed.loaded { transparency.causticMapContent = mapContent }
+
     // each light's caustic tile is only drawn again when its glass maps or the shadow pages its rays land on change.
     let causticTiles = planGlassCaustics(frames,
                                          seen: seen,
-                                         mapsChanged: drawsMaps || streamed.loaded,
+                                         mapsChanged: mapsChanged,
                                          cameraMoving: cameraMoving)
     let work = transparency.causticWork
 
@@ -436,6 +444,16 @@ extension Akari.LabFXEngine
     }
 
     return hash
+  }
+
+  /// a key for what the glass maps hold, which is the glass, its materials, the water's time and each light's tile and matrix. Unlike
+  /// the map key, it leaves out edits to the rest of the scene.
+  private func glassMapContent(_ frames: [GlassFrame]) -> UInt64
+  {
+    var words = glassStoreKeys(frames, scene: 0)
+    words.append(UInt64(truncatingIfNeeded: materialAtlas.uploads))
+    if water != nil { words.append(UInt64(Float(transparency.waterTime).bitPattern)) }
+    return Akari.ShadowAtlas.stableKey(words)
   }
 
   /// a hash of what the glass views are traced from: the glass, its lights and the camera.

@@ -49,7 +49,7 @@ extension Akari.LabFXEngine
   final class CausticStore
   {
     /// bumped whenever the caustics are traced or drawn differently, so that older files are never read.
-    static let version: UInt64 = 3
+    static let version: UInt64 = 4
     /// the number of frames a tile must stay finished before it is written, so a tile that is traced again every frame never goes
     /// to disk.
     static let settleFrames = 2
@@ -149,6 +149,9 @@ extension Akari.LabFXEngine
     private var ready: Set<UInt64> = []
     /// the keys captured once during this run, so a write that failed is not retried every frame.
     private var attempted: Set<UInt64> = []
+    /// the keys whose files streamed in, but whose tiles were traced again over newer shadow pages. Their files are written over once
+    /// the new tiles settle.
+    private var stale: Set<UInt64> = []
     private var clears = 0
     /// the tiles that this frame's store pass copies out of the atlas.
     private(set) var pending: [(key: UInt64, tile: Int)] = []
@@ -197,6 +200,7 @@ extension Akari.LabFXEngine
       sceneKey = scene
       ready = []
       attempted = []
+      stale = []
     }
 
     /// clearing the cache in the preferences removes the open scene's caustic files as well.
@@ -206,6 +210,7 @@ extension Akari.LabFXEngine
       clears = requests
       ready = []
       attempted = []
+      stale = []
       guard sceneKey != 0 else { return }
       let folder = Akari.ShadowAtlas.storeFolder(for: sceneKey)
       for url in (try? FileManager.default.contentsOfDirectory(at: folder,
@@ -311,7 +316,16 @@ extension Akari.LabFXEngine
       }
     }
 
-    /// picks the finished tiles that this frame's store pass copies out, which are the ones with no file yet.
+    /// marks a tile that streamed in from its file as traced again. Its file was traced over shadow pages that have changed since,
+    /// so the new tile replaces it once it settles.
+    func replace(_ key: UInt64)
+    {
+      guard key != 0 else { return }
+      stale.insert(key)
+      attempted.remove(key)
+    }
+
+    /// picks the finished tiles that this frame's store pass copies out, which are the ones with no file yet or a stale one.
     func queue(_ tiles: [(key: UInt64, tile: Int)])
     {
       pending = []
@@ -319,9 +333,10 @@ extension Akari.LabFXEngine
       for (key, tile) in tiles where key != 0
         && !attempted.contains(key)
         && !busy.contains(key)
-        && !exists(key)
+        && (stale.contains(key) || !exists(key))
       {
         attempted.insert(key)
+        stale.remove(key)
         pending.append((key, tile))
         if pending.count == Self.capturesPerFrame { break }
       }
@@ -375,6 +390,9 @@ extension Akari.LabFXEngine
         {
           gl.unmapBuffer(write.buffer)
           gl.deleteBuffer(write.buffer)
+
+          // the write may have replaced a stale file or removed it, so the disk is asked again.
+          ready.remove(write.key)
           if exists(write.key) { writtenTiles += 1 }
           return true
         }
@@ -396,6 +414,21 @@ extension Akari.LabFXEngine
           {
             write.finish()
             writing.leave()
+          }
+
+          // a tile that holds no light at all is never kept, and a stale file it would have replaced is removed. Its rays most likely
+          // landed on shadow pages that were not drawn yet, and a file would bring that empty tile back every time it streams in. A
+          // tile that truly holds nothing is cheap to trace again.
+          let colors = bytes.pointer.assumingMemoryBound(to: UInt16.self)
+          let lit = (0 ..< Self.texels).contains
+          { texel in
+            (0 ..< 3).contains { colors[texel * 4 + $0] & 0x7FFF != 0 }
+          }
+          guard lit
+          else
+          {
+            try? FileManager.default.removeItem(at: write.url)
+            return
           }
 
           let folder = write.url.deletingLastPathComponent()

@@ -1932,6 +1932,11 @@ extension Akari.LabFXEngine
         // so the tile isn't cleared. Instead it traces new samples over the old ones, a share at a time. Each one only fades the
         // old samples by one share, so after one tile's worth of samples more than a third of the old light would still be there.
         // Three tiles' worth leaves about a twentieth of it.
+        //
+        // a tile that streamed in from its file was traced over pages that have changed since, so its file is written over once the
+        // refreshed tile settles. Otherwise a file traced over pages that weren't drawn yet would come back empty every time the tile
+        // streams in again.
+        if tile.fromStore { store.replace(tile.storeKey) }
         tile.refresh = Self.causticRefreshRounds * Int(target)
         tile.settled = 0
         tile.fromStore = false
