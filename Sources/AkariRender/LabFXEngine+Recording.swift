@@ -344,24 +344,37 @@ extension Akari.LabFXEngine
   private func assignShadowSlots(_ wanted: Set<LightKey>,
                                  by rank: [LightKey]) -> [LightKey]
   {
-    var slots = pointLights.slots
-    var slot = 0
-    while slot < slots.count
+    let kept = pointLights.slots.filter { wanted.contains($0) }
+    var arriving = rank.filter { wanted.contains($0) && !kept.contains($0) }[...]
+
+    // a light that joins takes the slot of one that left, so a camera trading one light for another moves no other light
+    // and the shadow pages and caustic tiles of every light that stays keep their slot.
+    var slots: [LightKey?] = pointLights.slots.map { wanted.contains($0) ? $0 : nil }
+    for slot in slots.indices where slots[slot] == nil
     {
-      if wanted.contains(slots[slot])
+      guard let next = arriving.popFirst() else { break }
+      slots[slot] = next
+    }
+    slots += arriving.map { Optional($0) }
+
+    // only when fewer lights are wanted do the last ones move down to close the gaps.
+    var gap = 0
+    while gap < slots.count
+    {
+      if slots[gap] != nil
       {
-        slot += 1
+        gap += 1
       }
       else
       {
-        slots[slot] = slots[slots.count - 1]
+        slots[gap] = slots[slots.count - 1]
         slots.removeLast()
       }
     }
 
-    slots += rank.filter { wanted.contains($0) && !slots.contains($0) }
-    pointLights.slots = slots
-    return slots
+    let assigned = slots.compactMap { $0 }
+    pointLights.slots = assigned
+    return assigned
   }
 
   /// hero lights win outright and the rest go by score, a main light keeps a settling bonus so assignments never flicker
