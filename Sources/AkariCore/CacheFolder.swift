@@ -73,6 +73,11 @@ public extension Akari
                                             bytes: 2_000_000_000,
                                             age: days(30))
 
+    /// the asset browser's thumbnails, a few thousand small pictures
+    public static let thumbnails = CacheLimits(count: 4096,
+                                               bytes: 500_000_000,
+                                               age: days(60))
+
     /// the static shadow pages, a folder per scene
     public static let shadowPages = CacheLimits(count: 16,
                                                 bytes: 8_000_000_000,
@@ -163,6 +168,27 @@ public extension Akari
 
         kept += 1
         total += entry.bytes
+      }
+    }
+
+    /// keeps the files one store writes into a folder it shares with others. Its files are the ones named with `prefix`, and the ones
+    /// an older version wrote don't start with `current`, so they are removed. Past them, only the `count` used most recently are
+    /// kept. A file that a write is still filling has an extension and is left alone.
+    public static func prune(_ folder: URL,
+                             prefix: String,
+                             current: String,
+                             count: Int)
+    {
+      var kept = 0
+      for entry in entries(in: folder, matching: { $0.pathExtension.isEmpty && $0.lastPathComponent.hasPrefix(prefix) })
+      {
+        if entry.url.lastPathComponent.hasPrefix(current), kept < count
+        {
+          kept += 1
+          continue
+        }
+
+        try? FileManager.default.removeItem(at: entry.url)
       }
     }
 

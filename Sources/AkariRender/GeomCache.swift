@@ -202,6 +202,7 @@ public extension Akari.Geom
       }
 
       let parent = caches.appendingPathComponent("Akari/geometry-v\(Self.version)").path
+      Self.sweepVersions(caches.appendingPathComponent("Akari").path)
       Self.sweep(parent)
       let root = "\(parent)/\(getpid())"
       guard (try? FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)) != nil
@@ -230,6 +231,18 @@ public extension Akari.Geom
     {
       guard let root else { return }
       try? FileManager.default.removeItem(atPath: root)
+    }
+
+    /// removes the folders an older version left behind. Each session removes its own folder when it exits, so these only remain
+    /// after a crash, and no session of this version ever opens them again.
+    private static func sweepVersions(_ caches: String)
+    {
+      let current = "geometry-v\(version)"
+      for name in (try? FileManager.default.contentsOfDirectory(atPath: caches)) ?? []
+        where name.hasPrefix("geometry-v") && name != current
+      {
+        try? FileManager.default.removeItem(atPath: "\(caches)/\(name)")
+      }
     }
 
     /// removes the caches of sessions that are no longer running.

@@ -50,6 +50,9 @@ extension Akari.LabFXEngine
   {
     /// bumped whenever the caustics are traced or drawn differently, so that older files are never read.
     static let version: UInt64 = 4
+    /// the most tile files a scene keeps. The ones used longest ago go first, so the tiles of lights and glass that have since moved
+    /// or changed don't pile up.
+    static let filesPerScene = 64
     /// the number of frames a tile must stay finished before it is written, so a tile that is traced again every frame never goes
     /// to disk.
     static let settleFrames = 2
@@ -187,13 +190,29 @@ extension Akari.LabFXEngine
       return true
     }
 
+    /// every tile file starts with this, and the files of this version with `versionPrefix`.
+    private static let filePrefix = "caustic-"
+    private static var versionPrefix: String
+    {
+      "\(filePrefix)v\(version)-"
+    }
+
     static func url(_ key: UInt64,
                     scene: UInt64) -> URL
     {
-      Akari.ShadowAtlas.storeFolder(for: scene).appendingPathComponent(String(format: "caustic-%016llx", key))
+      Akari.ShadowAtlas.storeFolder(for: scene).appendingPathComponent(versionPrefix + String(format: "%016llx", key))
     }
 
-    /// starts over for a different static scene.
+    /// removes the scene's tile files that an older version wrote, and the ones used longest ago past `filesPerScene`.
+    private static func prune(_ folder: URL)
+    {
+      Akari.CacheFolder.prune(folder,
+                              prefix: filePrefix,
+                              current: versionPrefix,
+                              count: filesPerScene)
+    }
+
+    /// starts over for a different static scene, and trims what its folder holds off the render thread.
     func open(scene: UInt64)
     {
       guard scene != sceneKey else { return }
@@ -201,6 +220,9 @@ extension Akari.LabFXEngine
       ready = []
       attempted = []
       stale = []
+      guard scene != 0 else { return }
+      let folder = Akari.ShadowAtlas.storeFolder(for: scene)
+      queue.async { Self.prune(folder) }
     }
 
     /// clearing the cache in the preferences removes the open scene's caustic files as well.
@@ -215,7 +237,7 @@ extension Akari.LabFXEngine
       let folder = Akari.ShadowAtlas.storeFolder(for: sceneKey)
       for url in (try? FileManager.default.contentsOfDirectory(at: folder,
                                                                includingPropertiesForKeys: nil)) ?? []
-        where url.lastPathComponent.hasPrefix("caustic-")
+        where url.lastPathComponent.hasPrefix(Self.filePrefix)
       {
         try? FileManager.default.removeItem(at: url)
       }
@@ -439,6 +461,7 @@ extension Akari.LabFXEngine
                           deallocator: .none)
           guard (try? data.write(to: temporary)) != nil else { return }
           _ = rename(temporary.path, write.url.path)
+          Self.prune(folder)
         }
         return false
       }

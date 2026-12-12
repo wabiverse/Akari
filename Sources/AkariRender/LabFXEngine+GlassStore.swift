@@ -58,6 +58,9 @@ extension Akari.LabFXEngine
 
     /// bumped whenever the glass maps draw differently, so older files are never read
     static let version: UInt64 = 1
+    /// the most map files a scene keeps. The ones used longest ago go first, so the maps of lights and glass that have since moved
+    /// or changed don't pile up.
+    static let filesPerScene = 32
     /// frames the atlases hold the same maps before they are written, so maps redrawn every frame never go to disk
     static let settleFrames = 2
     /// frames a capture waits for the gpu to finish before its buffer is read
@@ -253,13 +256,29 @@ extension Akari.LabFXEngine
       return true
     }
 
+    /// every map file starts with this, and the files of this version with `versionPrefix`
+    private static let filePrefix = "glass-"
+    private static var versionPrefix: String
+    {
+      "\(filePrefix)v\(version)-"
+    }
+
     static func url(_ key: UInt64,
                     scene: UInt64) -> URL
     {
-      Akari.ShadowAtlas.storeFolder(for: scene).appendingPathComponent(String(format: "glass-%016llx", key))
+      Akari.ShadowAtlas.storeFolder(for: scene).appendingPathComponent(versionPrefix + String(format: "%016llx", key))
     }
 
-    /// starts over for another static scene
+    /// removes the scene's map files that an older version wrote, and the ones used longest ago past `filesPerScene`
+    private static func prune(_ folder: URL)
+    {
+      Akari.CacheFolder.prune(folder,
+                              prefix: filePrefix,
+                              current: versionPrefix,
+                              count: filesPerScene)
+    }
+
+    /// starts over for another static scene, and trims what its folder holds off the render thread
     func open(scene: UInt64)
     {
       guard scene != sceneKey else { return }
@@ -268,6 +287,9 @@ extension Akari.LabFXEngine
       steady = 0
       ready = []
       attempted = []
+      guard scene != 0 else { return }
+      let folder = Akari.ShadowAtlas.storeFolder(for: scene)
+      queue.async { Self.prune(folder) }
     }
 
     /// marks the maps the atlases now hold, a change starts the count before they are written over
@@ -309,7 +331,7 @@ extension Akari.LabFXEngine
       let folder = Akari.ShadowAtlas.storeFolder(for: sceneKey)
       for url in (try? FileManager.default.contentsOfDirectory(at: folder,
                                                                includingPropertiesForKeys: nil)) ?? []
-        where url.lastPathComponent.hasPrefix("glass-")
+        where url.lastPathComponent.hasPrefix(Self.filePrefix)
       {
         try? FileManager.default.removeItem(at: url)
       }
@@ -522,6 +544,7 @@ extension Akari.LabFXEngine
                           deallocator: .none)
           guard (try? data.write(to: temporary)) != nil else { return }
           _ = rename(temporary.path, write.url.path)
+          Self.prune(folder)
         }
         return false
       }

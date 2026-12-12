@@ -73,6 +73,8 @@ extension Kraken
     private var pending: [LibraryAsset] = []
     private var rendering = false
     private var failed: Set<String> = []
+    /// whether this run has trimmed the cached thumbnails yet
+    private var pruned = false
     /// the assets the running render is drawing
     private var inFlight: Set<String> = []
     /// the viewport's hydra engine, a render in the app shares its gpu
@@ -93,11 +95,7 @@ extension Kraken
 
     nonisolated static var cache: URL
     {
-      let caches = FileManager.default.urls(for: .cachesDirectory,
-                                            in: .userDomainMask).first ?? FileManager.default.temporaryDirectory
-      return caches.appendingPathComponent("foundation.wabi.usd",
-                                           isDirectory: true).appendingPathComponent("Thumbnails",
-                                                                                     isDirectory: true)
+      Akari.CacheFolder.named("Thumbnails")
     }
 
     /// the cached render of an asset, named by what its layer holds
@@ -139,11 +137,27 @@ extension Kraken
     /// loads what's on disk and renders the rest
     func prepare(_ assets: [LibraryAsset])
     {
+      // the cached renders of assets that changed or went away are never read again, so once a run the ones nobody has looked at
+      // for a while, and the oldest past the limits, are removed. Every load below marks its file as used.
+      if !pruned
+      {
+        pruned = true
+        let folder = Self.cache
+        DispatchQueue.global(qos: .utility).async
+        {
+          Akari.CacheFolder.prune(folder, limits: .thumbnails) { $0.pathExtension == "png" && !$0.lastPathComponent.hasPrefix("batch_") }
+        }
+      }
+
       var toLoad: [(String, String)] = []
       for asset in assets where images[asset.id] == nil
       {
         if let file = asset.thumbnail, FileManager.default.fileExists(atPath: file) { toLoad.append((asset.id, file)) }
-        else if FileManager.default.fileExists(atPath: Self.cached(asset).path) { toLoad.append((asset.id, Self.cached(asset).path)) }
+        else if FileManager.default.fileExists(atPath: Self.cached(asset).path)
+        {
+          Akari.CacheFolder.touch(Self.cached(asset))
+          toLoad.append((asset.id, Self.cached(asset).path))
+        }
         else if !failed.contains(asset.id), !inFlight.contains(asset.id), !pending.contains(where: { $0.id == asset.id }) { pending.append(asset) }
       }
 
