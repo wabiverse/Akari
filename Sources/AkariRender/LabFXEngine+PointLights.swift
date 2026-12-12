@@ -80,6 +80,9 @@ extension Akari.LabFXEngine
     var ltc: (matrix: GLuint, amplitude: GLuint) = (0, 0)
     var onScreen = OnScreen()
 
+    /// the lights each tile of the gbuffer can be lit by
+    var tiles = LightTiles()
+
     /// whether the screen space point shadow and its blurs run, off while no light casts a shadow
     var passesActive = true
   }

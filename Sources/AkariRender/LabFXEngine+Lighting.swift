@@ -143,6 +143,7 @@ extension Akari.LabFXEngine
     }
 
     uploadPointLights()
+    buildLightTiles(view: view)
 
     // a light hidden from refraction is gone from the mirrors seen through glass, the dome's own sun goes with the dome
     let domeThroughGlass: Float = dome?.refractionVisible == false ? 0 : 1

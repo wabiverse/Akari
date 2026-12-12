@@ -131,6 +131,8 @@ extension Akari.LabFXEngine
     case pointLightColorRadius3 = "u_pointLightColorRadius3"
     case pointLightCount = "u_pointLightCount"
     case pointLightData = "u_pointLightData"
+    case lightTileInfo = "u_lightTileInfo"
+    case lightTiles = "u_lightTiles"
     case ltcMatrix = "u_ltcMatrix"
     case ltcAmplitude = "u_ltcAmplitude"
     case pointLightPosIntensity0 = "u_pointLightPosIntensity0"

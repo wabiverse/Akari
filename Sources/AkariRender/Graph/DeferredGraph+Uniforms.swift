@@ -110,6 +110,8 @@ extension Akari.RenderGraph
     static let pointLightColorRadius2 = Uniform<SIMD4<Float>>("u_pointLightColorRadius2")
     static let pointLightColorRadius3 = Uniform<SIMD4<Float>>("u_pointLightColorRadius3")
     static let pointLightCount = Uniform<Float>("u_pointLightCount")
+    /// whether the per tile light lists are ready, 1 once they are, and the side of a tile in pixels
+    static let lightTileInfo = Uniform<SIMD4<Float>>("u_lightTileInfo")
     static let glassOccluderCount = Uniform<Float>("u_glassOccluderCount")
     static let pointLightPosIntensity0 = Uniform<SIMD4<Float>>("u_pointLightPosIntensity0")
     static let pointLightPosIntensity1 = Uniform<SIMD4<Float>>("u_pointLightPosIntensity1")
@@ -200,6 +202,8 @@ extension Akari.RenderGraph
     static let normalAtlas = Sampler("u_normal_atlas", .sampler2D)
     static let outlineLabels = Sampler("u_outlineLabels", .sampler2D)
     static let pointLightData = Sampler("u_pointLightData", .sampler2D)
+    /// which lights can reach each tile of the gbuffer, sixteen lights a channel
+    static let lightTiles = Sampler("u_lightTiles", .sampler2D)
     static let glassOccluders = Sampler("u_glassOccluders", .sampler2D)
     static let skyMap = Sampler("u_skyMap", .sampler2D)
     static let skyViews = Sampler("u_skyViews", .sampler2D)

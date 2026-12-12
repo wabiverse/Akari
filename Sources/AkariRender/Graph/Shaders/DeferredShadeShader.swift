@@ -98,6 +98,8 @@ extension Akari.RenderGraph
       Uniforms.glassOccluderCount
       Uniforms.shadowedPointLightCount
       Samplers.pointLightData
+      Uniforms.lightTileInfo
+      Samplers.lightTiles
       Samplers.glassOccluders
       Samplers.ltcMatrix
       Samplers.ltcAmplitude
@@ -446,12 +448,28 @@ extension Akari.RenderGraph
         return vec4(sum.rgb / sum.a, sum.a / weight * clamp(weight * 10.0, 0.0, 1.0));
       }
 
+      // the lights that can reach this pixel's tile, sixteen to a channel, or every light while the tile lists aren't ready
+      vec4 tileLights(ivec2 pixel)
+      {
+        if (u_lightTileInfo.x < 0.5) return vec4(65535.0);
+        return texelFetch(u_lightTiles, pixel / int(u_lightTileInfo.y), 0);
+      }
+
+      // whether light i is in a tile's list
+      bool lightInTile(vec4 tileMask, int i)
+      {
+        return (uint(tileMask[i >> 4]) & (1u << uint(i & 15))) != 0u;
+      }
+
       vec3 pointLightRadiance(vec3 worldPos, vec3 N, vec3 V, float NoV,
-                              float roughness, vec3 f0, vec3 diffuseColor, mat4 shadows)
+                              float roughness, vec3 f0, vec3 diffuseColor, mat4 shadows, vec4 tileMask)
       {
         vec3 color = vec3(0.0);
         int count = int(min(u_pointLightCount, 64.0));
         for (int i = 0; i < count; ++i) {
+          // a light that can't reach any pixel of this tile can't reach this one, so it is skipped before its texels are read
+          if (!lightInTile(tileMask, i)) continue;
+
           vec4 posIntensity = texelFetch(u_pointLightData, ivec2(0, i), 0);
           vec4 colorRadius = texelFetch(u_pointLightData, ivec2(1, i), 0);
           vec2 lobes = texelFetch(u_pointLightData, ivec2(2, i), 0).xy;
@@ -593,7 +611,7 @@ extension Akari.RenderGraph
         }
 
         color += pointLightRadiance(worldPos, N, V, NoV, roughness, f0, diffuseColor,
-                                    pointShadowUpsample(gbufferPixel, posEye, normalEye));
+                                    pointShadowUpsample(gbufferPixel, posEye, normalEye), tileLights(gbufferPixel));
 
         vec2 dfgTexel = 0.5 / vec2(textureSize(u_dfg_texture, 0));
         vec3 dfg = texture(u_dfg_texture, clamp(vec2(NoV, perceptualRoughness), dfgTexel, 1.0 - dfgTexel)).rgb;
@@ -1217,12 +1235,25 @@ extension Akari.RenderGraph
         return float4(Fd * lobes.x + Fr * lobes.y * mirrorKeep, 1.0);
       }
 
+      // the lights that can reach this pixel's tile, sixteen to a channel, or every light while the tile lists aren't ready
+      float4 tileLights(uint2 pixel, texture2d<float> tiles, constant Uniforms& u)
+      {
+        if (u.u_lightTileInfo.x < 0.5) return float4(65535.0);
+        return tiles.read(pixel / uint(u.u_lightTileInfo.y));
+      }
+
+      // whether light i is in a tile's list
+      bool lightInTile(float4 tileMask, int i)
+      {
+        return (uint(tileMask[i >> 4]) & (1u << uint(i & 15))) != 0u;
+      }
+
       // the light every local light puts on the base and on a coat over it
       // each light is shaped, shadowed and searched for under water first, one that brings nothing here is never integrated
       void pointLightRadiance(float3 worldPos, float3 baseN, float3 coatN, float3 V, float baseNoV, float coatNoV,
                               float baseRoughness, float coatRoughness, float3 baseF0, float3 coatF0, float3 baseDiffuse,
                               bool coated, float waterShortest, WaterOcean ocean, float4x4 shadows,
-                              float baseHiddenMirror, float coatHiddenMirror, texture2d<float> lightData,
+                              float baseHiddenMirror, float coatHiddenMirror, texture2d<float> lightData, float4 tileMask,
                               texture2d<float> ltcMatrix, sampler ltcMatrixSmp,
                               texture2d<float> ltcAmplitude, sampler ltcAmplitudeSmp, constant Uniforms& u,
                               thread float3 &baseColor, thread float3 &coatColor)
@@ -1239,6 +1270,9 @@ extension Akari.RenderGraph
         coatColor = float3(0.0);
 
         for (int i = 0; i < count; ++i) {
+          // a light that can't reach any pixel of this tile can't reach this one, so it is skipped before its texels are read
+          if (!lightInTile(tileMask, i)) continue;
+
           // through glass a light hidden from refraction still lights the surface, only the image of it a mirror shows is gone
           bool hiddenThroughGlass = lightData.read(uint2(5, i)).w > 0.5;
 
@@ -1508,8 +1542,8 @@ extension Akari.RenderGraph
           float3 coatPoint = float3(0.0);
           pointLightRadiance(worldPos, N, coatN, V, NoV, max(dot(coatN, V), 1e-4), roughness, coatPerceptual * coatPerceptual,
                              f0, coatF0, diffuseColor, coated, waterShortest, ocean, pointShadows, 1.0 - mirror, 1.0 - coatMirror,
-                             u_pointLightData, u_ltcMatrix, u_ltcMatrix_smp, u_ltcAmplitude, u_ltcAmplitude_smp, _u,
-                             pointLit, coatPoint);
+                             u_pointLightData, tileLights(gbufferPixel, u_lightTiles, _u), u_ltcMatrix, u_ltcMatrix_smp,
+                             u_ltcAmplitude, u_ltcAmplitude_smp, _u, pointLit, coatPoint);
           color += pointLit;
 
           // every local light's caustics arrive added up as irradiance, its glass shadow already in its point shadow.
