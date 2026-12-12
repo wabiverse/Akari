@@ -49,7 +49,7 @@ extension Akari.LabFXEngine
   final class CausticStore
   {
     /// bumped whenever the caustics are traced or drawn differently, so that older files are never read.
-    static let version: UInt64 = 7
+    static let version: UInt64 = 8
     /// the most tile files a scene keeps. The ones used longest ago go first, so the tiles of lights and glass that have since moved
     /// or changed don't pile up.
     static let filesPerScene = 64
@@ -66,8 +66,8 @@ extension Akari.LabFXEngine
       Akari.RenderGraph.GlassAtlas.tile * Akari.RenderGraph.GlassAtlas.tile
     }
 
-    /// the bytes each texel takes: the caustic as four half floats, then its weighted distance from the light as one float.
-    static let texelBytes = 12
+    /// the bytes each texel takes: the caustic as four floats, then its weighted distance from the light as one float.
+    static let texelBytes = 20
 
     static var tileBytes: Int
     {
@@ -328,7 +328,7 @@ extension Akari.LabFXEngine
         kernel.bind(buffer)
         kernel.image(caustic.color,
                      at: 0,
-                     format: GLenum(GL_RGBA16F))
+                     format: GL_RGBA32F)
         kernel.image(caustic.depth,
                      at: 1,
                      format: GLenum(GL_R32F))
@@ -441,10 +441,10 @@ extension Akari.LabFXEngine
           // a tile that holds no light at all is never kept, and a stale file it would have replaced is removed. Its rays most likely
           // landed on shadow pages that were not drawn yet, and a file would bring that empty tile back every time it streams in. A
           // tile that truly holds nothing is cheap to trace again.
-          let colors = bytes.pointer.assumingMemoryBound(to: UInt16.self)
+          let colors = bytes.pointer.assumingMemoryBound(to: UInt32.self)
           let lit = (0 ..< Self.texels).contains
           { texel in
-            (0 ..< 3).contains { colors[texel * 4 + $0] & 0x7FFF != 0 }
+            (0 ..< 3).contains { colors[texel * 4 + $0] & 0x7FFF_FFFF != 0 }
           }
           guard lit
           else
@@ -486,7 +486,7 @@ extension Akari.LabFXEngine
       kernels.release()
     }
 
-    /// copies one tile of the caustic atlas into a buffer, with the caustic's half floats first and then its distances, in tightly
+    /// copies one tile of the caustic atlas into a buffer, with the caustic's four floats first and then its distances, in tightly
     /// packed rows.
     private static let captureMSL = #"""
       #include <metal_stdlib>
@@ -505,8 +505,8 @@ extension Akari.LabFXEngine
         uint i = gid.y * side + gid.x;
         uint2 t = uint2(u.params.xy) + gid;
 
-        ((device half4*)(out))[i] = half4(caustic.read(t));
-        ((device float*)(out + n * 8))[i] = depth.read(t).x;
+        ((device float4*)(out))[i] = caustic.read(t);
+        ((device float*)(out + n * 16))[i] = depth.read(t).x;
       }
       """#
 
@@ -528,8 +528,8 @@ extension Akari.LabFXEngine
         uint i = gid.y * side + gid.x;
         uint2 t = uint2(u.params.xy) + gid;
 
-        caustic.write(float4(((const device half4*)(in))[i]), t);
-        depth.write(float4(((const device float*)(in + n * 8))[i]), t);
+        caustic.write(((const device float4*)(in))[i], t);
+        depth.write(float4(((const device float*)(in + n * 16))[i]), t);
       }
       """#
   }

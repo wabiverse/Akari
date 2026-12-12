@@ -57,7 +57,7 @@ extension Akari.LabFXEngine
     static let bundleBytes = 80
     /// vertices per grid cell, one quad around both its triangles and their sweep
     static let cellVertices = 6
-    /// the brightest value a splat writes, so that a sum over a few samples still fits in a half float.
+    /// the brightest value a splat writes, so that one cell focused to a point can't swamp the rest of the tile.
     static let brightest: Float = 30000
 
     fileprivate enum Kernel: Akari.ComputeKernelName
@@ -248,7 +248,7 @@ extension Akari.LabFXEngine
                                        0))
       kernel.image(caustic.color,
                    at: 0,
-                   format: GLenum(GL_RGBA16F))
+                   format: GL_RGBA32F)
       kernel.image(caustic.depth,
                    at: 1,
                    format: GLenum(GL_R32F))

@@ -566,6 +566,10 @@ extension Akari.RenderGraph
   /// onto the first surface it meets, summed over every sample traced so far. The sun's caustics are stored as a fraction of the
   /// sun's light, because the shading colors them afterwards. The rgb channels hold the light and alpha holds how much of the texel
   /// the grid cells covered. The depth plane holds that coverage multiplied by the distance from the light.
+  ///
+  /// Both planes are full floats. A finished tile sums every sample on top of what it held, so a half float's sum soon grows too
+  /// large for one more sample to change it. The coverage would then stop growing while the distance kept growing, and the
+  /// shading would no longer find the caustic at the distance it landed.
   enum GlassCausticBuffer: String, RenderBuffer
   {
     case glassCaustic
@@ -579,7 +583,7 @@ extension Akari.RenderGraph
 
     var format: Format
     {
-      self == .glassCaustic ? .f16x4 : .f32x1
+      self == .glassCaustic ? .f32x4 : .f32x1
     }
 
     var scale: Double?
