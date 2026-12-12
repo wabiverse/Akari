@@ -49,7 +49,7 @@ extension Akari.LabFXEngine
   final class CausticStore
   {
     /// bumped whenever the caustics are traced or drawn differently, so that older files are never read.
-    static let version: UInt64 = 4
+    static let version: UInt64 = 6
     /// the most tile files a scene keeps. The ones used longest ago go first, so the tiles of lights and glass that have since moved
     /// or changed don't pile up.
     static let filesPerScene = 64

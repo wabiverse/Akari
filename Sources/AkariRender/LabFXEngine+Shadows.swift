@@ -58,8 +58,9 @@ public extension Akari.LabFXEngine
     /// set once the atlas has tiles the deferred pass can sample
     var ready = false
 
-    /// the shadow sun glided toward the animated one this frame, as the viewport does and final renders do not
-    var glidesSun = false
+    /// whether the sun pages were drawn toward the shadow sun this frame. The viewport's sun glides toward the animated one while
+    /// paused and lands on each frame's sun during playback, and final renders use their own time's sun instead.
+    var tracesShadowSun = false
 
     /// how many of the sun's levels the atlas drew. The glass caustics land their sun rays on these levels.
     var sunLevels = 0
@@ -95,7 +96,7 @@ public extension Akari.LabFXEngine
                            settings: RenderSettings,
                            isFinalRender: Bool = false)
   {
-    shadows.glidesSun = false
+    shadows.tracesShadowSun = false
     guard settings.features.contains(.shadowMaps) else { return }
 
     measureLightImportance(camera: camera)
@@ -132,8 +133,9 @@ public extension Akari.LabFXEngine
                               snapSun: isFinalRender || isPlaying,
                               gbufferView: gbufferView)
 
-    // playback lands on each frame's sun, so every loop draws the same sun pages and streams them after the first
-    shadows.glidesSun = !isFinalRender && !isPlaying
+    // playback lands on each frame's sun, so every loop draws the same sun pages and streams them after the first. The caustics
+    // trace toward this same sun while paused and while playing, so a pause or a play never changes the sun their tiles are keyed to.
+    shadows.tracesShadowSun = !isFinalRender
   }
 
   /// sunlight too dim for its shadows to show

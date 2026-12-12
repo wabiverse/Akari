@@ -113,8 +113,10 @@ extension Akari.LabFXEngine
                        projection: projection,
                        rendered: shading == .rendered)
 
-    // the viewport traces caustics toward the gliding shadow sun so they move with the shadows, final renders use their own time's sun
-    let causticSun = shadows.glidesSun ? shadowAtlas.sunMotion.smoothDirection : sun
+    // the viewport traces caustics toward the shadow sun so they move with the shadows, final renders use their own time's sun.
+    // The shadow sun is rounded, so tracing toward the animated sun during playback would key the caustic tiles differently from a
+    // paused view, and every pause and play would start them over.
+    let causticSun = shadows.tracesShadowSun ? shadowAtlas.sunMotion.smoothDirection : sun
     applyGlassShadow(sun: causticSun,
                      sunAngle: effectiveSunAngle(light) * 0.5,
                      castsShadows: shadowsEnabled && shadows.ready)
