@@ -704,9 +704,10 @@ extension Akari.LabFXEngine
   }
 
   /// streams the glass maps off the disk whenever their files are ready instead of drawing them, and keeps the maps the
-  /// atlases hold while what they are drawn from holds
+  /// atlases hold while what they are drawn from holds. `redraws` draws them again even when the atlases or a file hold them.
   func streamGlassMaps(_ frames: [GlassFrame],
                        drawsMaps: Bool,
+                       redraws: Bool = false,
                        assembling: Bool) -> (draws: Bool, loaded: Bool)
   {
     let cache = Akari.ShadowAtlas.pageCache
@@ -735,6 +736,7 @@ extension Akari.LabFXEngine
     // the atlases already hold these maps, so a change elsewhere in the scene draws nothing
     if transparency.glassMapsDrawn,
        !assembling,
+       !redraws,
        keys == store.residentKeys,
        uploads == store.residentUploads
     {
@@ -746,6 +748,7 @@ extension Akari.LabFXEngine
     // maps a file already holds stream in instead of being drawn, written this run or an earlier one
     if drawsMaps,
        !assembling,
+       !redraws,
        keys.allSatisfy({ store.exists($0) })
     {
       if store.load(tiles)

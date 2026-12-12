@@ -1848,6 +1848,7 @@ extension Akari.LabFXEngine
   func planGlassCaustics(_ frames: [GlassFrame],
                          seen: Set<Int>,
                          mapsChanged: Bool,
+                         mapsDrawn: Bool,
                          cameraMoving: Bool) -> UInt32
   {
     typealias Atlas = Akari.RenderGraph.GlassAtlas
@@ -1882,6 +1883,12 @@ extension Akari.LabFXEngine
     var captures: [(key: UInt64, tile: Int)] = []
     var bits: UInt32 = 0
     var pending = false
+    var wantsMaps = false
+
+    // a sample traced while the glass moves always reads glass maps drawn that same frame, and those are the samples that land
+    // their light. A still tile traces only on a frame that drew the maps again, and asks for them on the frame before. Water and
+    // final renders keep tracing on every frame as before.
+    let freshMaps = mapsDrawn || water != nil || causticLightSample != nil
     for frame in frames
     {
       let slot = frame.tile - Atlas.localTile(slot: 0)
@@ -1975,7 +1982,9 @@ extension Akari.LabFXEngine
       let pagesSettled = pagesDrawn || tile.held > Self.causticRefreshHold
       let refreshing = due && pagesSettled
       let adds = tile.count == 0 || filling && pagesSettled
-      if adds || refreshing, seen.contains(frame.tile), work.pages.ready
+      let traces = (adds || refreshing) && seen.contains(frame.tile) && work.pages.ready
+      if traces { wantsMaps = true }
+      if traces, freshMaps
       {
         // a finished tile makes room for the new sample by keeping all but one sample's share of what it holds.
         if refreshing
@@ -2039,6 +2048,7 @@ extension Akari.LabFXEngine
     transparency.causticTiles = tiles
     transparency.causticWork = work
     transparency.causticsPending = pending
+    transparency.causticsWantMaps = wantsMaps && water == nil && causticLightSample == nil
     return bits
   }
 
@@ -2048,6 +2058,7 @@ extension Akari.LabFXEngine
     transparency.causticTiles = [:]
     transparency.causticWork = CausticWork()
     transparency.causticsPending = false
+    transparency.causticsWantMaps = false
   }
 
   /// whether the caustics the view can see are still being traced. A view that stops drawing frames once it has converged would

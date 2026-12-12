@@ -252,9 +252,15 @@ extension Akari.LabFXEngine
         || !transparency.glassMapsDrawn
         || assembling)
 
+    // a still tile that is about to trace a sample has the maps drawn again for it rather than streamed in, so its sample reads
+    // maps drawn that same frame, the way every sample traced while the glass moves does. Once its tiles are finished, nothing
+    // asks for them.
+    let redrawsMaps = !frames.isEmpty && transparency.causticsWantMaps
+
     // maps whose files are ready stream in instead of being drawn, and maps the atlases hold stay while they still match
     let streamed = streamGlassMaps(frames,
-                                   drawsMaps: wantsMaps,
+                                   drawsMaps: wantsMaps || redrawsMaps,
+                                   redraws: redrawsMaps,
                                    assembling: assembling)
     let drawsMaps = streamed.draws
     transparency.glassMapKey = mapKey
@@ -284,6 +290,7 @@ extension Akari.LabFXEngine
     let causticTiles = planGlassCaustics(frames,
                                          seen: seen,
                                          mapsChanged: mapsChanged,
+                                         mapsDrawn: drawsMaps,
                                          cameraMoving: cameraMoving)
     let work = transparency.causticWork
 

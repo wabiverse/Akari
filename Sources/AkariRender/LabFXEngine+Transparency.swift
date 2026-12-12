@@ -73,6 +73,10 @@ extension Akari.LabFXEngine
     /// whether a tile the view can see still owes samples, either to finish or to refresh over pages that changed.
     var causticsPending = false
 
+    /// whether a still tile waits to trace a sample, which draws the glass maps again on the next frame so the sample reads maps
+    /// drawn that same frame, just as each sample traced while the glass moves does.
+    var causticsWantMaps = false
+
     /// counts each time the glass maps are drawn or streamed in from different glass, materials or lights, since each of those
     /// starts every caustic tile over.
     var causticGeneration: UInt64 = 0
