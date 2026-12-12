@@ -564,6 +564,7 @@ extension Akari.ShadowAtlas
           lo = c; hi = c;
           for (int r = 1; r <= c; ++r)
           {
+            uint before = n;
             for (int k = c - r; k < c + r; ++k)
             {
               for (int e = 0; e < 4; ++e)
@@ -575,7 +576,11 @@ extension Akari.ShadowAtlas
                 if ((packed & resident) == resident && (packed & full) != 0u) ++n;
               }
             }
-            if (n > allow) break;
+
+            // the inner rings drawn on earlier frames are clean now, so a view with any budget always takes the first ring that still
+            // holds stale tiles, even past its share. Otherwise a ring with more stale tiles than one frame's budget would stop the
+            // window there forever and the pages past it would never be drawn.
+            if (n > allow && (before > 0u || allow == 0u)) break;
             lo = c - r; hi = c + r;
           }
         }
