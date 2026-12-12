@@ -234,7 +234,7 @@ public extension Akari
         case .animation: output.frames
       }
 
-      let samples = max(akari?.settings.renderSamples ?? 1, 1)
+      let samples = max(akari?.authoredSettings.renderSamples ?? 1, 1)
       var progress = Progress(job: job,
                               frame: frames.first ?? 0,
                               frameCount: frames.count,
@@ -274,7 +274,7 @@ public extension Akari
         // final renders refine subdivision surfaces to the render level and the viewport gets its own back after
         let viewportComplexity = hydra.complexity
         Pixar.HdAkariSetSubdivisionRender(true)
-        hydra.complexity = RenderSettings.complexity(subdivision: akari.settings.renderSubdivision)
+        hydra.complexity = RenderSettings.complexity(subdivision: akari.authoredSettings.renderSubdivision)
         onRenderStage?(hydra.stage, hydra.currentTimeCode, true)
         defer
         {
@@ -516,7 +516,7 @@ public extension Akari
 
         akari.finalRenderSample = 0
         var bake = 0
-        while akari.settings.features.contains(.lightProbes),
+        while akari.authoredSettings.features.contains(.lightProbes),
               akari.labfx.lightProbes.isBaking,
               bake < Self.maxProbeBakePasses,
               !isCancelled
@@ -537,7 +537,7 @@ public extension Akari
 
         // an open shutter spreads the samples across it, each blurred over its own slice
         let shutter = SIMD2<Double>(akari.labfx.usdCameraShutter ?? akari.labfx.cameraShutter)
-        let blur = akari.settings.features.contains(.motionBlur) && shutter.y > shutter.x
+        let blur = akari.authoredSettings.features.contains(.motionBlur) && shutter.y > shutter.x
         let slice = (shutter.y - shutter.x) / Double(max(samples, 1))
         if blur
         {

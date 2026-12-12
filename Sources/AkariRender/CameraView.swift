@@ -204,7 +204,7 @@ public extension Akari
       }
 
       akari.labfx.focusObjectDistance = Self.focusDistance(view,
-                                                           settings: akari.settings.depthOfField,
+                                                           settings: akari.authoredSettings.depthOfField,
                                                            stage: hydra.stage,
                                                            time: time)
 

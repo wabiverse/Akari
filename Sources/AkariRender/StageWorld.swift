@@ -39,6 +39,7 @@
  * ----------------------------------------------------------------- */
 
 import AkariCore
+import CxxStdlib
 import Foundation
 import HdAkari
 import HydraKit
@@ -192,9 +193,34 @@ public extension Akari
     public var density: Float?
     public var anisotropy: Float?
     public var maxDistance: Float?
+    /// whether the stage turns the fog on or off, nil when it leaves that to the render settings
+    public var volumetrics: Bool?
+    /// every other render setting the prim authors, by its akari key, laid over the render settings
+    public var settings: [String: RenderEngine.HydraSetting.Value] = [:]
+
+    /// the keys the world reads as its own sky and fog, which a stage sun gives way to
+    private static let skyAndFog: Set<String> = [
+      "akari:sun:height", "akari:sun:angle", "akari:sun:azimuth",
+      "akari:volume:density", "akari:volume:anisotropy", "akari:volume:maxDistance",
+      "akari:volumetrics",
+    ]
 
     public init()
     {}
+
+    /// the world from the values a render settings prim authors, by attribute name, the way hydra hands them over
+    public init(_ values: [String: RenderEngine.HydraSetting.Value])
+    {
+      sunHeight = values["akari:sun:height"]?.number
+      sunAngle = values["akari:sun:angle"]?.number
+      sunAzimuth = values["akari:sun:azimuth"]?.number
+      density = values["akari:volume:density"]?.number
+      anisotropy = values["akari:volume:anisotropy"]?.number
+      maxDistance = values["akari:volume:maxDistance"]?.number
+      volumetrics = values["akari:volumetrics"]?.flag
+
+      settings = values.filter { !Self.skyAndFog.contains($0.key) && RenderEngine.HydraSetting.named($0.key) != nil }
+    }
 
     /// reads the world at `timeCode` from the prim at `settings`
     public init(_ stage: UsdStage,
@@ -215,6 +241,18 @@ public extension Akari
       density = Self.number(akari.volume.density, at: time)
       anisotropy = Self.number(akari.volume.anisotropy, at: time)
       maxDistance = Self.number(akari.volume.maxDistance, at: time)
+      volumetrics = prim.at(timeCode).akari.volumetrics
+
+      // the rest of the akari attributes come over as the kinds hydra hands a render delegate
+      for authored in Pixar.HdAkariRenderSettingValues(stage, settings, timeCode)
+      {
+        let key = String(authored.name)
+        guard !Self.skyAndFog.contains(key), RenderEngine.HydraSetting.named(key) != nil else { continue }
+
+        self.settings[key] = RenderEngine.HydraSetting.Value(kind: authored.kind,
+                                                             numbers: SIMD3(authored.x, authored.y, authored.z),
+                                                             text: String(authored.text))
+      }
     }
 
     /// a light's camera and glass visibility at a frame, akari's own wins over renderman's the way the renderer reads them
@@ -244,10 +282,12 @@ public extension Akari
       return attribute.get(Float.self, at: time) ?? attribute.get(Double.self, at: time).map { Float($0) }
     }
 
-    /// the prim that holds the world, nil while the stage has none
+    /// the prim that holds the world, nil while the stage has none. the prim the stage names as its render settings comes
+    /// first, then the places akari authored the world before the stage named one
     public static func settingsPath(_ stage: UsdStage) -> Sdf.Path?
     {
-      let candidates = [
+      let named = String(Pixar.HdAkariStageRenderSettingsPath(stage))
+      let candidates = (named.isEmpty ? [] : [Sdf.Path(named)]) + [
         Sdf.Path("/World/RenderSettings"),
         newSettingsPath(stage),
       ]
@@ -289,6 +329,19 @@ public extension Akari
       if let density { volume.density = density }
       if let anisotropy { volume.anisotropy = anisotropy }
       if let maxDistance { volume.maxDistance = maxDistance }
+    }
+
+    /// puts everything the stage authors over `settings`, the render settings first and the sky and fog after them
+    public func apply(to settings: inout RenderSettings)
+    {
+      RenderEngine.HydraSetting.apply(self.settings, to: &settings)
+      apply(to: &settings.light)
+      apply(to: &settings.volume)
+
+      if let volumetrics
+      {
+        if volumetrics { settings.features.insert(.volumetrics) } else { settings.features.remove(.volumetrics) }
+      }
     }
   }
 }

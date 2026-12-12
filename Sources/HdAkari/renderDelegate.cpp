@@ -47,6 +47,8 @@
 # include <Hd/tokens.h>
 # include <Hd/aov.h>
 # include <Hgi/tokens.h>
+# include <Gf/vec3d.h>
+# include <Gf/vec3f.h>
 # include <Gf/vec4f.h>
 # include <Tf/diagnostic.h>
 #else
@@ -59,6 +61,8 @@
 # include <pxr/imaging/hd/tokens.h>
 # include <pxr/imaging/hd/aov.h>
 # include <pxr/imaging/hgi/tokens.h>
+# include <pxr/base/gf/vec3d.h>
+# include <pxr/base/gf/vec3f.h>
 # include <pxr/base/gf/vec4f.h>
 # include <pxr/base/tf/diagnostic.h>
 #endif
@@ -66,6 +70,7 @@
 #include "HdAkari/renderDelegate.h"
 #include "HdAkari/renderParam.h"
 #include "HdAkari/renderPass.h"
+#include "HdAkari/renderSettings.h"
 #include "HdAkari/renderBuffer.h"
 #include "HdAkari/mesh.h"
 #include "HdAkari/instancer.h"
@@ -359,6 +364,10 @@ HdAkariRenderDelegate::CreateBprim(TfToken const &typeId, SdfPath const &bprimId
     return new HdAkariField(bprimId);
   }
 
+  if (is("renderSettings")) {
+    return new HdAkariRenderSettings(bprimId);
+  }
+
   return nullptr;
 }
 
@@ -377,6 +386,10 @@ HdAkariRenderDelegate::CreateFallbackBprim(TfToken const &typeId)
 
   if (is("openvdbAsset")) {
     return new HdAkariField(SdfPath::EmptyPath());
+  }
+
+  if (is("renderSettings")) {
+    return new HdAkariRenderSettings(SdfPath::EmptyPath());
   }
 
   return nullptr;
@@ -418,12 +431,14 @@ HdAkariRenderDelegate::GetDefaultAovDescriptor(TfToken const &name) const
 namespace {
 
 /// a setting value the swift engine reported, as the vt value hydra hosts expect
-VtValue SettingValue(int32_t kind, double number, const char *text)
+VtValue SettingValue(int32_t kind, const double *numbers, const char *text)
 {
+  const double number = numbers ? numbers[0] : 0.0;
   switch (kind) {
     case 0: return VtValue(number != 0.0);
     case 1: return VtValue(int(number));
     case 2: return VtValue(float(number));
+    case 4: return numbers ? VtValue(GfVec3f(float(numbers[0]), float(numbers[1]), float(numbers[2]))) : VtValue(GfVec3f(0.0f));
     default: return VtValue(std::string(text ? text : ""));
   }
 }
@@ -437,8 +452,8 @@ HdAkariRenderSettingDescriptors(void *engine)
   if (!engine) return descriptors;
 
   AKRenderEngineSettingDescriptors(engine, [](const char *key, const char *name, int32_t kind,
-                                              double number, const char *text, void *ctx) {
-    static_cast<HdRenderSettingDescriptorList *>(ctx)->push_back({name, TfToken(key), SettingValue(kind, number, text)});
+                                              const double *numbers, const char *text, void *ctx) {
+    static_cast<HdRenderSettingDescriptorList *>(ctx)->push_back({name, TfToken(key), SettingValue(kind, numbers, text)});
   }, &descriptors);
 
   return descriptors;
@@ -457,15 +472,18 @@ HdAkariRenderDelegate::SetRenderSetting(TfToken const &key, VtValue const &value
   HdRenderDelegate::SetRenderSetting(key, value);
   if (!_renderEngine) return;
 
-  if (value.IsHolding<bool>()) {
-    AKRenderEngineSetSetting(_renderEngine, key.GetText(), 0, value.UncheckedGet<bool>() ? 1.0 : 0.0, nullptr);
-  } else if (value.IsHolding<std::string>()) {
-    AKRenderEngineSetSetting(_renderEngine, key.GetText(), 3, 0.0, value.UncheckedGet<std::string>().c_str());
-  } else if (value.IsHolding<TfToken>()) {
-    AKRenderEngineSetSetting(_renderEngine, key.GetText(), 3, 0.0, value.UncheckedGet<TfToken>().GetText());
-  } else if (value.CanCast<double>()) {
-    AKRenderEngineSetSetting(_renderEngine, key.GetText(), 2, VtValue::Cast<double>(value).UncheckedGet<double>(), nullptr);
-  }
+  HdAkariRenderSettingValue setting;
+  if (!HdAkariRenderSettingParts(value, &setting)) return;
+
+  const double numbers[3] = {setting.x, setting.y, setting.z};
+  AKRenderEngineSetSetting(_renderEngine, key.GetText(), setting.kind, numbers, setting.text.c_str());
+}
+
+TfTokenVector
+HdAkariRenderDelegate::GetRenderSettingsNamespaces() const
+{
+  // only the akari attributes on a render settings prim reach the engine
+  return {TfToken("akari")};
 }
 
 VtValue
@@ -473,8 +491,8 @@ HdAkariRenderDelegate::GetRenderSetting(TfToken const &key) const
 {
   VtValue live;
   if (_renderEngine && AKRenderEngineGetSetting(_renderEngine, key.GetText(), [](const char *, const char *, int32_t kind,
-                                                                                  double number, const char *text, void *ctx) {
-        *static_cast<VtValue *>(ctx) = SettingValue(kind, number, text);
+                                                                                  const double *numbers, const char *text, void *ctx) {
+        *static_cast<VtValue *>(ctx) = SettingValue(kind, numbers, text);
       }, &live)) {
     return live;
   }

@@ -120,6 +120,9 @@ public:
   HDAKARI_API void SetRenderSetting(TfToken const &key, VtValue const &value) override;
   HDAKARI_API VtValue GetRenderSetting(TfToken const &key) const override;
 
+  /// the namespace a render settings prim's attributes must be in for hydra to hand them to akari
+  HDAKARI_API TfTokenVector GetRenderSettingsNamespaces() const override;
+
 private:
   void _Initialize();
 

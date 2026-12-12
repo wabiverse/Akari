@@ -90,13 +90,13 @@ const char *AKRenderDelegateBprimClassName(void *delegate, const char *typeId);
  *
  * @param key     the hydra setting token, such as akari:quality.
  * @param name    the label a host shows next to it.
- * @param kind    0 a flag, 1 a whole number, 2 a number, 3 text.
- * @param number  the value of a flag or number kind, flags are 0 or 1.
+ * @param kind    0 a flag, 1 a whole number, 2 a number, 3 text, 4 three numbers such as a color.
+ * @param numbers three numbers, the first is the value of a flag or number kind, flags are 0 or 1.
  * @param text    the value of a text kind, empty for the others.
  * @param context passed through from the caller.
  */
 typedef void (*AKSettingCallback)(const char *key, const char *name, int32_t kind,
-                                  double number, const char *text, void *context);
+                                  const double *numbers, const char *text, void *context);
 
 /**
  * every render setting the engine owns with its current value as the
@@ -119,7 +119,20 @@ bool AKRenderEngineGetSetting(void *engine, const char *key, AKSettingCallback c
  *
  * @return false for a key the engine doesn't own.
  */
-bool AKRenderEngineSetSetting(void *engine, const char *key, int32_t kind, double number, const char *text);
+bool AKRenderEngineSetSetting(void *engine, const char *key, int32_t kind, const double *numbers, const char *text);
+
+/**
+ * hands the engine the akari settings the stage's active render settings prim
+ * authors, laid over its own settings each frame until the next call. a count
+ * of zero takes them back.
+ *
+ * @param keys    the settings' tokens, such as akari:quality.
+ * @param kinds   each setting's kind, coded as the setting callback codes them.
+ * @param numbers three numbers for each setting.
+ * @param texts   each setting's text, empty for the kinds that aren't text.
+ */
+void AKRenderEngineSetStageSettings(void *engine, int32_t count, const char *const *keys, const int32_t *kinds,
+                                    const double *numbers, const char *const *texts);
 
 #ifdef __cplusplus
 }

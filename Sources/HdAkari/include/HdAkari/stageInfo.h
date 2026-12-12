@@ -52,6 +52,7 @@
 
 #include "HdAkari/api.h"
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -217,6 +218,37 @@ HDAKARI_API int HdAkariProbeBakeTimes(UsdStage *stage, double *out, int capacity
 
 /// writes the brightest distant light's directions over time into `out`, at least `spacingDegrees` apart
 HDAKARI_API int HdAkariSunDirections(UsdStage *stage, float *out, int capacity, double spacingDegrees);
+
+/// an akari attribute a render settings prim authors, in the kinds the swift engine reads its settings in
+struct HdAkariRenderSettingValue
+{
+  /// the attribute's name, such as akari:quality
+  std::string name;
+
+  /// 0 a flag, 1 a whole number, 2 a number, 3 text and 4 three numbers
+  int32_t kind = 3;
+  double x = 0;
+  double y = 0;
+  double z = 0;
+  std::string text;
+};
+
+/// the prim the stage's renderSettingsPrimPath metadata names, empty when it names none
+HDAKARI_API std::string HdAkariStageRenderSettingsPath(UsdStage *stage);
+
+/// names the prim at `path` as the stage's render settings in its root layer, so hydra hosts like usdview pick it.
+/// false when the stage already names a prim that is there
+HDAKARI_API bool HdAkariNameStageRenderSettings(UsdStage *stage, std::string const &path);
+
+/// every akari attribute the prim at `settings` authors, with its value at `timeCode`
+HDAKARI_API std::vector<HdAkariRenderSettingValue> HdAkariRenderSettingValues(UsdStage *stage, SdfPath const &settings,
+                                                                              double timeCode);
+
+/// writes the akari setting `name` on the prim at `settings` into the stage's edit target, making the attribute as the
+/// usd value type `type` when there is none yet. it is written at `timeCode`, or as the default value when that is nan
+HDAKARI_API bool HdAkariSetRenderSetting(UsdStage *stage, std::string const &settings, std::string const &name,
+                                         std::string const &type, double x, double y, double z,
+                                         std::string const &text, double timeCode);
 
 PXR_NAMESPACE_CLOSE_SCOPE
 

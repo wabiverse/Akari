@@ -64,6 +64,23 @@ public extension Akari
       }
     }
 
+    /// the sky, fog and render settings the stage's active render settings prim hands hydra, for hosts like usdview that
+    /// reach the stage only through hydra. safe from any thread, laid over the settings each frame
+    public var hydraWorld: Akari.StageWorld
+    {
+      get { settingsLock.withLock { _hydraWorld } }
+      set { settingsLock.withLock { _hydraWorld = newValue } }
+    }
+
+    /// the settings with everything the stage authors laid over them, what the frame draws with before the view narrows it
+    public var authoredSettings: RenderSettings
+    {
+      var authored = settings
+      hydraWorld.apply(to: &authored)
+      labfx.usdWorld.apply(to: &authored)
+      return authored
+    }
+
     /// what the viewport outlines, safe to set from any thread
     public var selection: Akari.Selection?
     {
@@ -114,6 +131,7 @@ public extension Akari
 
     private let settingsLock = NSLock()
     private var _settings: RenderSettings
+    private var _hydraWorld = Akari.StageWorld()
     private var _finalRenderSample: Int?
     private var _selection: Akari.Selection?
     private var _showsSelectionOutline = true
@@ -140,6 +158,7 @@ public extension Akari
     /// refines a still view at full resolution before converging, for hosts that stop drawing once converged and pay it once
     public var refinesStillView = false
     private var lastWorld = Akari.StageWorld()
+    private var lastHydraWorld = Akari.StageWorld()
     private var lastSceneEdits: UInt64 = 0
     private var lastTargetSize = (width: 0, height: 0)
     private var lastStatsRevision: UInt64 = 0
@@ -184,13 +203,16 @@ public extension Akari
 
       var settings = stored
 
-      // the sky and fog the stage authors and animates stand in for the settings own
+      // the render settings, sky and fog the stage authors and animates stand in for the settings own. what hydra hands
+      // over from the active render settings prim goes first, and what the host read off the stage at this frame after it
+      let hydraWorld = self.hydraWorld
       let world = labfx.usdWorld
-      world.apply(to: &settings.light)
-      world.apply(to: &settings.volume)
+      hydraWorld.apply(to: &settings)
+      world.apply(to: &settings)
 
-      let worldMoved = world != lastWorld
+      let worldMoved = world != lastWorld || hydraWorld != lastHydraWorld
       lastWorld = world
+      lastHydraWorld = hydraWorld
 
       // the stage's render settings prim can turn the fog on or off over the settings
       if let stage = labfx.usdVolume, stage.hasEnabled
