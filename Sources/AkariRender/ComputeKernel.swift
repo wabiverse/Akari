@@ -59,6 +59,9 @@ extension Akari
 
     private var program: Program?
 
+    /// the name its dispatches are timed under while a script has pass timing on. A kernel of a set goes under the set's name.
+    private var timingName = ""
+
     var id: GLuint
     {
       program?.id ?? 0
@@ -75,8 +78,10 @@ extension Akari
     }
 
     /// starts compiling in the background
-    init(label: String, glsl: String = "", msl: String, threadgroup: SIMD3<Int>)
+    init(label: String, timingName: String? = nil, glsl: String = "", msl: String, threadgroup: SIMD3<Int>)
     {
+      self.timingName = timingName ?? label.split(separator: "-").joined(separator: " ")
+
       let program = Program(Self.compile(label, glsl: glsl, msl: ShaderSource.msl(label, msl), threadgroup: threadgroup))
       self.program = program
 
@@ -174,12 +179,22 @@ extension Akari
 
     func dispatch(_ x: Int, _ y: Int = 1, _ z: Int = 1)
     {
-      gl.dispatchCompute(id, groupsX: GLuint(x), groupsY: GLuint(y), groupsZ: GLuint(z))
+      timed { gl.dispatchCompute(id, groupsX: GLuint(x), groupsY: GLuint(y), groupsZ: GLuint(z)) }
     }
 
     func dispatch(indirect args: GLuint, offset: Int = 0)
     {
-      gl.dispatchComputeIndirect(id, argsBuffer: args, offsetBytes: GLsizei(offset))
+      timed { gl.dispatchComputeIndirect(id, argsBuffer: args, offsetBytes: GLsizei(offset)) }
+    }
+
+    /// names the dispatch for the gpu pass timer, so the compute work shows under its own name instead of with the time no pass
+    /// claims.
+    private func timed(_ dispatch: () -> Void)
+    {
+      let named = !timingName.isEmpty && labgl.passTimingEnabled() != 0
+      if named { labgl.pushPassName(timingName) }
+      dispatch()
+      if named { labgl.popPassName() }
     }
   }
 
@@ -220,6 +235,7 @@ extension Akari
       for name in Name.allCases
       {
         set.kernels[name] = ComputeKernel(label: "akari-\(Name.label)-\(name.kebabName)",
+                                          timingName: "akari \(Name.label.split(separator: "-").joined(separator: " "))",
                                           glsl: name.glsl,
                                           msl: name.msl,
                                           threadgroup: name.threadgroup)
