@@ -1730,6 +1730,10 @@ extension Akari.LabFXEngine
     var quiet = 0
     /// the frames a refresh it owes has waited on those pages.
     var held = 0
+    /// whether a refresh is under way. Once it has started, it traces all of its samples, however often the pages change on the way.
+    var refreshing = false
+    /// whether it already went ahead with a refresh before its pages went quiet, since the camera last moved.
+    var forced = false
     /// whether it came finished from the store, in which case its caustics landed on the pages an earlier run drew for the same
     /// scene.
     var fromStore = false
@@ -1944,8 +1948,11 @@ extension Akari.LabFXEngine
         // a tile that streamed in from its file was traced over pages that have changed since, so its file is written over once the
         // refreshed tile settles. Otherwise a file traced over pages that weren't drawn yet would come back empty every time the tile
         // streams in again.
+        //
+        // a refresh that is already under way isn't started over. Its samples still to come land on the newer pages anyway, and pages
+        // that keep changing, such as the sun's while the atlas streams them in, would otherwise keep it tracing forever.
         if tile.fromStore { store.replace(tile.storeKey) }
-        tile.refresh = Self.causticRefreshRounds * Int(target)
+        if !tile.refreshing { tile.refresh = Self.causticRefreshRounds * Int(target) }
         tile.settled = 0
         tile.fromStore = false
         tile.quiet = 0
@@ -1975,12 +1982,21 @@ extension Akari.LabFXEngine
       // samples, so the samples traced while moved glass or casters come to rest, or while the pages stream in after the scene
       // opens, would otherwise land on missing pages and dim the whole tile. The first sample of a new tile is always traced, so
       // glass that is being moved still shows its caustics on every frame.
+      //
+      // a still view only goes ahead without waiting once. A light whose pages keep being drawn after that, like the sun's while the
+      // atlas keeps streaming pages in, holds its caustics until its pages go quiet or the camera moves again. Its shadows barely
+      // change between those pages, and tracing over them on every frame would never end. Playback keeps going ahead, since casters
+      // that move with the animation change the shadows the caustics land on.
+      if cameraMoving { tile.forced = false }
       let pagesDrawn = tile.quiet >= Self.causticPagesQuiet
       let due = tile.whole && tile.refresh > 0 && !cameraMoving
       let filling = !tile.whole && tile.count > 0
-      tile.held = (due || filling) && !pagesDrawn ? tile.held + 1 : 0
-      let pagesSettled = pagesDrawn || tile.held > Self.causticRefreshHold
-      let refreshing = due && pagesSettled
+      let mayForce = filling || isPlaying || !tile.forced
+      tile.held = (due || filling) && !pagesDrawn && !tile.refreshing ? tile.held + 1 : 0
+      let forcing = !pagesDrawn && mayForce && tile.held > Self.causticRefreshHold
+      let pagesSettled = pagesDrawn || forcing
+      let refreshing = due && (tile.refreshing || pagesSettled)
+      let deferred = due && !refreshing && !pagesDrawn && !mayForce
       let adds = tile.count == 0 || filling && pagesSettled
       let traces = (adds || refreshing) && seen.contains(frame.tile) && work.pages.ready
       if traces { wantsMaps = true }
@@ -1989,9 +2005,11 @@ extension Akari.LabFXEngine
         // a finished tile makes room for the new sample by keeping all but one sample's share of what it holds.
         if refreshing
         {
+          if !tile.refreshing, forcing { tile.forced = true }
           work.fades.append((frame.tile, 1 - 1 / target))
           tile.count -= 1
           tile.refresh -= 1
+          tile.refreshing = tile.refresh > 0
         }
 
         let sample: (point: SIMD2<Float>, spread: Float)?
@@ -2026,7 +2044,7 @@ extension Akari.LabFXEngine
       }
 
       if tile.count > 0 { bits |= 1 << UInt32(frame.tile) }
-      if !tile.whole || tile.refresh > 0, seen.contains(frame.tile), work.pages.ready { pending = true }
+      if !tile.whole || tile.refresh > 0, !deferred, seen.contains(frame.tile), work.pages.ready { pending = true }
       tiles[frame.tile] = tile
     }
 
