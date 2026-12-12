@@ -70,6 +70,9 @@ extension Akari.LabFXEngine
     /// the caustic tiles this frame clears, fades, traces and adds to, decided before the graph runs.
     var causticWork = Akari.LabFXEngine.CausticWork()
 
+    /// whether a tile the view can see still owes samples, either to finish or to refresh over pages that changed.
+    var causticsPending = false
+
     /// counts each time the glass maps are drawn or streamed in from different glass, materials or lights, since each of those
     /// starts every caustic tile over.
     var causticGeneration: UInt64 = 0

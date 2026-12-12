@@ -1881,6 +1881,7 @@ extension Akari.LabFXEngine
     var loads: [(key: UInt64, tile: Int)] = []
     var captures: [(key: UInt64, tile: Int)] = []
     var bits: UInt32 = 0
+    var pending = false
     for frame in frames
     {
       let slot = frame.tile - Atlas.localTile(slot: 0)
@@ -1962,11 +1963,19 @@ extension Akari.LabFXEngine
       // the atlas has stopped drawing this light's pages for a few frames. That is told by this light alone, because some other view
       // can keep stale pages it never gets to draw, and a wait on every view could then hold the tile forever. A light whose pages
       // are drawn every frame never goes quiet, so its refresh goes ahead after a second or two of waiting.
+      //
+      // a tile that is still filling in waits the same way once it holds its first sample. Its brightness is the average of its
+      // samples, so the samples traced while moved glass or casters come to rest, or while the pages stream in after the scene
+      // opens, would otherwise land on missing pages and dim the whole tile. The first sample of a new tile is always traced, so
+      // glass that is being moved still shows its caustics on every frame.
       let pagesDrawn = tile.quiet >= Self.causticPagesQuiet
       let due = tile.whole && tile.refresh > 0 && !cameraMoving
-      tile.held = due && !pagesDrawn ? tile.held + 1 : 0
-      let refreshing = due && (pagesDrawn || tile.held > Self.causticRefreshHold)
-      if !tile.whole || refreshing, seen.contains(frame.tile), work.pages.ready
+      let filling = !tile.whole && tile.count > 0
+      tile.held = (due || filling) && !pagesDrawn ? tile.held + 1 : 0
+      let pagesSettled = pagesDrawn || tile.held > Self.causticRefreshHold
+      let refreshing = due && pagesSettled
+      let adds = tile.count == 0 || filling && pagesSettled
+      if adds || refreshing, seen.contains(frame.tile), work.pages.ready
       {
         // a finished tile makes room for the new sample by keeping all but one sample's share of what it holds.
         if refreshing
@@ -2008,6 +2017,7 @@ extension Akari.LabFXEngine
       }
 
       if tile.count > 0 { bits |= 1 << UInt32(frame.tile) }
+      if !tile.whole || tile.refresh > 0, seen.contains(frame.tile), work.pages.ready { pending = true }
       tiles[frame.tile] = tile
     }
 
@@ -2028,6 +2038,7 @@ extension Akari.LabFXEngine
 
     transparency.causticTiles = tiles
     transparency.causticWork = work
+    transparency.causticsPending = pending
     return bits
   }
 
@@ -2036,6 +2047,14 @@ extension Akari.LabFXEngine
   {
     transparency.causticTiles = [:]
     transparency.causticWork = CausticWork()
+    transparency.causticsPending = false
+  }
+
+  /// whether the caustics the view can see are still being traced. A view that stops drawing frames once it has converged would
+  /// otherwise keep tiles that are half filled in, or that wait on a refresh, for as long as it stays still.
+  var causticsPending: Bool
+  {
+    transparency.causticsPending
   }
 
   /// the store pass. It clears and fades this frame's tiles, streams in the tiles that have files, and copies out the tiles that

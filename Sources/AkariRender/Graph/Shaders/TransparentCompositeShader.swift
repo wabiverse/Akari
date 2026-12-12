@@ -791,6 +791,11 @@ extension Akari.RenderGraph
         bool havePlane = false;
         float3 planePos = float3(0.0);
         float3 planeNormal = float3(0.0);
+        bool wasHidden = false;
+        float hiddenBy = 0.0;
+        float seenZ = from.z;
+        float hiddenAt = 0.0;
+        float2 hiddenPixel = float2(0.0);
 
         for (int i = 1; i <= steps; ++i) {
           float s = float(i) / float(steps);
@@ -888,6 +893,26 @@ extension Akari.RenderGraph
             bool samePlane = havePlane && wasInFront && abs(dot(scenePos - planePos, planeNormal)) < 0.01 + 0.005 * abs(scenePos.z);
             opaque = behind && (scenePos.z - q.z < thickness || samePlane);
 
+            // a ray that goes out of sight behind a nearer surface, such as a post in front of a wall, can reach the wall while the
+            // post hides it. When it comes back into view already behind the wall, it was in front of the wall when it went out of
+            // sight, so it hit the wall somewhere behind the post. It lands on the wall where it came back into view, rather than
+            // marching on as though it had gone behind the wall and finding nothing but the sky. A surface no farther than the one
+            // that hid the ray, like another texel of the same post, only hides it further.
+            if (behind && !opaque && wasHidden && seenZ >= scenePos.z && scenePos.z < hiddenBy - thickness) {
+              t = step;
+              glassId = 0.0;
+              glassPixel = sp;
+              return 1;
+            }
+            wasHidden = behind && !opaque;
+            if (wasHidden) {
+              hiddenBy = scenePos.z;
+              hiddenAt = step;
+              hiddenPixel = sp;
+            } else {
+              seenZ = q.z;
+            }
+
             wasInFront = !behind;
             havePlane = true;
             planePos = scenePos;
@@ -906,6 +931,8 @@ extension Akari.RenderGraph
 
             wasInFront = false;
             havePlane = false;
+            wasHidden = false;
+            seenZ = q.z;
           }
 
           if (glass || opaque) {
@@ -937,6 +964,15 @@ extension Akari.RenderGraph
           }
 
           before = step;
+        }
+
+        // a ray that is still out of sight when the march ends never showed what it reached, so it takes the surface that hides it.
+        // That is a better guess than the sky, which it would otherwise show.
+        if (wasHidden) {
+          t = hiddenAt;
+          glassId = 0.0;
+          glassPixel = hiddenPixel;
+          return 1;
         }
 
         return 0;

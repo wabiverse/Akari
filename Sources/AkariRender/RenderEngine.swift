@@ -453,6 +453,7 @@ public extension Akari
           && !baking
           && !labfx.isSettling
           && !labfx.shadowTilesPending
+          && !labfx.causticsPending
       }
     }
 
