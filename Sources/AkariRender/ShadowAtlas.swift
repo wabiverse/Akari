@@ -186,6 +186,9 @@ public extension Akari
     public var glassSun = false
     /// the punctual slots whose lights shadow the glass through their glass maps, a bit a slot.
     public var glassSlots: UInt32 = 0
+    /// whether every dynamic caster is glass that the glass maps already shadow. Those draws are culled from every view, so they add
+    /// nothing over a page restored from the store.
+    public var dynamicCastersCulled = false
     /// counts the frames that drew any of the sun's pages. Light traced against those pages watches this count to know when to look
     /// again.
     public internal(set) var sunPageRevision: UInt64 = 0
@@ -375,7 +378,7 @@ public extension Akari
       }
 
       dispatchPageAllocation()
-      dispatchStoreRestore(hasDynamicCasters: dynamicCasters.contains { !$0.keys.isEmpty })
+      dispatchStoreRestore(hasDynamicCasters: !dynamicCastersCulled && dynamicCasters.contains { !$0.keys.isEmpty })
     }
 
     /// fits every active tilemap and lays out its views, before the usage tags.

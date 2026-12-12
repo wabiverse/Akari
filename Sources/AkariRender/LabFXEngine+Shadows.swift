@@ -117,6 +117,13 @@ public extension Akari.LabFXEngine
     shadowAtlas.streamsPages = settings.streamsShadowPages
     shadowAtlas.timelineFrame = isPlaying && !isFinalRender ? playbackFrame : nil
 
+    // glass is always drawn with the dynamic casters, but every view culls it once the glass maps shadow it. When glass is all
+    // they hold, a page restored from the store is already whole and shows without waiting on a draw that would add nothing.
+    let deformer = geometry.deformer
+    shadowAtlas.dynamicCastersCulled = glassCulledFromShadows
+      && !deformer.glassDrawIndices.isEmpty
+      && Set(deformer.glassDrawIndices).count * 6 >= deformer.drawBounds.count
+
     shadowAtlas.markPageUsage(gbufferPosition: posTex,
                               camera: camera,
                               screenWidth: sizes.render.width,
@@ -136,6 +143,14 @@ public extension Akari.LabFXEngine
     // playback lands on each frame's sun, so every loop draws the same sun pages and streams them after the first. The caustics
     // trace toward this same sun while paused and while playing, so a pause or a play never changes the sun their tiles are keyed to.
     shadows.tracesShadowSun = !isFinalRender
+  }
+
+  /// whether the sun and every shadowed light shadow the glass through their glass maps, so the shadow views leave it out.
+  private var glassCulledFromShadows: Bool
+  {
+    typealias Atlas = Akari.RenderGraph.GlassAtlas
+    return transparency.glass.contains { $0.tile == Atlas.sunTile }
+      && pointLights.shadowed.count <= Atlas.localLights
   }
 
   /// sunlight too dim for its shadows to show
@@ -190,10 +205,7 @@ public extension Akari.LabFXEngine
       var bounds = geometry.deformer.drawBounds
 
       // glass every shadowed light already sees through its glass map is culled here rather than drawn into each view
-      typealias Atlas = Akari.RenderGraph.GlassAtlas
-      let glassMapped = transparency.glass.contains { $0.tile == Atlas.sunTile }
-        && pointLights.shadowed.count <= Atlas.localLights
-      if glassMapped
+      if glassCulledFromShadows
       {
         for draw in geometry.deformer.glassDrawIndices where draw * 6 + 6 <= bounds.count
         {
