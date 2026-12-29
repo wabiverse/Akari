@@ -38,19 +38,16 @@
  *  . x x x . o o o . x x x . : : : .    o  x  o    . : : : .
  * ----------------------------------------------------------------- */
 
-/// the lens a view's depth of field focuses with.
+/// the render side of depth of field, while the camera keeps its own f stop and focus distance
 public struct DepthOfFieldSettings: Sendable
 {
-  /// whether these replace the usd camera's own `fStop` and `focusDistance`.
-  public var overridesCamera = false
-  /// the prim kept in focus, empty for `focusDistance`.
+  /// the prim kept in focus, or empty to focus at the camera focus distance
   public var focusObject = ""
-  /// where on the focus object, in its own space, or the world's when it isn't on the stage.
+
+  /// the point on the focus object kept in focus, in the object space or in world space when the object is gone
   public var focusPoint: SIMD3<Double> = .zero
-  /// in meters.
-  public var focusDistance: Float = 10
-  public var fStop: Float = 2.8
-  /// the widest blur, in pixels of a 1920 wide frame.
+
+  /// the widest blur in pixels of a frame 1920 pixels wide
   public var maxSize: Float = 32
 
   public init()

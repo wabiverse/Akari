@@ -38,25 +38,27 @@
  *  . x x x . o o o . x x x . : : : .    o  x  o    . : : : .
  * ----------------------------------------------------------------- */
 
-/// how the shadow atlas is carved up and filtered.
+/// How the shadow atlas is carved up and filtered.
 public struct ShadowSettings: Sendable
 {
-  /// reach of the sun's shadow in meters, measured from the camera.
+  /// The reach of the sun's shadow in meters, measured from the camera.
   public var maxDistance: Float = 30
-  /// extra offset as surfaces turn away from the light.
+  /// The extra offset applied as surfaces turn away from the light.
   public var normalBias: Float = 0.04
 
-  /// which technique renders the sun's shadows.
+  /// The technique that renders the sun's shadows.
   public enum Technique: String, Sendable, CaseIterable
   {
-    /// fixed depth slices of the camera frustum.
+    /// Fixed depth slices of the camera frustum.
     case cascaded
-    /// concentric levels centered on the camera, doubling in radius.
+    /// Concentric levels centered on the camera that double in radius.
     case clipmap
   }
 
   public var levelLodBias: Float = 0
-  /// ceiling on how many clipmap levels can be active at once, clamped to ``maxLevels``.
+  /// Half the sun's apparent size in radians, which decides how far its soft edges reach.
+  public var sunRadius: Float = 0
+  /// The most clipmap levels that can be active at once, clamped to ``maxLevels``.
   public var levelCount: Int32 = ShadowSettings.maxLevels
 
   public static let maxLevels: Int32 = 24
@@ -64,7 +66,7 @@ public struct ShadowSettings: Sendable
   public init()
   {}
 
-  /// levels available before the frame's reach limits how many get fitted
+  /// The number of levels available before the frame's reach limits how many get fitted.
   public var resolvedLevelCount: Int
   {
     Int(min(max(levelCount, 1), Self.maxLevels))

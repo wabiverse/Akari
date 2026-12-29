@@ -38,20 +38,22 @@
  *  . x x x . o o o . x x x . : : : .    o  x  o    . : : : .
  * ----------------------------------------------------------------- */
 
-/// how the volume and sphere light probes are placed, captured and relit.
+/// How the volume and sphere light probes are placed, captured and relit.
 public struct LightProbeSettings: Sendable
 {
-  /// auto volume probes along the scene's longest axis.
+  /// The number of automatic volume probes along the scene's longest axis.
   public var volumeResolution: Int = 12
-  /// light bounces the volume probes gather.
+  /// The number of light bounces that the volume probes gather.
   public var bounces: Int = 2
-  /// cube faces captured per frame while the probes rebake.
+  /// The number of cube faces captured per frame while the probes rebake.
   public var captureViewsPerFrame: Int = 96
 
   public init()
   {}
 
-  public init(volumeResolution: Int, bounces: Int, captureViewsPerFrame: Int)
+  public init(volumeResolution: Int,
+              bounces: Int,
+              captureViewsPerFrame: Int)
   {
     self.volumeResolution = volumeResolution
     self.bounces = bounces

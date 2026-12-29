@@ -40,7 +40,7 @@
 
 public extension Akari.Color
 {
-  /// agx looks, graded in agx's log space ahead of its curve
+  /// The AgX looks, which are graded in AgX's log space ahead of its curve.
   enum Look: String, Sendable, CaseIterable, CustomStringConvertible
   {
     case none = "None"
@@ -71,7 +71,7 @@ public extension Akari.Color
       }
     }
 
-    /// a look from its name like agx punchy, or none
+    /// Creates a look from its name, like agx punchy, or returns nil when the name matches none.
     public init?(lookName: String)
     {
       let name = lookName.hasPrefix("AgX - ") ? String(lookName.dropFirst(6)) : lookName

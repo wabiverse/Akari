@@ -38,10 +38,10 @@
  *  . x x x . o o o . x x x . : : : .    o  x  o    . : : : .
  * ----------------------------------------------------------------- */
 
-/// how screen space reflections trace the scene.
+/// How screen space reflections trace the scene.
 public struct ReflectionSettings: Sendable
 {
-  /// surfaces rougher than this fade to the horizon scan and probes.
+  /// Surfaces rougher than this fade to the horizon scan and probes.
   public var maxRoughness: Float = 0.5
 
   public init()

@@ -40,15 +40,15 @@
 
 public enum Akari
 {
-  /// semantic version of akari.
-  public static let version = "0.0.9"
+  /// The semantic version of Akari.
+  public static let version = "0.1.0"
 
-  /// for renderer registration display names.
+  /// The tagline used in the renderer's display names when it registers.
   public static let tagline = "A real-time PBR render engine for Hydra."
 
-  /// the renderer's name as menus show it, its plugin display name
+  /// The renderer's name as menus show it, which is its plugin display name.
   public static let displayName = "Akari"
 
-  /// the name hydra picks this renderer by, its registered plugin type rather than its display name
+  /// The name Hydra picks this renderer by, which is its registered plugin type rather than its display name.
   public static let rendererPluginId = "HdAkariRendererPlugin"
 }

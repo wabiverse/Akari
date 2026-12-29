@@ -46,24 +46,26 @@ import Foundation
 
 public extension Akari
 {
-  /// reports from the engine, printed to the terminal and handed to the app when it listens
+  /// Reports from the engine. They are printed to the terminal and handed to the app when it listens.
   enum Log
   {
     public enum Level: Sendable
     {
-      case info, warning, error
+      case info
+      case warning
+      case error
     }
 
     public typealias Listener = @Sendable (Level, String) -> Void
 
-    /// the seconds before a listener hears the same report again, since some problems come back every frame
+    /// The number of seconds before a listener hears the same report again, since some problems come back every frame.
     private static let quiet: TimeInterval = 5
 
     private static let lock = NSLock()
-    nonisolated(unsafe) private static var listener: Listener?
-    nonisolated(unsafe) private static var heard: [String: Date] = [:]
+    private nonisolated(unsafe) static var listener: Listener?
+    private nonisolated(unsafe) static var heard: [String: Date] = [:]
 
-    /// hands every report to `listener` from here on, along with what labgl prints to the terminal
+    /// Hands every report from now on to `listener`, along with what LabGL prints to the terminal.
     public static func listen(_ listener: @escaping Listener)
     {
       lock.withLock { self.listener = listener }
@@ -73,28 +75,34 @@ public extension Akari
       #endif
     }
 
-    public static func info(_ area: String, _ text: String)
+    public static func info(_ area: String,
+                            _ text: String)
     {
       report(.info, area, text)
     }
 
-    public static func warning(_ area: String, _ text: String)
+    public static func warning(_ area: String,
+                               _ text: String)
     {
       report(.warning, area, text)
     }
 
-    public static func error(_ area: String, _ text: String)
+    public static func error(_ area: String,
+                             _ text: String)
     {
       report(.error, area, text)
     }
 
-    private static func report(_ level: Level, _ area: String, _ text: String)
+    private static func report(_ level: Level,
+                               _ area: String,
+                               _ text: String)
     {
       print("[akari/\(area)] \(text)")
       tell(level, "\(area): \(text)")
     }
 
-    fileprivate static func tell(_ level: Level, _ text: String)
+    fileprivate static func tell(_ level: Level,
+                                 _ text: String)
     {
       let now = Date()
 
@@ -114,25 +122,41 @@ public extension Akari
 }
 
 #if canImport(Darwin)
-  /// reads along with what c code prints to stderr, the only place labgl reports a shader that failed to compile.
-  /// every byte still goes straight to the terminal, so nothing is lost in a crash
+  /// Reads along with what C code prints to stderr, which is the only place where LabGL reports a shader that failed to
+  /// compile. Every byte still goes straight to the terminal, so nothing is lost in a crash.
   private final class StandardError: @unchecked Sendable
   {
     static let shared = StandardError()
 
-    /// how the lines worth reporting start
-    private static let sources = ["LabGL", "labgl", "[labgl]", "lgl", "labfx", "HdAkari"]
+    /// The prefixes that start the lines worth reporting.
+    private static let sources = [
+      "LabGL",
+      "labgl",
+      "[labgl]",
+      "lgl",
+      "labfx",
+      "HdAkari",
+    ]
 
-    /// the words that tell an error from a warning
-    private static let failures = ["error", "failed", "missing", "unavailable", "unknown", "invalid", "could not", "can't"]
+    /// The words that tell an error apart from a warning.
+    private static let failures = [
+      "error",
+      "failed",
+      "missing",
+      "unavailable",
+      "unknown",
+      "invalid",
+      "could not",
+      "can't",
+    ]
 
     private let lock = NSLock()
     private var installed = false
 
-    /// the bytes of a line that hasn't ended yet
+    /// The bytes of a line that hasn't ended yet.
     private var line: [UInt8] = []
 
-    /// the report being read and the thread that prints it, a compile error spans many lines
+    /// The report being read and the thread that prints it, since a compile error spans many lines.
     private var open: (text: String, thread: pthread_t)?
 
     func install()
@@ -143,17 +167,26 @@ public extension Akari
         return !installed
       }
 
-      guard first, let stream = funopen(nil, nil, { _, bytes, count in StandardError.shared.write(bytes, count) }, nil, nil)
+      guard first,
+            let stream = funopen(nil,
+                                 nil,
+                                 { _, bytes, count in StandardError.shared.write(bytes, count) },
+                                 nil,
+                                 nil)
       else { return }
 
-      // an unbuffered stream that names the real file prints each call in one write, like stderr itself
-      setvbuf(stream, nil, _IONBF, 0)
+      // An unbuffered stream that names the real file prints each call in one write, like stderr itself does.
+      setvbuf(stream,
+              nil,
+              _IONBF,
+              0)
       stream.pointee._file = Int16(STDERR_FILENO)
 
       stderr = stream
     }
 
-    private func write(_ bytes: UnsafePointer<CChar>?, _ count: Int32) -> Int32
+    private func write(_ bytes: UnsafePointer<CChar>?,
+                       _ count: Int32) -> Int32
     {
       guard let bytes, count > 0 else { return 0 }
 
@@ -168,12 +201,15 @@ public extension Akari
       }
 
       let finished = lock.withLock { read(UnsafeRawBufferPointer(start: bytes, count: Int(count))) }
-      for text in finished { send(text) }
+      for text in finished
+      {
+        send(text)
+      }
 
       return count
     }
 
-    /// splits the bytes into lines and returns the reports they finish
+    /// Splits the bytes into lines and returns the reports that they finish.
     private func read(_ bytes: UnsafeRawBufferPointer) -> [String]
     {
       var finished: [String] = []
@@ -194,7 +230,7 @@ public extension Akari
       return finished
     }
 
-    /// adds a whole line to the open report or starts a new one, and returns the report that closed
+    /// Adds a whole line to the open report or starts a new one, and returns the report that closed.
     private func end(_ line: String) -> String?
     {
       let text = Self.report(in: line)
@@ -208,7 +244,7 @@ public extension Akari
       let closed = open?.text
       open = text.map { ($0, pthread_self()) }
 
-      // nothing says when a report ends, so it closes once its thread had time to print the rest
+      // Nothing says when a report ends, so it closes once its thread has had time to print the rest.
       if let text
       {
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.05) { self.close(text) }
@@ -230,13 +266,14 @@ public extension Akari
       if let text { send(text) }
     }
 
-    /// the part of a line worth reporting, nil for other output and for the note that shaders are being precompiled
+    /// Returns the part of a line worth reporting, or nil for other output and for the note that shaders are being
+    /// precompiled.
     private static func report(in line: String) -> String?
     {
       guard let note = line.range(of: "shader cache out of date")
       else { return sources.contains(where: line.hasPrefix) ? line : nil }
 
-      // the note stays open while shaders compile, so an error can land on the same line
+      // The note stays open while shaders compile, so an error can land on the same line.
       let rest = line[note.upperBound...]
       return rest.range(of: "LabGL: ").map { String(rest[$0.lowerBound...]) }
     }

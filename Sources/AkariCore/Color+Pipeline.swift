@@ -45,32 +45,32 @@ public extension Akari
 {
   enum Color
   {
-    /// scene exposure and the display mapping around the view transform
+    /// The scene exposure and the display mapping around the view transform.
     public struct Pipeline: Sendable
     {
-      /// the display view transform.
+      /// The display view transform.
       public var viewTransform: Akari.Color.ViewTransform = .agx
       {
         didSet
         {
-          // prevent redundant state changes.
+          // Prevent redundant state changes.
           guard viewTransform != oldValue else { return }
 
-          // set the active tonemap on change.
+          // Set the active tonemap when it changes.
           gl.tonemap(viewTransform.uniform)
         }
       }
 
-      /// the agx look graded ahead of the view transform's curve.
+      /// The AgX look that is graded ahead of the view transform's curve.
       public var look: Akari.Color.Look = .punchy
 
-      /// exposure in stops, 0 is neutral and 1 doubles scene luminance
+      /// The exposure in stops. Zero is neutral, and 1 doubles the scene luminance.
       public var exposure: Float = 0
 
-      /// a gamma trim after the view transform, 1 leaves it untouched
+      /// A gamma trim after the view transform. A value of 1 leaves it untouched.
       public var gamma: Float = 1
 
-      /// the viewport's clear and background color
+      /// The viewport's clear and background color.
       public var background: (Float, Float, Float, Float) = (0.82, 0.40, 0.12, 1)
 
       public init()

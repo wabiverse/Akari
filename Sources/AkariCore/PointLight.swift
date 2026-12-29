@@ -44,66 +44,70 @@ public extension Akari
 {
   enum Lux
   {
-    /// one akari point light from the scene.
+    /// One Akari point light from the scene.
     public struct PointLight: Sendable
     {
-      /// world-space position.
+      /// The world-space position.
       public var position: SIMD3<Float>
-      /// illuminated linear color.
+      /// The linear color of the light it emits.
       public var color: SIMD3<Float>
-      /// radiant intensity.
+      /// The radiant intensity.
       public var intensity: Float
-      /// sphere radius in world units.
+      /// The sphere radius in world units.
       public var radius: Float
-      /// scales its diffuse and specular lobes, UsdLux's `diffuse` and `specular`.
+      /// Scales its diffuse and specular lobes, which are UsdLux's `diffuse` and `specular`.
       public var diffuse: Float
       public var specular: Float
-      /// a tube light's half length along its axis in world units, and its radius, zero for a sphere.
+      /// A tube light's half length along its axis in world units, and its radius. It is zero for a sphere.
       public var halfAxis: SIMD3<Float>
       public var tubeRadius: Float
-      /// a rect light's half extents in world units, emitting away from their cross product, zero for the rest.
+      /// A rect light's half extents in world units. The light emits away from their cross product. They are zero for
+      /// other lights.
       public var halfWidth: SIMD3<Float> = .zero
       public var halfHeight: SIMD3<Float> = .zero
-      /// a glowing mesh's outline in world units, lighting exactly like its whole surface, its rect is the same area for passes that shade rects
+      /// A glowing mesh's outline in world units, which lights exactly like its whole surface. Its rect has the same
+      /// area, for passes that shade rects.
       public var outline: [SIMD3<Float>] = []
-      /// whether the outline lights from both its sides, as a double sided glowing mesh does
+      /// Whether the outline lights from both of its sides, as a double sided glowing mesh does.
       public var twoSided = false
-      /// the most outline points the lighting pass reads
+      /// The most outline points that the lighting pass reads.
       public static let maxOutlinePoints = 32
-      /// how far it moved since the last frame, its shadow maps may still be from there.
+      /// How far the light moved since the last frame, since its shadow maps may still be from where it was.
       public var moved: Float = 0
-      /// false when its glow shouldn't show to the camera, it still lights.
+      /// This is false when its glow shouldn't show to the camera. The light still lights the scene.
       public var cameraVisible = true
-      /// false hides the light itself from what is seen through glass, it still lights what lies behind the glass.
+      /// When this is false, the light itself is hidden from what is seen through glass. It still lights what lies
+      /// behind the glass.
       public var refractionVisible = true
-      /// false leaves it out of the light probes bounce.
+      /// When this is false, the light is left out of the light probes' bounce.
       public var probes = true
-      /// the irradiance under which its shadow no longer shows.
+      /// The irradiance below which its shadow no longer shows.
       public var shadowFloor: Float = 1e-3
 
-      /// the world direction the light emits along
+      /// The world direction that the light emits along.
       public var axis: SIMD3<Float> = SIMD3(0, 0, -1)
 
-      /// the cone cutoff angle in radians
+      /// The cone cutoff angle in radians.
       public var coneCutoff: Float = .pi
 
-      /// the angle in radians where the soft cone edge starts
+      /// The angle in radians where the soft cone edge starts.
       public var coneSmoothStart: Float = .pi
 
-      /// the power of the axis cosine that scales the emission
+      /// The power of the axis cosine that scales the emission.
       public var focus: Float = 0
 
-      /// the color the emission fades toward off axis
+      /// The color that the emission fades toward off axis.
       public var focusTint: SIMD3<Float> = .zero
 
-      /// the light casts shadows unless usdlux turns them off
+      /// The light casts shadows unless UsdLux turns them off.
       public var castsShadow = true
 
-      /// the color the shadowed light fades to
+      /// The color that the shadowed light fades to.
       public var shadowColor: SIMD3<Float> = .zero
 
-      /// the focus taken around the axis, renderman narrows each point of a lamp around its own normal
-      /// so a sphere's surface spreads its focus evenly in every direction and only a point, tube or rect keeps it
+      /// The focus taken around the axis. UsdLux's reference renderer narrows each point of a lamp around its own
+      /// normal, so a sphere's surface spreads its focus evenly in every direction, and only a point, tube or rect
+      /// keeps it.
       public var axisFocus: Float
       {
         radius > 0
@@ -111,7 +115,7 @@ public extension Akari
           && halfAxis == .zero ? 0 : focus
       }
 
-      /// the light is shaped when a cone or focus limits its emission
+      /// The light is shaped when a cone or focus limits its emission.
       public var shaped: Bool
       {
         coneCutoff < .pi || axisFocus > 0
@@ -136,7 +140,7 @@ public extension Akari
         self.tubeRadius = tubeRadius
       }
 
-      /// the distance where the light's falloff drops under `shadowFloor`, the farthest its shadow can show
+      /// The distance where the light's falloff drops below `shadowFloor`, which is the farthest its shadow can show.
       public var reach: Float
       {
         radius * (max(intensity, 0) * max(max(color.x, color.y), color.z) / max(shadowFloor, 1e-6)).squareRoot()

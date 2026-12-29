@@ -44,26 +44,26 @@ public extension Akari
 {
   enum GPU
   {
-    /// the gpu backend akari renders through, each case maps to a labgl backend
+    /// The GPU backend that Akari renders through. Each case maps to a LabGL backend.
     public enum Backend: String, Sendable
     {
-      /// apple platforms through metal
+      /// Apple platforms through Metal.
       case metal
 
-      /// linux, android and windows via `OpenGL`.
+      /// Linux, Android and Windows through `OpenGL`.
       case openGL
 
-      /// a future linux, android, and windows backend via `Vulkan`.
+      /// A future Linux, Android, and Windows backend through `Vulkan`.
       @available(*, unavailable, message: "The .vulkan backend is not yet supported, use .openGL instead.")
       case vulkan
 
-      /// the backend akari defaults to on the platform it's compiled for.
+      /// The backend that Akari defaults to on the platform it's compiled for.
       public static var preferredForCurrentPlatform: Backend
       {
         #if os(macOS) || os(iOS) || os(tvOS) || os(visionOS)
           return .metal
         #else
-          // default to vulkan when it becomes available later.
+          // Default to Vulkan once it becomes available.
           return .openGL
         #endif
       }

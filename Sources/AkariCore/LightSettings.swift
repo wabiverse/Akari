@@ -40,83 +40,115 @@
 
 import Foundation
 
-/// scene light settings.
+/// The scene's light settings.
 public struct LightSettings: Sendable
 {
-  /// sun height, for the day and night approximation
+  /// The sun height, which drives the day and night approximation.
   public var sunHeight: Float = 0.6
-  /// turns the sky's sun and moon around the up axis in radians, zero sets the sun where it always has
+  /// Turns the sky's sun and moon around the up axis, in radians. Zero puts the sun where it has always been.
   public var sunAzimuth: Float = 0
-  /// angular diameter of the sun disk in radians, the real sun's half a degree as seen from earth.
+  /// The angular diameter of the sun disk in radians. It defaults to the real sun's half a degree as seen from earth.
   public var sunAngle: Float = Self.realSunAngle
-  /// the sun's angular diameter from earth, what usdlux and kraken's added suns author
+  /// The sun's angular diameter as seen from earth, which is what UsdLux and the suns that Kraken adds author.
   public static let realSunAngle: Float = 0.526 * .pi / 180
-  /// sun height and sun angle replace the stage's own dome and sun, otherwise they light it as authored.
+  /// When this is on, the sun height and sun angle replace the stage's own dome and sun. Otherwise the stage's dome and
+  /// sun light it as authored.
   public var overridesStageSun = false
-  /// sun angle alone replaces the size of the stage's own sun, which keeps its place in the sky
+  /// When this is on, the sun angle alone replaces the size of the stage's own sun, and the sun keeps its place in the
+  /// sky.
   public var overridesSunAngle = false
-  /// whether the procedural sky and its sun light the scene, off a flat grey world stands in and stage lights still light as authored
+  /// Whether the procedural sky and its sun light the scene. When this is off, a flat grey world stands in, and the
+  /// stage's lights still light it as authored.
   public var showsSky = true
-  /// shadow atlas configuration.
+  /// The shadow atlas configuration.
   public var shadow = ShadowSettings()
+  /// The layer of cloud over the default sky, lit by its sun or its moon.
+  public var clouds = SkyClouds()
+  /// The storm behind the default sky.
+  public var lightning = Lightning()
+  /// The color laid over the default sky and its clouds, both as they are seen and as they light the scene.
+  public var skyColor = SIMD3<Float>(repeating: 1)
+  /// How much of its light the sky throws on the scene, without changing how bright it looks. A low one leaves the
+  /// shadows to the sun or the moon.
+  public var skyLight: Float = 1
 
   public init()
   {}
 
-  public init(sunHeight: Float, shadow: ShadowSettings = ShadowSettings())
+  public init(sunHeight: Float,
+              shadow: ShadowSettings = ShadowSettings())
   {
     self.sunHeight = sunHeight
     self.shadow = shadow
   }
 
-  /// how far the sky's sun is above the horizon in radians, under zero once it has set
+  /// How far the sky's sun is above the horizon, in radians. It goes below zero once the sun has set.
   public var sunElevation: Float
   {
     Akari.Math.radians(min(max(sunHeight + 0.01, -1), 1) * 75)
   }
 
-  /// how far the sky's moon is above the horizon in radians. it comes up from just under the horizon once the sun has set into
-  /// twilight and stays low like a summer moon, so it shows in a view of the land and leaves a path on the water
+  /// How far the sky's moon is above the horizon, in radians. It comes up from just under the horizon once the sun has
+  /// set into twilight, and it stays low like a summer moon, so it shows in a view of the land and leaves a path on the
+  /// water.
   public var moonElevation: Float
   {
     let climb = Akari.Math.saturate((Self.moonRise - sunHeight) / (1 + Self.moonRise))
-    return Akari.Math.radians(climb * (Self.highestMoon + 0.5) - 0.5)
+    return Akari.Math.radians(climb * (highestMoon + 0.5) - 0.5)
   }
 
-  /// how far the moon is above the horizon at midnight in degrees
-  public static let highestMoon: Float = 25
+  /// How far the moon is above the horizon at midnight, in degrees. A low moon shows in a view of the land, and a high
+  /// one rides over a castle seen from below.
+  public var highestMoon: Float = Self.defaultHighestMoon
 
-  /// the sun height the moon starts rising at, the sun six degrees down and the sky gone to twilight
+  /// How high the moon rides at midnight unless a scene says otherwise, in degrees.
+  public static let defaultHighestMoon: Float = 25
+
+  /// How bright the moon and the sky it lights are, where 1 is a full moon as akari has always shone it.
+  public var moonStrength: Float = 1
+
+  /// The temperature of the moon's light, in kelvin. Moonlight is close to white, and a night is given its blue by a
+  /// higher one.
+  public var moonTemperature: Float = Self.whiteMoon
+
+  /// The temperature of a white moon, in kelvin.
+  public static let whiteMoon: Float = 6500
+
+  /// The sun height at which the moon starts rising, when the sun is six degrees down and the sky has gone to twilight.
   public static let moonRise: Float = -0.09
 
-  /// whether the sky shines its moon rather than its sun, which keeps lighting until it has set into twilight
+  /// Whether the sky shines its moon rather than its sun. The sun keeps lighting until it has set into twilight.
   public var moonIsUp: Bool
   {
     sunHeight <= Self.moonRise
   }
 
-  /// the world direction toward the sky's sun, which sets along its own bearing
+  /// The world direction toward the sky's sun, which sets along its own bearing.
   public var sunDirection: SIMD3<Float>
   {
     let c = cos(sunElevation)
     return Akari.Math.normalize(SIMD3<Float>(bearing.x * c, sin(sunElevation), bearing.z * c))
   }
 
-  /// the world direction toward the sky's moon, which rises opposite the sun
+  /// The world direction toward the sky's moon, which rises opposite the sun.
   public var moonDirection: SIMD3<Float>
   {
     let c = cos(moonElevation)
     return Akari.Math.normalize(SIMD3<Float>(-bearing.x * c, sin(moonElevation), -bearing.z * c))
   }
 
-  /// the level direction the sky's sun sets toward, turned by the azimuth the same way the sky shader turns it
+  /// The level direction that the sky's sun sets toward, turned by the azimuth the same way the sky shader turns it.
   private var bearing: SIMD3<Float>
   {
-    Self.turn(SIMD3(0.4, 0, -0.5), by: sunAzimuth, around: SIMD3(0, 1, 0))
+    Self.turn(SIMD3(0.4, 0, -0.5),
+              by: sunAzimuth,
+              around: SIMD3(0, 1, 0))
   }
 
-  /// turns a level direction around `up` by `azimuth`
-  public static func turn(_ level: SIMD3<Float>, by azimuth: Float, around up: SIMD3<Float>) -> SIMD3<Float>
+  /// Turns a level direction around `up` by `azimuth`.
+  public static func turn(_ level: SIMD3<Float>,
+                          by azimuth: Float,
+                          around up: SIMD3<Float>) -> SIMD3<Float>
   {
     level * cos(azimuth) + Akari.Math.cross(level, up) * sin(azimuth)
   }

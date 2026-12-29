@@ -38,19 +38,22 @@
  *  . x x x . o o o . x x x . : : : .    o  x  o    . : : : .
  * ----------------------------------------------------------------- */
 
-/// how the volume should fill the view, through the froxel grid.
+/// How the volume should fill the view through the froxel grid.
 public struct VolumeSettings: Sendable
 {
-  /// fog density per meter, none unless the stage or the user asks for fog
+  /// The fog density per meter. There is no fog unless the stage or the user asks for it.
   public var density: Float = 0
-  /// henyey greenstein phase anisotropy.
+  /// The Henyey-Greenstein phase anisotropy.
   public var anisotropy: Float = 0.3
-  /// view depth in meters the froxel grid reaches, clamped to the camera's far plane.
+  /// The view depth in meters that the froxel grid reaches, clamped to the camera's far plane.
   public var maxDistance: Float = 100
-  /// attenuate the light reaching each froxel by the fog between it and the light.
+  /// Attenuates the light reaching each froxel by the fog between it and the light.
   public var shadows = false
-  /// coarser sun shadow levels for the fog.
+  /// How many levels coarser the sun shadow is for the fog.
   public var sunShadowLevelBias: Int = 2
+  /// The distance in meters at which the haze thickens. What stands nearer keeps its contrast, and at 0 the haze is even
+  /// all the way.
+  public var hazeStart: Float = 0
 
   public init()
   {}

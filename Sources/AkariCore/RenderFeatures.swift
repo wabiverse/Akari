@@ -38,7 +38,7 @@
  *  . x x x . o o o . x x x . : : : .    o  x  o    . : : : .
  * ----------------------------------------------------------------- */
 
-/// the lighting, shading and post features akari can turn on per frame
+/// The lighting, shading and post features that Akari can turn on per frame.
 public struct RenderFeatures: OptionSet, Sendable
 {
   public let rawValue: Int
@@ -47,32 +47,33 @@ public struct RenderFeatures: OptionSet, Sendable
     self.rawValue = rawValue
   }
 
-  /// image based lighting from an environment map, prefiltered specular, irradiance and the brdf table
+  /// Image based lighting from an environment map, with prefiltered specular, irradiance and the BRDF table.
   public static let imageBasedLighting = RenderFeatures(rawValue: 1 << 0)
-  /// baked or streamed light probes and irradiance volumes for indirect diffuse
+  /// Baked or streamed light probes and irradiance volumes for indirect diffuse.
   public static let lightProbes = RenderFeatures(rawValue: 1 << 1)
-  /// shadow maps for punctual and area lights, cascades for the sun
+  /// Shadow maps for punctual and area lights, and cascades for the sun.
   public static let shadowMaps = RenderFeatures(rawValue: 1 << 2)
-  /// screen space reflections.
+  /// Screen space reflections.
   public static let screenSpaceReflections = RenderFeatures(rawValue: 1 << 5)
-  /// screen space global illumination, a horizon scan
+  /// Screen space global illumination through a horizon scan.
   public static let screenSpaceGI = RenderFeatures(rawValue: 1 << 6)
-  /// temporal anti aliasing and reprojection, it also steadies the screen space effects
+  /// Temporal anti aliasing and reprojection, which also steadies the screen space effects.
   public static let temporalAA = RenderFeatures(rawValue: 1 << 7)
-  /// bloom.
+  /// Bloom.
   public static let bloom = RenderFeatures(rawValue: 1 << 8)
-  /// depth of field.
+  /// Depth of field.
   public static let depthOfField = RenderFeatures(rawValue: 1 << 9)
-  /// participating media through froxel volumetrics
+  /// Participating media through froxel volumetrics.
   public static let volumetrics = RenderFeatures(rawValue: 1 << 10)
-  /// ray tracing, the switch over the traced screen space reflections and gi, off they fall back to the light probes
+  /// Ray tracing, which is the switch over the traced screen space reflections and GI. When it is off, they fall back
+  /// to the light probes.
   public static let hardwareRayTracing = RenderFeatures(rawValue: 1 << 11)
-  /// moves the scene's render resolution with whatever the gpu hardware can support.
+  /// Moves the scene's render resolution with whatever the GPU hardware can support.
   public static let dynamicResolution = RenderFeatures(rawValue: 1 << 13)
-  /// motion blur over the camera's shutter open and close
+  /// Motion blur over the camera's shutter open and close.
   public static let motionBlur = RenderFeatures(rawValue: 1 << 14)
 
-  /// the whole realtime stack, bloom only when the camera or the user asks for it
+  /// The whole realtime stack, with bloom only when the camera or the user asks for it.
   public static let fullFidelity: RenderFeatures = [
     .imageBasedLighting,
     .lightProbes,
@@ -86,7 +87,7 @@ public struct RenderFeatures: OptionSet, Sendable
     .motionBlur,
   ]
 
-  /// a leaner set tuned to high fps in an interactive viewport.
+  /// A leaner set tuned for high fps in an interactive viewport.
   public static let game60fps: RenderFeatures = [
     .imageBasedLighting,
     .shadowMaps,
@@ -96,13 +97,13 @@ public struct RenderFeatures: OptionSet, Sendable
     .dynamicResolution,
   ]
 
-  /// whether reflections are traced, ray tracing on with screen space reflections under it
+  /// Whether reflections are traced, which needs ray tracing on with screen space reflections under it.
   public var tracesReflections: Bool
   {
     contains(.hardwareRayTracing) && contains(.screenSpaceReflections)
   }
 
-  /// whether indirect light is traced, ray tracing on with screen space gi under it
+  /// Whether indirect light is traced, which needs ray tracing on with screen space GI under it.
   public var tracesGI: Bool
   {
     contains(.hardwareRayTracing) && contains(.screenSpaceGI)

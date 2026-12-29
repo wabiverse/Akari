@@ -43,104 +43,104 @@ import LabGL
 
 public extension Akari.Color
 {
-  /// the view transform applied in the tonemap pass.
+  /// The view transform that the tonemap pass applies.
   enum ViewTransform: String, Sendable, CaseIterable
   {
-    /// akari's default transform
+    /// Akari's default transform.
     case agx
 
-    /// the older filmic transform, narkowicz's aces fit
+    /// The older filmic transform, which is Narkowicz's ACES fit.
     case filmic
 
-    /// aces 1.x rrt+odt.
+    /// The ACES 1.x RRT and ODT.
     case aces
 
-    /// khronos pbr neutral, for material accuracy over a cinematic look
+    /// Khronos PBR Neutral, which favors material accuracy over a cinematic look.
     case khronosPBRNeutral
 
-    /// a fitted aces 1 rrt variant
+    /// A fitted variant of the ACES 1 RRT.
     case acesGuy
 
-    /// aces fitted curve by stephen hill.
+    /// The fitted ACES curve by Stephen Hill.
     case acesHill
 
-    /// aldridge's filmic tone curve.
+    /// Aldridge's filmic tone curve.
     case aldridge
 
-    /// hard clamp to [0, 1].
+    /// A hard clamp to [0, 1].
     case clamping
 
-    /// the day photographic operator
+    /// The Day photographic operator.
     case day
 
-    /// drago's logarithmic mapping.
+    /// Drago's logarithmic mapping.
     case drago
 
-    /// durand and dorsey's contrast preserving operator.
+    /// Durand and Dorsey's contrast preserving operator.
     case durandDorsey
 
-    /// exponential exposure curve.
+    /// An exponential exposure curve.
     case exponential
 
-    /// pure exponentiation curve.
+    /// A pure exponentiation curve.
     case exponentiation
 
-    /// ferwerda's tone mapping.
+    /// Ferwerda's tone mapping.
     case ferwerda
 
-    /// pure gamma curve.
+    /// A pure gamma curve.
     case gamma
 
-    /// hable's filmic curve from uncharted 2
+    /// Hable's filmic curve from Uncharted 2.
     case hable
 
-    /// hable's updated linear gamma fit
+    /// Hable's updated linear gamma fit.
     case hableUpdated
 
-    /// hejl and burgess dawson's filmic fit.
+    /// Hejl and Burgess-Dawson's filmic fit.
     case hejlBurgessDawson
 
-    /// logarithmic exposure curve.
+    /// A logarithmic exposure curve.
     case logarithmic
 
-    /// lottes' filmic curve.
+    /// Lottes' filmic curve.
     case lottes
 
-    /// reinhard division by max component.
+    /// Reinhard division by the max component.
     case maxdivision
 
-    /// reinhard division by mean value.
+    /// Reinhard division by the mean value.
     case meanvalue
 
-    /// classic reinhard operator.
+    /// The classic Reinhard operator.
     case reinhard
 
-    /// reinhard extended with a white point curve, devlin's version
+    /// Reinhard extended with a white point curve, in Devlin's version.
     case reinhardDevlin
 
-    /// reinhard extended, brightness-aware variant.
+    /// A brightness-aware variant of extended Reinhard.
     case reinhardExtended
 
-    /// schlick's rational approximation.
+    /// Schlick's rational approximation.
     case schlick
 
-    /// tumblin and rushmeier's operator.
+    /// Tumblin and Rushmeier's operator.
     case tumblinRushmeier
 
-    /// uchimura's tone curve.
+    /// Uchimura's tone curve.
     case uchimura
 
-    /// ward's scale-preserving operator.
+    /// Ward's scale-preserving operator.
     case ward
 
-    /// srgb with no tone curve, the same as storm's default
+    /// sRGB with no tone curve, which is the same as Storm's default.
     case sRGB
   }
 }
 
 public extension Akari.Color.ViewTransform
 {
-  /// the tonemap switch value for use in shaders.
+  /// The tonemap switch value that shaders use.
   var uniform: GLenum
   {
     switch self
@@ -181,7 +181,7 @@ public extension Akari.Color.ViewTransform
 
 extension Akari.Color.ViewTransform: CustomStringConvertible
 {
-  /// the label pickers and the hud show
+  /// The label that pickers and the HUD show.
   public var description: String
   {
     switch self
@@ -222,7 +222,7 @@ extension Akari.Color.ViewTransform: CustomStringConvertible
 
 public extension Akari.Color.ViewTransform
 {
-  /// from a view transform name, as a stage's color management carries it.
+  /// Creates a view transform from its name, as a stage's color management carries it.
   init?(transformName: String)
   {
     switch transformName

@@ -38,20 +38,20 @@
  *  . x x x . o o o . x x x . : : : .    o  x  o    . : : : .
  * ----------------------------------------------------------------- */
 
-/// bloom over the brightest highlights.
+/// Settings for the bloom over the brightest highlights.
 public struct BloomSettings: Sendable
 {
-  /// highlights brighter than this bloom.
+  /// Highlights brighter than this value bloom.
   public var threshold: Float = 0
-  /// how softly highlights below the threshold fade in.
+  /// How softly highlights below the threshold fade in.
   public var smoothness: Float = 0
-  /// highlights are clamped to this before they bloom, 0 for no limit.
+  /// Highlights are clamped to this value before they bloom. Zero means there is no limit.
   public var maximum: Float = 0
-  /// scales the camera's `akari:bloom`.
+  /// Scales the camera's `akari:bloom`.
   public var strength: Float = 1
   public var saturation: Float = 1
   public var tint: SIMD3<Float> = .one
-  /// added to the camera's `akari:streak` and `akari:flare`.
+  /// This is added to the camera's `akari:streak` and `akari:flare`.
   public var streaks: Float = 0
   public var ghosts: Float = 0
 

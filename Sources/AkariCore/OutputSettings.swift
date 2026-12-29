@@ -40,23 +40,60 @@
 
 import Foundation
 
-/// the file each rendered frame is written as.
+/// The kind of file that each rendered frame is written as.
 public enum OutputFormat: String, Sendable, CaseIterable
 {
-  /// one image per frame, numbered.
+  /// One numbered image per frame.
   case png
-  /// a single movie, with the stage's soundtrack.
+  /// One numbered scene linear openexr image per frame, taken before exposure and the view transform.
+  case exr
+  /// A single movie with the stage's soundtrack.
   case mpeg4
+
+  /// Tells whether each frame is written as its own numbered image.
+  public var isImageSequence: Bool
+  {
+    self != .mpeg4
+  }
+
+  /// The bits per channel that the format can store.
+  public var colorDepths: [ColorDepth]
+  {
+    switch self
+    {
+      case .png: [
+          .eight,
+          .sixteen,
+        ]
+      case .exr: [
+          .sixteen,
+          .thirtyTwo,
+        ]
+      case .mpeg4: [.eight]
+    }
+  }
+
+  /// Returns the depth the format writes for a requested depth, which is the nearest one it can store.
+  public func colorDepth(for wanted: ColorDepth) -> ColorDepth
+  {
+    let depths = colorDepths
+    if depths.contains(wanted) { return wanted }
+
+    return depths.min { abs($0.rawValue - wanted.rawValue) < abs($1.rawValue - wanted.rawValue) } ?? wanted
+  }
 }
 
-/// bits per channel for image output.
+/// The bits per channel for image output.
 public enum ColorDepth: Int, Sendable, CaseIterable
 {
   case eight = 8
+  /// sixteen bit integers in a png and half floats in an openexr image
   case sixteen = 16
+  /// full floats, which only openexr stores
+  case thirtyTwo = 32
 }
 
-/// the channels an image is written with.
+/// The channels that an image is written with.
 public enum ColorMode: String, Sendable, CaseIterable
 {
   case bw
@@ -64,45 +101,47 @@ public enum ColorMode: String, Sendable, CaseIterable
   case rgba
 }
 
-/// where and how final renders are written, beside the render settings that decide how a frame looks
+/// Where and how final renders are written. These sit beside the render settings, which decide how a frame looks.
 public struct OutputSettings: Sendable, Equatable
 {
-  /// width of the final image in pixels, before `percentage`.
+  /// The width of the final image in pixels, before `percentage` applies.
   public var resolutionX: Int = 1920
-  /// height of the final image in pixels, before `percentage`.
+  /// The height of the final image in pixels, before `percentage` applies.
   public var resolutionY: Int = 1080
-  /// scales both dimensions, 100 renders at full size.
+  /// Scales both dimensions. A value of 100 renders at full size.
   public var percentage: Int = 100
-  /// first frame, a stage time code.
+  /// The first frame, as a stage time code.
   public var frameStart: Int = 1
-  /// last frame, inclusive.
+  /// The last frame, which is included.
   public var frameEnd: Int = 250
-  /// renders every n-th frame.
+  /// Renders every n-th frame.
   public var frameStep: Int = 1
-  /// frames each second of animation is cut into, written into movies.
+  /// The number of frames that each second of animation is cut into. This rate is written into movies.
   public var frameRate: Double = 24
-  /// the stage's time codes in a second, which set how fast its animation runs whatever the frame rate
+  /// The number of the stage's time codes in a second, which sets how fast its animation runs whatever the frame rate
+  /// is.
   public var timeCodesPerSecond: Double = 24
-  /// the camera prim rendered through, `nil` renders the viewport's view.
+  /// The camera prim to render through. A `nil` value renders the viewport's view.
   public var cameraPath: String?
-  /// output path, `#` runs are replaced with the zero padded frame number.
+  /// The output path. Runs of `#` are replaced with the zero padded frame number.
   public var path: String = "/tmp/akari/####"
   public var format: OutputFormat = .png
   public var colorMode: ColorMode = .rgba
   public var colorDepth: ColorDepth = .eight
-  /// appends the format's extension to the output path.
+  /// Appends the format's extension to the output path.
   public var fileExtensions: Bool = true
-  /// rerenders frames whose file already exists.
+  /// Rerenders frames whose file already exists.
   public var overwrite: Bool = true
-  /// writes an empty file before a frame renders so other renders of the same output skip it when overwrite is off
+  /// Writes an empty file before a frame renders, so other renders of the same output skip that frame when overwrite is
+  /// off.
   public var placeholders: Bool = false
-  /// muxes the stage's spatial audio into movies.
+  /// Muxes the stage's spatial audio into movies.
   public var audio: Bool = true
 
   public init()
   {}
 
-  /// the size of the image that gets written.
+  /// The size of the image that gets written.
   public var pixelSize: (width: Int, height: Int)
   {
     let scale = Double(min(max(percentage, 1), 1000)) / 100
@@ -110,37 +149,43 @@ public struct OutputSettings: Sendable, Equatable
             max(Int((Double(resolutionY) * scale).rounded()), 1))
   }
 
-  /// the frames an animation render visits, in order, counted up from the first frame at the frame rate.
+  /// The frames that an animation render visits, in order, counted up from the first frame at the frame rate.
   public var frames: [Int]
   {
     guard frameEnd >= frameStart else { return [frameStart] }
 
     let last = frameStart + Int((Double(frameEnd - frameStart) / timeCodesPerFrame + 1e-6).rounded(.down))
-    return Array(stride(from: frameStart, through: last, by: max(frameStep, 1)))
+    return Array(stride(from: frameStart,
+                        through: last,
+                        by: max(frameStep, 1)))
   }
 
-  /// time codes from one frame to the next, one when the frame rate matches the stage's time code rate
+  /// The number of time codes from one frame to the next. It is one when the frame rate matches the stage's time code
+  /// rate.
   public var timeCodesPerFrame: Double
   {
     frameRate > 0 && timeCodesPerSecond > 0 ? timeCodesPerSecond / frameRate : 1
   }
 
-  /// the time code an animation frame shows
+  /// Returns the time code that an animation frame shows.
   public func timeCode(frame: Int) -> Double
   {
     Double(frameStart) + Double(frame - frameStart) * timeCodesPerFrame
   }
 
-  /// the file a frame is written to, the path's hash run filled with the frame or four digits added, with the format's extension
+  /// Returns the file that a frame is written to. The frame number fills the path's run of hashes, or four digits are
+  /// added when there is none, followed by the format's extension.
   public func fileURL(frame: Int) -> URL
   {
     var name = path
-    if let range = name.range(of: "#+", options: .regularExpression, range: hashSearchRange(in: name))
+    if let range = name.range(of: "#+",
+                              options: .regularExpression,
+                              range: hashSearchRange(in: name))
     {
       let digits = name.distance(from: range.lowerBound, to: range.upperBound)
       name.replaceSubrange(range, with: String(format: "%0\(digits)d", frame))
     }
-    else if format == .png
+    else if format.isImageSequence
     {
       name += String(format: "%04d", frame)
     }
@@ -148,11 +193,13 @@ public struct OutputSettings: Sendable, Equatable
     return url(name)
   }
 
-  /// the movie a whole animation is written to.
+  /// The movie that a whole animation is written to.
   public var movieURL: URL
   {
     var name = path
-    if let range = name.range(of: "#+", options: .regularExpression, range: hashSearchRange(in: name))
+    if let range = name.range(of: "#+",
+                              options: .regularExpression,
+                              range: hashSearchRange(in: name))
     {
       let digits = name.distance(from: range.lowerBound, to: range.upperBound)
       name.replaceSubrange(range, with: String(format: "%0\(digits)d-%0\(digits)d", frameStart, frameEnd))
@@ -166,6 +213,7 @@ public struct OutputSettings: Sendable, Equatable
     switch format
     {
       case .png: "png"
+      case .exr: "exr"
       case .mpeg4: "mp4"
     }
   }
@@ -176,7 +224,7 @@ public struct OutputSettings: Sendable, Equatable
     return fileExtensions ? url.appendingPathExtension(fileExtension) : url
   }
 
-  /// only the last path component is searched, so `#` in a directory name stays put.
+  /// Only the last path component is searched, so a `#` in a directory name stays put.
   private func hashSearchRange(in name: String) -> Range<String.Index>
   {
     let slash = name.lastIndex(of: "/").map { name.index(after: $0) } ?? name.startIndex
@@ -186,12 +234,13 @@ public struct OutputSettings: Sendable, Equatable
 
 extension OutputFormat: CustomStringConvertible
 {
-  /// the label pickers and the hud show
+  /// The label that pickers and the HUD show.
   public var description: String
   {
     switch self
     {
       case .png: "PNG"
+      case .exr: "OpenEXR"
       case .mpeg4: "MPEG-4"
     }
   }
@@ -212,7 +261,7 @@ extension ColorMode: CustomStringConvertible
 
 extension ColorDepth: CustomStringConvertible
 {
-  /// the label pickers and the hud show
+  /// The label that pickers and the HUD show.
   public var description: String
   {
     "\(rawValue)"
