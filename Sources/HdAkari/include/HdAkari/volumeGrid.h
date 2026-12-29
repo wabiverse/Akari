@@ -53,7 +53,8 @@
 
 PXR_NAMESPACE_OPEN_SCOPE
 
-/// a vdb float grid resampled to a dense box at most `maxResolution` voxels long, with the matrix to the grid's own space
+/// A VDB float grid resampled to a dense box at most `maxResolution` voxels long, with the matrix to the grid's own
+/// space.
 struct HdAkariVolumeGrid
 {
   int width = 0;
@@ -64,7 +65,8 @@ struct HdAkariVolumeGrid
   double localFromTexture[16] = {};
 };
 
-/// reads a float grid from the vdb at `path`, null when it can't, freed with `HdAkariFreeVolumeGrid`
+/// Reads a float grid from the VDB at `path`, or returns null when it can't. Free the result with
+/// `HdAkariFreeVolumeGrid`.
 HDAKARI_API
 HdAkariVolumeGrid *HdAkariLoadVolumeGrid(std::string const &path, std::string const &gridName, int maxResolution);
 

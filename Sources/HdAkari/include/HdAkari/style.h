@@ -57,7 +57,7 @@ PXR_NAMESPACE_OPEN_SCOPE
 class HdSceneDelegate;
 class HdAkariScene;
 
-/// publishes the shading model and assembly of `id` under its prim id, or drops it when none are authored
+/// Publishes the shading model and assembly of `id` under its prim id, or drops it when none are authored.
 void HdAkariSyncStyle(HdSceneDelegate *sceneDelegate, SdfPath const &id, int32_t primId, HdAkariScene *scene);
 
 PXR_NAMESPACE_CLOSE_SCOPE

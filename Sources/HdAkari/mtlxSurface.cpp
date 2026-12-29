@@ -52,6 +52,7 @@
 # include <pxr/usd/sdf/assetPath.h>
 #endif
 
+#include "HdAkari/mtlxPattern.h"
 #include "HdAkari/mtlxSurface.h"
 
 #include <algorithm>
@@ -73,14 +74,14 @@ float Brightness(GfVec3f const &c) { return (c[0] + c[1] + c[2]) / 3.0f; }
 GfVec3f Mul(GfVec3f const &a, GfVec3f const &b) { return GfVec3f(a[0] * b[0], a[1] * b[1], a[2] * b[2]); }
 GfVec3f Mix(GfVec3f const &a, GfVec3f const &b, float t) { return a * (1.0f - t) + b * t; }
 
-/// how much a dielectric of index `ior` reflects facing the eye
+/// Returns how much a dielectric of index `ior` reflects facing the eye.
 float DielectricReflectance(float ior)
 {
   const float r = (ior - 1.0f) / (ior + 1.0f);
   return r * r;
 }
 
-/// how much a conductor of complex index `n` plus `k` reflects facing the eye, per channel
+/// Returns how much a conductor of complex index `n` plus `k` reflects facing the eye, per channel.
 GfVec3f ConductorReflectance(GfVec3f const &n, GfVec3f const &k)
 {
   GfVec3f f;
@@ -91,7 +92,7 @@ GfVec3f ConductorReflectance(GfVec3f const &n, GfVec3f const &k)
   return Saturate(f);
 }
 
-/// a materialx node's kind, its nodedef with the ND_ prefix and the output type suffix taken off
+/// Returns a MaterialX node's kind, which is its nodedef with the ND_ prefix and the output type suffix taken off.
 std::string Kind(HdMaterialNode const &node)
 {
   std::string id = node.identifier.GetString();
@@ -114,7 +115,7 @@ std::string Kind(HdMaterialNode const &node)
     "_color3I",
     "_float_vector2",
   };
-  // a conversion names both its types, convert_color4_color3, so every type suffix comes off
+  // A conversion names both its types, as in convert_color4_color3, so every type suffix comes off.
   for (bool stripped = true; stripped;) {
     stripped = false;
     for (const char *type : types) {
@@ -127,7 +128,7 @@ std::string Kind(HdMaterialNode const &node)
   return id;
 }
 
-/// the node feeding `input` on `node` and which of its outputs feeds it
+/// Returns the node that feeds `input` on `node`, and which of its outputs feeds it.
 HdMaterialNode const *Upstream(HdMaterialNetwork const &network, HdMaterialNode const &node, TfToken const &input,
                                TfToken *output = nullptr)
 {
@@ -175,13 +176,13 @@ GfVec2f Vec2Param(HdMaterialNode const &node, TfToken const &name, GfVec2f fallb
   return fallback;
 }
 
-/// the image nodes a color or scalar can come straight from
+/// Returns whether a node kind is an image node that a color or scalar can come straight from.
 bool IsImage(std::string const &kind)
 {
   return kind == "image" || kind == "tiledimage" || kind == "hextiledimage" || kind == "UsdUVTexture";
 }
 
-/// how a materialx color space stores its values, unknown for an input nothing tags
+/// How a MaterialX color space stores its values, or unknown for an input that nothing tags.
 enum class Encoding
 {
   unknown,
@@ -189,13 +190,13 @@ enum class Encoding
   linear,
 };
 
-/// the color space materialx tags `input` with, hydra hands it over as a parameter named colorSpace:input
+/// Returns the color space that MaterialX tags `input` with. Hydra hands it over as a parameter named colorSpace:input.
 std::string ColorSpace(HdMaterialNode const &node, TfToken const &input)
 {
   return StringParam(node, TfToken("colorSpace:" + input.GetString()), std::string());
 }
 
-/// whether a color space keeps linear values or ones under a transfer curve
+/// Returns whether a color space keeps linear values or values under a transfer curve.
 Encoding ColorEncoding(std::string const &space)
 {
   if (space.empty()) return Encoding::unknown;
@@ -203,7 +204,8 @@ Encoding ColorEncoding(std::string const &space)
   return Encoding::srgb;
 }
 
-/// how an image's file is encoded, materialx only color manages images giving color3 or color4, a float image reads as it is
+/// Returns how an image's file is encoded. MaterialX only color manages images that give color3 or color4, so a float
+/// image reads as it is.
 Encoding ImageEncoding(HdMaterialNode const &image)
 {
   static const TfToken kFile("file");
@@ -212,7 +214,8 @@ Encoding ImageEncoding(HdMaterialNode const &image)
   return ColorEncoding(ColorSpace(image, kFile));
 }
 
-/// the nodes that only reshape the value running through their `in`, followed upstream to reach a texture
+/// Returns whether a node kind only reshapes the value running through its `in`. Such nodes are followed upstream to
+/// reach a texture.
 bool IsPassThrough(std::string const &kind)
 {
   static const char *kinds[] = {
@@ -239,7 +242,7 @@ bool IsPassThrough(std::string const &kind)
   return false;
 }
 
-/// how many times an image node repeats across the uvs, through a place2d or texcoord scale feeding it
+/// Returns how many times an image node repeats across the UVs, through a place2d or texcoord scale that feeds it.
 GfVec2f ImageTiling(HdMaterialNetwork const &network, HdMaterialNode const &image)
 {
   static const TfToken kUvTiling("uvtiling"), kTiling("tiling"), kTexcoord("texcoord"), kScale("scale"), kIn("in");
@@ -248,7 +251,7 @@ GfVec2f ImageTiling(HdMaterialNetwork const &network, HdMaterialNode const &imag
   if (kind == "tiledimage") tiling = Vec2Param(image, kUvTiling, GfVec2f(1.0f));
   if (kind == "hextiledimage") tiling = Vec2Param(image, kTiling, GfVec2f(1.0f));
 
-  // a place2d scales the uvs down, so its scale divides the repeat
+  // A place2d scales the UVs down, so its scale divides the repeat.
   if (HdMaterialNode const *coord = Upstream(network, image, kTexcoord)) {
     if (Kind(*coord) == "place2d") {
       const GfVec2f s = Vec2Param(*coord, kScale, GfVec2f(1.0f));
@@ -258,7 +261,7 @@ GfVec2f ImageTiling(HdMaterialNetwork const &network, HdMaterialNode const &imag
   return tiling;
 }
 
-/// returns how many quarter turns a place2d rotates the image by, or zero when the angle is not a whole quarter
+/// Returns how many quarter turns a place2d rotates the image by, or zero when the angle is not a whole quarter.
 int ImageQuarterTurns(HdMaterialNetwork const &network,
                       HdMaterialNode const &image)
 {
@@ -276,7 +279,8 @@ int ImageQuarterTurns(HdMaterialNetwork const &network,
   return ((int(nearest) % 4) + 4) % 4;
 }
 
-/// the linear color of a glowing body at `kelvin`, the planckian locus fit materialx's own blackbody node uses
+/// Returns the linear color of a glowing body at `kelvin`, using the Planckian locus fit that MaterialX's own blackbody
+/// node uses.
 GfVec3f Blackbody(float kelvin)
 {
   const float temperature = std::clamp(kelvin, 1667.0f, 25000.0f);
@@ -295,7 +299,7 @@ GfVec3f Blackbody(float kelvin)
                  std::max(0.0557f * x - 0.2040f * y + 1.0570f * z, 0.0f));
 }
 
-/// walks one materialx surface's graph down to the handful of numbers and maps akari shades with
+/// Walks one MaterialX surface's graph down to the handful of numbers and maps that Akari shades with.
 struct Folder
 {
   HdMaterialNetwork const &network;
@@ -304,6 +308,8 @@ struct Folder
   GfVec3f diffuse = GfVec3f(0.0f);
   float diffuseWeight = 0.0f;
   GfVec3f dielectric = GfVec3f(0.0f);
+  /// Whether the surface names how much it reflects, so even nothing at all is what it means.
+  bool namesSpecular = false;
   GfVec3f metal = GfVec3f(0.0f);
   float metalWeight = 0.0f;
   float roughness = 0.0f, roughnessWeight = 0.0f;
@@ -311,37 +317,38 @@ struct Folder
   GfVec3f transmitTint = GfVec3f(0.0f);
   GfVec3f emission = GfVec3f(0.0f);
 
-  /// above zero while folding the smaller side of a mix, which lends its numbers but none of its maps
+  /// Above zero while folding the smaller side of a mix, which lends its numbers but none of its maps.
   int quiet = 0;
 
-  /// the count is above zero while a mix side folds without its bump
+  /// The count is above zero while a mix side folds without its bump.
   int bumpQuiet = 0;
 
-  /// the count is above zero while a quiet mix side still binds its bump
+  /// The count is above zero while a quiet mix side still binds its bump.
   int bumpLoud = 0;
 
-  /// set when a diffuse lobe binds the color map, which holds only that lobe's color and none of a metal's
+  /// Set when a diffuse lobe binds the color map, which holds only that lobe's color and none of a metal's.
   bool diffuseMap = false;
 
-  /// set when a mask reads position, normal or texcoord, where it lands depends on the shape and no average stands for it
+  /// Set when a mask reads position, normal or texcoord. Where such a mask lands depends on the shape, and no average
+  /// stands for it.
   bool spatial = false;
 
-  /// the object space points of the mesh the surface is bound to, a mask reading position averages over them
+  /// The object space points of the mesh that the surface is bound to. A mask that reads position averages over them.
   VtVec3fArray const *points = nullptr;
 
-  /// the mean each mask reading position took over `points`, in the order the graph met them
+  /// The mean that each mask reading position took over `points`, in the order the graph met them.
   std::vector<float> spatialMeans;
 
-  /// set when a mask reads position in world space, which the object space points can't stand for
+  /// Set when a mask reads position in world space, which the object space points can't stand for.
   bool worldPosition = false;
 
-  /// the index of what lies over a lobe, a metal under a coat reflects against the coat rather than air
+  /// The index of what lies over a lobe. A metal under a coat reflects against the coat rather than air.
   float medium = 1.0f;
 
-  /// what the shading's coat lobe reflects facing the eye, the dielectric it draws every coat as
+  /// What the shading's coat lobe reflects facing the eye, which is the dielectric it draws every coat as.
   static constexpr float shadedCoat = 0.04f;
 
-  /// a vector input's value at the object space point `p`, position reads the point itself
+  /// Returns a vector input's value at the object space point `p`. A position node reads the point itself.
   GfVec3f VectorAt(HdMaterialNode const &node, TfToken const &input, GfVec3f fallback, GfVec3f const &p, int depth)
   {
     static const TfToken kIn1("in1"), kIn2("in2"), kValue("value"), kSpace("space");
@@ -365,7 +372,8 @@ struct Folder
     return fallback;
   }
 
-  /// what a mask reading position averages to over the bound mesh's points, a few thousand of them at most
+  /// Returns what a mask that reads position averages to over the bound mesh's points, using a few thousand of them at
+  /// most.
   float SpatialMean(HdMaterialNode const &node, TfToken const &input, int depth)
   {
     const size_t count = points->size();
@@ -378,14 +386,15 @@ struct Folder
       sum += Saturate(MaskMean(node, input, 0.0f, depth, &(*points)[i]));
     }
 
-    // in eighths, so meshes that come out alike share one atlas cell and a material makes at most nine
+    // Round to eighths, so meshes that come out alike share one atlas cell and a material makes at most nine.
     const float mean = worldPosition ? 0.0f : std::round(float(sum / double(taken)) * 8.0f) / 8.0f;
     spatialMeans.push_back(mean);
     return mean;
   }
 
-  /// what a mask averages to over the surface, noise at its middle, an image at its mean, position marks the mask spatial
-  /// given a point `at` it is the mask there instead, with noise still at its middle
+  /// Returns what a mask averages to over the surface, with noise at its middle and an image at its mean. Position
+  /// marks the mask as spatial. Given a point `at`, it returns the mask at that point instead, with noise still at its
+  /// middle.
   float MaskMean(HdMaterialNode const &node, TfToken const &input, float fallback, int depth, GfVec3f const *at = nullptr)
   {
     static const TfToken kIn("in"), kIn1("in1"), kIn2("in2"), kMask("mask"), kFile("file"), kFg("fg"), kBg("bg"),
@@ -399,7 +408,7 @@ struct Folder
     const std::string kind = Kind(*up);
     auto in = [&](TfToken const &name, float value) { return MaskMean(*up, name, value, depth + 1, at); };
 
-    // one component of a vector at the point
+    // Read one component of a vector at the point.
     if (at && kind == "extract") {
       int index = 0;
       if (VtValue const *v = Param(*up, kIndex); v && v->IsHolding<int>()) index = std::clamp(v->UncheckedGet<int>(), 0, 2);
@@ -426,7 +435,7 @@ struct Folder
     if (kind == "remap" || kind == "range") {
       const float inLow = First(*up, "inlow", 0.0f), inHigh = First(*up, "inhigh", 1.0f);
       const float outLow = First(*up, "outlow", 0.0f), outHigh = First(*up, "outhigh", 1.0f);
-      // a range's gamma is left out, masks are mostly black and white where a gamma barely moves the mean
+      // A range's gamma is left out, since masks are mostly black and white, where a gamma barely moves the mean.
       const float t = (in(kIn, 0.0f) - inLow) / (std::abs(inHigh - inLow) > eps ? inHigh - inLow : 1.0f);
       return outLow + t * (outHigh - outLow);
     }
@@ -449,7 +458,7 @@ struct Folder
     return 0.5f;
   }
 
-  /// a texture bound to a channel, its repeat taken from whichever channel bound one first
+  /// Binds a texture to a channel. Its repeat is taken from whichever channel bound one first.
   void Bind(std::string &slot, HdMaterialNode const &image, TfToken const &file)
   {
     if (quiet > 0 || !slot.empty()) return;
@@ -458,7 +467,8 @@ struct Folder
     if (!textures.hasAny) textures.uvScale = ImageTiling(network, image);
     textures.hasAny = true;
 
-    // a map bakes in the color space its graph tags it with, a color map is srgb and a normal map raw unless told otherwise
+    // A map bakes in the color space that its graph tags it with. A color map is sRGB and a normal map is raw unless
+    // told otherwise.
     if (&slot == &textures.colorPath) {
       textures.sources.colorLinear = ImageEncoding(image) == Encoding::linear;
       textures.sources.colorAcesCg = HdAkariHasAp1Primaries(ColorSpace(image, file));
@@ -466,7 +476,8 @@ struct Folder
     if (&slot == &textures.normalPath) textures.sources.normalSRGB = ImageEncoding(image) == Encoding::srgb;
   }
 
-  /// the color an input takes, following color corrects and multiplies upstream to a texture bound as `slot`
+  /// Returns the color that an input takes, following color corrects and multiplies upstream to a texture bound as
+  /// `slot`.
   GfVec3f Color(HdMaterialNode const &node, TfToken const &input, GfVec3f fallback, std::string *slot, int depth = 0)
   {
     static const TfToken kIn("in"), kIn1("in1"), kIn2("in2"), kFile("file"), kGain("gain"), kValue("value"),
@@ -478,7 +489,7 @@ struct Folder
         fallback = GfVec3f(c[0], c[1], c[2]);
       } else if (v->IsHolding<float>()) fallback = GfVec3f(v->UncheckedGet<float>());
 
-      // a constant given in acescg turns to the rec.709 primaries akari shades in
+      // A constant given in ACEScg is converted to the Rec.709 primaries that Akari shades in.
       if (HdAkariHasAp1Primaries(ColorSpace(node, input))) fallback = HdAkariAcesCgToRec709(fallback);
     }
 
@@ -486,8 +497,8 @@ struct Folder
     if (!up) return fallback;
     const std::string kind = Kind(*up);
 
-    // a texture carries the color itself, the constant only stands in where the atlas has none
-    // a texture left unbound, the quiet side of a mix or a second map, reads as its mean color
+    // A texture carries the color itself, and the constant only stands in where the atlas has none. A texture that is
+    // left unbound, such as the quiet side of a mix or a second map, reads as its mean color.
     if (IsImage(kind)) {
       const std::string path = AssetParam(*up, kFile);
       if (slot) Bind(*slot, *up, kFile);
@@ -512,7 +523,7 @@ struct Folder
       cc.colorPivot = number("contrastpivot", 0.5f);
       cc.colorExposure = number("exposure", 0.0f);
 
-      // a corrected texture bakes corrected, a corrected constant is corrected here
+      // A corrected texture bakes corrected, and a corrected constant is corrected here.
       const bool unbound = slot && slot->empty();
       GfVec3f inner = Color(*up, kIn, fallback, slot, depth + 1);
       if (unbound && !slot->empty() && slot == &textures.colorPath && !textures.sources.colorCorrect) {
@@ -542,7 +553,8 @@ struct Folder
     return fallback;
   }
 
-  /// the scalar an input takes, its constant or what a roughness or constant node upstream gives, `fallback` past a texture
+  /// Returns the scalar that an input takes: its constant, or what a roughness or constant node upstream gives, or
+  /// `fallback` past a texture.
   float Scalar(HdMaterialNode const &node, TfToken const &input, float fallback, int depth = 0)
   {
     static const TfToken kRoughness("roughness"), kValue("value"), kIn1("in1"), kIn2("in2");
@@ -561,12 +573,12 @@ struct Folder
     return fallback;
   }
 
-  /// a normal map or a bump's height feeding a lobe's normal, taken for the whole surface
+  /// Takes a normal map or a bump's height that feeds a lobe's normal, for the whole surface.
   void Normal(HdMaterialNode const &node)
   {
     if (bumpQuiet > 0) return;
 
-    // lets the reflecting side of a mix bind its bump even when it is the quiet side
+    // Let the reflecting side of a mix bind its bump even when it is the quiet side.
     const int wasQuiet = quiet;
     if (bumpLoud > 0) quiet = 0;
     NormalOf(node);
@@ -576,7 +588,9 @@ struct Folder
   void NormalOf(HdMaterialNode const &node)
   {
     static const TfToken kNormal("normal"), kIn("in"), kFile("file"), kHeight("height"), kScale("scale");
+    static const TfToken kGeometryNormal("geometry_normal");
     HdMaterialNode const *up = Upstream(network, node, kNormal);
+    if (!up) up = Upstream(network, node, kGeometryNormal);
     for (int i = 0; up && i < 4; ++i) {
       const std::string kind = Kind(*up);
       if (kind == "normalmap") {
@@ -597,10 +611,11 @@ struct Folder
     }
   }
 
-  // how steeply a bump of scale one tilts per texel of height change, matched by eye against the renderman frames
+  // How steeply a bump of scale one tilts per texel of height change, matched by eye against reference frames.
   static constexpr float bumpSlope = 8.0f;
 
-  /// follows a height through arithmetic and channel splits to the first image it reads, baked as the normal map at `slope`
+  /// Follows a height through arithmetic and channel splits to the first image it reads, which is baked as the normal
+  /// map at `slope`.
   void Height(HdMaterialNetwork const &graph, HdMaterialNode const &node, TfToken const &input, float slope)
   {
     static const TfToken kIn("in"), kIn1("in1"), kIn2("in2"), kFile("file");
@@ -613,7 +628,7 @@ struct Folder
         if (path.empty()) return;
         GfVec2f tiling = ImageTiling(graph, *up);
 
-        // the atlas repeats every map of a surface alike, so a height tiled its own way is left out
+        // The atlas repeats every map of a surface alike, so a height tiled its own way is left out.
         if (textures.hasAny && !GfIsClose(tiling, textures.uvScale, 1e-3)) return;
         textures.normalPath = path;
         textures.sources.normalHeight = slope;
@@ -632,19 +647,30 @@ struct Folder
     }
   }
 
-  /// a clear coat over a metal base, which akari shades as a lobe of its own over the base
+  /// A clear coat over a metal base, which Akari shades as a lobe of its own over the base.
   bool coated = false;
   float coatRoughness = 0.0f;
 
-  /// metal flakes tilt the base under the coat, each catching the light on its own
+  /// The color a cloth's fibers light up in at its edges, and how far in from them.
+  GfVec3f fuzz = GfVec3f(0.0f);
+  float fuzzRoughness = 0.5f;
+
+  void Fuzz(GfVec3f const &color, float roughness)
+  {
+    if (Brightness(color) > Brightness(fuzz)) fuzzRoughness = roughness;
+    fuzz += color;
+  }
+
+  /// Metal flakes tilt the base under the coat, each catching the light on its own.
   bool flakes = false;
 
-  /// the thin film over the lobe that reflects the most, its thickness in nanometers and index, and that lobe's weight
+  /// The thin film over the lobe that reflects the most, with its thickness in nanometers and index, and that lobe's
+  /// weight.
   float filmThickness = 0.0f;
   float filmIor = 1.5f;
   float filmWeight = 0.0f;
 
-  /// keeps a lobe's thin film when that lobe outweighs the one whose film is kept
+  /// Keeps a lobe's thin film when that lobe outweighs the one whose film is kept.
   void Film(HdMaterialNode const &node, float lobe)
   {
     static const TfToken kThickness("thinfilm_thickness"), kFilmIor("thinfilm_ior");
@@ -658,7 +684,7 @@ struct Folder
     filmWeight = lobe;
   }
 
-  /// whether a bsdf graph holds a metal lobe anywhere in it
+  /// Returns whether a BSDF graph holds a metal lobe anywhere in it.
   bool HasMetal(HdMaterialNode const &node, int depth = 0) const
   {
     static const TfToken kTop("top"), kBase("base"), kFg("fg"), kBg("bg"), kIn1("in1"), kIn2("in2");
@@ -671,7 +697,7 @@ struct Folder
     return false;
   }
 
-  /// whether anything upstream of `node` is a flake pattern
+  /// Returns whether anything upstream of `node` is a flake pattern.
   bool HasFlakes(HdMaterialNode const &node, int depth = 0) const
   {
     if (depth > maxDepth) return false;
@@ -685,14 +711,14 @@ struct Folder
     return false;
   }
 
-  /// a roughness as akari shades it, a map read at its mean, for a lobe whose maps the atlas can't carry
+  /// Returns a roughness as Akari shades it, with a map read at its mean, for a lobe whose maps the atlas can't carry.
   float MeanLobeRoughness(HdMaterialNode const &lobe)
   {
     static const TfToken kRoughness("roughness"), kIn("in"), kFile("file");
     HdMaterialNode const *up = Upstream(network, lobe, kRoughness);
     bool squared = false;
 
-    // the ranges and clamps between the lobe and the image, applied to the image's mean from the image out
+    // The ranges and clamps between the lobe and the image, applied to the image's mean from the image outward.
     std::vector<GfVec4f> steps;
     for (int i = 0; up && i < 8; ++i) {
       const std::string kind = Kind(*up);
@@ -727,7 +753,8 @@ struct Folder
     return LobeRoughness(lobe);
   }
 
-  /// a lobe's roughness as akari shades it, a materialx bsdf takes alpha and only a roughness node squares a roughness into one
+  /// Returns a lobe's roughness as Akari shades it. A MaterialX BSDF takes alpha, and only a roughness node squares a
+  /// roughness into one.
   float LobeRoughness(HdMaterialNode const &lobe)
   {
     static const TfToken kRoughness("roughness");
@@ -745,7 +772,7 @@ struct Folder
     roughnessWeight += weight;
   }
 
-  /// the roughness map of the lobe reflecting the most, akari keeps one roughness for the whole surface
+  /// The roughness map of the lobe that reflects the most, since Akari keeps one roughness for the whole surface.
   std::string roughnessMap;
   int roughnessChannel = 0;
   float roughnessMapWeight = 0.0f;
@@ -754,7 +781,7 @@ struct Folder
   bool roughnessAlpha = false;
   bool roughnessSRGB = false;
 
-  /// an input's first component, whether it holds a float or a vector
+  /// Returns an input's first component, whether it holds a float or a vector.
   float First(HdMaterialNode const &node, const char *name, float fallback) const
   {
     VtValue const *v = Param(node, TfToken(name));
@@ -766,17 +793,19 @@ struct Folder
     return fallback;
   }
 
-  /// follows a lobe's roughness through a roughness node and channel splits to the image it reads, noting it at `weight`
-  void RoughnessMap(HdMaterialNode const &lobe, float weight)
+  /// Follows a lobe's roughness through a roughness node and channel splits to the image it reads, and notes it at
+  /// `weight`. A lobe takes an alpha, and a whole surface takes the roughness itself.
+  void RoughnessMap(HdMaterialNode const &lobe, float weight, TfToken const &input = TfToken("roughness"),
+                    bool isAlpha = true)
   {
     static const TfToken kRoughness("roughness"), kIn("in"), kIndex("index"), kFile("file"), kOutg("outg"), kOutb("outb"),
       kOuta("outa"), kOuty("outy"), kOutz("outz"), kOutw("outw");
     if (weight <= roughnessMapWeight) return;
     TfToken output;
-    HdMaterialNode const *up = Upstream(network, lobe, kRoughness, &output);
+    HdMaterialNode const *up = Upstream(network, lobe, input, &output);
     int channel = 0;
 
-    // the ranges and clamps met on the way, from the lobe back toward the image
+    // The ranges and clamps met on the way, from the lobe back toward the image.
     std::vector<GfVec4f> steps;
     bool squared = false;
     for (int i = 0; up && i < 8; ++i) {
@@ -785,13 +814,13 @@ struct Folder
         const std::string path = AssetParam(*up, kFile);
         if (path.empty()) return;
         roughnessMap = path;
-        roughnessAlpha = !squared;
+        roughnessAlpha = isAlpha && !squared;
         roughnessSRGB = ImageEncoding(*up) == Encoding::srgb;
         roughnessChannel = channel;
         roughnessMapWeight = weight;
         roughnessTiling = ImageTiling(network, *up);
 
-        // composed from the image out, each step a scale and offset with its own clamp
+        // Composed from the image outward, with each step a scale and offset with its own clamp.
         GfVec4f remap(1.0f, 0.0f, 0.0f, 1.0f);
         for (auto step = steps.rbegin(); step != steps.rend(); ++step) {
           const float scale = (*step)[0], offset = (*step)[1];
@@ -821,7 +850,7 @@ struct Folder
         continue;
       }
 
-      // a split hands on one channel, the output it feeds through names which
+      // A split hands on one channel, and the output it feeds through names which one.
       if (kind == "separate3" || kind == "separate4" || kind == "separate2") {
         channel = output == kOutg || output == kOuty ? 1 : output == kOutb || output == kOutz ? 2
                 : output == kOuta || output == kOutw ? 3 : 0;
@@ -834,7 +863,7 @@ struct Folder
     }
   }
 
-  /// adds a bsdf's lobes at `weight`, giving back how much it reflects so a layer knows what passes under it
+  /// Adds a BSDF's lobes at `weight` and returns how much it reflects, so a layer knows what passes under it.
   float Bsdf(HdMaterialNode const &node, float weight, int depth = 0)
   {
     static const TfToken kWeight("weight"), kColor("color"), kTint("tint"), kIor("ior"), kRoughness("roughness"),
@@ -855,12 +884,11 @@ struct Folder
       return 0.0f;
     }
 
-    // sheen is a thin fuzz over what's under it, it lightens the diffuse at grazing angles more than it reflects
+    // Sheen is a thin fuzz over what's under it. The shading draws it as a lobe of its own and takes its light off the
+    // rest, so the layers under it keep their whole share here.
     if (kind == "sheen_bsdf") {
-      const float fuzz = 0.1f * w;
-      diffuse += Color(node, kColor, GfVec3f(1.0f), nullptr) * fuzz;
-      diffuseWeight += fuzz;
-      return fuzz;
+      Fuzz(Color(node, kColor, GfVec3f(1.0f), nullptr) * w, Scalar(node, TfToken("roughness"), 0.3f));
+      return 0.0f;
     }
 
     if (kind == "dielectric_bsdf") {
@@ -882,7 +910,7 @@ struct Folder
       Roughness(r, lobe);
       RoughnessMap(node, lobe);
 
-      // glass draws in its own pass, only an opaque surface's reflection carries a film
+      // Glass draws in its own pass, so only an opaque surface's reflection carries a film.
       if (mode.find('T') == std::string::npos) Film(node, reflected);
       return reflected;
     }
@@ -892,8 +920,8 @@ struct Folder
       const GfVec3f k = Color(node, kExtinction, GfVec3f(3.424f, 2.346f, 1.770f), nullptr);
       GfVec3f f0 = ConductorReflectance(n / medium, k / medium);
 
-      // under a coat the metal reflects against the coat, light bounces between them, and the shading's own coat lobe
-      // reflects a fixed few percent, so the base carries the rest of what both layers send back facing the eye
+      // Under a coat, the metal reflects against the coat, light bounces between them, and the shading's own coat lobe
+      // reflects a fixed few percent, so the base carries the rest of what both layers send back facing the eye.
       if (medium > 1.0f) {
         const float rc = DielectricReflectance(medium);
         for (int c = 0; c < 3; ++c) {
@@ -920,7 +948,7 @@ struct Folder
         transmitTint += GfVec3f(1.0f) * w;
       }
 
-      // a schlick lobe brighter than any dielectric is standing in for a metal
+      // A Schlick lobe brighter than any dielectric is standing in for a metal.
       if (Brightness(f0) > 0.25f) {
         metal += f0 * w;
         metalWeight += w;
@@ -933,12 +961,12 @@ struct Folder
       return Brightness(f0) > 0.25f ? w : Brightness(f0) * w;
     }
 
-    // the top lobe takes what it reflects off the light reaching the base
+    // The top lobe takes what it reflects off the light that reaches the base.
     if (kind == "layer_bsdf" || kind == "layer") {
       HdMaterialNode const *top = Upstream(network, node, kTop);
       HdMaterialNode const *base = Upstream(network, node, kBase);
 
-      // a dielectric over a metal is a clear coat, shaded as its own lobe so the base keeps its own roughness under it
+      // A dielectric over a metal is a clear coat, shaded as its own lobe so the base keeps its own roughness under it.
       if (top && base && quiet == 0 && !coated && Kind(*top) == "dielectric_bsdf"
           && StringParam(*top, kScatterMode, "R").find('T') == std::string::npos && HasMetal(*base))
       {
@@ -950,7 +978,8 @@ struct Folder
         Bsdf(*base, weight, depth + 1);
         medium = outside;
 
-        // a coated surface's film is the coat's, the one its coat lobe shades, a film on the metal under it is left out
+        // A coated surface's film is the coat's, which is the one its coat lobe shades. A film on the metal under it is
+        // left out.
         filmThickness = 0.0f;
         filmWeight = 0.0f;
         Film(*top, std::numeric_limits<float>::max());
@@ -961,17 +990,18 @@ struct Folder
       return reflected;
     }
 
-    // an image mask is a decal, its two sides bake into the color map as the colors it picks between
+    // An image mask is a decal, and its two sides bake into the color map as the colors it picks between.
     if ((kind == "mix_bsdf" || kind == "mix") && MaskedMix(node, weight, depth)) return mixReflected;
 
-    // a procedural mask splits the surface by how much of it the mask covers on average, the larger side binds the maps
-    // a mask driven by position, dirt gathered low on a body, has no average worth trusting, so the base it lies on stands alone
+    // A procedural mask splits the surface by how much of it the mask covers on average, and the larger side binds the
+    // maps. A mask driven by position, like dirt gathered low on a body, has no average worth trusting, so the base it
+    // lies on stands alone.
     if (kind == "mix_bsdf" || kind == "mix") {
       const bool wasSpatial = spatial;
       spatial = false;
       float m = Saturate(MaskMean(node, kMix, 0.0f, depth + 1));
       if (spatial) {
-        // the mesh's own points say how much of it the mask covers, without them the base stands alone
+        // The mesh's own points say how much of it the mask covers. Without them, the base stands alone.
         m = points ? SpatialMean(node, kMix, depth + 1) : 0.0f;
         if (!points) spatialMeans.push_back(-1.0f);
       }
@@ -982,7 +1012,7 @@ struct Folder
       HdMaterialNode const *minor = m >= 0.5f ? bg : fg;
       const float majorWeight = m >= 0.5f ? m : 1.0f - m;
 
-      // keeps the bump of a metal side since its mirror is what shows the bump
+      // Keep the bump of a metal side, since its mirror is what shows the bump.
       const bool metalMinor = major && minor && HasMetal(*minor) && !HasMetal(*major);
       float reflected = 0.0f;
       if (major) {
@@ -1014,13 +1044,15 @@ struct Folder
     return 0.0f;
   }
 
-  /// follows a mix's mask through channel splits to the image it reads, false for a procedural mask
-  bool MaskImage(HdMaterialNode const &node, std::string &path, int &channel, GfVec2f &tiling, bool &srgb) const
+  /// Follows a mix's mask, or another input that takes one number, through channel splits to the image it reads. Returns
+  /// false for a procedural mask.
+  bool MaskImage(HdMaterialNode const &node, std::string &path, int &channel, GfVec2f &tiling, bool &srgb,
+                 TfToken const &input = TfToken("mix")) const
   {
-    static const TfToken kMix("mix"), kIn("in"), kIndex("index"), kFile("file"), kOutg("outg"), kOutb("outb"),
+    static const TfToken kIn("in"), kIndex("index"), kFile("file"), kOutg("outg"), kOutb("outb"),
       kOuta("outa"), kOuty("outy"), kOutz("outz"), kOutw("outw");
     TfToken output;
-    HdMaterialNode const *up = Upstream(network, node, kMix, &output);
+    HdMaterialNode const *up = Upstream(network, node, input, &output);
     channel = 0;
     for (int i = 0; up && i < 8; ++i) {
       const std::string kind = Kind(*up);
@@ -1045,7 +1077,8 @@ struct Folder
 
   float mixReflected = 0.0f;
 
-  /// bakes an image masked mix as the mask blending the background's color toward the foreground's, the rest split evenly
+  /// Bakes an image masked mix as the mask blending the background's color toward the foreground's, with the rest split
+  /// evenly.
   bool MaskedMix(HdMaterialNode const &node, float weight, int depth)
   {
     static const TfToken kFg("fg"), kBg("bg"), kFile("file");
@@ -1058,14 +1091,14 @@ struct Folder
     HdMaterialNode const *bg = Upstream(network, node, kBg);
     if (!fg || !bg) return false;
 
-    // each side folded alone gives the color it shows where the mask picks it
+    // Each side folded alone gives the color it shows where the mask picks it.
     HdAkariMaterialTextures scratchFg = textures, scratchBg = textures;
     Folder fgFold{network, scratchFg}, bgFold{network, scratchBg};
     fgFold.Bsdf(*fg, 1.0f, depth + 1);
     bgFold.Bsdf(*bg, 1.0f, depth + 1);
     const HdAkariSurfaceLook fgLook = fgFold.Look(1.0f), bgLook = bgFold.Look(1.0f);
 
-    // a decal colored by the very image that masks it keeps that image's color over the foreground's
+    // A decal colored by the very image that masks it keeps that image's color over the foreground's.
     textures.colorPath = path;
     textures.sources.colorMask = channel;
     textures.sources.colorLow = bgLook.color;
@@ -1075,7 +1108,7 @@ struct Folder
     if (!textures.hasAny) textures.uvScale = tiling;
     textures.hasAny = true;
 
-    // a metal decal on a dielectric, or a dielectric one on metal, takes its metalness from the mask too
+    // A metal decal on a dielectric, or a dielectric one on metal, takes its metalness from the mask too.
     if (textures.metallicPath.empty() && std::abs(fgLook.metallic - bgLook.metallic) > 0.5f) {
       textures.metallicPath = path;
       textures.sources.metallic = channel;
@@ -1083,13 +1116,13 @@ struct Folder
       textures.sources.metallicSRGB = srgb;
     }
 
-    // the scalars average the two sides, the color slot already holds the mask so neither side binds over it
+    // The scalars average the two sides, and the color slot already holds the mask, so neither side binds over it.
     mixReflected = Bsdf(*fg, weight * 0.5f, depth + 1);
     mixReflected += Bsdf(*bg, weight * 0.5f, depth + 1);
     return true;
   }
 
-  /// what the surface gives out, a uniform edf's color
+  /// Records what the surface gives out, which is a uniform EDF's color.
   void Edf(HdMaterialNode const &node)
   {
     static const TfToken kColor("color"), kIn1("in1"), kIn2("in2"), kTemperature("temperature");
@@ -1104,7 +1137,26 @@ struct Folder
     }
   }
 
-  /// the inputs of a standard surface or openpbr surface, folded the same way as a hand built graph
+  /// Binds the image that a whole surface takes its metalness from.
+  void MetalMap(HdMaterialNode const &node, TfToken const &input)
+  {
+    std::string path;
+    int channel = 0;
+    GfVec2f tiling(1.0f);
+    bool srgb = false;
+    if (quiet > 0 || !textures.metallicPath.empty() || !MaskImage(node, path, channel, tiling, srgb, input)) return;
+
+    // the atlas repeats every map of a surface alike
+    if (textures.hasAny && !GfIsClose(tiling, textures.uvScale, 1e-3)) return;
+
+    textures.metallicPath = path;
+    textures.sources.metallic = channel;
+    textures.sources.metallicSRGB = srgb;
+    if (!textures.hasAny) textures.uvScale = tiling;
+    textures.hasAny = true;
+  }
+
+  /// Folds the inputs of a standard surface or OpenPBR surface the same way as a hand built graph.
   void Uber(HdMaterialNode const &node, bool openpbr)
   {
     auto t = [openpbr](const char *standard, const char *pbr) { return TfToken(openpbr ? pbr : standard); };
@@ -1122,19 +1174,25 @@ struct Folder
     diffuse += color * (base * (1.0f - metalness));
     diffuseWeight += 1.0f - metalness;
     dielectric += GfVec3f(DielectricReflectance(ior) * specular + 0.04f * coat);
+    namesSpecular = true;
     transmit += transmission * (1.0f - metalness);
     transmitTint += Color(node, t("transmission_color", "transmission_color"), GfVec3f(1.0f), nullptr)
                   * (transmission * (1.0f - metalness));
     Roughness(r, 1.0f);
+    RoughnessMap(node, 1.0f, TfToken("specular_roughness"), false);
+    MetalMap(node, t("metalness", "base_metalness"));
+    Fuzz(Color(node, t("sheen_color", "fuzz_color"), GfVec3f(1.0f), nullptr)
+           * Saturate(Scalar(node, t("sheen", "fuzz_weight"), 0.0f)),
+         Scalar(node, t("sheen_roughness", "fuzz_roughness"), openpbr ? 0.5f : 0.3f));
 
     const float glow = Scalar(node, t("emission", "emission_luminance"), 0.0f);
     const GfVec3f glowColor = Color(node, t("emission_color", "emission_color"), GfVec3f(1.0f), &textures.emissivePath);
 
-    // openpbr gives its glow in nits, a thousand of them about as bright as a lit white wall
+    // OpenPBR gives its glow in nits, and a thousand of them is about as bright as a lit white wall.
     emission += glowColor * (openpbr ? glow / 1000.0f : glow);
     Normal(node);
 
-    // standard surface gives its film in nanometers, openpbr in micrometers behind a weight
+    // Standard surface gives its film in nanometers, and OpenPBR gives it in micrometers behind a weight.
     const float film = openpbr ? (Scalar(node, TfToken("thin_film_weight"), 0.0f) > 0.0f
                                     ? Scalar(node, TfToken("thin_film_thickness"), 0.5f) * 1000.0f
                                     : 0.0f)
@@ -1146,7 +1204,7 @@ struct Folder
     }
   }
 
-  /// whether a metal shares the surface with a diffuse lobe that owns the color map
+  /// Returns whether a metal shares the surface with a diffuse lobe that owns the color map.
   bool MetalAside() const
   {
     return diffuseMap && !textures.colorPath.empty() && metalWeight > eps;
@@ -1156,30 +1214,32 @@ struct Folder
   {
     HdAkariSurfaceLook look;
     const float t = Saturate(transmit);
-    // metal and diffuse split by how much each reflects, not by their weights, so a dark diffuse under a bright metal
-    // keeps both its dim diffuse and the metal's facing reflectance once they share one base color
+    // Metal and diffuse split by how much each reflects, not by their weights, so a dark diffuse under a bright metal
+    // keeps both its dim diffuse and the metal's facing reflectance once they share one base color.
     const float total = std::max(metalWeight + diffuseWeight, eps);
     const GfVec3f diffusePart = diffuse / total;
     const GfVec3f metalPart = metal / total;
     const float metalLight = Brightness(metalPart), diffuseLight = Brightness(diffusePart);
     const float metallic = metalWeight > eps ? metalLight / std::max(metalLight + diffuseLight, eps) : 0.0f;
 
-    // a metal beside a diffuse color map can't tint the map, so it reflects through the specular untinted
+    // A metal beside a diffuse color map can't tint the map, so it reflects through the specular untinted.
     const bool aside = MetalAside();
     look.metallic = aside ? 0.0f : Saturate(metallic) * (1.0f - t);
     look.color = Saturate(diffusePart + metalPart);
     if (t > eps) look.color = Saturate(Mix(look.color, transmitTint / std::max(transmit, eps), t));
 
-    // a dielectric reflects at most a quarter facing the eye, the coat and base lobes together stay inside that
-    // a metal set aside adds its own facing reflectance on top and may go past that
-    const GfVec3f facing = dielectric[0] + dielectric[1] + dielectric[2] > eps ? dielectric : GfVec3f(0.04f);
+    // A dielectric reflects at most a quarter facing the eye, and the coat and base lobes together stay inside that. A
+    // metal set aside adds its own facing reflectance on top and may go past that.
+    const bool isKnown = namesSpecular || dielectric[0] + dielectric[1] + dielectric[2] > eps;
+    const GfVec3f facing = isKnown ? dielectric : GfVec3f(0.04f);
     const GfVec3f reflects = aside ? dielectric + metal : facing;
     const float most = aside ? 1.0f : 0.25f;
-    look.specular = GfVec3f(std::clamp(reflects[0], 0.02f, most),
-                            std::clamp(reflects[1], 0.02f, most),
-                            std::clamp(reflects[2], 0.02f, most));
+    const float least = namesSpecular ? 0.0f : 0.02f;
+    look.specular = GfVec3f(std::clamp(reflects[0], least, most),
+                            std::clamp(reflects[1], least, most),
+                            std::clamp(reflects[2], least, most));
 
-    // a surface with only diffuse lobes reflects like chalk
+    // A surface with only diffuse lobes reflects like chalk.
     look.roughness = roughnessWeight > eps ? Saturate(roughness / roughnessWeight) : 0.9f;
     look.opacity = Saturate(opacity) * (1.0f - t);
     look.emissive = emission;
@@ -1187,14 +1247,38 @@ struct Folder
   }
 };
 
+/// Points the opacity at the picture that `input` reads, so torn cloth and leaves are cut out where it is dark. Returns
+/// false when only a number drives it, or when the picture repeats another way than the surface's other maps.
+bool CutsOut(HdMaterialNetwork const &network, HdMaterialNode const &node, TfToken const &input,
+             HdAkariMaterialTextures &textures)
+{
+  static const TfToken kFile("file");
+
+  HdMaterialNode const *image = Upstream(network, node, input);
+  if (!image || !IsImage(Kind(*image))) return false;
+
+  const std::string path = AssetParam(*image, kFile);
+  const GfVec2f tiling = ImageTiling(network, *image);
+  if (path.empty() || (textures.hasAny && !GfIsClose(tiling, textures.uvScale, 1e-3))) return false;
+
+  textures.opacityPath = path;
+  if (!textures.hasAny) textures.uvScale = tiling;
+  textures.hasAny = true;
+  return true;
+}
+
 }  // namespace
 
-bool HdAkariApproximateMtlxSurface(HdMaterialNetwork const &network, HdMaterialNetwork const *displacement,
+bool HdAkariApproximateMtlxSurface(HdMaterialNetwork const &original, HdMaterialNetwork const *originalDisplacement,
                                    HdAkariSurfaceLook &look, HdAkariMaterialTextures &textures,
                                    VtVec3fArray const *points, std::vector<float> *spatialMeans)
 {
+  const HdMaterialNetwork network = HdAkariBakePatterns(original);
+  const HdMaterialNetwork heights = originalDisplacement ? HdAkariBakePatterns(*originalDisplacement) : HdMaterialNetwork();
+  HdMaterialNetwork const *displacement = originalDisplacement ? &heights : nullptr;
+
   static const TfToken kBsdf("bsdf"), kEdf("edf"), kOpacity("opacity"), kGeometryOpacity("geometry_opacity"),
-    kDisplacement("displacement"), kScale("scale");
+    kDisplacement("displacement"), kScale("scale"), kOpacityThreshold("opacityThreshold");
 
   for (HdMaterialNode const &node : network.nodes) {
     if (!TfStringStartsWith(node.identifier.GetString(), "ND_")) continue;
@@ -1207,8 +1291,9 @@ bool HdAkariApproximateMtlxSurface(HdMaterialNetwork const &network, HdMaterialN
     Folder fold{network, textures};
     fold.points = points;
     float opacity = 1.0f;
+    TfToken const &opacityInput = openpbr ? kGeometryOpacity : kOpacity;
 
-    // displacement carries the big shapes, a tire's tread, so its height claims the normal map before any bump
+    // Displacement carries the big shapes, like a tire's tread, so its height claims the normal map before any bump.
     if (displacement) {
       for (HdMaterialNode const &shader : displacement->nodes) {
         if (Kind(shader) != "displacement") continue;
@@ -1218,15 +1303,17 @@ bool HdAkariApproximateMtlxSurface(HdMaterialNetwork const &network, HdMaterialN
     if (surface) {
       if (HdMaterialNode const *bsdf = Upstream(network, node, kBsdf)) fold.Bsdf(*bsdf, 1.0f);
       if (HdMaterialNode const *edf = Upstream(network, node, kEdf)) fold.Edf(*edf);
-      opacity = fold.Scalar(node, kOpacity, 1.0f);
     } else {
       fold.Uber(node, openpbr);
-      opacity = fold.Scalar(node, openpbr ? kGeometryOpacity : kOpacity, 1.0f);
     }
+    const bool isCutOut = CutsOut(network, node, opacityInput, textures);
+    if (!isCutOut) opacity = fold.Scalar(node, opacityInput, 1.0f);
     look = fold.Look(opacity);
+    // at zero nothing is cut, and the surface fades with its map like mist
+    if (isCutOut) look.opacityThreshold = std::max(fold.Scalar(node, kOpacityThreshold, 0.5f), kHdAkariPresence);
     if (spatialMeans) *spatialMeans = fold.spatialMeans;
 
-    // the diffuse map covers only the share its lobe holds once a metal beside it reflects through the specular
+    // The diffuse map covers only the share that its lobe holds once a metal beside it reflects through the specular.
     if (fold.MetalAside()) {
       const float share = Brightness(fold.diffuse);
       if (share > eps && share < 1.0f) {
@@ -1237,15 +1324,20 @@ bool HdAkariApproximateMtlxSurface(HdMaterialNetwork const &network, HdMaterialN
     textures.sources.filmThickness = fold.filmThickness;
     textures.sources.filmIor = fold.filmIor;
 
-    // a coated surface draws with its coat's roughness, the base's rides along in a code the shading reads back
+    // A coated surface draws with its coat's roughness, and the base's roughness rides along in a code that the shading
+    // reads back.
     if (fold.coated) {
       textures.sources.coatCode = HdAkariCoatCode(look.roughness, fold.flakes);
       look.roughness = Saturate(fold.coatRoughness);
       return true;
     }
+    look.fuzz = Saturate(fold.fuzz);
+    look.fuzzSpread = std::max(fold.fuzzRoughness, 0.0f);
+    HdAkariSetFuzz(textures.sources, look.fuzz, look.fuzzSpread);
 
-    // a roughness map only stands for the surface when its lobe carries most of the reflection, a scratched coat over metal does not
-    // the atlas repeats every map of a surface the same number of times, a map tiled its own way would land wrong
+    // A roughness map only stands for the surface when its lobe carries most of the reflection, which a scratched coat
+    // over metal does not. The atlas repeats every map of a surface the same number of times, so a map tiled its own
+    // way would land wrong.
     const bool sameRepeat = !textures.hasAny || GfIsClose(fold.roughnessTiling, textures.uvScale, 1e-3);
     if (!fold.roughnessMap.empty() && sameRepeat && fold.roughnessMapWeight >= 0.5f * fold.roughnessWeight) {
       textures.roughnessPath = fold.roughnessMap;

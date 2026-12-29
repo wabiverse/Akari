@@ -43,20 +43,20 @@ import AkariRender
 import HdAkari
 import HydraKit
 
-/// registers a live akari render engine with hydra
+/// Registers a live Akari render engine with Hydra.
 public func registerAkariRenderer(engine: Akari.RenderEngine)
 {
-  // explicitly make its TF_REGISTRY_FUNCTION run.
+  // Explicitly make its TF_REGISTRY_FUNCTION run.
   AkariHdEnsureLinked()
 
-  // material atlases stay within what this device's memory holds
+  // Material atlases stay within what this device's memory can hold.
   Pixar.HdAkariSetAtlasSideLimit(Int32(Akari.GPU.Capabilities.current.atlasSide))
 
   AkariHydraSetRenderEngine(Unmanaged.passRetained(engine).toOpaque())
   AkariHydraSetRenderDelegate(Unmanaged.passRetained(Akari.RenderDelegate()).toOpaque())
 }
 
-/// registers a default engine for hosts that only load akari as a hydra plugin, like usdview
+/// Registers a default engine for hosts that only load Akari as a Hydra plugin.
 @_cdecl("AkariHydraEnsureRenderer")
 public func AkariHydraEnsureRenderer()
 {
@@ -66,8 +66,10 @@ public func AkariHydraEnsureRenderer()
   registerAkariRenderer(engine: engine)
 }
 
-/// runs `body` with `engine` as the engine new akari render delegates draw with, so a second hydra engine gets its own, `engine` must outlive what `body` makes
-public func withAkariRenderer<T>(_ engine: Akari.RenderEngine, _ body: () -> T) -> T
+/// Runs `body` with `engine` as the engine that new Akari render delegates draw with, so a second Hydra engine gets its
+/// own. `engine` must outlive what `body` makes.
+public func withAkariRenderer<T>(_ engine: Akari.RenderEngine,
+                                 _ body: () -> T) -> T
 {
   let registered = AkariHydraGetRenderEngine()
   AkariHydraSetRenderEngine(Unmanaged.passUnretained(engine).toOpaque())
@@ -75,7 +77,7 @@ public func withAkariRenderer<T>(_ engine: Akari.RenderEngine, _ body: () -> T) 
   return body()
 }
 
-/// clears and releases the registered engine and delegate
+/// Clears and releases the registered engine and delegate.
 public func unregisterAkariRenderer()
 {
   if let raw = AkariHydraGetRenderEngine()
@@ -91,7 +93,7 @@ public func unregisterAkariRenderer()
   }
 }
 
-/// the per-frame callback the c++ `HdAkariRenderPass` invokes.
+// The per-frame callback that the C++ `HdAkariRenderPass` invokes.
 #if canImport(HgiMetal)
   @_cdecl("AkariEngineRenderFrame")
   public func AkariEngineRenderFrame(_ engine: UnsafeMutableRawPointer?,
@@ -137,7 +139,7 @@ public func unregisterAkariRenderer()
     guard let engine, let hgi else { return }
     let renderer = Unmanaged<Akari.RenderEngine>.fromOpaque(engine).takeUnretainedValue()
 
-    // apple/SwiftUsd imports HgiMetal as a value, so hydra's pointer is wrapped instead of cast
+    // apple/SwiftUsd imports HgiMetal as a value, so Hydra's pointer is wrapped instead of cast.
     renderer.renderFrame(hgi: AkariWrapHydraHgiMetal(hgi),
                          renderParam: renderParam,
                          color: colorBuffer,
@@ -151,7 +153,7 @@ public func unregisterAkariRenderer()
   }
 #endif
 
-/// whether the engine has nothing left to refine in the view it drew last
+/// Returns whether the engine has nothing left to refine in the view it drew last.
 @_cdecl("AkariEngineIsConverged")
 public func AkariEngineIsConverged(_ engine: UnsafeMutableRawPointer?) -> Bool
 {
@@ -160,7 +162,7 @@ public func AkariEngineIsConverged(_ engine: UnsafeMutableRawPointer?) -> Bool
   return Unmanaged<Akari.RenderEngine>.fromOpaque(engine).takeUnretainedValue().isConverged
 }
 
-/// copy a 4x4 double matrix into 16 floats.
+/// Copy a 4x4 double matrix into 16 floats.
 private func floats16(_ p: UnsafePointer<Double>?) -> [Float]
 {
   guard let p else { return Akari.Matrix4.identity.m }

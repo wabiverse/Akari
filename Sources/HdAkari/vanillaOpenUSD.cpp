@@ -38,15 +38,15 @@
  *  . x x x . o o o . x x x . : : : .    o  x  o    . : : : .
  * ----------------------------------------------------------------- */
 
-// swift-usd adds these functions to openusd for swift to call and no other openusd has them
-// the plugin never calls one, a weak reference lets it load into an openusd without them
+// swift-usd adds these functions to OpenUSD for Swift to call, and no other OpenUSD has them. The plugin never calls
+// one, and a weak reference lets it load into an OpenUSD without them.
 #if AKARI_VANILLA_OPENUSD && __APPLE__ && __has_include(<pxr/pxrns.h>)
 # include <pxr/pxrns.h>
 
 # include <vector>
 
-// the compiler mangles these into whatever namespace pxrns.h names, a custom openusd keeps the released one
-// a member mangles like a function in a namespace of its class name and return types are not part of the name
+// The compiler mangles these into whatever namespace pxrns.h names, and a custom OpenUSD keeps the released one. A
+// member mangles like a function in a namespace of its class name, and return types are not part of the name.
 # define AKARI_WEAK __attribute__((weak_import))
 
 PXR_NAMESPACE_OPEN_SCOPE
@@ -99,7 +99,7 @@ namespace UsdImagingGLEngine
                          bool enableUsdDrawModes);
 }
 
-// the linker only counts a weak reference that something uses
+// The linker only counts a weak reference that something uses.
 __attribute__((used)) static void const *const akariWeakReferences[] = {
   reinterpret_cast<void const *>(&SdfGetValueTypeName),
   reinterpret_cast<void const *>(&UsdStageCacheContext::Create),

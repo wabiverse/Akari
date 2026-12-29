@@ -57,27 +57,28 @@
 
 PXR_NAMESPACE_OPEN_SCOPE
 
-/// the ptex texture's average color, linearized, drawn where its tiles haven't streamed
+/// Returns the Ptex texture's linearized average color, which is drawn where its tiles haven't streamed.
 HDAKARI_API GfVec3f HdAkariPtexAverageColor(std::string const &path);
 
-/// each face's resolution in the ptex texture, ulog2 in the low four bits and vlog2 above
+/// Returns each face's resolution in the Ptex texture, with ulog2 in the low four bits and vlog2 above.
 HDAKARI_API VtIntArray HdAkariPtexFaceRes(std::string const &path);
 
-/// the id streamed tiles of the ptex texture key on, -1 when its faces can't stream
+/// Returns the id that the Ptex texture's streamed tiles key on, or -1 when its faces can't stream.
 HDAKARI_API int HdAkariPtexMapId(std::string const &path);
 
-/// streamed tiles key on map, face, level and tile, each level halves the face and each tile is 64 texels a side
+/// Streamed tiles key on map, face, level and tile. Each level halves the face, and each tile is 64 texels on a side.
 constexpr int HdAkariPtexTileSize = 64;
 constexpr int HdAkariPtexFaceBits = 18;
 
-/// queues tiles to decode on worker threads, a key already queued only waits once
+/// Queues tiles to decode on worker threads. A key that is already queued only waits once.
 HDAKARI_API void HdAkariPtexRequestTiles(uint64_t const *keys, int count);
 
-/// takes up to `maxTiles` decoded tiles that fit `maxTexels`, each with its key, size and bordered texels in 8 bit rgba
+/// Takes up to `maxTiles` decoded tiles that fit `maxTexels`, each with its key, size and bordered texels in 8 bit
+/// RGBA.
 HDAKARI_API int HdAkariPtexTakeTiles(uint64_t *keys, uint32_t *sizes, uint32_t *offsets, uint32_t *texels,
                                      int maxTiles, int maxTexels);
 
-/// the tiles queued or decoding
+/// Returns the number of tiles queued or decoding.
 HDAKARI_API int HdAkariPtexPendingTiles();
 
 PXR_NAMESPACE_CLOSE_SCOPE

@@ -40,7 +40,7 @@
 #ifndef HDAKARI_HGI_METAL_WRAPPER_H
 #define HDAKARI_HGI_METAL_WRAPPER_H
 
-// only apple/SwiftUsd hands HgiMetal to swift as a wrapper, swift-usd imports hydra's own object
+// Only apple/SwiftUsd hands HgiMetal to Swift as a wrapper. swift-usd imports Hydra's own object.
 #if __has_include(<swiftUsd/Wrappers/HgiMetalWrapper.h>)
 
 #include <swiftUsd/Wrappers/HgiMetalWrapper.h>

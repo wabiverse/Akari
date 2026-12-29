@@ -88,13 +88,15 @@ PXR_NAMESPACE_OPEN_SCOPE
 
 namespace {
 
-/// the most tube vertices one curve prim expands into, curves past it are sampled out evenly so a dense scatter can't exhaust memory
+/// The most tube vertices that one curve prim expands into. Curves past it are sampled out evenly, so a dense scatter
+/// can't exhaust memory.
 constexpr size_t HdAkariMaxCurveVertices = 1'000'000;
 
-/// the most tube vertices every curve prim in the scene expands into.
+/// The most tube vertices that all the curve prims in the scene expand into.
 constexpr size_t HdAkariMaxSceneCurveVertices = 12'000'000;
 
-/// a prim's share of the scene's curve budget by the square root of its control vertices, so small curve prims keep their detail
+/// Returns a prim's share of the scene's curve budget by the square root of its control vertices, so small curve prims
+/// keep their detail.
 size_t CurveVertexBudget(HdSceneDelegate *delegate, SdfPath const &id)
 {
   constexpr size_t minimum = 4096;
@@ -137,7 +139,7 @@ size_t CurveVertexBudget(HdSceneDelegate *delegate, SdfPath const &id)
   return found == shares.end() ? fallback : found->second;
 }
 
-/// warns once per prim that its curves were sampled
+/// Warns once per prim that its curves were sampled.
 void WarnCurvesSampled(SdfPath const &id, size_t total, size_t kept)
 {
   static std::mutex mutex;
@@ -156,7 +158,7 @@ struct CurvePoint
   float width;
 };
 
-// a cubic segment's point at t, the four control points weighted by its basis.
+// Returns a cubic segment's point at t, with the four control points weighted by its basis.
 CurvePoint Cubic(TfToken const &basis, CurvePoint const *c, float t)
 {
   float w[4];
@@ -184,7 +186,7 @@ CurvePoint Cubic(TfToken const &basis, CurvePoint const *c, float t)
   return out;
 }
 
-/// how many points `Evaluate` produces for one curve, without evaluating it.
+/// Returns how many points `Evaluate` produces for one curve, without evaluating it.
 size_t EvaluatedPointCount(int count, TfToken const &type, TfToken const &basis,
                            bool periodic, int samples)
 {
@@ -202,7 +204,7 @@ size_t EvaluatedPointCount(int count, TfToken const &type, TfToken const &basis,
   return segments == 0 ? 0 : segments * size_t(samples) + 1;
 }
 
-// the curve evaluated into a polyline, cubic segments `samples` each.
+// Evaluates the curve into a polyline, with `samples` points for each cubic segment.
 std::vector<CurvePoint> Evaluate(std::vector<CurvePoint> const &cv, TfToken const &type,
                                  TfToken const &basis, bool periodic, int samples)
 {
@@ -234,8 +236,9 @@ std::vector<CurvePoint> Evaluate(std::vector<CurvePoint> const &cv, TfToken cons
   return out;
 }
 
-// a tube of `sides` around the polyline, frames carried along it so it doesn't twist.
-/// a flat strip along `line` across the up axis where it can be, two triangles a segment where a tube takes twelve
+// A tube of `sides` around the polyline, with frames carried along it so it doesn't twist.
+/// Builds a flat strip along `line`, across the up axis where it can be, with two triangles per segment where a tube
+/// takes twelve.
 void Ribbon(std::vector<CurvePoint> const &line, VtVec3fArray &points, VtVec3iArray &tris)
 {
   const size_t base = points.size();
@@ -256,7 +259,7 @@ void Ribbon(std::vector<CurvePoint> const &line, VtVec3fArray &points, VtVec3iAr
   }
 }
 
-/// a prim's curve points, widths and vertex counts with any curve indices and segments spelled out.
+/// A prim's curve points, widths and vertex counts, with any curve indices and segments spelled out.
 struct CurveSource
 {
   VtVec3fArray points;
@@ -264,7 +267,7 @@ struct CurveSource
   VtIntArray counts;
 };
 
-/// hydra's guide lines index their points and draw each vertex pair as its own segment
+/// Hydra's guide lines index their points and draw each vertex pair as its own segment.
 CurveSource ExpandCurveSource(HdBasisCurvesTopology const &topology, VtVec3fArray const &points,
                               VtFloatArray const &widths, float worldScale)
 {
@@ -308,13 +311,13 @@ CurveSource ExpandCurveSource(HdBasisCurvesTopology const &topology, VtVec3fArra
   out.counts = VtIntArray(counts.begin(), counts.end());
   if (perVertex) out.widths = VtFloatArray(gatheredWidths.begin(), gatheredWidths.end());
   if (segmented && !gathered.empty()) {
-    // storm draws guide lines a pixel wide whatever their width, so they become a hairline of their span.
+    // Storm draws guide lines a pixel wide whatever their width, so they become a hairline of their span.
     GfVec3f lo = gathered.front(), hi = gathered.front();
     for (GfVec3f const &q : gathered) {
       for (int a = 0; a < 3; ++a) { lo[a] = std::min(lo[a], q[a]); hi[a] = std::max(hi[a], q[a]); }
     }
 
-    // and never thinner than a few millimetres in the world, or short ones like the origin axes vanish.
+    // They are never thinner than a few millimetres in the world, or short ones like the origin axes would vanish.
     const float span = (hi - lo).GetLength();
     out.widths = VtFloatArray(1, std::max({span * 0.006f, 0.004f / std::max(worldScale, 1e-6f), 1e-4f}));
   }
@@ -433,7 +436,7 @@ HdAkariBasisCurves::Sync(HdSceneDelegate *sceneDelegate,
     const VtValue pointsVal = sceneDelegate->Get(id, HdTokens->points);
     const VtValue widthsVal = sceneDelegate->Get(id, HdTokens->widths);
 
-    // const, a non-const VtArray detaches from hydra's on its first element access.
+    // This is const because a non-const VtArray detaches from Hydra's copy on its first element access.
     const VtVec3fArray authoredCv = pointsVal.IsHolding<VtVec3fArray>() ? pointsVal.UncheckedGet<VtVec3fArray>() : VtVec3fArray();
     const VtFloatArray authoredWidths = widthsVal.IsHolding<VtFloatArray>() ? widthsVal.UncheckedGet<VtFloatArray>()
                               : widthsVal.IsHolding<float>() ? VtFloatArray(1, widthsVal.UncheckedGet<float>())
@@ -451,12 +454,13 @@ HdAkariBasisCurves::Sync(HdSceneDelegate *sceneDelegate,
     const TfToken &basis = topology.GetCurveBasis();
     const float maxWidth = widths.empty() ? 0.01f : *std::max_element(widths.begin(), widths.end());
 
-    // dense scatters become flat ribbons so thousands of curves stay affordable, sparse prominent curves keep round tubes
+    // Dense scatters become flat ribbons so thousands of curves stay affordable, while sparse prominent curves keep
+    // round tubes.
     const size_t curveCount = counts.size();
     const int samples = curveCount > 1000 ? 1 : 8;
     const int sides = curveCount > 1000 ? 2 : maxWidth > 0.02f ? 8 : 6;
 
-    // bound one prim's tubes, sampling whole curves evenly when they exceed it.
+    // Bound one prim's tubes, sampling whole curves evenly when they exceed the budget.
     const size_t vertexBudget = CurveVertexBudget(sceneDelegate, id);
     const size_t triangleBudget = vertexBudget * 2;
     size_t totalVertices = 0, totalTriangles = 0, offset = 0;
@@ -477,7 +481,7 @@ HdAkariBasisCurves::Sync(HdSceneDelegate *sceneDelegate,
     const size_t kept = (curveCount + stride - 1) / stride;
     if (stride > 1) WarnCurvesSampled(id, curveCount, kept);
 
-    // reserves the selected geometry up front so a dense prim doesn't keep doubling its buffers
+    // Reserve the selected geometry up front, so a dense prim doesn't keep doubling its buffers.
     size_t reserveVertices = 0, reserveTriangles = 0;
     offset = 0;
     for (size_t c = 0; c < counts.size(); ++c) {
@@ -525,11 +529,16 @@ HdAkariBasisCurves::Sync(HdSceneDelegate *sceneDelegate,
     data.triangleIndices = _tubeTriangles;
   }
 
+  // Ribbons and tubes are quads, each split from its first corner to its third.
+  data.innerEdges.resize(data.triangleIndices.size());
+  uint8_t *innerEdges = data.innerEdges.data();
+  for (size_t t = 0; t < data.innerEdges.size(); ++t) innerEdges[t] = t % 2 == 0 ? 2 : 4;
+
   const VtValue colorVal = sceneDelegate->Get(id, HdTokens->displayColor);
   if (colorVal.IsHolding<VtVec3fArray>() && !colorVal.UncheckedGet<VtVec3fArray>().empty()) {
     data.displayColor = colorVal.UncheckedGet<VtVec3fArray>()[0];
   } else if (colorVal.IsHolding<GfVec3f>()) {
-    // a draw mode stand-in gives its drawModeColor as one value, not an array.
+    // A draw mode stand-in gives its drawModeColor as one value, not an array.
     data.displayColor = colorVal.UncheckedGet<GfVec3f>();
   }
 
@@ -546,7 +555,7 @@ HdAkariBasisCurves::Sync(HdSceneDelegate *sceneDelegate,
   HdAkariSyncMaterial(sceneDelegate, id, atlas, meshUtil, data);
   data.dataRevision = ++_dataGeneration;
 
-  // moving points keep the revision, only new triangles or uvs relay the curves out.
+  // Moving points keep the revision. Only new triangles or UVs lay the curves out again.
   if (_topologyRevision == 0 || data.triangleIndices != _topologyTriangles || data.uvs != _topologyUvs) {
     _topologyTriangles = data.triangleIndices;
     _topologyUvs = data.uvs;

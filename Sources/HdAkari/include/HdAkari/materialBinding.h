@@ -64,12 +64,13 @@
 
 PXR_NAMESPACE_OPEN_SCOPE
 
+class HdRenderIndex;
 class HdSceneDelegate;
 class HdMeshUtil;
 class HdMeshTopology;
 struct HdAkariMeshData;
 
-/// the resolved textures of one material for the channels akari samples
+/// The resolved textures of one material for the channels that Akari samples.
 struct HdAkariMaterialTextures
 {
   std::string roughnessPath;
@@ -87,11 +88,16 @@ struct HdAkariMaterialTextures
   bool hasAny = false;
 };
 
-/// decides how a resolved material draws, the same way for full syncs and look only updates
+/// Decides how a resolved material draws, the same way for full syncs and look only updates.
+/// The cutout threshold that marks an opacity as presence, how much of a surface is there at all. A mesh pass draws that
+/// share of its samples with everything they reflect, and none of them when it is zero, rather than turning it to glass.
+/// It is the least that a byte of the atlas holds, so no real threshold is mistaken for it.
+constexpr float kHdAkariPresence = 1.0f / 255.0f;
+
 HdAkariSurface HdAkariClassifySurface(HdAkariMaterialTextures const &textures, GfVec3f const &color, float opacity,
                                       float opacityThreshold);
 
-/// reads the preview surface color, opacity, roughness and metallic from the prim's bound material
+/// Reads the preview surface color, opacity, roughness and metallic from the prim's bound material.
 void HdAkariApplyMaterial(HdSceneDelegate *sceneDelegate, SdfPath const &id,
                           GfVec3f &color, float &opacity,
                           float &roughness, float &metallic,
@@ -101,7 +107,7 @@ void HdAkariApplyMaterial(HdSceneDelegate *sceneDelegate, SdfPath const &id,
                           VtVec3fArray const *points = nullptr,
                           std::string *cellKey = nullptr);
 
-/// reads the preview surface inputs from a material and folds position masks over the mesh points
+/// Reads the preview surface inputs from a material and folds position masks over the mesh points.
 void HdAkariApplyMaterialId(HdSceneDelegate *sceneDelegate, SdfPath const &materialId,
                             GfVec3f &color, float &opacity,
                             float &roughness, float &metallic,
@@ -111,29 +117,33 @@ void HdAkariApplyMaterialId(HdSceneDelegate *sceneDelegate, SdfPath const &mater
                             VtVec3fArray const *points = nullptr,
                             std::string *cellKey = nullptr);
 
-/// drops a material's parsed inputs after its network changes
-void HdAkariForgetMaterial(SdfPath const &materialId);
+/// Drops a material's parsed inputs after its network changes. The scene, the material preview and the thumbnails each
+/// have a render index, and a path in one says nothing about the same path in another.
+void HdAkariForgetMaterial(HdRenderIndex const &index, SdfPath const &materialId);
 
-/// whether a material's masks read position, so each mesh bound to it bakes its own cell
-bool HdAkariMaterialIsSpatial(SdfPath const &materialId);
+/// Returns whether a material's masks read position, in which case each mesh bound to it bakes its own cell.
+bool HdAkariMaterialIsSpatial(HdRenderIndex const &index, SdfPath const &materialId);
 
-/// the rprims whose triangles last took the material keyed `materialKey`
-std::vector<SdfPath> HdAkariMaterialUsers(std::string const &materialKey);
+/// Returns the rprims whose triangles last took the material keyed `materialKey`.
+std::vector<SdfPath> HdAkariMaterialUsers(HdRenderIndex const &index, std::string const &materialKey);
 
-/// a face varying primvar as one value per triangle corner, kept as is when the mesh is already all triangles
+/// Expands a face varying primvar to one value per triangle corner, and keeps it as is when the mesh is already all
+/// triangles.
 bool HdAkariTriangulateFaceVarying(HdMeshUtil &meshUtil, VtVec2fArray const &values, VtVec2fArray &out);
 bool HdAkariTriangulateFaceVarying(HdMeshUtil &meshUtil, VtVec3fArray const &values, VtVec3fArray &out);
 
-/// fetches the prim's raw uv primvar, remapped into its atlas cell
+/// Fetches the prim's raw UV primvar, remapped into its atlas cell. `wrapped` holds a UV per corner for a prim that has
+/// no such primvar.
 void HdAkariComputeAtlasUvs(HdSceneDelegate *sceneDelegate, SdfPath const &id, HdMeshUtil &meshUtil,
                             HdAkariMaterialTextures const &textures, HdAkariAtlasCell const &cell,
                             VtVec3iArray const &triangleIndices, VtVec2fArray &outUvs,
-                            HdAkariRefinedPrimvars const *refined = nullptr);
+                            HdAkariRefinedPrimvars const *refined = nullptr, VtVec2fArray const &wrapped = {});
 
-/// whether the gprim's bound material reads its displayColor through a primvar reader
+/// Returns whether the gprim's bound material reads its displayColor through a primvar reader.
 bool HdAkariShowsDisplayColor(HdSceneDelegate *sceneDelegate, SdfPath const &id);
 
-/// resolves the prim's material into `data`, bakes its atlas cell and fills a uv per corner, honoring face subset bindings
+/// Resolves the prim's material into `data`, bakes its atlas cell and fills a UV per corner, honoring face subset
+/// bindings.
 void HdAkariSyncMaterial(HdSceneDelegate *sceneDelegate, SdfPath const &id,
                          HdAkariTextureAtlas *atlas, HdMeshUtil &meshUtil,
                          HdAkariMeshData &data,

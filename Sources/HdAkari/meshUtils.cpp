@@ -43,13 +43,15 @@
 #include <cmath>
 #include <numeric>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 PXR_NAMESPACE_OPEN_SCOPE
 
 namespace {
 
-/// keeps a stable random subset of an aggregate's loose parts like leaves, each kept part grown to cover the dropped ones, after cook et al 2007
+/// Keeps a stable random subset of an aggregate's loose parts, like leaves, with each kept part grown to cover the
+/// dropped ones, following Cook et al. 2007.
 bool HdAkariPruneParts(VtVec3fArray const &points, VtVec3iArray const &tris, VtVec2fArray const &uvs,
                        size_t targetTriangles, VtVec3fArray &outPoints, VtVec3iArray &outTris,
                        VtVec2fArray &outUvs, VtIntArray &outSources)
@@ -83,7 +85,7 @@ bool HdAkariPruneParts(VtVec3fArray const &points, VtVec3iArray const &tris, VtV
   size_t largest = 0;
   for (auto const &part : parts) largest = std::max(largest, part.size());
 
-  // a few big parts are surfaces, which clustering simplifies better
+  // A few big parts are surfaces, which clustering simplifies better.
   if (parts.size() < 16 || largest * 4 > tris.size()) return false;
 
   std::vector<std::pair<uint64_t, int32_t>> order(parts.size());
@@ -105,7 +107,7 @@ bool HdAkariPruneParts(VtVec3fArray const &points, VtVec3iArray const &tris, VtV
 
   if (keptTriangles >= tris.size()) return false;
 
-  // each part grows by the area it now stands for, capped so a sparse level doesn't turn into giants
+  // Each part grows by the area it now stands for, capped so a sparse level doesn't turn into giants.
   const float grow = float(std::min(std::sqrt(double(tris.size()) / double(keptTriangles)), 3.0));
 
   const bool cornerUvs = uvs.size() == tris.size() * 3;
@@ -155,6 +157,16 @@ bool HdAkariPruneParts(VtVec3fArray const &points, VtVec3iArray const &tris, VtV
   return !outTris.empty();
 }
 
+/// spreads a cell's key over every bit, since the table keeps only the low ones and a flat mesh has them all alike
+struct CellHash {
+  size_t operator()(uint64_t key) const
+  {
+    key = (key ^ (key >> 30)) * 0xbf58476d1ce4e5b9ull;
+    key = (key ^ (key >> 27)) * 0x94d049bb133111ebull;
+    return size_t(key ^ (key >> 31));
+  }
+};
+
 }  // namespace
 
 bool HdAkariDecimate(VtVec3fArray const &points, VtVec3iArray const &tris, VtVec2fArray const &uvs,
@@ -182,13 +194,13 @@ bool HdAkariDecimate(VtVec3fArray const &points, VtVec3iArray const &tris, VtVec
     area += 0.5 * double(GfCross(points[t[1]] - points[t[0]], points[t[2]] - points[t[0]]).GetLength());
   }
 
-  // the cell edge follows the square root of what each kept vertex covers, never coarser than the bounds allow
+  // The cell edge follows the square root of what each kept vertex covers, and is never coarser than the bounds allow.
   const double vertices = std::max<double>(double(targetTriangles) * 0.5, 1.0);
   double cell = std::max(std::min(std::sqrt(area / vertices), double(size.GetLength()) / std::sqrt(vertices)), 1e-12);
 
   std::vector<int32_t> remap(points.size());
   for (int attempt = 0; attempt < 6; ++attempt, cell *= 1.4) {
-    std::unordered_map<uint64_t, int32_t> cells;
+    std::unordered_map<uint64_t, int32_t, CellHash> cells;
     cells.reserve(std::min(points.size(), targetTriangles));
     std::vector<GfVec3d> sums;
     std::vector<GfVec2d> uvSums;
@@ -245,6 +257,52 @@ bool HdAkariDecimate(VtVec3fArray const &points, VtVec3iArray const &tris, VtVec
   }
 
   return false;
+}
+
+VtUCharArray HdAkariInnerEdges(VtIntArray const &primitiveParams, VtVec3iArray const *refined)
+{
+  // Hydra splits a face as a fan. Its first triangle was cut along the edge from its last corner to its first, its last
+  // triangle along the edge from its first corner to its second, and the ones between along both.
+  constexpr uint8_t cuts[4] = {0, 2, 4, 6};
+
+  const size_t count = primitiveParams.size();
+  int const *params = primitiveParams.cdata();
+  VtUCharArray inner(count);
+  uint8_t *bits = inner.data();
+  uint8_t any = 0;
+
+  for (size_t t = 0; t < count; ++t) {
+    bits[t] = cuts[params[t] & 3];
+    any |= bits[t];
+  }
+
+  // The triangles of one cage face come one after the other. An edge that two of them share lies inside the face.
+  if (refined && refined->size() == count) {
+    GfVec3i const *corners = refined->cdata();
+    std::vector<std::pair<uint64_t, size_t>> edges;
+
+    for (size_t start = 0, end = 0; start < count; start = end) {
+      edges.clear();
+
+      for (end = start; end < count && params[end] >> 2 == params[start] >> 2; ++end) {
+        for (int k = 0; k < 3; ++k) {
+          if (bits[end] & (1 << k)) continue;
+          const uint32_t a = uint32_t(corners[end][(k + 1) % 3]), b = uint32_t(corners[end][(k + 2) % 3]);
+          edges.emplace_back(uint64_t(std::min(a, b)) << 32 | std::max(a, b), end * 3 + size_t(k));
+        }
+      }
+
+      std::sort(edges.begin(), edges.end());
+
+      for (size_t i = 1; i < edges.size(); ++i) {
+        if (edges[i].first != edges[i - 1].first) continue;
+        for (const size_t edge : {edges[i - 1].second, edges[i].second}) bits[edge / 3] |= uint8_t(1 << (edge % 3));
+        any = 1;
+      }
+    }
+  }
+
+  return any ? inner : VtUCharArray();
 }
 
 PXR_NAMESPACE_CLOSE_SCOPE

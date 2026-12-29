@@ -63,8 +63,9 @@ class HdAkariRenderParam;
 class HdAkariScene;
 class HdAkariTextureAtlas;
 
-/// the hydra render delegate for akari, a thin adapter forwarding to the swift `Akari.RenderDelegate` and holding hydra's per renderer state
-/// the settings of a swift `Akari.RenderEngine`, each with the value it draws with now as its default
+/// The Hydra render delegate for Akari is a thin adapter that forwards to the Swift `Akari.RenderDelegate` and holds
+/// Hydra's per renderer state. This function returns the settings of a Swift `Akari.RenderEngine`, each with the value
+/// it draws with now as its default.
 HDAKARI_API HdRenderSettingDescriptorList HdAkariRenderSettingDescriptors(void *engine);
 
 class HdAkariRenderDelegate final : public HdRenderDelegate
@@ -77,26 +78,26 @@ public:
   HdAkariRenderDelegate(const HdAkariRenderDelegate &) = delete;
   HdAkariRenderDelegate &operator=(const HdAkariRenderDelegate &) = delete;
 
-  /// hydra hands over the graphics interface through the drivers
+  /// Hydra hands over the graphics interface through the drivers.
   HDAKARI_API void SetDrivers(HdDriverVector const &drivers) override;
 
-  // supported prim types
+  // Supported prim types.
   HDAKARI_API const TfTokenVector &GetSupportedRprimTypes() const override;
   HDAKARI_API const TfTokenVector &GetSupportedSprimTypes() const override;
   HDAKARI_API const TfTokenVector &GetSupportedBprimTypes() const override;
 
   HDAKARI_API HdResourceRegistrySharedPtr GetResourceRegistry() const override;
 
-  /// the universal context first, then glslfx where many usd assets keep their preview surface
+  /// Returns the universal context first, then glslfx, where many USD assets keep their preview surface.
   HDAKARI_API TfTokenVector GetMaterialRenderContexts() const override;
 
   HDAKARI_API HdRenderParam *GetRenderParam() const override;
 
-  // render pass
+  // Render pass.
   HDAKARI_API HdRenderPassSharedPtr CreateRenderPass(HdRenderIndex *index,
                                                      HdRprimCollection const &collection) override;
 
-  // prim factories
+  // Prim factories.
   HDAKARI_API HdInstancer *CreateInstancer(HdSceneDelegate *delegate, SdfPath const &id) override;
   HDAKARI_API void DestroyInstancer(HdInstancer *instancer) override;
 
@@ -115,12 +116,12 @@ public:
 
   HDAKARI_API HdAovDescriptor GetDefaultAovDescriptor(TfToken const &name) const override;
 
-  /// the swift engine's settings, read and written live so hosts like usdview show what akari draws with
+  /// The Swift engine's settings, read and written live so hosts show what Akari draws with.
   HDAKARI_API HdRenderSettingDescriptorList GetRenderSettingDescriptors() const override;
   HDAKARI_API void SetRenderSetting(TfToken const &key, VtValue const &value) override;
   HDAKARI_API VtValue GetRenderSetting(TfToken const &key) const override;
 
-  /// the namespace a render settings prim's attributes must be in for hydra to hand them to akari
+  /// Returns the namespace that a render settings prim's attributes must be in for Hydra to hand them to Akari.
   HDAKARI_API TfTokenVector GetRenderSettingsNamespaces() const override;
 
 private:
@@ -130,14 +131,15 @@ private:
   void *_renderEngine = nullptr;             // the retained swift `Akari.RenderEngine`
   void *_swiftDelegate = nullptr;            // the retained swift `Akari.RenderDelegate`
 
-  // shared with swift
+  // Shared with Swift.
   std::shared_ptr<HdAkariScene> _scene;      // the mesh registry the rprims fill
   std::shared_ptr<HdAkariTextureAtlas> _textureAtlas; // the shared roughness, metallic and opacity atlas
   std::shared_ptr<HdAkariRenderParam> _renderParam;
 
   HdResourceRegistrySharedPtr _resourceRegistry;
 
-  /// the supported prim types from the swift delegate on first use, the constants below stand in without one
+  /// The supported prim types, read from the Swift delegate on first use. The constants below stand in when there is no
+  /// delegate.
   mutable TfTokenVector _supportedRprimTypes;
   mutable TfTokenVector _supportedSprimTypes;
   mutable TfTokenVector _supportedBprimTypes;

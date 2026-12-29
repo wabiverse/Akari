@@ -54,28 +54,29 @@
 
 PXR_NAMESPACE_OPEN_SCOPE
 
-/// the stage's render settings prim as hydra hands it to akari. while it is the active one, every akari setting it
-/// authors goes to the swift engine, which is how hosts like usdview that reach the stage only through hydra read them
+/// The stage's render settings prim as Hydra hands it to Akari. While it is the active one, every Akari setting it
+/// authors goes to the Swift engine, which is how hosts that reach the stage only through Hydra read them.
 class HdAkariRenderSettings final : public HdRenderSettings
 {
 public:
   explicit HdAkariRenderSettings(SdfPath const &id);
 
-  /// takes the settings back off the engine when hydra removes the prim
+  /// Takes the settings back off the engine when Hydra removes the prim.
   void Finalize(HdRenderParam *renderParam) override;
 
 protected:
   void _Sync(HdSceneDelegate *sceneDelegate, HdRenderParam *renderParam, HdDirtyBits const *dirtyBits) override;
 
 private:
-  /// hands the engine every akari setting the prim authors, or none while it isn't active
+  /// Hands the engine every Akari setting that the prim authors, or none while it isn't active.
   void _Apply(void *engine);
 
-  /// the engine the prim last handed settings to, so they can be taken back
+  /// The engine that the prim last handed settings to, so they can be taken back.
   void *_engine = nullptr;
 };
 
-/// reads a value hydra or the stage holds into the kind code, numbers and text of `out`, false for a type akari doesn't read
+/// Reads a value that Hydra or the stage holds into the kind code, numbers and text of `out`. Returns false for a type
+/// that Akari doesn't read.
 bool HdAkariRenderSettingParts(VtValue const &value, HdAkariRenderSettingValue *out);
 
 PXR_NAMESPACE_CLOSE_SCOPE

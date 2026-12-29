@@ -75,6 +75,7 @@
 #endif
 
 #include "HdAkari/instancer.h"
+#include "HdAkari/renderParam.h"
 #include "HdAkari/scene.h"
 
 #include <algorithm>
@@ -92,7 +93,7 @@ namespace {
 
 size_t MaxInstances()
 {
-  // a development override, for profiling a dense scene.
+  // A development override, for profiling a dense scene.
   static const size_t limit = [] {
     if (const char *env = std::getenv("AKARI_MAX_INSTANCES")) return std::max<size_t>(1, std::strtoull(env, nullptr, 10));
     return HdAkariMaxInstances;
@@ -100,7 +101,7 @@ size_t MaxInstances()
   return limit;
 }
 
-/// warns once per instancer that its instances were sampled
+/// Warns once per instancer that its instances were sampled.
 void WarnInstancesSampled(SdfPath const &instancerId, size_t total, size_t kept)
 {
   static std::mutex mutex;
@@ -178,7 +179,7 @@ GfMatrix4d LocalInstanceMatrix(VtValue const &transforms,
   return m * instancerXf;
 }
 
-/// visits the first `limit` of `count` in bit reversed order, so any prefix spreads evenly over the range
+/// Visits the first `limit` of `count` in bit reversed order, so any prefix spreads evenly over the range.
 template <typename Visit>
 void VisitBitReversed(size_t count, size_t limit, Visit &&visit)
 {
@@ -200,7 +201,7 @@ HdAkariInstancer::HdAkariInstancer(HdSceneDelegate *delegate, SdfPath const &id)
 }
 
 void HdAkariInstancer::Sync(HdSceneDelegate *sceneDelegate,
-                            HdRenderParam * /*renderParam*/,
+                            HdRenderParam *renderParam,
                             HdDirtyBits *dirtyBits)
 {
   HdInstancer::_UpdateInstancer(sceneDelegate, dirtyBits);
@@ -224,7 +225,12 @@ void HdAkariInstancer::Sync(HdSceneDelegate *sceneDelegate,
     transforms = sceneDelegate->Get(id, HdInstancerTokens->instanceTransforms);
   }
 
-  if (topologyDirty) prototypes = sceneDelegate->GetInstancerPrototypes(id);
+  if (topologyDirty) {
+    prototypes = sceneDelegate->GetInstancerPrototypes(id);
+
+    auto *param = static_cast<HdAkariRenderParam *>(renderParam);
+    if (param && param->GetScene()) param->GetScene()->InstancesChanged();
+  }
 
   std::lock_guard<std::mutex> lock(_mutex);
   if (transformsDirty) {
@@ -255,7 +261,8 @@ SdfPath HdAkariInstancer::_PrototypeOf(SdfPath const &path) const
 
 HdAkariInstanceSet HdAkariInstancer::Instances(HdRenderIndex &index, SdfPath const &path)
 {
-  // held while composing so one prototype's rprims wait for its set instead of each composing their own, parents lock after children
+  // This is held while composing, so one prototype's rprims wait for its set instead of each composing their own.
+  // Parents lock after children.
   std::lock_guard<std::mutex> lock(_mutex);
   const SdfPath prototype = _PrototypeOf(path);
 
@@ -305,6 +312,13 @@ HdAkariInstanceSet HdAkariInstances(HdRenderIndex &index, SdfPath const &instanc
 {
   auto *instancer = dynamic_cast<HdAkariInstancer *>(index.GetInstancer(instancerId));
   return instancer ? instancer->Instances(index, rprimId) : HdAkariInstanceSet();
+}
+
+std::vector<size_t> HdAkariInstanceOrder(size_t count)
+{
+  std::vector<size_t> order(std::min(count, MaxInstances()));
+  VisitBitReversed(count, order.size(), [&](size_t slot, size_t k) { order[slot] = k; });
+  return order;
 }
 
 PXR_NAMESPACE_CLOSE_SCOPE

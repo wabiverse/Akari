@@ -113,13 +113,13 @@ TF_DEFINE_PRIVATE_TOKENS(_skinTokens,
   (primWorldToLocal)
 );
 
-// in arrayBins.cpp, the triangulation shared by every mesh with hydra's topology hash.
+// Defined in arrayBins.cpp, this is the triangulation shared by every mesh with the same Hydra topology hash.
 void HdAkariTriangulate(HdMeshTopology const &topology, HdMeshUtil &meshUtil, VtVec3iArray *triangles,
                         VtIntArray *params);
 
 namespace {
 
-// skinned meshes publish their points through an ext computation
+// Skinned meshes publish their points through an ext computation.
 VtValue GetPoints(HdSceneDelegate *sceneDelegate, SdfPath const &id)
 {
   for (HdExtComputationPrimvarDescriptor const &pv : sceneDelegate->GetExtComputationPrimvarDescriptors(id, HdInterpolationVertex)) {
@@ -134,7 +134,9 @@ VtValue GetPoints(HdSceneDelegate *sceneDelegate, SdfPath const &id)
   return sceneDelegate->Get(id, HdTokens->points);
 }
 
-// the skinning computation behind the points when it offers a gpu kernel, the same test storm makes
+// Returns the linear skinning computation behind the points. It is recognized by the joint matrices it takes rather
+// than by USD's GLSL kernel, which Akari never runs and which goes missing when its shader resource isn't found or CPU
+// skinning is forced. Without it, every frame would skin all the points on the CPU and send them over again.
 SdfPath GpuSkinComputation(HdSceneDelegate *sceneDelegate, SdfPath const &id)
 {
   for (HdExtComputationPrimvarDescriptor const &pv : sceneDelegate->GetExtComputationPrimvarDescriptors(id, HdInterpolationVertex)) {
@@ -142,15 +144,20 @@ SdfPath GpuSkinComputation(HdSceneDelegate *sceneDelegate, SdfPath const &id)
 
     auto const *comp = static_cast<HdExtComputation const *>(
       sceneDelegate->GetRenderIndex().GetSprim(HdPrimTypeTokens->extComputation, pv.sourceComputationId));
-    if (!comp || comp->GetGpuKernelSource().empty()) return SdfPath();
-    if (comp->GetGpuKernelSource().find(_skinTokens->skinningDualQuats.GetString()) != std::string::npos) return SdfPath();
+    if (!comp) return SdfPath();
+
+    // Dual quaternion skins take their quaternions as an input, and Akari's kernel only blends matrices.
+    TfTokenVector const &inputs = comp->GetSceneInputNames();
+    const bool joints = std::find(inputs.begin(), inputs.end(), _skinTokens->skinningXforms) != inputs.end();
+    const bool dualQuats = std::find(inputs.begin(), inputs.end(), _skinTokens->skinningDualQuats) != inputs.end();
+    if (!joints || dualQuats) return SdfPath();
     return pv.sourceComputationId;
   }
 
   return SdfPath();
 }
 
-// a skinning input, resolved through the aggregator computation that holds the rest data.
+// Returns a skinning input, resolved through the aggregator computation that holds the rest data.
 VtValue SkinInput(HdSceneDelegate *sceneDelegate, SdfPath const &comp, TfToken const &name)
 {
   for (HdExtComputationInputDescriptor const &in : sceneDelegate->GetExtComputationInputDescriptors(comp)) {
@@ -167,7 +174,7 @@ GfMatrix4f SkinMatrix(VtValue const &value)
   return GfMatrix4f(1.0f);
 }
 
-// the bind space rest points, per point influences and each joint's rest bounds.
+// Reads the bind space rest points, the per point influences and each joint's rest bounds.
 bool ReadSkinRest(HdSceneDelegate *sceneDelegate, SdfPath const &comp, size_t jointCount,
                   HdAkariMeshData &data, std::vector<float> &jointBounds)
 {
@@ -216,13 +223,23 @@ bool ReadSkinRest(HdSceneDelegate *sceneDelegate, SdfPath const &comp, size_t jo
   return true;
 }
 
-// this frame's per joint bind space to prim local matrices.
-bool ReadSkinXforms(HdSceneDelegate *sceneDelegate, SdfPath const &comp, std::vector<float> const &jointBounds,
-                    VtMatrix4fArray &out, GfVec3f &lo, GfVec3f &hi)
+// Reads this frame's per joint matrices from bind space to prim local space, or the ones a running game poses the mesh
+// with when it does.
+bool ReadSkinXforms(HdSceneDelegate *sceneDelegate, SdfPath const &id, SdfPath const &comp,
+                    std::vector<float> const &jointBounds, VtMatrix4fArray &out, GfVec3f &lo, GfVec3f &hi)
 {
-  const VtValue xfVal = SkinInput(sceneDelegate, comp, _skinTokens->skinningXforms);
-  if (!xfVal.IsHolding<VtMatrix4fArray>()) return false;
-  const VtMatrix4fArray &skin = xfVal.UncheckedGet<VtMatrix4fArray>();
+  VtMatrix4fArray skin;
+  std::vector<float> live;
+  if (HdAkariLiveSkin(id, &live) && live.size() * 6 == jointBounds.size() * 16) {
+    skin.resize(live.size() / 16);
+    for (size_t j = 0; j < skin.size(); ++j) {
+      std::copy(live.begin() + j * 16, live.begin() + (j + 1) * 16, skin[j].data());
+    }
+  } else {
+    const VtValue xfVal = SkinInput(sceneDelegate, comp, _skinTokens->skinningXforms);
+    if (!xfVal.IsHolding<VtMatrix4fArray>()) return false;
+    skin = xfVal.UncheckedGet<VtMatrix4fArray>();
+  }
   if (skin.size() * 6 != jointBounds.size()) return false;
 
   const VtValue skelVal = SkinInput(sceneDelegate, comp, _skinTokens->skelLocalToWorld);
@@ -247,7 +264,7 @@ bool ReadSkinXforms(HdSceneDelegate *sceneDelegate, SdfPath const &comp, std::ve
   return true;
 }
 
-// packs a varying display color 8 bits a channel into the y of each untextured corner's uv for the shaders to unpack
+// Packs a varying display color, 8 bits a channel, into the y of each untextured corner's UV for the shaders to unpack.
 void PackCornerColors(HdSceneDelegate *sceneDelegate, SdfPath const &id, HdMeshUtil &meshUtil,
                       VtVec3iArray const &tris, VtIntArray const &primitiveParams, VtVec2fArray &uvs,
                       HdAkariRefinedPrimvars const *refined)
@@ -293,7 +310,8 @@ void PackCornerColors(HdSceneDelegate *sceneDelegate, SdfPath const &id, HdMeshU
     return;
   }
 
-  // a constant material keeps one uv for the whole mesh, spread over the corners only when the material reads the color
+  // A constant material keeps one UV for the whole mesh, spread over the corners only when the material reads the
+  // color.
   if (uvs.size() == 1) {
     if (!HdAkariShowsDisplayColor(sceneDelegate, id)) return;
     uvs = VtVec2fArray(corners, uvs[0]);
@@ -306,7 +324,7 @@ void PackCornerColors(HdSceneDelegate *sceneDelegate, SdfPath const &id, HdMeshU
   }
 }
 
-/// the interpolation the mesh authors its normals with, false when it authors none
+/// Returns the interpolation that the mesh authors its normals with, or false when it authors none.
 bool NormalsInterpolation(HdSceneDelegate *sceneDelegate, SdfPath const &id, HdInterpolation *interp)
 {
   for (int i = 0; i < HdInterpolationCount; ++i) {
@@ -321,7 +339,8 @@ bool NormalsInterpolation(HdSceneDelegate *sceneDelegate, SdfPath const &id, HdI
   return false;
 }
 
-/// a polygon mesh's authored normals, one per triangle corner, empty when it authors none or they don't fit
+/// Returns a polygon mesh's authored normals, one per triangle corner, or an empty array when it authors none or they
+/// don't fit.
 VtVec3fArray CornerNormals(HdSceneDelegate *sceneDelegate, SdfPath const &id, HdMeshUtil &meshUtil,
                            VtVec3iArray const &tris, VtIntArray const &primitiveParams)
 {
@@ -371,7 +390,7 @@ VtVec3fArray CornerNormals(HdSceneDelegate *sceneDelegate, SdfPath const &id, Hd
       return {};
   }
 
-  // a zero length normal can't shade, so the mesh shades flat rather than black
+  // A zero length normal can't shade, so the mesh shades flat rather than black.
   for (GfVec3f &n : perCorner) {
     const float length = n.GetLength();
     if (length < 1e-12f || !std::isfinite(length)) return {};
@@ -381,7 +400,7 @@ VtVec3fArray CornerNormals(HdSceneDelegate *sceneDelegate, SdfPath const &id, Hd
   return perCorner;
 }
 
-// refined faces across the whole scene, capped so huge scenes can't refine without limit.
+// The refined faces across the whole scene, capped so huge scenes can't refine without limit.
 std::atomic<int64_t> gRefinedFaces{0};
 constexpr int64_t kRefinedFaceBudget = 6'000'000;
 constexpr int64_t kRefinedFacesPerMesh = 500'000;
@@ -391,22 +410,22 @@ int64_t RefinedFaceCount(HdMeshTopology const &topology, int level)
   return int64_t(topology.GetNumFaces()) << (2 * level);
 }
 
-/// hydra's refine level for this mesh, lowered until it fits the per mesh budget.
+/// Returns Hydra's refine level for this mesh, lowered until it fits the per mesh budget.
 int RefineLevel(HdSceneDelegate *sceneDelegate, SdfPath const &id, HdMeshTopology const &topology)
 {
-  // an unauthored scheme falls back to catmull clark and refines like an authored one, a polygon mesh authors none
+  // An unauthored scheme falls back to Catmull-Clark and refines like an authored one. A polygon mesh authors none.
   if (!HdAkariSubdivision::IsSubdivisionScheme(topology.GetScheme())) return 0;
 
   int level = std::clamp(sceneDelegate->GetDisplayStyle(id).refineLevel, 0, 8);
 
-  // a level the mesh asks for itself wins over the global one
+  // A level that the mesh asks for itself wins over the global one.
   HdAkariPrimSubdivisionLevel(id, &level);
 
   while (level > 0 && RefinedFaceCount(topology, level) > kRefinedFacesPerMesh) --level;
   return level;
 }
 
-/// the per corner value indices of each face varying primvar, one subdivision channel each.
+/// Returns the per corner value indices of each face varying primvar, with one subdivision channel each.
 std::vector<std::pair<TfToken, VtIntArray>> FaceVaryingChannels(HdSceneDelegate *sceneDelegate, SdfPath const &id,
                                                                 HdMeshTopology const &topology)
 {
@@ -427,7 +446,7 @@ std::vector<std::pair<TfToken, VtIntArray>> FaceVaryingChannels(HdSceneDelegate 
   return channels;
 }
 
-/// fills the mesh's coarse copy from its cage with the points moved onto the limit surface.
+/// Fills the mesh's coarse copy from its cage, with the points moved onto the limit surface.
 void SyncCoarseCage(HdSceneDelegate *sceneDelegate, SdfPath const &id, HdAkariTextureAtlas *atlas,
                     HdMeshTopology const &cage, VtVec3fArray limitPoints, HdAkariMeshData &data)
 {
@@ -446,6 +465,7 @@ void SyncCoarseCage(HdSceneDelegate *sceneDelegate, SdfPath const &id, HdAkariTe
   data.coarseTriangles = std::move(coarse.triangleIndices);
   data.coarseUvs = std::move(coarse.uvs);
   data.coarseTriangleFaces = std::move(coarse.triangleFaces);
+  data.coarseInnerEdges = HdAkariInnerEdges(primitiveParams);
 }
 
 } // namespace
@@ -505,20 +525,20 @@ HdAkariMesh::Sync(HdSceneDelegate *sceneDelegate,
 
   HdAkariSyncStyle(sceneDelegate, id, GetPrimId(), scene);
 
-  // picking and the selection outline go by the prim id, which hydra can renumber with nothing else changing
+  // Picking and the selection outline go by the prim id, which Hydra can renumber with nothing else changing.
   if (*dirtyBits & HdChangeTracker::DirtyPrimID) scene->UpdateMeshPrimId(id, GetPrimId());
 
-  // a point instancer's prototype republishes every instance whenever anything changes.
+  // A point instancer's prototype republishes every instance whenever anything changes.
   _UpdateInstancer(sceneDelegate, dirtyBits);
   const SdfPath instancerId = GetInstancerId();
   const bool instanced = !instancerId.IsEmpty();
   if (instanced) HdInstancer::_SyncInstancerAndParents(sceneDelegate->GetRenderIndex(), instancerId);
 
-  // which sides draw is decided as the triangles are laid out, so a change to it rebuilds them
+  // Which sides draw is decided as the triangles are laid out, so a change to it rebuilds them.
   bool geoChanged = instanced || (*dirtyBits & (HdChangeTracker::DirtyTopology | HdChangeTracker::DirtyPoints |
                                                  HdChangeTracker::DirtyNormals | HdChangeTracker::DirtyDoubleSided)) != 0;
 
-  // the uvs point into the bound material's atlas cell, so a binding to another material needs them baked again
+  // The UVs point into the bound material's atlas cell, so a binding to another material needs them baked again.
   if (!geoChanged && (*dirtyBits & HdChangeTracker::DirtyMaterialId) && sceneDelegate->GetMaterialId(id) != _materialId) {
     geoChanged = true;
   }
@@ -529,11 +549,11 @@ HdAkariMesh::Sync(HdSceneDelegate *sceneDelegate,
       return;
     }
 
-    // only display properties changed, mutate in place, zero copy.
+    // Only display properties changed, so mutate them in place without copying.
     auto xf = sceneDelegate->GetTransform(id);
     bool vis = sceneDelegate->GetVisible(id);
 
-    // a moving mesh with nothing about its look dirty skips the material lookup.
+    // A moving mesh with nothing about its look dirty skips the material lookup.
     const HdDirtyBits lookBits = HdChangeTracker::DirtyMaterialId | HdChangeTracker::DirtyPrimvar |
                                  HdChangeTracker::DirtyDisplayStyle;
     if (!(*dirtyBits & lookBits) && scene->UpdateMeshTransform(id, xf, vis)) {
@@ -556,7 +576,7 @@ HdAkariMesh::Sync(HdSceneDelegate *sceneDelegate,
     float opacityThreshold = 0.0f;
     HdAkariApplyMaterial(sceneDelegate, id, color, opacity, roughness, metallic, opacityThreshold, textures, materialId);
     if (atlas && !textures.opacityPath.empty()) {
-      // meshes with no bound material each get their own cell.
+      // Meshes with no bound material each get their own cell.
       const std::string cellKey = materialId.IsEmpty() ? id.GetString() : materialId.GetString();
       atlas->GetOrBakeCell(cellKey,
                            textures.roughnessPath, roughness,
@@ -569,14 +589,14 @@ HdAkariMesh::Sync(HdSceneDelegate *sceneDelegate,
                            textures.specular);
     }
 
-    // a material edit can turn a surface into glass or back, so it is classified again like a full sync.
+    // A material edit can turn a surface into glass or back, so it is classified again like a full sync.
     const HdAkariSurface surface = HdAkariClassifySurface(textures, color, opacity, opacityThreshold);
     scene->UpdateMeshDisplay(id, xf, color, opacity, roughness, metallic, surface, vis && !surface.hidden);
     *dirtyBits = HdChangeTracker::Clean;
     return;
   }
 
-  // only the points moved, keep the triangulation and material.
+  // Only the points moved, so keep the triangulation and material.
   const HdDirtyBits rebuildBits = HdChangeTracker::DirtyTopology | HdChangeTracker::DirtyPrimvar;
   const bool sameSurface = !(*dirtyBits & HdChangeTracker::DirtyMaterialId) &&
                            (!(*dirtyBits & rebuildBits) ||
@@ -584,17 +604,17 @@ HdAkariMesh::Sync(HdSceneDelegate *sceneDelegate,
                            !(*dirtyBits & HdChangeTracker::DirtyDisplayStyle) &&
                            !(*dirtyBits & HdChangeTracker::DirtyDoubleSided);
 
-  // authored normals that moved with the points are read again by a full sync
+  // Authored normals that moved with the points are read again by a full sync.
   const bool normalsMoved = _authoredNormals && (*dirtyBits & HdChangeTracker::DirtyNormals);
   const bool pointsOnly = !instanced && sameSurface && !normalsMoved;
 
-  // an instanced skin whose instancer held still only moved its joints, its stored instances still stand.
+  // An instanced skin whose instancer held still only moved its joints, so its stored instances still stand.
   const bool stillInstances =
     instanced && !(*dirtyBits & (HdChangeTracker::DirtyInstancer | HdChangeTracker::DirtyInstanceIndex));
   if ((pointsOnly || (stillInstances && sameSurface)) && !_skinComputation.IsEmpty()) {
     VtMatrix4fArray xforms;
     GfVec3f lo, hi;
-    if (ReadSkinXforms(sceneDelegate, _skinComputation, _skinJointBounds, xforms, lo, hi) &&
+    if (ReadSkinXforms(sceneDelegate, id, _skinComputation, _skinJointBounds, xforms, lo, hi) &&
         scene->UpdateMeshSkin(id, xforms, lo, hi, sceneDelegate->GetTransform(id), sceneDelegate->GetVisible(id),
                               _dataGeneration + 1)) {
       ++_dataGeneration;
@@ -606,7 +626,7 @@ HdAkariMesh::Sync(HdSceneDelegate *sceneDelegate,
   if (pointsOnly && _skinComputation.IsEmpty()) {
     VtValue pointsVal = ::PXR_NS::GetPoints(sceneDelegate, id);
 
-    // a moving cage refines on the gpu, falling back to the cpu when its stencils can't be built.
+    // A moving cage refines on the GPU, and falls back to the CPU when its stencils can't be built.
     if (_subdivision && pointsVal.IsHolding<VtVec3fArray>() && _SyncMovingCage(scene, sceneDelegate, pointsVal)) {
       *dirtyBits = HdChangeTracker::Clean;
       return;
@@ -627,7 +647,7 @@ HdAkariMesh::Sync(HdSceneDelegate *sceneDelegate,
     }
   }
 
-  // geometry changed -> full rebuild.
+  // The geometry changed, so do a full rebuild.
   HdAkariMeshData data;
   data.id = id;
   data.primId = GetPrimId();
@@ -637,15 +657,16 @@ HdAkariMesh::Sync(HdSceneDelegate *sceneDelegate,
   _baseTopologyHash = topology.ComputeHash();
   _materialId = sceneDelegate->GetMaterialId(id);
 
-  // object space points, or the rest points gpu skinning deforms
+  // Object space points, or the rest points that GPU skinning deforms.
   _skinComputation = GpuSkinComputation(sceneDelegate, id);
   if (!_skinComputation.IsEmpty()) {
     const VtValue xfVal = SkinInput(sceneDelegate, _skinComputation, _skinTokens->skinningXforms);
     const size_t joints = xfVal.IsHolding<VtMatrix4fArray>() ? xfVal.UncheckedGet<VtMatrix4fArray>().size() : 0;
     if (joints > 0 &&
         ReadSkinRest(sceneDelegate, _skinComputation, joints, data, _skinJointBounds) &&
-        ReadSkinXforms(sceneDelegate, _skinComputation, _skinJointBounds, data.skinXforms, data.skinMin, data.skinMax)) {
-      // an instanced skin syncs in full every frame, only new rest points or weights relay it out.
+        ReadSkinXforms(sceneDelegate, id, _skinComputation, _skinJointBounds, data.skinXforms, data.skinMin,
+                       data.skinMax)) {
+      // An instanced skin syncs in full every frame, and only new rest points or weights lay it out again.
       if (_skinRevision == 0 || data.points != _skinRestPoints || data.skinInfluences != _skinInfluences) {
         _skinRestPoints = data.points;
         _skinInfluences = data.skinInfluences;
@@ -674,7 +695,7 @@ HdAkariMesh::Sync(HdSceneDelegate *sceneDelegate,
     return;
   }
 
-  // subdivision surfaces draw refined to hydra's refine level. skinned meshes keep their cage for gpu skinning.
+  // Subdivision surfaces draw refined to Hydra's refine level. Skinned meshes keep their cage for GPU skinning.
   _ReleaseSubdivision();
   const HdMeshTopology cage = topology;
   const VtVec3fArray cagePoints = data.points;
@@ -694,12 +715,12 @@ HdAkariMesh::Sync(HdSceneDelegate *sceneDelegate,
     }
   }
 
-  // triangulate once here so the renderer never has to per frame.
+  // Triangulate once here, so the renderer never has to per frame.
   HdMeshUtil meshUtil(&topology, id);
   VtIntArray primitiveParams;
   HdAkariTriangulate(topology, meshUtil, &data.triangleIndices, &primitiveParams);
 
-  // point each refined triangle back at its cage face for uniform primvars, ptex and subsets.
+  // Point each refined triangle back at its cage face for uniform primvars, Ptex and subsets.
   if (_subdivision) {
     VtIntArray const &baseFaces = _subdivision->GetBaseFaces();
     for (int &param : primitiveParams) {
@@ -710,13 +731,16 @@ HdAkariMesh::Sync(HdSceneDelegate *sceneDelegate,
     }
   }
 
+  // A wireframe draws a refined surface with its cage's edges alone.
+  data.innerEdges = HdAkariInnerEdges(primitiveParams, _subdivision ? &data.triangleIndices : nullptr);
+
   HdAkariRefinedPrimvars refinedPrimvars{_subdivision.get()};
   HdAkariRefinedPrimvars const *refined = _subdivision ? &refinedPrimvars : nullptr;
 
   data.transform = sceneDelegate->GetTransform(id);
   data.visible = sceneDelegate->GetVisible(id);
 
-  // constant display color.
+  // Read the constant display color.
   const VtValue colorVal = sceneDelegate->Get(id, HdTokens->displayColor);
   if (colorVal.IsHolding<VtVec3fArray>()) {
     const VtVec3fArray colors = colorVal.UncheckedGet<VtVec3fArray>();
@@ -724,34 +748,34 @@ HdAkariMesh::Sync(HdSceneDelegate *sceneDelegate,
       data.displayColor = colors[0];
     }
   } else if (colorVal.IsHolding<GfVec3f>()) {
-    // a draw mode stand-in gives its drawModeColor as one value, not an array.
+    // A draw mode stand-in gives its drawModeColor as one value, not an array.
     data.displayColor = colorVal.UncheckedGet<GfVec3f>();
   }
 
-  // the bound material's constant color, opacity, roughness and metallic
+  // Read the bound material's constant color, opacity, roughness and metallic.
   HdAkariSyncMaterial(sceneDelegate, id, atlas, meshUtil, data, &cage, &primitiveParams, refined);
   PackCornerColors(sceneDelegate, id, meshUtil, data.triangleIndices, primitiveParams, data.uvs, refined);
 
-  // a glowing mesh can light only diffuse or only specular, as a cross polarized studio does
+  // A glowing mesh can light only diffuse or only specular, as a cross polarized studio does.
   if (data.emitter) HdAkariPrimLightLobes(id, &data.lightDiffuse, &data.lightSpecular);
 
-  // a polygon mesh shades with the normals it authors
+  // A polygon mesh shades with the normals it authors.
   if (!_subdivision && cage.GetScheme() == PxOsdOpenSubdivTokens->none) {
     data.normals = CornerNormals(sceneDelegate, id, meshUtil, data.triangleIndices, primitiveParams);
   }
 
-  // only a refined surface is smooth everywhere, a cage keeps edges sharper than 30 degrees
+  // Only a refined surface is smooth everywhere. A cage keeps edges sharper than 30 degrees.
   data.smooth = _subdivision != nullptr;
   _authoredNormals = !data.normals.empty();
   data.contentKey = HdAkariMeshContentKey(data);
 
-  // shadows, probes and distant views draw the cage on its limit surface instead of the refined faces.
+  // Shadows, probes and distant views draw the cage on its limit surface instead of the refined faces.
   VtVec3fArray limitPoints;
   if (_subdivision && _subdivision->LimitCage(cagePoints, &limitPoints)) {
     SyncCoarseCage(sceneDelegate, id, atlas, cage, std::move(limitPoints), data);
   }
 
-  // bump revision so the gpu buffer cache knows to rebuild.
+  // Bump the revision so the GPU buffer cache knows to rebuild.
   data.dataRevision = ++_dataGeneration;
   const HdTopology::ID topologyHash = topology.ComputeHash();
   if (_topologyRevision == 0 || topologyHash != _topologyHash || data.uvs != _topologyUvs) {
@@ -762,7 +786,7 @@ HdAkariMesh::Sync(HdSceneDelegate *sceneDelegate,
 
   data.topologyRevision = _topologyRevision;
 
-  // one prototype mesh carries its prototype's shared instance set.
+  // One prototype mesh carries its prototype's shared instance set.
   if (instanced) {
     HdAkariInstanceSet set = HdAkariInstances(sceneDelegate->GetRenderIndex(), instancerId, id);
     data.instances = std::move(set.transforms);
@@ -802,7 +826,7 @@ HdAkariMesh::_SyncMovingCage(HdAkariScene *scene, HdSceneDelegate *sceneDelegate
 {
   if (cagePoints.UncheckedGet<VtVec3fArray>().size() != _subdivision->GetCagePointCount()) return false;
 
-  // the stencils are built once, the first time the cage moves, and stay with the scene's mesh after that.
+  // The stencils are built once, the first time the cage moves, and stay with the scene's mesh after that.
   HdAkariStencils stencils;
   if (!_sentStencils && !_subdivision->GetStencils(&stencils)) return false;
 

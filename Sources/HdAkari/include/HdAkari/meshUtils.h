@@ -44,7 +44,7 @@
 
 PXR_NAMESPACE_OPEN_SCOPE
 
-/// copies `points` into `dst` as three floats each and writes their bounds, for the deformer's upload
+/// Copies `points` into `dst` as three floats each and writes their bounds, for the deformer's upload.
 inline void HdAkariCopyPoints(VtVec3fArray const &points, float *dst, float *bounds)
 {
   const size_t n = points.size();
@@ -66,7 +66,7 @@ inline void HdAkariCopyPoints(VtVec3fArray const &points, float *dst, float *bou
   for (int k = 0; k < 3; ++k) { bounds[k] = lo[k]; bounds[3 + k] = hi[k]; }
 }
 
-/// writes the min and max corners of `points` in their own space, zero when empty
+/// Writes the min and max corners of `points` in their own space, or zero when there are no points.
 inline void HdAkariPointsBounds(VtVec3fArray const &points, float *bounds)
 {
   GfVec3f lo(3.4e38f);
@@ -79,7 +79,7 @@ inline void HdAkariPointsBounds(VtVec3fArray const &points, float *bounds)
   for (int k = 0; k < 3; ++k) { bounds[k] = lo[k]; bounds[3 + k] = hi[k]; }
 }
 
-/// writes up to `count` evenly strided `points` as xyz into `out` and returns how many
+/// Writes up to `count` evenly strided `points` as xyz into `out` and returns how many it wrote.
 inline size_t HdAkariPointsSample(VtVec3fArray const &points, float *out, size_t count)
 {
   const size_t n = std::min(count, points.size());
@@ -93,7 +93,7 @@ inline size_t HdAkariPointsSample(VtVec3fArray const &points, float *out, size_t
   return n;
 }
 
-/// `points` grown by `scale` about the center of their bounds, for a part standing in for pruned ones
+/// Returns `points` grown by `scale` about the center of their bounds, for a part that stands in for pruned ones.
 inline VtVec3fArray HdAkariGrowPoints(VtVec3fArray const &points, float scale)
 {
   if (points.empty()) return points;
@@ -111,7 +111,7 @@ inline VtVec3fArray HdAkariGrowPoints(VtVec3fArray const &points, float scale)
   return grown;
 }
 
-/// each of `values` at `indices`, for a pruned mesh's per triangle data
+/// Returns each of `values` at `indices`, for a pruned mesh's per triangle data.
 inline VtIntArray HdAkariSubsetInts(VtIntArray const &values, VtIntArray const &indices)
 {
   VtIntArray out;
@@ -120,13 +120,41 @@ inline VtIntArray HdAkariSubsetInts(VtIntArray const &values, VtIntArray const &
   return out;
 }
 
-/// simplifies a mesh to about `targetTriangles` by clustering points on a grid, pruning aggregates instead and naming their sources
+/// Returns each of `edges` at `indices`, for a pruned mesh.
+inline VtUCharArray HdAkariSubsetEdges(VtUCharArray const &edges, VtIntArray const &indices)
+{
+  VtUCharArray out;
+  out.reserve(indices.size());
+  for (int i : indices) out.push_back(i >= 0 && size_t(i) < edges.size() ? edges.cdata()[i] : 0);
+  return out;
+}
+
+/// Returns the edges that splitting a mesh's faces into triangles added, from Hydra's params. A refined mesh passes its
+/// triangles too, with the params naming cage faces, so the edges inside each cage face count as well.
+HDAKARI_API VtUCharArray HdAkariInnerEdges(VtIntArray const &primitiveParams, VtVec3iArray const *refined = nullptr);
+
+/// Writes each drawn triangle's inner edges into the low bits of a word whose top byte is all ones, which no Ptex entry
+/// has.
+inline void HdAkariEdgeEntries(VtUCharArray const &edges, int32_t const *sources, size_t count, uint32_t *out)
+{
+  uint8_t const *bits = edges.cdata();
+
+  for (size_t i = 0; i < count; ++i) {
+    const size_t t = size_t(sources[i] & 0x7FFFFFFF);
+    uint32_t entry = t < edges.size() ? bits[t] & 7u : 0u;
+    if (sources[i] < 0) entry = (entry & 1u) | ((entry >> 2) & 1u) << 1 | ((entry >> 1) & 1u) << 2;
+    out[i] = 0xFF000000u | entry;
+  }
+}
+
+/// Simplifies a mesh to about `targetTriangles` by clustering points on a grid. It prunes aggregates instead, and names
+/// the sources of what it keeps.
 HDAKARI_API bool HdAkariDecimate(VtVec3fArray const &points, VtVec3iArray const &tris, VtVec2fArray const &uvs,
                                  size_t targetTriangles,
                                  VtVec3fArray &outPoints, VtVec3iArray &outTris, VtVec2fArray &outUvs,
                                  VtIntArray &outSources);
 
-/// each drawn triangle's streamed ptex face and corner places packed into an int, all ones where it has none
+/// Writes each drawn triangle's streamed Ptex face and corner places packed into an int, or all ones where it has none.
 inline void HdAkariPtexTriangleEntries(VtIntArray const &triangleFaces, VtIntArray const &faceRes,
                                        int32_t const *sources, size_t count, uint32_t *out)
 {
@@ -148,21 +176,21 @@ inline void HdAkariPtexTriangleEntries(VtIntArray const &triangleFaces, VtIntArr
   }
 }
 
-/// copies `points` into `dst` as three floats each, without computing bounds
+/// Copies `points` into `dst` as three floats each, without computing bounds.
 inline void HdAkariCopyPointsFlat(VtVec3fArray const &points, float *dst)
 {
   const size_t n = points.size();
   if (n > 0) std::memcpy(dst, points.cdata()->data(), n * 3 * sizeof(float));
 }
 
-/// copies triangle corners into `dst` as three ints each
+/// Copies triangle corners into `dst` as three ints each.
 inline void HdAkariCopyTriangles(VtVec3iArray const &tris, int32_t *dst)
 {
   const size_t n = tris.size();
   if (n > 0) std::memcpy(dst, tris.cdata()->data(), n * 3 * sizeof(int32_t));
 }
 
-/// copies `uvs` into `dst` as two floats per corner, a constant uv repeating across every corner
+/// Copies `uvs` into `dst` as two floats per corner. A constant UV repeats across every corner.
 inline void HdAkariCopyUVs(VtVec2fArray const &uvs, float *dst, size_t corners)
 {
   const size_t n = uvs.size();
@@ -177,26 +205,27 @@ inline void HdAkariCopyUVs(VtVec2fArray const &uvs, float *dst, size_t corners)
   }
 }
 
-/// the instance matrices read in place as row major floats, which the renderer reads as column major transforms
+/// Returns the instance matrices read in place as row major floats, which the renderer reads as column major
+/// transforms.
 inline float const *HdAkariMatrixFloats(VtMatrix4fArray const &matrices)
 {
   return matrices.empty() ? nullptr : matrices.cdata()->GetArray();
 }
 
-/// writes each instance matrix as 16 floats in the same layout
+/// Writes each instance matrix as 16 floats in the same layout.
 inline void HdAkariCopyInstances(HdAkariMeshData const &mesh, float *dst)
 {
   const size_t n = mesh.instances.size();
   if (n > 0) std::memcpy(dst, mesh.instances.cdata()->GetArray(), n * 16 * sizeof(float));
 }
 
-/// the joints of a gpu skinned mesh, zero when its points arrive already skinned
+/// Returns the number of joints of a GPU skinned mesh, or zero when its points arrive already skinned.
 inline size_t HdAkariSkinJointCount(HdAkariMeshData const &mesh)
 {
   return mesh.skinInfluencesPerPoint > 0 ? mesh.skinXforms.size() : 0;
 }
 
-/// writes each joint matrix as three rows and the local bounds, for gpu skinning's upload
+/// Writes each joint matrix as three rows and the local bounds, for the GPU skinning upload.
 inline void HdAkariCopySkin(HdAkariMeshData const &mesh, float *palette, float *bounds)
 {
   const size_t n = HdAkariSkinJointCount(mesh);
@@ -210,20 +239,20 @@ inline void HdAkariCopySkin(HdAkariMeshData const &mesh, float *palette, float *
   for (int k = 0; k < 3; ++k) { bounds[k] = mesh.skinMin[k]; bounds[3 + k] = mesh.skinMax[k]; }
 }
 
-/// a path's hash, the per frame identity of a mesh without its string
+/// Returns a path's hash, which is the per frame identity of a mesh without its string.
 inline uint64_t HdAkariPathKey(SdfPath const &path)
 {
   return static_cast<uint64_t>(path.GetHash());
 }
 
-/// whether two triangulations and their uvs are the same
+/// Returns whether two triangulations and their UVs are the same.
 inline bool HdAkariSameTopology(VtVec3iArray const &tris, VtVec3iArray const &otherTris,
                                 VtVec2fArray const &uvs, VtVec2fArray const &otherUvs)
 {
   return tris == otherTris && uvs == otherUvs;
 }
 
-/// hashes raw bytes eight at a time, for content hashing reusable prototype geometry
+/// Hashes raw bytes eight at a time, for content hashing reusable prototype geometry.
 inline uint64_t HdAkariHashBytes(uint64_t hash, void const *bytes, size_t count)
 {
   auto const *p = static_cast<unsigned char const *>(bytes);
@@ -243,13 +272,21 @@ inline uint64_t HdAkariHashBytes(uint64_t hash, void const *bytes, size_t count)
   return hash;
 }
 
-/// bins the arrays of `mesh` by content, so equal ones across every mesh share one copy
+/// Bins the arrays of `mesh` by content, so equal arrays across every mesh share one copy.
 HDAKARI_API void HdAkariInternMeshArrays(HdAkariMeshData &mesh);
 
-/// ages the bins once per sync pass, dropping what no mesh has asked for in a few passes
+/// Ages the bins once per sync pass, dropping what no mesh has asked for in a few passes.
 HDAKARI_API void HdAkariPruneArrayBins();
 
-/// a stable key over a prototype's geometry and material, equal keys and transforms can share one instanced draw
+/// Returns the content key of a mesh that is drawn with its inner edges.
+inline uint64_t HdAkariEdgesKey(uint64_t key, VtUCharArray const &innerEdges)
+{
+  const uint64_t hash = HdAkariHashBytes(key ^ 0xED6E5000ED6E5000ull, innerEdges.cdata(), innerEdges.size());
+  return hash ? hash : 1;
+}
+
+/// Returns a stable key over a prototype's geometry and material. Meshes with equal keys and transforms can share one
+/// instanced draw.
 inline uint64_t HdAkariMeshContentKey(HdAkariMeshData const &mesh)
 {
   uint64_t hash = 1469598103934665603ull;

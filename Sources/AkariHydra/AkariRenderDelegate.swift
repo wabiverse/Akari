@@ -43,16 +43,16 @@ import HdAkari
 
 public extension Akari
 {
-  /// the swift implementation of akari's hydra render delegate.
+  /// The Swift implementation of Akari's Hydra render delegate.
   final class RenderDelegate
   {
     public init() {}
 
-    /// the hydra prim type tokens akari renders, the raw values spell them exactly as hydra does
+    /// The Hydra prim type tokens that Akari renders. The raw values spell them exactly as Hydra does.
     enum Prim
     {
       enum Rprim: String, CaseIterable { case mesh, sphere, cube, cylinder, cone, capsule, volume, basisCurves }
-      /// simpleLight is a viewer's headlight, taken here so akari never uses it as the sun
+      /// `simpleLight` is a viewer's headlight. It is taken here so Akari never uses it as the sun.
       enum Sprim: String, CaseIterable { case camera, material, extComputation, sphereLight, cylinderLight, diskLight, rectLight, domeLight, distantLight, simpleLight }
       enum Bprim: String, CaseIterable { case renderBuffer, openvdbAsset, renderSettings }
     }
@@ -72,7 +72,7 @@ public extension Akari
       Prim.Bprim.allCases.map(\.rawValue)
     }
 
-    /// the aovs akari renders, by their hydra names.
+    /// The AOVs that Akari renders, by their Hydra names.
     enum Aov: String
     {
       case color
@@ -82,7 +82,7 @@ public extension Akari
       case elementId
     }
 
-    /// returns akari's raw default aov descriptor for a given `name`.
+    /// Returns Akari's raw default AOV descriptor for a given `name`.
     public func defaultAovDescriptor(forName name: String) -> Int32
     {
       switch Aov(rawValue: name)
@@ -91,7 +91,9 @@ public extension Akari
           AK_AOV_FORMAT_COLOR.rawValue
         case .depth:
           AK_AOV_FORMAT_DEPTH.rawValue
-        case .primId, .instanceId, .elementId:
+        case .primId,
+             .instanceId,
+             .elementId:
           AK_AOV_FORMAT_ID.rawValue
         case nil:
           AK_AOV_FORMAT_INVALID.rawValue
@@ -121,7 +123,7 @@ private func activeDelegate(_ raw: UnsafeMutableRawPointer?) -> Akari.RenderDele
   return Unmanaged<Akari.RenderDelegate>.fromOpaque(raw).takeUnretainedValue()
 }
 
-/// the body the three supported prim type entry points share, they differ only in the list they report
+/// The body that the three supported prim type entry points share. They differ only in the list they report.
 private func reportSupportedTypes(_ delegate: UnsafeMutableRawPointer?,
                                   _ cb: @convention(c) (UnsafePointer<CChar>?, UnsafeMutableRawPointer?) -> Void,
                                   _ ctx: UnsafeMutableRawPointer?,
@@ -173,8 +175,10 @@ public func AKRenderDelegateDefaultAovDescriptor(_ delegate: UnsafeMutableRawPoi
   return delegate.defaultAovDescriptor(forName: String(cString: name))
 }
 
-/// c string copies of every prim type name, made once and never freed so hydra can keep the pointers for the life of the process
-private nonisolated(unsafe) let internedPrimNames: [String: UnsafePointer<CChar>] = {
+/// C string copies of every prim type name. They are made once and never freed, so Hydra can keep the pointers for the
+/// life of the process.
+private nonisolated(unsafe) let internedPrimNames: [String: UnsafePointer<CChar>] =
+{
   typealias Prim = Akari.RenderDelegate.Prim
   let allNames = Prim.Rprim.allCases.map(\.rawValue)
     + Prim.Sprim.allCases.map(\.rawValue)
@@ -189,7 +193,7 @@ private nonisolated(unsafe) let internedPrimNames: [String: UnsafePointer<CChar>
   })
 }()
 
-/// the body the three class name entry points share, they differ only in the lookup they call
+/// The body that the three class name entry points share. They differ only in the lookup they call.
 private func classNameLookup(_ delegate: UnsafeMutableRawPointer?,
                              _ typeId: UnsafePointer<CChar>?,
                              _ resolve: (Akari.RenderDelegate, String) -> String?) -> UnsafePointer<CChar>?

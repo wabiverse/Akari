@@ -58,16 +58,16 @@
 
 PXR_NAMESPACE_OPEN_SCOPE
 
-/// what a final render needs to know about a stage
+/// What a final render needs to know about a stage.
 struct HdAkariStageInfo
 {
-  /// every camera prim's path, in traversal order
+  /// Every camera prim's path, in traversal order.
   std::vector<std::string> cameras;
 
-  /// the camera the stage's render settings render through, empty without one
+  /// The camera that the stage's render settings render through, or empty when there is none.
   std::string renderCamera;
 
-  /// the image size the stage's render settings ask for, zero without one
+  /// The image size that the stage's render settings ask for, or zero when there is none.
   int renderWidth = 0;
   int renderHeight = 0;
 
@@ -75,20 +75,20 @@ struct HdAkariStageInfo
   double endTimeCode = 0;
   double timeCodesPerSecond = 24;
 
-  /// the rate the stage asks to be played back at. it is the time code rate when the stage doesn't author one
+  /// The rate that the stage asks to be played back at. It is the time code rate when the stage doesn't author one.
   double framesPerSecond = 24;
 
-  /// the first spatial audio prim's resolved file, empty when there is none
+  /// The first spatial audio prim's resolved file, or empty when there is none.
   std::string soundtrack;
 
-  /// the time code the soundtrack starts playing at
+  /// The time code that the soundtrack starts playing at.
   double soundtrackStartTimeCode = 0;
 
-  /// how many seconds into the file playback begins
+  /// How many seconds into the file playback begins.
   double soundtrackMediaOffset = 0;
   double soundtrackGain = 1;
 
-  /// the color management the layer was authored with
+  /// The color management that the layer was authored with.
   bool hasColorManagement = false;
   std::string viewTransform;
   std::string look;
@@ -98,42 +98,86 @@ struct HdAkariStageInfo
 
 HDAKARI_API HdAkariStageInfo HdAkariInspectStage(UsdStage *stage);
 
-/// the stage the next hydra syncs come from, so mesh sync can read the levels a mesh asks for
+/// Sets the stage that the next Hydra syncs come from, so mesh sync can read the levels a mesh asks for.
 HDAKARI_API void HdAkariSetSyncStage(UsdStage *stage);
 
-/// whether the next syncs are for a final render, so meshes refine to their render level
+/// Sets whether the next syncs are for a final render, so meshes refine to their render level.
 HDAKARI_API void HdAkariSetSubdivisionRender(bool render);
 
-/// the refine level the mesh at `path` asks for this sync, its own akari subdivision levels winning over the global ones
+/// Returns the refine level that the mesh at `path` asks for this sync. Its own Akari subdivision levels win over the
+/// global ones.
 bool HdAkariPrimSubdivisionLevel(SdfPath const &path, int *level);
 
-/// the diffuse and specular multipliers a glowing mesh at `path` lights with, left as they are when it authors none
+/// Returns the diffuse and specular multipliers that a glowing mesh at `path` lights with. They are left as they are
+/// when it authors none.
 void HdAkariPrimLightLobes(SdfPath const &path, float *diffuse, float *specular);
 
-/// asks hydra to sync the mesh at `path` again for edits it doesn't track, from the thread hydra renders on
+/// Asks Hydra to sync the mesh at `path` again for edits it doesn't track, from the thread that Hydra renders on.
 HDAKARI_API void HdAkariMarkMeshDirty(std::string const &path);
 
-/// asks hydra to sync these meshes' materials again, after their material changed how they draw. the meshes are
-/// held until `HdAkariSendMaterialUsersDirty` runs, because a material changes in the middle of a sync.
-HDAKARI_API void HdAkariMarkMaterialUsersDirty(SdfPathVector const &paths);
+/// Holds the prim at `path` for a notice that its transform changed, which `HdAkariSendXformsDirty` sends. A running
+/// game moves prims through a scene index after this one, and the notice passes through it to every render index.
+HDAKARI_API void HdAkariQueueXformDirty(std::string const &path);
 
-/// sends the meshes `HdAkariMarkMaterialUsersDirty` held on to hydra, called once a sync is over
+/// Tells Hydra that the prims `HdAkariQueueXformDirty` held have moved. It is called just before Hydra pulls a frame.
+HDAKARI_API void HdAkariSendXformsDirty();
+
+/// Hands the skinned mesh at `path` this frame's joint matrices, which are `count` row major 4x4s in skeleton order
+/// that take bind space into skeleton space, the way UsdSkel's skinning transforms do. A running game poses its rigs
+/// this way, so they move without anything written to the stage. The mesh syncs them once `HdAkariSendLiveSkins` runs.
+HDAKARI_API void HdAkariSetLiveSkin(std::string const &path, float const *matrices, size_t count);
+
+/// Lets every mesh posed by `HdAkariSetLiveSkin` go back to the joints its stage animates, from the next sync on.
+HDAKARI_API void HdAkariClearLiveSkins();
+
+/// Lets the one mesh at `path` go back to the joints its stage animates, from the next sync on. The animation tab poses
+/// a character live while a drag moves it, and lets go of it this way, leaving any game rig posed as it is.
+HDAKARI_API void HdAkariClearLiveSkin(std::string const &path);
+
+/// Tells Hydra which skinned meshes got new joints since the last call. It is called just before Hydra pulls a frame.
+HDAKARI_API void HdAkariSendLiveSkins();
+
+/// Hides the prim at `path` and everything under it while `hidden` is true, or shows it, even if the stage has it invisible. A
+/// running game hides what it isn't using this way, like a spark waiting to be thrown, so it neither draws nor lights
+/// the scene and nothing is written to the stage. Hydra hears about it once `HdAkariSendLiveHidden` runs.
+HDAKARI_API void HdAkariSetLiveHidden(std::string const &path, bool hidden);
+
+/// Shows everything that `HdAkariSetLiveHidden` hid, from the next frame on.
+HDAKARI_API void HdAkariClearLiveHidden();
+
+/// Returns whether a running game hid the prim at `path` or one above it.
+HDAKARI_API bool HdAkariIsLiveHidden(SdfPath const &path);
+
+/// Tells Hydra which prims were hidden or shown since the last call. It is called just before Hydra pulls a frame.
+HDAKARI_API void HdAkariSendLiveHidden();
+
+/// Returns the joint matrices that a game handed the mesh at `path`, or false when nothing poses it live.
+bool HdAkariLiveSkin(SdfPath const &path, std::vector<float> *matrices);
+
+/// Asks Hydra to sync these meshes' materials again, after their material changed how they draw. The meshes are held
+/// until `HdAkariSendMaterialUsersDirty` runs, because a material changes in the middle of a sync.
+/// With `rebuilds` they lay out their uvs again too, for a material that moved in the atlas.
+HDAKARI_API void HdAkariMarkMaterialUsersDirty(SdfPathVector const &paths, bool rebuilds = false);
+
+/// Sends the meshes that `HdAkariMarkMaterialUsersDirty` held on to Hydra. It is called once a sync is over.
 HDAKARI_API void HdAkariSendMaterialUsersDirty();
 
-/// the stage's time codes per second, without walking it like `HdAkariInspectStage`
+/// Returns the stage's time codes per second, without walking the stage like `HdAkariInspectStage` does.
 HDAKARI_API double HdAkariTimeCodesPerSecond(UsdStage *stage);
 
-/// moves `xyz` between the own space of the prim at `path` and the world at `timeCode`, false without the prim
+/// Moves `xyz` between the own space of the prim at `path` and the world at `timeCode`. Returns false when there is no
+/// such prim.
 HDAKARI_API bool HdAkariPrimTransformPoint(UsdStage *stage, std::string const &path, double timeCode, bool toLocal,
                                            double *xyz);
 
-/// the center of the bounds of the prim at `path` in its own space at `timeCode`, false without the prim
+/// Returns the center of the bounds of the prim at `path` in its own space at `timeCode`, or false when there is no
+/// such prim.
 HDAKARI_API bool HdAkariPrimLocalCenter(UsdStage *stage, std::string const &path, double timeCode, double *xyz);
 
-/// whether the layer at `path` opens, false when it is missing or fails to parse
+/// Returns whether the layer at `path` opens, or false when it is missing or fails to parse.
 HDAKARI_API bool HdAkariLayerOpens(std::string const &path);
 
-/// a camera's `shutter:open` and `shutter:close` at `timeCode`, in frames around it
+/// A camera's `shutter:open` and `shutter:close` at `timeCode`, in frames around it.
 struct HdAkariShutter
 {
   double open = 0;
@@ -142,7 +186,7 @@ struct HdAkariShutter
 
 HDAKARI_API HdAkariShutter HdAkariCameraShutter(UsdStage *stage, std::string const &path, double timeCode);
 
-/// a camera's lens for depth of field, an fstop of 0 is a pinhole, with its bloom, streak and flare strengths
+/// A camera's lens for depth of field, with its bloom, streak and flare strengths. An fstop of 0 is a pinhole.
 struct HdAkariCameraLens
 {
   double fStop = 0;
@@ -157,7 +201,7 @@ struct HdAkariCameraLens
 
 HDAKARI_API HdAkariCameraLens HdAkariCameraLensAt(UsdStage *stage, std::string const &path, double timeCode);
 
-/// the froxel fog the stage's render settings author, each `has` flag false where it isn't authored
+/// The froxel fog that the stage's render settings author. Each `has` flag is false where its value isn't authored.
 struct HdAkariStageVolume
 {
   bool hasDensity = false;
@@ -169,7 +213,7 @@ struct HdAkariStageVolume
   bool hasEnabled = false;
   bool enabled = true;
 
-  /// the fog's shape, noise, wind and swirl, a ground layer thinning above `floorHeight` and the haze above it
+  /// The fog's shape, noise, wind and swirl, with a ground layer that thins above `floorHeight` and the haze above it.
   double noiseAmount = 0;
   double noiseScale = 1.5;
   double noiseOctaves = 4;
@@ -179,20 +223,21 @@ struct HdAkariStageVolume
   double floorHeight = 0;
   double hazeDensity = 0;
 
-  /// how much the sky and environment light the fog, 1 by default, the cinematic look wants the lights alone
+  /// How much the sky and environment light the fog. It is 1 by default, and the cinematic look wants the lights alone.
   double ambient = 1;
 
-  /// how much the sun scatters in the fog, 1 by default, 0 indoors where its shadow can't be trusted to reach
+  /// How much the sun scatters in the fog. It is 1 by default, and 0 indoors, where its shadow can't be trusted to
+  /// reach.
   double sunScatter = 1;
 
-  /// the stage time in seconds the flow is evaluated at
+  /// The stage time in seconds that the flow is evaluated at.
   double seconds = 0;
 };
 
-/// the fog the prim at `settings` authors at `timeCode`
+/// Returns the fog that the prim at `settings` authors at `timeCode`.
 HDAKARI_API HdAkariStageVolume HdAkariStageVolumeAt(UsdStage *stage, SdfPath const &settings, double timeCode);
 
-/// the fog smoke simulation the stage's render settings ask for through `akari:fogSim:*`
+/// The fog smoke simulation that the stage's render settings ask for through `akari:fogSim:*`.
 struct HdAkariFogSim
 {
   bool enable = false;
@@ -210,22 +255,28 @@ struct HdAkariFogSim
 
 HDAKARI_API HdAkariFogSim HdAkariFogSimAt(UsdStage *stage, SdfPath const &settings, double timeCode);
 
-/// writes up to `capacity` fog disturbers into `out`, eight floats each with position, radius, velocity and lift
+/// Writes up to `capacity` fog disturbers into `out`, as eight floats each with position, radius, velocity and lift.
 HDAKARI_API int HdAkariFogDisturbersAt(UsdStage *stage, double timeCode, float *out, int capacity, double window = 1.0);
 
-/// writes the first frame each light probe prim is visible, so a viewport can bake them all as the stage loads
+/// Finds the prims whose place or shape changes over time, once per stage. HdAkariIsMover answers from what this found.
+HDAKARI_API void HdAkariFindMovers(UsdStage *stage);
+
+/// Returns whether a prim changes over time, by itself or along with something above it.
+HDAKARI_API bool HdAkariIsMover(std::string const &path);
+
+/// Writes the first frame that each light probe prim is visible, so a viewport can bake them all as the stage loads.
 HDAKARI_API int HdAkariProbeBakeTimes(UsdStage *stage, double *out, int capacity);
 
-/// writes the brightest distant light's directions over time into `out`, at least `spacingDegrees` apart
+/// Writes the brightest distant light's directions over time into `out`, at least `spacingDegrees` apart.
 HDAKARI_API int HdAkariSunDirections(UsdStage *stage, float *out, int capacity, double spacingDegrees);
 
-/// an akari attribute a render settings prim authors, in the kinds the swift engine reads its settings in
+/// An Akari attribute that a render settings prim authors, in the kinds that the Swift engine reads its settings in.
 struct HdAkariRenderSettingValue
 {
-  /// the attribute's name, such as akari:quality
+  /// The attribute's name, such as akari:quality.
   std::string name;
 
-  /// 0 a flag, 1 a whole number, 2 a number, 3 text and 4 three numbers
+  /// The kind of value: 0 is a flag, 1 a whole number, 2 a number, 3 text and 4 three numbers.
   int32_t kind = 3;
   double x = 0;
   double y = 0;
@@ -233,19 +284,20 @@ struct HdAkariRenderSettingValue
   std::string text;
 };
 
-/// the prim the stage's renderSettingsPrimPath metadata names, empty when it names none
+/// Returns the prim that the stage's renderSettingsPrimPath metadata names, or an empty string when it names none.
 HDAKARI_API std::string HdAkariStageRenderSettingsPath(UsdStage *stage);
 
-/// names the prim at `path` as the stage's render settings in its root layer, so hydra hosts like usdview pick it.
-/// false when the stage already names a prim that is there
+/// Names the prim at `path` as the stage's render settings in its root layer, so Hydra hosts pick it. Returns false
+/// when the stage already names a prim that is there.
 HDAKARI_API bool HdAkariNameStageRenderSettings(UsdStage *stage, std::string const &path);
 
-/// every akari attribute the prim at `settings` authors, with its value at `timeCode`
+/// Returns every Akari attribute that the prim at `settings` authors, with its value at `timeCode`.
 HDAKARI_API std::vector<HdAkariRenderSettingValue> HdAkariRenderSettingValues(UsdStage *stage, SdfPath const &settings,
                                                                               double timeCode);
 
-/// writes the akari setting `name` on the prim at `settings` into the stage's edit target, making the attribute as the
-/// usd value type `type` when there is none yet. it is written at `timeCode`, or as the default value when that is nan
+/// Writes the Akari setting `name` on the prim at `settings` into the stage's edit target, making the attribute with
+/// the USD value type `type` when there is none yet. It is written at `timeCode`, or as the default value when that is
+/// nan.
 HDAKARI_API bool HdAkariSetRenderSetting(UsdStage *stage, std::string const &settings, std::string const &name,
                                          std::string const &type, double x, double y, double z,
                                          std::string const &text, double timeCode);

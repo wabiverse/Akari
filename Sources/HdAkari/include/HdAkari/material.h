@@ -55,7 +55,7 @@
 
 PXR_NAMESPACE_OPEN_SCOPE
 
-/// follows a material's emission as it animates, the rest of a material bakes when its meshes sync
+/// Follows a material's emission as it animates. The rest of a material bakes when its meshes sync.
 class HdAkariMaterial final : public HdMaterial
 {
 public:
@@ -71,7 +71,7 @@ public:
   HdDirtyBits GetInitialDirtyBitsMask() const override;
 
 private:
-  // the meshes bake a material on its first sync, its later syncs are edits
+  // The meshes bake a material that is new, and its later syncs are edits.
   bool _baked = false;
 };
 

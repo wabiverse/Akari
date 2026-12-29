@@ -152,7 +152,7 @@ Load(std::string const &path, int smallWidth, float sunThreshold, float *progres
   spec.data = raw.data();
   if (!image->Read(spec)) return nullptr;
 
-  // past this the dome is box filtered down by a whole factor.
+  // Past this width, the dome is box filtered down by a whole factor.
   int maxWidth = 4096;
   if (const char *env = std::getenv("AKARI_DOME_MAX_WIDTH")) maxWidth = std::max(1, std::atoi(env));
   const int f = std::max(1, (w + maxWidth - 1) / maxWidth);
@@ -171,7 +171,7 @@ Load(std::string const &path, int smallWidth, float sunThreshold, float *progres
   const double pi = 3.14159265358979;
   const size_t texelBytes = size_t(comps) * compBytes;
 
-  // the direction a texel of a latlong map looks along
+  // The direction that a texel of a latlong map looks along.
   auto direction = [pi](int x, int y, int width, int height, double d[3]) {
     const double theta = pi * (y + 0.5) / height;
     const double a = 2.0 * pi * (x + 0.5) / width - 0.5 * pi;
@@ -180,7 +180,7 @@ Load(std::string const &path, int smallWidth, float sunThreshold, float *progres
     d[2] = std::sin(theta) * std::sin(a);
   };
 
-  // the linear rec.709 color of a texel, an acescg map turns to the primaries akari shades in
+  // The linear Rec.709 color of a texel. An ACEScg map is converted to the primaries that Akari shades in.
   auto texel = [&](uint8_t const *p, float rgb[3]) {
     for (int c = 0; c < 3; ++c) rgb[c] = Component(p, type, std::min(c, comps - 1));
     if (!acesCg) return;
@@ -189,7 +189,7 @@ Load(std::string const &path, int smallWidth, float sunThreshold, float *progres
     for (int c = 0; c < 3; ++c) rgb[c] = converted[c];
   };
 
-  // only the brightest source is the sun, other bright sources like a studio's second softbox stay in the map
+  // Only the brightest source is the sun. Other bright sources, like a studio's second softbox, stay in the map.
   double peak[3] = {0, 1, 0};
   if (sunThreshold > 0.0f) {
     float brightest = 0.0f;
@@ -255,7 +255,8 @@ Load(std::string const &path, int smallWidth, float sunThreshold, float *progres
 
   raw = std::vector<uint8_t>();
 
-  // the disc that spreads its energy as far, from its mean cosine, a wide one is an area light the map lights with
+  // Find the disc that spreads its energy as far, from its mean cosine. A wide one is an area light that the map lights
+  // with.
   const double len = std::sqrt(sunDir[0] * sunDir[0] + sunDir[1] * sunDir[1] + sunDir[2] * sunDir[2]);
   const double angle = len > 0.0 ? 2.0 * std::acos(std::clamp(2.0 * len / sunWeight - 1.0, -1.0, 1.0)) : 0.0;
   const bool extracts = len > 0.0 && angle <= 10.0 * pi / 180.0;
@@ -285,7 +286,7 @@ Load(std::string const &path, int smallWidth, float sunThreshold, float *progres
           uint16_t const *p = out->pixels.data() + (size_t(y) * ow + x) * 4;
           float rgb[3];
           for (int c = 0; c < 3; ++c) { GfHalf v; v.setBits(p[c]); rgb[c] = float(v); }
-          // only the sun's own texels give their light to the sun
+          // Only the sun's own texels give their light to the sun.
           const float lum = 0.2126f * rgb[0] + 0.7152f * rgb[1] + 0.0722f * rgb[2];
           double d[3];
           direction(x, y, ow, oh, d);

@@ -74,7 +74,7 @@ namespace {
 
 namespace Far = OpenSubdiv::Far;
 
-/// a primvar value in the shape the opensubdiv primvar refiner blends
+/// A primvar value in the shape that the OpenSubdiv primvar refiner blends.
 template <class T> struct Blended {
   T value;
 
@@ -82,7 +82,7 @@ template <class T> struct Blended {
   void AddWithWeight(Blended const &src, float weight) { value += src.value * weight; }
 };
 
-/// calls `body` with the array `value` holds, false for a type we don't refine
+/// Calls `body` with the array that `value` holds. Returns false for a type we don't refine.
 template <class Body> bool VisitArray(VtValue const &value, Body &&body)
 {
   if (value.IsHolding<VtVec3fArray>()) return body(value.UncheckedGet<VtVec3fArray>());
@@ -93,7 +93,7 @@ template <class Body> bool VisitArray(VtValue const &value, Body &&body)
   return false;
 }
 
-/// the values of every refinement level back to back, starting with the cage
+/// The values of every refinement level back to back, starting with the cage.
 template <class T> struct Levels {
   std::vector<Blended<T>> values;
   size_t lastLevelStart = 0;
@@ -170,7 +170,7 @@ bool RefineFaceVaryingArray(Far::TopologyRefiner const &far, int channel, VtArra
   return true;
 }
 
-/// a refined point as weights on the cage points, so the limit can be taken of stencils too
+/// A refined point as weights on the cage points, so the limit can be taken of stencils too.
 struct Weights {
   std::vector<std::pair<int, float>> terms;
 
@@ -181,7 +181,7 @@ struct Weights {
     for (auto const &[index, value] : src.terms) terms.emplace_back(index, value * weight);
   }
 
-  // folds repeated cage points into one term each
+  // Folds repeated cage points into one term each.
   void Merge()
   {
     std::sort(terms.begin(), terms.end());
@@ -236,7 +236,7 @@ HdAkariSubdivision::Create(HdMeshTopology const &topology, int level,
   const int maxLevel = far->GetMaxLevel();
   for (auto const &[name, indices] : faceVarying) result->_channels.push_back(name);
 
-  // hand each cage face index down the levels so every refined face knows where it came from
+  // Hand each cage face index down the levels, so every refined face knows where it came from.
   Far::PrimvarRefiner primvars(*far);
   std::vector<int> faces(size_t(far->GetLevel(0).GetNumFaces()));
   std::iota(faces.begin(), faces.end(), 0);
@@ -261,7 +261,7 @@ HdAkariSubdivision::Create(HdMeshTopology const &topology, int level,
     baseFaces.push_back(faces[size_t(f)]);
   }
 
-  // a cage point and its descendant in the last level share the same limit position
+  // A cage point and its descendant in the last level share the same limit position.
   result->_cageVertices.resize(size_t(far->GetLevel(0).GetNumVertices()));
   std::iota(result->_cageVertices.begin(), result->_cageVertices.end(), 0);
   for (int l = 0; l < maxLevel; ++l) {
@@ -292,7 +292,7 @@ bool HdAkariSubdivision::RefinePoints(VtValue const &points, VtValue *out) const
   Levels<GfVec3f> levels;
   if (!RefineLevels(far, points.UncheckedGet<VtVec3fArray>(), false, &levels)) return false;
 
-  // the last level still sits inside the smooth surface, so it moves onto the limit
+  // The last level still sits inside the smooth surface, so it moves onto the limit.
   std::vector<Blended<GfVec3f>> limit(size_t(far.GetLevel(far.GetMaxLevel()).GetNumVertices()));
   Far::PrimvarRefiner(far).Limit(levels.LastLevel(), limit);
 
@@ -335,7 +335,7 @@ bool HdAkariSubdivision::GetStencils(HdAkariStencils *out) const
   std::vector<int> const &controls = table->GetControlIndices();
   std::vector<float> const &factors = table->GetWeights();
 
-  // each last level point as weights on the cage
+  // Express each last level point as weights on the cage.
   std::vector<Weights> last(static_cast<size_t>(count));
   for (int i = 0; i < count; ++i) {
     for (int k = 0; k < sizes[size_t(i)]; ++k) {
@@ -344,7 +344,7 @@ bool HdAkariSubdivision::GetStencils(HdAkariStencils *out) const
     }
   }
 
-  // the same limit the cpu takes, so a moving cage matches a still one
+  // Take the same limit that the CPU takes, so a moving cage matches a still one.
   std::vector<Weights> limit(static_cast<size_t>(count));
   Far::PrimvarRefiner(far).Limit(last, limit);
 
@@ -390,7 +390,7 @@ bool HdAkariRefinedPrimvars::Get(HdSceneDelegate *sceneDelegate, SdfPath const &
   if (value.IsEmpty()) return false;
   if (interpolation == HdInterpolationFaceVarying) return subdivision->RefineFaceVarying(name, value, out);
 
-  // indexed primvars are expanded to flat arrays before they get refined
+  // Indexed primvars are expanded to flat arrays before they get refined.
   if (!indices.empty()) {
     const bool flattened = VisitArray(value, [&](auto const &values) {
       std::decay_t<decltype(values)> flat(indices.size());
@@ -410,7 +410,7 @@ bool HdAkariRefinedPrimvars::Get(HdSceneDelegate *sceneDelegate, SdfPath const &
     return subdivision->RefineVertex(value, interpolation == HdInterpolationVarying, out);
   }
 
-  // uniform values stay per cage face since every refined face maps back to its cage face
+  // Uniform values stay per cage face, since every refined face maps back to its cage face.
   *out = value;
   return true;
 }

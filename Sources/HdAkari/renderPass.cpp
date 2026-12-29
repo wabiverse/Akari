@@ -58,6 +58,7 @@
 #endif
 
 #include "HdAkari/renderPass.h"
+#include "HdAkari/primSources.h"
 #include "HdAkari/renderParam.h"
 #include "HdAkari/renderBuffer.h"
 #include "HdAkari/akariEngineCallbacks.h"
@@ -90,13 +91,15 @@ HdAkariRenderPass::_Execute(HdRenderPassStateSharedPtr const &renderPassState,
     return;
   }
 
+  HdAkariReadSourcesFrom(param->GetScene(), GetRenderIndex());
+
   HdCamera const *camera = renderPassState->GetCamera();
   param->SetShutter(camera ? camera->GetShutterOpen() : 0.0, camera ? camera->GetShutterClose() : 0.0);
 
   const GfMatrix4d view = renderPassState->GetWorldToViewMatrix();
   const GfMatrix4d proj = renderPassState->GetProjectionMatrix();
 
-  // find the color, depth and id aov render buffers
+  // Find the color, depth and id AOV render buffers.
   void *colorBuffer = nullptr;
   void *depthBuffer = nullptr;
   void *primIdBuffer = nullptr;

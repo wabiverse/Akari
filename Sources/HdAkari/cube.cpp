@@ -95,11 +95,11 @@ HdAkariCube::~HdAkariCube() = default;
 TfTokenVector const&
 HdAkariCube::GetBuiltinPrimvarNames() const
 {
-    static const TfTokenVector primvarNames = {
-        HdCubeSchemaTokens->size
-    };
+  static const TfTokenVector primvarNames = {
+    HdCubeSchemaTokens->size
+  };
 
-    return primvarNames;
+  return primvarNames;
 }
 
 HdDirtyBits
@@ -114,7 +114,7 @@ HdAkariCube::GetInitialDirtyBitsMask() const
     | HdChangeTracker::DirtyDisplayStyle
     | HdChangeTracker::DirtyMaterialId
     | HdChangeTracker::DirtyInstancer;
-  
+
   return mask;
 }
 
@@ -154,13 +154,22 @@ HdAkariCube::Sync(HdSceneDelegate *sceneDelegate,
   data.primId = GetPrimId();
   HdAkariSyncStyle(sceneDelegate, id, data.primId, scene);
 
-  // a point instancer's prototype publishes a matrix per instance and the renderer instances the cube
+  // A point instancer's prototype publishes a matrix per instance, and the renderer instances the cube.
   _UpdateInstancer(sceneDelegate, dirtyBits);
   const SdfPath instancerId = GetInstancerId();
   const bool instanced = !instancerId.IsEmpty();
   if (instanced) HdInstancer::_SyncInstancerAndParents(sceneDelegate->GetRenderIndex(), instancerId);
 
-  // fetch parameters.
+  // Only its place or whether it shows changed, so its shape and material stay as they are.
+  const HdDirtyBits placeBits = HdChangeTracker::Varying | HdChangeTracker::DirtyTransform |
+                                HdChangeTracker::DirtyVisibility;
+  if (!instanced && !_cutAway && !(*dirtyBits & ~placeBits) &&
+      scene->UpdateMeshTransform(id, sceneDelegate->GetTransform(id), sceneDelegate->GetVisible(id))) {
+    *dirtyBits = HdChangeTracker::Clean;
+    return;
+  }
+
+  // Fetch the parameters.
   VtValue sizeVal = sceneDelegate->Get(id, HdCubeSchemaTokens->size);
   double size = sizeVal.IsHolding<double>() ? sizeVal.UncheckedGet<double>() : 2.0;
 
@@ -185,11 +194,12 @@ HdAkariCube::Sync(HdSceneDelegate *sceneDelegate,
   HdMeshUtil meshUtil(&meshTopology, id);
   VtIntArray primitiveParams;
   meshUtil.ComputeTriangleIndices(&data.triangleIndices, &primitiveParams);
+  data.innerEdges = HdAkariInnerEdges(primitiveParams);
 
   data.transform = sceneDelegate->GetTransform(id);
   data.visible = sceneDelegate->GetVisible(id);
-  
-  // a constant display color, todo per vertex color
+
+  // Use a constant display color. TODO: support per vertex color.
   const VtValue colorVal = sceneDelegate->Get(id, HdTokens->displayColor);
   if (colorVal.IsHolding<VtVec3fArray>()) {
     const VtVec3fArray colors = colorVal.UncheckedGet<VtVec3fArray>();
@@ -197,16 +207,18 @@ HdAkariCube::Sync(HdSceneDelegate *sceneDelegate,
       data.displayColor = colors[0];
     }
   }
-  
+
   HdAkariTextureAtlas *atlas = param->GetTextureAtlas();
   if (atlas) atlas->EnsureGridSized(sceneDelegate);
+  const bool shown = data.visible;
   HdAkariSyncMaterial(sceneDelegate, id, atlas, meshUtil, data);
+  _cutAway = shown && !data.visible;
   data.contentKey = HdAkariMeshContentKey(data);
 
-  // bump revision so the gpu buffer cache knows to rebuild.
+  // Bump the revision so the GPU buffer cache knows to rebuild.
   data.dataRevision = ++_dataGeneration;
 
-  // new triangles or atlas uvs lay the shape out again
+  // New triangles or atlas UVs lay the shape out again.
   if (_topologyRevision == 0 || data.triangleIndices != _topologyTriangles || data.uvs != _topologyUvs) {
     _topologyTriangles = data.triangleIndices;
     _topologyUvs = data.uvs;
@@ -220,16 +232,16 @@ HdAkariCube::Sync(HdSceneDelegate *sceneDelegate,
     data.instances = std::move(set.transforms);
     data.instancesKey = set.key;
 
-    // nothing to draw without instances.
+    // There is nothing to draw without instances.
     if (data.instances.empty()) {
       scene->RemoveMesh(id);
       *dirtyBits = HdChangeTracker::Clean;
       return;
     }
   }
-  
+
   scene->UpdateMesh(std::move(data));
-  
+
   *dirtyBits = HdChangeTracker::Clean;
 }
 

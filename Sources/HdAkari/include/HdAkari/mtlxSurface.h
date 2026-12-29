@@ -55,10 +55,11 @@
 
 PXR_NAMESPACE_OPEN_SCOPE
 
-/// folds a materialx surface's bsdf graph, its layers, mixes, dielectrics, conductors and diffuse lobes, into one look,
-/// false when the network has no materialx surface, a displacement network's height becomes the normal map when the surface has none
-/// a mix whose mask reads position folds by how much of the bound mesh's object space `points` it covers, each such
-/// mask's mean lands in `spatialMeans`, minus one when no points were given and the base stood alone
+/// Folds a MaterialX surface's BSDF graph, with its layers, mixes, dielectrics, conductors and diffuse lobes, into one
+/// look. Returns false when the network has no MaterialX surface. A displacement network's height becomes the normal
+/// map when the surface has none. A mix whose mask reads position folds by how much of the bound mesh's object space
+/// `points` it covers. Each such mask's mean lands in `spatialMeans`, or minus one when no points were given and the
+/// base stood alone.
 HDAKARI_API bool HdAkariApproximateMtlxSurface(HdMaterialNetwork const &network, HdMaterialNetwork const *displacement,
                                                HdAkariSurfaceLook &look, HdAkariMaterialTextures &textures,
                                                VtVec3fArray const *points = nullptr,

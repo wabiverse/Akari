@@ -58,7 +58,7 @@ PXR_NAMESPACE_OPEN_SCOPE
 class HdAkariScene;
 class HdAkariSubdivision;
 
-/// a mesh prim akari draws, triangulated once and published into the delegate's scene for the gpu
+/// A mesh prim that Akari draws. It is triangulated once and published into the delegate's scene for the GPU.
 class HdAkariMesh final : public HdMesh
 {
 public:
@@ -85,36 +85,36 @@ protected:
 private:
   uint64_t _dataGeneration = 0; // bumped each sync so gpu caches invalidate
 
-  // what the last full sync triangulated
+  // What the last full sync triangulated.
   HdTopology::ID _topologyHash = 0;
   VtVec2fArray _topologyUvs;
   uint64_t _topologyRevision = 0;
 
-  // the skel computation skinned on the gpu and its per joint rest bounds, 6 floats each
+  // The skel computation skinned on the GPU and its per joint rest bounds, with 6 floats each.
   SdfPath _skinComputation;
   std::vector<float> _skinJointBounds;
   uint64_t _skinRevision = 0;
 
-  // the rest points and weights that revision was given for
+  // The rest points and weights that this revision was built from.
   VtVec3fArray _skinRestPoints;
   VtVec2fArray _skinInfluences;
 
-  // the subdivision from the last full sync, kept so moving points can refine without rebuilding it
+  // The subdivision from the last full sync, kept so moving points can refine without rebuilding it.
   std::shared_ptr<HdAkariSubdivision> _subdivision;
 
-  // the cage topology hash, which a points only sync compares against
+  // The cage topology hash, which a points only sync compares against.
   HdTopology::ID _baseTopologyHash = 0;
 
-  // how many refined faces this mesh holds of the scene wide budget
+  // How many refined faces this mesh holds out of the scene wide budget.
   int64_t _refinedFaces = 0;
 
-  // whether the scene's copy of this mesh already holds its gpu refinement stencils
+  // Whether the scene's copy of this mesh already holds its GPU refinement stencils.
   bool _sentStencils = false;
 
-  // whether the last full sync shaded with the mesh's own normals
+  // Whether the last full sync shaded with the mesh's own normals.
   bool _authoredNormals = false;
 
-  // the material the last full sync baked the atlas uvs for
+  // The material that the last full sync baked the atlas UVs for.
   SdfPath _materialId;
 
   void _ReleaseSubdivision();

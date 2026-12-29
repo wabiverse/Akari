@@ -84,7 +84,7 @@
 
 PXR_NAMESPACE_OPEN_SCOPE
 
-/// the weights building each refined point from cage points, row `i` spans `offsets[i]` up to `offsets[i + 1]`
+/// The weights that build each refined point from cage points. Row `i` spans `offsets[i]` up to `offsets[i + 1]`.
 struct HdAkariStencils
 {
   VtIntArray offsets;
@@ -94,7 +94,7 @@ struct HdAkariStencils
   bool IsEmpty() const { return offsets.empty(); }
 };
 
-/// how a resolved material draws its surface, stored the same by a full sync and a look only update
+/// How a resolved material draws its surface, stored the same way by a full sync and a look only update.
 struct HdAkariSurface
 {
   bool transparent = false;  // a constant opacity below 1 without a threshold, drawn by the transparency pass
@@ -104,16 +104,19 @@ struct HdAkariSurface
   GfVec3f emission = GfVec3f(0.0f); // an emitter's constant radiance, what it lights the scene with, zero when textured
 };
 
-/// the triangulated geometry akari keeps for one mesh rprim, updated in sync and read by the draw path
+/// The triangulated geometry that Akari keeps for one mesh rprim, updated in sync and read by the draw path.
 struct HdAkariMeshData
 {
   SdfPath id;
   VtVec3fArray points;          // object space
   VtVec3iArray triangleIndices; // into points
+  GfVec3f spine = GfVec3f(0.0f); // the axis that a round shape's uvs wrap around, or zero for a mesh with its own
+  bool isBall = false;          // whether those uvs climb the axis by angle rather than by height
   VtVec2fArray uvs;             // atlas space uv, one per `triangleIndices` corner or one constant value
   GfMatrix4d transform = GfMatrix4d(1.0);
 
-  /// the matrices taking `transform`'s output to world space per instance, empty when drawn once, shared under a prototype
+  /// The matrices that take `transform`'s output to world space per instance. It is empty when the mesh is drawn once,
+  /// and shared under a prototype.
   VtMatrix4fArray instances;
   uint64_t instancesKey = 0;
 
@@ -127,28 +130,33 @@ struct HdAkariMeshData
   float lightSpecular = 1.0f;
   bool doubleSided = true;  // false draws only the side its winding faces, as the mesh authors
 
-  /// whether the material can cut holes in the shadow
+  /// Whether the material can cut holes in the shadow.
   bool shadowCutout = true;
   bool smooth = false;      // a refined subdivision surface, shaded without hard edges
   bool faceted = false;     // shaded flat per face
 
-  /// a polygon mesh's authored normals, one per `triangleIndices` corner, empty when it authors none
+  /// A polygon mesh's authored normals, one per `triangleIndices` corner, or empty when it authors none.
   VtVec3fArray normals;
 
-  /// each triangle's ptex face, with its corners' places on it two bits each above
+  /// The edges of each triangle that aren't the mesh's own, only where a face was split or refined. Bit k is the edge
+  /// across from corner k. It is empty when every edge is the mesh's own.
+  VtUCharArray innerEdges;
+
+  /// Each triangle's Ptex face, with its corners' places on it stored above in two bits each.
   VtIntArray triangleFaces;
 
-  /// its faces' resolutions and the map's streaming id, -1 when it doesn't stream
+  /// Its faces' resolutions and the map's streaming id, which is -1 when it doesn't stream.
   VtIntArray faceRes;
   int ptexMap = -1;
 
-  /// the cage of a refined mesh on its limit surface, drawn by shadows, probes and distant views
+  /// The cage of a refined mesh on its limit surface, drawn by shadows, probes and distant views.
   VtVec3fArray coarsePoints;
   VtVec3iArray coarseTriangles;
   VtVec2fArray coarseUvs;
   VtIntArray coarseTriangleFaces;
+  VtUCharArray coarseInnerEdges;
 
-  /// an animated subdivision surface sends its moving cage and refines on the gpu through `stencils`
+  /// An animated subdivision surface sends its moving cage and refines on the GPU through `stencils`.
   VtVec3fArray cagePoints;
   HdAkariStencils stencils;
 
@@ -158,11 +166,12 @@ struct HdAkariMeshData
   uint64_t dataRevision = 0;     // bumped each sync, the gpu cache keys off it
   uint64_t topologyRevision = 0; // only moves with the triangles and uvs, not the points
 
-  /// a hash of the object space geometry and material so identical prototypes share a draw, zero when not computed
+  /// A hash of the object space geometry and material, so identical prototypes share a draw. It is zero when not
+  /// computed.
   uint64_t contentKey = 0;
   int32_t primId = -1;       // the rprim's id, written to the prim id aov for picking
 
-  // skel meshes skinned on the gpu, where `points` holds the bind space rest points
+  // Skel meshes skinned on the GPU, where `points` holds the bind space rest points.
   int32_t skinInfluencesPerPoint = 0; // 0 when the points arrive already skinned
   VtVec2fArray skinInfluences;        // joint and weight pairs, `skinInfluencesPerPoint` per point
   VtMatrix4fArray skinXforms;         // per joint, from bind space to the prim's local space
@@ -185,15 +194,17 @@ struct HdAkariLightData
   float diffuse = 1.0f;
   float specular = 1.0f;
 
-  /// a cylinder light's length along its local x axis and its own radius, 0 for the rest
+  /// A cylinder light's length along its local x axis and its own radius, or 0 for other lights.
   float length = 0.0f;
   float tubeRadius = 0.0f;
 
-  /// a rect light's size along local x and y emitting down z, a disk's as the square of its area, 0 otherwise
+  /// A rect light's size along local x and y, emitting down z, or a disk's size as the square of its area. It is 0
+  /// otherwise.
   float width = 0.0f;
   float height = 0.0f;
 
-  /// usdlux shaping, the cone in degrees off the light's -z axis, its softness, focus and the color focus fades to
+  /// UsdLux shaping: the cone in degrees off the light's -z axis, its softness, the focus, and the color that the focus
+  /// fades to.
   float coneAngle = 180.0f;
   float coneSoftness = 0.0f;
   float focus = 0.0f;
@@ -201,7 +212,7 @@ struct HdAkariLightData
   float focusTintG = 0.0f;
   float focusTintB = 0.0f;
 
-  /// usdlux shadow, off for a light that casts none, and the color its shadowed light fades to
+  /// UsdLux shadow, which is off for a light that casts none, and the color that its shadowed light fades to.
   bool shadowEnable = true;
   float shadowColorR = 0.0f;
   float shadowColorG = 0.0f;
@@ -215,7 +226,7 @@ struct HdAkariLightData
   uint64_t dataRevision = 0;
 };
 
-/// a dome light, the environment every direction sees, its texture empty for a constant color
+/// A dome light, which is the environment that every direction sees. Its texture is empty for a constant color.
 struct HdAkariDomeData
 {
   SdfPath id;
@@ -232,7 +243,7 @@ struct HdAkariDomeData
   bool refractionVisible = true; // false hides it from what is seen through glass, it still lights
 };
 
-/// a distant light like the sun or moon, `angle` is its apparent diameter in degrees
+/// A distant light like the sun or moon. `angle` is its apparent diameter in degrees.
 struct HdAkariDistantData
 {
   SdfPath id;
@@ -247,7 +258,7 @@ struct HdAkariDistantData
   bool refractionVisible = true; // false hides it from what is seen through glass, it still lights
 };
 
-/// a light probe authored as a gprim with a volume or sphere light probe primvar, its local bounds give the extent
+/// A light probe authored as a gprim with a volume or sphere light probe primvar. Its local bounds give the extent.
 struct HdAkariLightProbeData
 {
   SdfPath id;
@@ -259,7 +270,8 @@ struct HdAkariLightProbeData
   int resolutionX = 0, resolutionY = 0, resolutionZ = 0; // 0 picks automatically
 };
 
-/// a planet with an atmosphere authored as a sphere, ground in stage units and every other length in kilometers
+/// A planet with an atmosphere authored as a sphere, with the ground in stage units and every other length in
+/// kilometers.
 struct HdAkariAtmosphereData
 {
   SdfPath id;
@@ -282,7 +294,7 @@ struct HdAkariAtmosphereData
   float aerialPerspectiveDistance = 128.0f;
   float skyIntensity = 1.0f;
 
-  // the procedural planet from `primvars:akari:planet`, in place of the ground albedo or textures
+  // The procedural planet from `primvars:akari:planet`, in place of the ground albedo or textures.
   bool planet = false;
   float planetSeed = 0.0f;
   float seaLevel = 0.62f;
@@ -301,7 +313,7 @@ struct HdAkariAtmosphereData
   float cloudScale = 1.0f;
   float cloudThickness = 4.0f; // the slab in km the clouds fill above `cloudAltitude`
 
-  // the surface palette, negative where unauthored so the built in colors apply
+  // The surface palette, negative where unauthored so the built in colors apply.
   float landColorLow[3] = {-1.0f, -1.0f, -1.0f};
   float landColorHigh[3] = {-1.0f, -1.0f, -1.0f};
   float forestColor[3] = {-1.0f, -1.0f, -1.0f};
@@ -320,7 +332,7 @@ struct HdAkariAtmosphereData
   float waves = 0.0f;
   float waveTime = 0.0f;      // in seconds
 
-  // an art directed halo, fill and rim, all off by default
+  // An art directed halo, fill and rim, all off by default.
   float haloIntensity = 0.0f;
   float haloColor[3] = {0.45f, 0.72f, 1.0f};
   float haloRadius = 0.25f; // of the planet's radius
@@ -334,7 +346,7 @@ struct HdAkariAtmosphereData
   bool visible = true;
 };
 
-/// a `UsdVolVolume` density field and how it scatters, from `primvars:akari:volume:*` on the volume
+/// A `UsdVolVolume` density field and how it scatters, from `primvars:akari:volume:*` on the volume.
 struct HdAkariVolumeData
 {
   SdfPath id;
@@ -349,7 +361,7 @@ struct HdAkariVolumeData
   bool visible = true;
 };
 
-/// an `OpenVDBAsset` field with `filePath` resolved
+/// An `OpenVDBAsset` field with `filePath` resolved.
 struct HdAkariFieldData
 {
   SdfPath id;
@@ -357,7 +369,8 @@ struct HdAkariFieldData
   std::string fieldName;
 };
 
-/// how a stylized mesh is drawn from its akari primvars, shading model, front sphere, color, unlit and assembly
+/// How a stylized mesh is drawn from its Akari primvars: its shading model, front sphere, color, unlit flag and
+/// assembly.
 struct HdAkariStyleData
 {
   int32_t primId = -1;
@@ -375,7 +388,7 @@ struct HdAkariStyleData
   float size = 0.4f;
 };
 
-/// the still visible meshes hydra touched since the last drain and the keys of those removed or hidden
+/// The still visible meshes that Hydra touched since the last drain, and the keys of those removed or hidden.
 struct HdAkariMeshChanges
 {
   std::vector<HdAkariMeshData> updated;

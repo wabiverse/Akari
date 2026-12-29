@@ -41,9 +41,9 @@
 import AkariCore
 import AkariRender
 
-/// the c callback a setting is reported through, a key, a label, a kind code, three numbers and text
+/// The C callback that a setting is reported through, with a key, a label, a kind code, three numbers and text.
 public typealias SettingCallback = @convention(c) (UnsafePointer<CChar>?, UnsafePointer<CChar>?, Int32, UnsafePointer<Double>?,
-                                            UnsafePointer<CChar>?, UnsafeMutableRawPointer?) -> Void
+                                                   UnsafePointer<CChar>?, UnsafeMutableRawPointer?) -> Void
 
 private func activeEngine(_ raw: UnsafeMutableRawPointer?) -> Akari.RenderEngine?
 {
@@ -51,12 +51,19 @@ private func activeEngine(_ raw: UnsafeMutableRawPointer?) -> Akari.RenderEngine
   return Unmanaged<Akari.RenderEngine>.fromOpaque(raw).takeUnretainedValue()
 }
 
-/// hands one setting value to c++ as its kind code, three numbers and text
-private func report(_ key: String, _ name: String, _ value: Akari.RenderEngine.HydraSetting.Value,
-                    _ cb: SettingCallback, _ ctx: UnsafeMutableRawPointer?)
+/// Hands one setting value to C++ as its kind code, three numbers and text.
+private func report(_ key: String,
+                    _ name: String,
+                    _ value: Akari.RenderEngine.HydraSetting.Value,
+                    _ cb: SettingCallback,
+                    _ ctx: UnsafeMutableRawPointer?)
 {
   let parts = value.parts
-  let numbers = [parts.numbers.x, parts.numbers.y, parts.numbers.z]
+  let numbers = [
+    parts.numbers.x,
+    parts.numbers.y,
+    parts.numbers.z,
+  ]
 
   key.withCString
   { key in
@@ -70,56 +77,78 @@ private func report(_ key: String, _ name: String, _ value: Akari.RenderEngine.H
   }
 }
 
-/// reads the value c++ hands over as its kind code, three numbers and text
-private func value(_ kind: Int32, _ numbers: UnsafePointer<Double>?,
+/// Reads the value that C++ hands over as its kind code, three numbers and text.
+private func value(_ kind: Int32,
+                   _ numbers: UnsafePointer<Double>?,
                    _ text: UnsafePointer<CChar>?) -> Akari.RenderEngine.HydraSetting.Value
 {
   let xyz = numbers.map { SIMD3($0[0], $0[1], $0[2]) } ?? .zero
-  return Akari.RenderEngine.HydraSetting.Value(kind: kind, numbers: xyz, text: text.map { String(cString: $0) } ?? "")
+  return Akari.RenderEngine.HydraSetting.Value(kind: kind,
+                                               numbers: xyz,
+                                               text: text.map { String(cString: $0) } ?? "")
 }
 
-/// every setting with the value the engine draws with now as its default, so hydra pushing the defaults back changes nothing
+/// Reports every setting with the value the engine draws with now as its default, so Hydra pushing the defaults back
+/// changes nothing.
 @_cdecl("AKRenderEngineSettingDescriptors")
-public func AKRenderEngineSettingDescriptors(_ engine: UnsafeMutableRawPointer?, _ cb: SettingCallback, _ ctx: UnsafeMutableRawPointer?)
+public func AKRenderEngineSettingDescriptors(_ engine: UnsafeMutableRawPointer?,
+                                             _ cb: SettingCallback,
+                                             _ ctx: UnsafeMutableRawPointer?)
 {
   guard let engine = activeEngine(engine) else { return }
   let live = engine.settings
   for setting in Akari.RenderEngine.HydraSetting.all
   {
-    // hydra hosts only edit flags, numbers and text, so a color or a point is left for the stage to author
+    // Hydra hosts only edit flags, numbers and text, so a color or a point is left for the stage to author.
     let value = setting.get(live)
     if case .vector = value { continue }
 
-    report(setting.key, setting.name, value, cb, ctx)
+    report(setting.key,
+           setting.name,
+           value,
+           cb,
+           ctx)
   }
 }
 
 @_cdecl("AKRenderEngineGetSetting")
-public func AKRenderEngineGetSetting(_ engine: UnsafeMutableRawPointer?, _ key: UnsafePointer<CChar>?,
-                                     _ cb: SettingCallback, _ ctx: UnsafeMutableRawPointer?) -> Bool
+public func AKRenderEngineGetSetting(_ engine: UnsafeMutableRawPointer?,
+                                     _ key: UnsafePointer<CChar>?,
+                                     _ cb: SettingCallback,
+                                     _ ctx: UnsafeMutableRawPointer?) -> Bool
 {
   guard let engine = activeEngine(engine), let key else { return false }
   let name = String(cString: key)
   guard let value = engine.hydraSetting(name) else { return false }
 
-  report(name, name, value, cb, ctx)
+  report(name,
+         name,
+         value,
+         cb,
+         ctx)
   return true
 }
 
 @_cdecl("AKRenderEngineSetSetting")
-public func AKRenderEngineSetSetting(_ engine: UnsafeMutableRawPointer?, _ key: UnsafePointer<CChar>?,
-                                     _ kind: Int32, _ numbers: UnsafePointer<Double>?, _ text: UnsafePointer<CChar>?) -> Bool
+public func AKRenderEngineSetSetting(_ engine: UnsafeMutableRawPointer?,
+                                     _ key: UnsafePointer<CChar>?,
+                                     _ kind: Int32,
+                                     _ numbers: UnsafePointer<Double>?,
+                                     _ text: UnsafePointer<CChar>?) -> Bool
 {
   guard let engine = activeEngine(engine), let key else { return false }
   return engine.setHydraSetting(String(cString: key), value(kind, numbers, text))
 }
 
-/// takes every akari setting the active render settings prim authors, for hosts like usdview that reach the stage only
-/// through hydra. a count of zero clears them, for a prim that is no longer active
+/// Takes every Akari setting that the active render settings prim authors, for hosts that reach the stage only through
+/// Hydra. A count of zero clears them, for a prim that is no longer active.
 @_cdecl("AKRenderEngineSetStageSettings")
-public func AKRenderEngineSetStageSettings(_ engine: UnsafeMutableRawPointer?, _ count: Int32,
-                                           _ keys: UnsafePointer<UnsafePointer<CChar>?>?, _ kinds: UnsafePointer<Int32>?,
-                                           _ numbers: UnsafePointer<Double>?, _ texts: UnsafePointer<UnsafePointer<CChar>?>?)
+public func AKRenderEngineSetStageSettings(_ engine: UnsafeMutableRawPointer?,
+                                           _ count: Int32,
+                                           _ keys: UnsafePointer<UnsafePointer<CChar>?>?,
+                                           _ kinds: UnsafePointer<Int32>?,
+                                           _ numbers: UnsafePointer<Double>?,
+                                           _ texts: UnsafePointer<UnsafePointer<CChar>?>?)
 {
   guard let engine = activeEngine(engine) else { return }
 

@@ -68,7 +68,7 @@ HdAkariRenderBuffer::HdAkariRenderBuffer(SdfPath const &id)
 HgiFormat
 HdAkariRenderBuffer::ToHgiFormat(HdFormat format)
 {
-  // only the aov formats akari produces today, anything else falls back to half float color
+  // Only the AOV formats that Akari produces today are mapped, and anything else falls back to half float color.
   switch (format) {
     case HdFormatUNorm8Vec4:   return HgiFormatUNorm8Vec4;
     case HdFormatFloat16Vec4:  return HgiFormatFloat16Vec4;
@@ -89,7 +89,7 @@ HdAkariRenderBuffer::Sync(HdSceneDelegate *sceneDelegate,
                           HdRenderParam *renderParam,
                           HdDirtyBits *dirtyBits)
 {
-  // keep the shared hgi so `Allocate` can build the texture
+  // Keep the shared Hgi so `Allocate` can build the texture.
   if (auto *param = static_cast<HdAkariRenderParam *>(renderParam)) {
     _hgi = param->GetHgi();
   }
@@ -121,7 +121,7 @@ HdAkariRenderBuffer::Allocate(GfVec3i const &dimensions, HdFormat format,
   desc.sampleCount = HgiSampleCount1;
   desc.usage = HgiTextureUsageBitsColorTarget | HgiTextureUsageBitsShaderRead;
 
-  // hydra's own tasks bind the depth aov as a depth attachment, so it has to be a depth texture
+  // Hydra's own tasks bind the depth AOV as a depth attachment, so it has to be a depth texture.
   if (HdAovHasDepthSemantic(GetId().GetNameToken())) {
     desc.usage = HgiTextureUsageBitsDepthTarget | HgiTextureUsageBitsShaderRead;
   }
@@ -142,7 +142,7 @@ HdAkariRenderBuffer::Map()
     return nullptr;
   }
 
-  // metal wraps the memory in a buffer without copying, which needs whole pages
+  // Metal wraps the memory in a buffer without copying, which needs whole pages.
   const size_t page = size_t(getpagesize());
   const size_t size = (bytes + page - 1) / page * page;
 

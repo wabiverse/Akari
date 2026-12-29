@@ -52,7 +52,8 @@ template<class T> class Tf_SharedPtrRetainReleaseHelper {
 
   static _Table &_GetTable()
   {
-    static _Table table;
+    // the table is never destroyed, like the swift objects it holds, so exit never tears down an engine late
+    static _Table &table = *new _Table;
     return table;
   }
 };

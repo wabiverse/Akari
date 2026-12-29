@@ -52,7 +52,7 @@
 
 PXR_NAMESPACE_OPEN_SCOPE
 
-/// the hydra entry point that makes akari a selectable renderer, it constructs the `HdAkariRenderDelegate`
+/// The Hydra entry point that makes Akari a selectable renderer. It constructs the `HdAkariRenderDelegate`.
 class HdAkariRendererPlugin final : public HdRendererPlugin
 {
 public:
@@ -71,7 +71,7 @@ public:
   HDAKARI_API
   void DeleteRenderDelegate(HdRenderDelegate *renderDelegate) override;
 
-  /// the settings hydra 2.0 hosts like usdview list, asked of the plugin before any delegate exists
+  /// Returns the settings that Hydra 2.0 hosts list, which they ask of the plugin before any delegate exists.
   HDAKARI_API
   HdContainerDataSourceHandle GetSceneIndexCreateArgs() const override;
 

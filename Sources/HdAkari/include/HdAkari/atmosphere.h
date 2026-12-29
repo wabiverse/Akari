@@ -55,7 +55,8 @@ PXR_NAMESPACE_OPEN_SCOPE
 class HdSceneDelegate;
 class HdAkariScene;
 
-/// publishes `id` as the planet when it authors an atmosphere primvar, then drops it from the drawn meshes and returns true
+/// Publishes `id` as the planet when it authors an atmosphere primvar, then drops it from the drawn meshes and returns
+/// true.
 bool HdAkariSyncAtmosphere(HdSceneDelegate *sceneDelegate,
                            SdfPath const &id,
                            HdAkariScene *scene,

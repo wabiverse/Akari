@@ -54,7 +54,7 @@
 
 PXR_NAMESPACE_OPEN_SCOPE
 
-/// a volume akari ray marches from its density field
+/// A volume that Akari ray marches from its density field.
 class HdAkariVolume final : public HdVolume
 {
 public:
@@ -83,7 +83,7 @@ protected:
   HdDirtyBits _PropagateDirtyBits(HdDirtyBits bits) const override;
 };
 
-/// an openvdb field a volume reads its density from
+/// An OpenVDB field that a volume reads its density from.
 class HdAkariField final : public HdField
 {
 public:

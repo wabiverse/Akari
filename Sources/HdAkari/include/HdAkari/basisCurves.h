@@ -52,7 +52,7 @@
 
 PXR_NAMESPACE_OPEN_SCOPE
 
-/// a `UsdGeomBasisCurves` drawn as tubes of its `widths` along the evaluated curves
+/// A `UsdGeomBasisCurves` drawn as tubes of its `widths` along the evaluated curves.
 class HdAkariBasisCurves final : public HdBasisCurves
 {
 public:
@@ -83,12 +83,12 @@ protected:
 private:
   uint64_t _dataGeneration = 0;
 
-  /// the tessellated tubes, reused while only a display property changes
+  /// The tessellated tubes, which are reused while only a display property changes.
   bool _geometryBuilt = false;
   VtVec3fArray _tubePoints;
   VtVec3iArray _tubeTriangles;
 
-  /// what the last topology revision was given for
+  /// The inputs that the last topology revision was built from.
   VtVec3iArray _topologyTriangles;
   VtVec2fArray _topologyUvs;
   uint64_t _topologyRevision = 0;

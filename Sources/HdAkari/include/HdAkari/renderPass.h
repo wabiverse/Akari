@@ -52,7 +52,7 @@
 
 PXR_NAMESPACE_OPEN_SCOPE
 
-/// the render pass hydra runs per frame, handing the camera and aovs to the swift `Akari.RenderEngine`
+/// The render pass that Hydra runs per frame, which hands the camera and AOVs to the Swift `Akari.RenderEngine`.
 class HdAkariRenderPass final : public HdRenderPass
 {
 public:
@@ -60,7 +60,7 @@ public:
                                 HdRprimCollection const &collection);
   HDAKARI_API ~HdAkariRenderPass() override;
 
-  /// false while more frames still refine the image, hosts like usdview only keep drawing until then
+  /// Returns false while more frames still refine the image. Some hosts only keep drawing until then.
   HDAKARI_API bool IsConverged() const override;
 
 protected:

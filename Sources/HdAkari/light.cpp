@@ -94,7 +94,8 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
 
 namespace {
 
-/// returns whether the camera sees a light from the akari or renderman visibility, true when neither is authored
+/// Returns whether the camera sees a light, from Akari's visibility setting or another renderer's, or true when neither
+/// is authored.
 bool CameraVisible(HdSceneDelegate *sceneDelegate, SdfPath const &id)
 {
   for (TfToken const &name : {_tokens->primvarsLightCameraVisible, _tokens->lightCameraVisible,
@@ -108,7 +109,8 @@ bool CameraVisible(HdSceneDelegate *sceneDelegate, SdfPath const &id)
   return true;
 }
 
-/// returns a light input usdimaging hands over in the light's own network, which holds renderer inputs its params leave out
+/// Returns a light input that UsdImaging hands over in the light's own network, which holds renderer inputs that its
+/// params leave out.
 VtValue LightNetworkParam(HdSceneDelegate *sceneDelegate,
                           SdfPath const &id,
                           TfToken const &name)
@@ -126,7 +128,7 @@ VtValue LightNetworkParam(HdSceneDelegate *sceneDelegate,
   return VtValue();
 }
 
-/// returns a light input from its params, or from its own network when the params leave it out
+/// Returns a light input from its params, or from its own network when the params leave it out.
 VtValue LightInput(HdSceneDelegate *sceneDelegate,
                    SdfPath const &id,
                    TfToken const &name)
@@ -135,7 +137,8 @@ VtValue LightInput(HdSceneDelegate *sceneDelegate,
   return value.IsEmpty() ? LightNetworkParam(sceneDelegate, id, name) : value;
 }
 
-/// returns whether a light shows through glass from the akari, renderman or karma setting, true when none is authored
+/// Returns whether a light shows through glass, from Akari's setting or another renderer's, or true when none is
+/// authored.
 bool RefractionVisible(HdSceneDelegate *sceneDelegate,
                        SdfPath const &id)
 {
@@ -148,7 +151,7 @@ bool RefractionVisible(HdSceneDelegate *sceneDelegate,
     if (v.IsHolding<VtArray<bool>>() && !v.UncheckedGet<VtArray<bool>>().empty()) return v.UncheckedGet<VtArray<bool>>()[0];
   }
 
-  // karma lists the paths a light leaves out, a minus refract among them hides it from glass
+  // One renderer's setting lists the paths a light leaves out, and a minus refract among them hides it from glass.
   const VtValue contribs = LightInput(sceneDelegate, id, _tokens->karmaContribs);
   if (contribs.IsHolding<std::string>()) {
     for (std::string const &word : TfStringTokenize(contribs.UncheckedGet<std::string>())) {
@@ -159,7 +162,8 @@ bool RefractionVisible(HdSceneDelegate *sceneDelegate,
   return true;
 }
 
-/// whether a light is a viewer's headlight, the task controller puts its GlfSimpleLight in params, a usd light never has one
+/// Returns whether a light is a viewer's headlight. The task controller puts its GlfSimpleLight in the params, and a
+/// USD light never has one.
 bool ViewerHeadlight(HdSceneDelegate *sceneDelegate, SdfPath const &id)
 {
   const VtValue params = sceneDelegate->GetLightParamValue(id, HdLightTokens->params);
@@ -170,10 +174,10 @@ bool ViewerHeadlight(HdSceneDelegate *sceneDelegate, SdfPath const &id)
   return type.size() >= glf.size() && type.compare(type.size() - glf.size(), glf.size(), glf) == 0;
 }
 
-/// whether a light's texture is tagged acescg, usdimaging hands the tag over in the light's own network
+/// Returns whether a light's texture is tagged ACEScg. UsdImaging hands the tag over in the light's own network.
 bool TextureAcesCg(HdSceneDelegate *sceneDelegate, SdfPath const &id)
 {
-  // light images are read as linear data, so only a linear ap1 space turns its primaries
+  // Light images are read as linear data, so only a linear AP1 space converts its primaries.
   const VtValue value = LightNetworkParam(sceneDelegate, id, _tokens->textureColorSpace);
   const std::string space = value.IsHolding<TfToken>() ? value.UncheckedGet<TfToken>().GetString()
                           : value.IsHolding<std::string>() ? value.UncheckedGet<std::string>()
@@ -181,7 +185,7 @@ bool TextureAcesCg(HdSceneDelegate *sceneDelegate, SdfPath const &id)
   return HdAkariHasAp1Primaries(space) && !TfStringStartsWith(space, "srgb");
 }
 
-/// a light's color tinted by its blackbody temperature when that is enabled, as usdlux multiplies the two
+/// Returns a light's color tinted by its blackbody temperature when that is enabled, as UsdLux multiplies the two.
 GfVec3f LightColor(HdSceneDelegate *sceneDelegate, SdfPath const &id)
 {
   const VtValue colorVal = sceneDelegate->GetLightParamValue(id, HdLightTokens->color);
@@ -261,13 +265,14 @@ HdAkariLight::Sync(HdSceneDelegate *sceneDelegate,
       dome.textureAcesCg = TextureAcesCg(sceneDelegate, id);
       HdAkariPrefetchDomeImage(dome.textureFile, HdAkariDomeSmallWidth, HdAkariDomeSunThreshold, dome.textureAcesCg);
     }
-    
+
     scene->UpdateDome(std::move(dome));
     *dirtyBits = HdChangeTracker::Clean;
     return;
   }
 
-  // hydra 2.0 hands every renderer but storm the viewer's camera light as a distant light, akari never makes it the sun
+  // Hydra 2.0 hands every renderer except Storm the viewer's camera light as a distant light, and Akari never makes it
+  // the sun.
   if (_type == HdPrimTypeTokens->distantLight && ViewerHeadlight(sceneDelegate, id))
   {
     scene->RemoveDistant(id);
@@ -293,7 +298,8 @@ HdAkariLight::Sync(HdSceneDelegate *sceneDelegate,
     distant.colorG = distantColor[1];
     distant.colorB = distantColor[2];
 
-    // intensity is the luminance of its disk, normalized or not, as RenderMan's distant light has no normalize.
+    // Intensity is the luminance of its disk, normalized or not, since the distant light of UsdLux's reference renderer
+    // has no normalize.
     const float halfAngle = std::clamp(distant.angle * float(M_PI) / 360.0f, 0.0f, float(M_PI));
     if (halfAngle > 0.0f)
     {
@@ -346,14 +352,14 @@ HdAkariLight::Sync(HdSceneDelegate *sceneDelegate,
     data.radius = radiusVal.UncheckedGet<float>();
   }
 
-  // a sphere's radius scales with its transform, as UsdLux has it, the other shapes scale by their axes.
+  // A sphere's radius scales with its transform, as UsdLux has it. The other shapes scale by their axes.
   if (_type == HdPrimTypeTokens->sphereLight)
   {
     const GfMatrix4d xf = sceneDelegate->GetTransform(id);
     data.radius *= float(std::cbrt(std::abs(xf.GetDeterminant3())));
   }
 
-  // cylinders and disks shade as the sphere of the same emitting area.
+  // Cylinders and disks shade as the sphere with the same emitting area.
   float area = 4.0f * float(M_PI) * data.radius * data.radius;
   if (_type == HdPrimTypeTokens->cylinderLight)
   {
@@ -371,7 +377,7 @@ HdAkariLight::Sync(HdSceneDelegate *sceneDelegate,
     data.radius *= 0.5f;
   }
 
-  // scales the width and height of a flat light by its transform so a scaled softbox stays large
+  // Scale the width and height of a flat light by its transform, so a scaled softbox stays large.
   float flatScale = 1.0f;
   if (_type == HdPrimTypeTokens->diskLight || _type == HdPrimTypeTokens->rectLight)
   {
@@ -389,7 +395,7 @@ HdAkariLight::Sync(HdSceneDelegate *sceneDelegate,
     area = data.width * data.height * flatScale;
     data.radius = std::sqrt(area / (4.0f * float(M_PI)));
 
-    // a textured rect emits its color times the texture, akari spreads the texture's mean over the whole rect
+    // A textured rect emits its color times the texture. Akari spreads the texture's mean over the whole rect.
     const VtValue file = sceneDelegate->GetLightParamValue(id, HdLightTokens->textureFile);
     if (file.IsHolding<SdfAssetPath>())
     {
@@ -406,7 +412,7 @@ HdAkariLight::Sync(HdSceneDelegate *sceneDelegate,
     }
   }
 
-  // the shaping api only answers when applied, a light without it emits everywhere it otherwise would
+  // The shaping API only answers when it is applied. A light without it emits everywhere it otherwise would.
   const VtValue coneVal = sceneDelegate->GetLightParamValue(id, HdLightTokens->shapingConeAngle);
   if (coneVal.IsHolding<float>()) data.coneAngle = std::clamp(coneVal.UncheckedGet<float>(), 0.0f, 180.0f);
   const VtValue softnessVal = sceneDelegate->GetLightParamValue(id, HdLightTokens->shapingConeSoftness);
@@ -433,14 +439,15 @@ HdAkariLight::Sync(HdSceneDelegate *sceneDelegate,
     data.shadowColorB = shadowColor[2];
   }
 
-  // a normalized light's intensity is its power, spread over its surface.
+  // A normalized light's intensity is its power, spread over its surface.
   const VtValue normalizeVal = sceneDelegate->GetLightParamValue(id, HdLightTokens->normalize);
   if (normalizeVal.IsHolding<bool>() && normalizeVal.UncheckedGet<bool>() && area > 0.0f)
   {
     data.intensity /= area;
   }
 
-  // a hero light always keeps full quality shadows, `akari:hero` in usd or an `akari_hero` user property.
+  // A hero light always keeps full quality shadows. It is marked with `akari:hero` in USD or an `akari_hero` user
+  // property.
   for (TfToken const &name : {_tokens->hero, _tokens->userPropertiesAkariHero})
   {
     const VtValue heroVal = sceneDelegate->GetLightParamValue(id, name);

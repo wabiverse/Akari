@@ -53,7 +53,7 @@
 
 #import <Metal/Metal.h>
 
-// only swift-usd has HgiMetal::CreateExternalTexture, any other openusd copies instead
+// Only swift-usd has HgiMetal::CreateExternalTexture, so any other OpenUSD copies instead.
 #if !defined(AKARI_VANILLA_OPENUSD) && !__has_include(<pxr/pxrns.h>)
 # define AKARI_VANILLA_OPENUSD 1
 #endif
@@ -64,7 +64,7 @@ namespace {
 
 #if AKARI_VANILLA_OPENUSD
 
-/// copies float depth into a depth texture through a staging buffer
+/// Copies float depth into a depth texture through a staging buffer.
 void copyDepthThroughBuffer(id<MTLBlitCommandEncoder> blit, id<MTLTexture> source, id<MTLTexture> destination)
 {
   static id<MTLBuffer> staging = nil;
@@ -100,7 +100,7 @@ destinationBytesPerImage:imageBytes];
       destinationOrigin:MTLOriginMake(0, 0, 0)];
 }
 
-/// blits the native texture into the aov's own hgi texture
+/// Blits the native texture into the AOV's own Hgi texture.
 void copyIntoAov(HdAkariRenderBuffer *renderBuffer, HgiMetal *hgi, uint64_t rawResource)
 {
   HgiTextureHandle const &aov = renderBuffer->GetTextureHandle();
@@ -110,13 +110,13 @@ void copyIntoAov(HdAkariRenderBuffer *renderBuffer, HgiMetal *hgi, uint64_t rawR
   id<MTLTexture> destination = (__bridge id<MTLTexture>)reinterpret_cast<void *>(aov->GetRawResource());
   if (!source || !destination || source == destination) return;
 
-  // a blit never scales, so a texture that does not match the aov is skipped
+  // A blit never scales, so a texture that does not match the AOV is skipped.
   if (source.width != destination.width || source.height != destination.height ||
       source.sampleCount != destination.sampleCount) {
     return;
   }
 
-  // metal cannot blit labgl's float depth into hydra's depth texture, so a buffer goes between them
+  // Metal cannot blit LabGL's float depth into Hydra's depth texture, so a buffer goes between them.
   const bool depthFromColor = source.pixelFormat == MTLPixelFormatR32Float &&
                               destination.pixelFormat == MTLPixelFormatDepth32Float;
   if (source.pixelFormat != destination.pixelFormat && !depthFromColor) return;
@@ -139,12 +139,12 @@ void copyIntoAov(HdAkariRenderBuffer *renderBuffer, HgiMetal *hgi, uint64_t rawR
 
 #else
 
-/// adopts a zero copy hgi wrap of the native texture as the aov
+/// Adopts a zero copy Hgi wrap of the native texture as the AOV.
 void wrapAsAov(HdAkariRenderBuffer *renderBuffer, HgiMetal *hgi, uint64_t rawResource)
 {
   if (renderBuffer->Wraps(rawResource)) return;
 
-  // the wrap is described from the aov's own size and format, so the external texture must match it
+  // The wrap is described from the AOV's own size and format, so the external texture must match it.
   HgiTextureDesc desc;
   desc.debugName = "HdAkari AOV (external)";
   desc.dimensions = GfVec3i((int)renderBuffer->GetWidth(), (int)renderBuffer->GetHeight(), 1);

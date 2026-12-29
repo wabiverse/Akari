@@ -60,7 +60,8 @@ PXR_NAMESPACE_OPEN_SCOPE
 
 namespace {
 
-/// what arrays equal by content bin to, sharing the first one's memory, an entry unasked for a few passes goes
+/// The bins that arrays with equal content go into, sharing the first one's memory. An entry that nobody asks for in a
+/// few passes is dropped.
 struct Bins
 {
   struct Entry
@@ -77,13 +78,13 @@ struct Bins
 
   std::array<Bin, 64> bins;
   std::atomic<uint64_t> pass{0};
-  /// only a pass that synced something ages the bins, an idle frame doesn't.
+  /// Only a pass that synced something ages the bins. An idle frame doesn't.
   std::atomic<bool> touched{false};
 
   template <class T>
   VtArray<T> Intern(VtArray<T> const &array)
   {
-    // a small array costs more to bin than to keep.
+    // A small array costs more to bin than to keep.
     if (array.size() * sizeof(T) < 1024) return array;
     touched.store(true, std::memory_order_relaxed);
     const size_t bytes = array.size() * sizeof(T);
@@ -144,13 +145,14 @@ void HdAkariInternMeshArrays(HdAkariMeshData &mesh)
   mesh.uvs = bins.Intern(mesh.uvs);
   mesh.normals = bins.Intern(mesh.normals);
   mesh.triangleFaces = bins.Intern(mesh.triangleFaces);
+  mesh.innerEdges = bins.Intern(mesh.innerEdges);
   mesh.skinInfluences = bins.Intern(mesh.skinInfluences);
 }
 
 void HdAkariTriangulate(HdMeshTopology const &topology, HdMeshUtil &meshUtil, VtVec3iArray *triangles,
                         VtIntArray *params)
 {
-  // hydra's own topology hash, what storm shares its index buffers by.
+  // Hydra's own topology hash, which Storm shares its index buffers by.
   const uint64_t key = topology.ComputeHash();
   TheBins().touched.store(true, std::memory_order_relaxed);
   const uint64_t now = TheBins().pass.load(std::memory_order_relaxed);

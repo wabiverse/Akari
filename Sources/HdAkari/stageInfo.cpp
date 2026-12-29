@@ -47,6 +47,7 @@
 # include <Tf/pathUtils.h>
 # include <Usd/primRange.h>
 # include <UsdGeom/camera.h>
+# include <UsdGeom/pointBased.h>
 # include <UsdGeom/xformable.h>
 # include <UsdGeom/xformCache.h>
 # include <UsdGeom/bboxCache.h>
@@ -64,6 +65,7 @@
 # include <pxr/usd/sdf/timeCode.h>
 # include <pxr/usd/usd/primRange.h>
 # include <pxr/usd/usdGeom/camera.h>
+# include <pxr/usd/usdGeom/pointBased.h>
 # include <pxr/usd/usdGeom/xformable.h>
 # include <pxr/usd/usdGeom/xformCache.h>
 # include <pxr/usd/usdGeom/bboxCache.h>
@@ -79,6 +81,8 @@
 #include <atomic>
 #include <cmath>
 #include <mutex>
+#include <set>
+#include <string>
 #include <vector>
 
 PXR_NAMESPACE_OPEN_SCOPE
@@ -178,7 +182,7 @@ HdAkariInspectStage(UsdStage *stage)
     SdfAssetPath file;
     if (!audio.GetFilePathAttr().Get(&file) || file.GetAssetPath().empty()) continue;
 
-    // an unresolved relative path is anchored to the layer that authored it
+    // An unresolved relative path is anchored to the layer that authored it.
     std::string path = file.GetResolvedPath();
     if (path.empty()) {
       const SdfLayerHandle layer = stage->GetRootLayer();
@@ -398,12 +402,74 @@ HdAkariFogSimAt(UsdStage *stage, SdfPath const &settings, double timeCode)
   return sim;
 }
 
+namespace {
+
+/// The topmost prims that change over time. Everything below one of them changes with it.
+std::set<SdfPath> &
+Movers()
+{
+  static std::set<SdfPath> movers;
+  return movers;
+}
+
+std::mutex &
+MoversMutex()
+{
+  static std::mutex mutex;
+  return mutex;
+}
+
+bool
+ChangesOverTime(UsdPrim const &prim)
+{
+  if (UsdGeomXformable xformable{prim}; xformable && xformable.TransformMightBeTimeVarying()) return true;
+  if (UsdGeomPointBased shape{prim}; shape && shape.GetPointsAttr().ValueMightBeTimeVarying()) return true;
+  return false;
+}
+
+}  // namespace
+
+void
+HdAkariFindMovers(UsdStage *stage)
+{
+  static UsdStage *cachedStage = nullptr;
+  if (!stage || cachedStage == stage) return;
+
+  cachedStage = stage;
+  std::set<SdfPath> found;
+  UsdPrimRange range = stage->Traverse();
+  for (auto it = range.begin(); it != range.end(); ++it) {
+    if (!ChangesOverTime(*it)) continue;
+
+    found.insert(it->GetPath());
+    it.PruneChildren();
+  }
+
+  std::lock_guard<std::mutex> lock(MoversMutex());
+  Movers().swap(found);
+}
+
+bool
+HdAkariIsMover(std::string const &path)
+{
+  if (!SdfPath::IsValidPathString(path)) return false;
+
+  std::lock_guard<std::mutex> lock(MoversMutex());
+  if (Movers().empty()) return false;
+
+  for (SdfPath at(path); at.IsPrimPath(); at = at.GetParentPath()) {
+    if (Movers().count(at) != 0) return true;
+  }
+  return false;
+}
+
+
 int
 HdAkariFogDisturbersAt(UsdStage *stage, double timeCode, float *out, int capacity, double window)
 {
   if (!stage || !out || capacity <= 0) return 0;
 
-  // the disturbers are found once per stage, after that only their transforms are read
+  // The disturbers are found once per stage, and after that only their transforms are read.
   static UsdStage *cachedStage = nullptr;
   static std::vector<SdfPath> cached;
   if (cachedStage != stage) {
@@ -426,6 +492,9 @@ HdAkariFogDisturbersAt(UsdStage *stage, double timeCode, float *out, int capacit
     UsdPrim prim = stage->GetPrimAtPath(path);
     UsdGeomXformable xf(prim);
     if (!xf) continue;
+
+    // What a game hid pours no fog either.
+    if (HdAkariIsLiveHidden(path)) continue;
 
     UsdGeomImageable image(prim);
     if (image && image.ComputeVisibility(UsdTimeCode(timeCode)) == UsdGeomTokens->invisible) continue;
@@ -468,7 +537,7 @@ HdAkariCameraShutter(UsdStage *stage, std::string const &path, double timeCode)
   camera.GetShutterOpenAttr().Get(&shutter.open, UsdTimeCode(timeCode));
   camera.GetShutterCloseAttr().Get(&shutter.close, UsdTimeCode(timeCode));
 
-  // a cut's first frame doesn't look back across it
+  // A cut's first frame doesn't look back across it.
   if (UsdAttribute attr = camera.GetPrim().GetAttribute(_tokens->cut)) {
     bool cut = false, next = false;
     attr.Get(&cut, UsdTimeCode(timeCode));
@@ -519,7 +588,7 @@ HdAkariProbeBakeTimes(UsdStage *stage, double *out, int capacity)
 
 namespace {
 
-/// the brightest visible distant light at `time`, invalid when the stage has none
+/// Returns the brightest visible distant light at `time`, or an invalid prim when the stage has none.
 UsdPrim BrightestDistantLight(UsdStage *stage, UsdTimeCode time)
 {
   static const TfToken distantLight("DistantLight");
@@ -603,7 +672,7 @@ TF_DEFINE_PRIVATE_TOKENS(subdivisionLevelTokens,
 
 std::atomic<bool> subdivisionRender{false};
 
-/// meshes that asked for their own level, synced again when a final render starts or ends
+/// Meshes that asked for their own level, synced again when a final render starts or ends.
 std::mutex leveledMeshesLock;
 SdfPathSet leveledMeshes;
 
@@ -669,7 +738,7 @@ HdAkariPrimLightLobes(SdfPath const &path, float *diffuse, float *specular)
   const UsdPrim prim = stage->GetPrimAtPath(path);
   if (!prim) return;
 
-  // usdlux's diffuse and specular multipliers, as a mesh light api glowing mesh carries them
+  // UsdLux's diffuse and specular multipliers, as a glowing mesh with the mesh light API carries them.
   static const TfToken diffuseName("inputs:diffuse"), specularName("inputs:specular");
   if (const UsdAttribute attr = prim.GetAttribute(diffuseName)) attr.Get(diffuse);
   if (const UsdAttribute attr = prim.GetAttribute(specularName)) attr.Get(specular);

@@ -78,6 +78,7 @@
 #include <cstdint>
 #include <cstring>
 
+#include <memory>
 #include <mutex>
 #include <string>
 #include <atomic>
@@ -90,12 +91,25 @@
 
 PXR_NAMESPACE_OPEN_SCOPE
 
-/// a thread safe registry of the meshes and lights the delegate synced, written from sync threads and snapshotted to draw
+class HdAkariPrimSources;
+
+/// Makes the part of a scene that knows where its meshes come from on the stage.
+std::shared_ptr<HdAkariPrimSources> HdAkariMakePrimSources();
+
+/// A mesh that is drawn, by its path in hydra.
+struct HdAkariDrawnPrim
+{
+  SdfPath id;
+  int32_t primId = -1;
+};
+
+/// A thread safe registry of the meshes and lights that the delegate synced. It is written from sync threads and
+/// snapshotted to draw.
 class SWIFT_SHARED_REFERENCE(HdAkariSceneRetain, HdAkariSceneRelease)
 HdAkariScene
 {
 public:
-  /// tells scenes apart so the render side drops caches from a scene that went with its stage
+  /// Tells scenes apart, so the render side drops caches from a scene that went away with its stage.
   uint64_t Id() const
   {
     return _id;
@@ -121,7 +135,7 @@ public:
     }
   }
 
-  /// updates only an existing mesh's display properties without copying its points and indices
+  /// Updates only an existing mesh's display properties, without copying its points and indices.
   void UpdateMeshDisplay(SdfPath const &id,
                          GfMatrix4d const &xf,
                          GfVec3f const &color,
@@ -137,7 +151,7 @@ public:
 
     auto &m = it->second;
 
-    // face subsets can add their own cutouts that only a full sync sees, so this never clears one
+    // Face subsets can add their own cutouts that only a full sync sees, so this never clears one.
     const bool shadowCutout = m.shadowCutout || surface.shadowCutout;
     const bool changed = m.transform != xf || m.displayColor != color || m.opacity != opacity ||
                          m.roughness != roughness || m.metallic != metallic || m.visible != visible ||
@@ -161,7 +175,7 @@ public:
     }
   }
 
-  /// gives an existing mesh the prim id hydra renumbered it to
+  /// Gives an existing mesh the prim id that Hydra renumbered it to.
   void UpdateMeshPrimId(SdfPath const &id, int32_t primId)
   {
     std::lock_guard<std::mutex> lock(_mutex);
@@ -174,7 +188,7 @@ public:
     _primIdRevision.fetch_add(1, std::memory_order_relaxed);
   }
 
-  /// moves, shows or hides an existing mesh, false when it isn't stored yet
+  /// Moves, shows or hides an existing mesh. Returns false when it isn't stored yet.
   bool UpdateMeshTransform(SdfPath const &id, GfMatrix4d const &xf, bool visible)
   {
     std::lock_guard<std::mutex> lock(_mutex);
@@ -192,7 +206,8 @@ public:
     return true;
   }
 
-  /// swaps new points into an existing mesh keeping its triangles, uvs and material, false when it isn't stored yet
+  /// Swaps new points into an existing mesh, keeping its triangles, UVs and material. Returns false when it isn't
+  /// stored yet.
   bool UpdateMeshPoints(SdfPath const &id,
                         VtVec3fArray const &points,
                         GfMatrix4d const &xf,
@@ -206,7 +221,7 @@ public:
     auto &m = it->second;
     m.points = points;
 
-    // a moving cage drops its coarse copy since that copy would not move with it
+    // A moving cage drops its coarse copy, since that copy would not move with it.
     m.coarsePoints = VtVec3fArray();
     m.coarseTriangles = VtVec3iArray();
     m.coarseUvs = VtVec2fArray();
@@ -222,7 +237,8 @@ public:
     return true;
   }
 
-  /// swaps in a refined mesh's moving cage for the gpu to refine, stencils only with the first cage, false when it isn't stored yet
+  /// Swaps in a refined mesh's moving cage for the GPU to refine, with stencils only on the first cage. Returns false
+  /// when it isn't stored yet.
   bool UpdateMeshCage(SdfPath const &id,
                       VtVec3fArray const &cagePoints,
                       HdAkariStencils const *stencils,
@@ -254,7 +270,7 @@ public:
     return true;
   }
 
-  /// swaps in this frame's joints and bounds on a gpu skinned mesh, false when it isn't stored yet
+  /// Swaps in this frame's joints and bounds on a GPU skinned mesh. Returns false when it isn't stored yet.
   bool UpdateMeshSkin(SdfPath const &id,
                       VtMatrix4fArray const &xforms,
                       GfVec3f const &lo,
@@ -281,7 +297,7 @@ public:
     return true;
   }
 
-  /// copies only a stored mesh's points, indices and uvs, for syncs that changed only its look or transform
+  /// Copies only a stored mesh's points, indices and UVs, for syncs that changed only its look or transform.
   bool CopyMeshGeometry(SdfPath const &id, HdAkariMeshData &dst) const
   {
     std::lock_guard<std::mutex> lock(_mutex);
@@ -295,7 +311,7 @@ public:
     return true;
   }
 
-  /// `primId` stops a prim hydra finalizes after its replacement synced from taking the new one with it
+  /// `primId` stops a prim that Hydra finalizes after its replacement synced from taking the new one with it.
   void RemoveMesh(SdfPath const &id, int32_t primId = -1)
   {
     std::lock_guard<std::mutex> lock(_mutex);
@@ -308,10 +324,32 @@ public:
     _primIdRevision.fetch_add(1, std::memory_order_relaxed);
   }
 
-  /// bumped whenever a mesh is added, removed or renumbered, so whatever maps prim ids to prims knows to look again
+  /// Bumped whenever a mesh is added, removed or renumbered or an instancer changes which instances it draws, so
+  /// whatever maps prim ids to prims knows to look again.
   uint64_t PrimIdRevision() const
   {
     return _primIdRevision.load(std::memory_order_relaxed);
+  }
+
+  /// Notes that an instancer draws other instances than before.
+  void InstancesChanged()
+  {
+    _primIdRevision.fetch_add(1, std::memory_order_relaxed);
+  }
+
+  std::vector<HdAkariDrawnPrim> DrawnPrims() const
+  {
+    std::lock_guard<std::mutex> lock(_mutex);
+    std::vector<HdAkariDrawnPrim> out;
+    out.reserve(_meshes.size());
+    for (auto const &kv : _meshes) out.push_back({kv.first, kv.second.primId});
+    return out;
+  }
+
+  /// Knows where the meshes come from on the stage.
+  HdAkariPrimSources &PrimSources() const
+  {
+    return *_primSources;
   }
 
   size_t MeshCount() const
@@ -331,7 +369,7 @@ public:
     return n;
   }
 
-  /// copies out the visible meshes for a frame so drawing never holds the lock while it touches the gpu
+  /// Copies out the visible meshes for a frame, so drawing never holds the lock while it touches the GPU.
   std::vector<HdAkariMeshData> Snapshot() const
   {
     std::lock_guard<std::mutex> lock(_mutex);
@@ -346,7 +384,7 @@ public:
     return out;
   }
 
-  /// takes the meshes changed since the last call so a frame copies only what moved
+  /// Takes the meshes changed since the last call, so a frame copies only what moved.
   HdAkariMeshChanges DrainMeshChanges()
   {
     std::lock_guard<std::mutex> lock(_mutex);
@@ -365,7 +403,7 @@ public:
     return out;
   }
 
-  /// bumped whenever mesh geometry changes so the render side can skip recording again
+  /// Bumped whenever mesh geometry changes, so the render side can skip recording again.
   uint64_t Revision() const
   {
     return _revision.load(std::memory_order_relaxed);
@@ -391,7 +429,7 @@ public:
     return _lights.size();
   }
 
-  /// copies out the visible lights for a frame, like `Snapshot` does for meshes
+  /// Copies out the visible lights for a frame, like `Snapshot` does for meshes.
   std::vector<HdAkariLightData> LightSnapshot() const
   {
     std::lock_guard<std::mutex> lock(_mutex);
@@ -406,7 +444,7 @@ public:
     return out;
   }
 
-  /// a counter bumped on every `UpdateLight` and `RemoveLight`
+  /// A counter bumped on every `UpdateLight` and `RemoveLight`.
   uint64_t LightRevision() const
   {
     return _lightRevision.load(std::memory_order_relaxed);
@@ -416,7 +454,7 @@ public:
   {
     std::lock_guard<std::mutex> lock(_mutex);
 
-    // hydra syncs a dome with keyed attributes on every frame, only a real change counts as an edit
+    // Hydra syncs a dome with keyed attributes on every frame, so only a real change counts as an edit.
     auto found = _domes.find(data.id);
     if (found != _domes.end() && SameDome(found->second, data)) {
       return;
@@ -449,7 +487,8 @@ public:
     }
   }
 
-  /// the brightest visible dome, so a cross fade hands over to the one fading in, false when there is none
+  /// Returns the brightest visible dome, so a cross fade hands over to the one fading in. Returns false when there is
+  /// none.
   bool DomeSnapshot(HdAkariDomeData &out) const
   {
     std::lock_guard<std::mutex> lock(_mutex);
@@ -457,7 +496,7 @@ public:
     for (auto const &kv : _domes) {
       HdAkariDomeData const &d = kv.second;
 
-      // high dynamic range images always win over plain ones
+      // High dynamic range images always win over plain ones.
       const size_t dot = d.textureFile.rfind('.');
       const std::string ext = dot == std::string::npos ? std::string() : TfStringToLower(d.textureFile.substr(dot + 1));
       const bool hdr = ext == "exr" || ext == "hdr" || ext == "tx";
@@ -481,7 +520,8 @@ public:
     _distants.erase(id);
   }
 
-  /// the brightest visible distant light, the one that shades as the sun, false when there is none
+  /// Returns the brightest visible distant light, which is the one that shades as the sun. Returns false when there is
+  /// none.
   bool DistantSnapshot(HdAkariDistantData &out) const
   {
     std::lock_guard<std::mutex> lock(_mutex);
@@ -495,7 +535,7 @@ public:
     return best >= 0.0f;
   }
 
-  /// a counter bumped on every `UpdateDome` and `RemoveDome`
+  /// A counter bumped on every `UpdateDome` and `RemoveDome`.
   uint64_t DomeRevision() const
   {
     return _domeRevision.load(std::memory_order_relaxed);
@@ -508,7 +548,7 @@ public:
     _probeRevision.fetch_add(1, std::memory_order_relaxed);
   }
 
-  /// copies the stored bounds, for when only the transform changed
+  /// Copies the stored bounds, for when only the transform changed.
   bool CopyProbeBounds(SdfPath const &id, HdAkariLightProbeData &dst) const
   {
     std::lock_guard<std::mutex> lock(_mutex);
@@ -541,7 +581,7 @@ public:
     return out;
   }
 
-  /// a counter bumped on every `UpdateProbe` and `RemoveProbe`
+  /// A counter bumped on every `UpdateProbe` and `RemoveProbe`.
   uint64_t ProbeRevision() const
   {
     return _probeRevision.load(std::memory_order_relaxed);
@@ -562,7 +602,7 @@ public:
     }
   }
 
-  /// the first visible planet, false when there is none
+  /// Returns the first visible planet, or false when there is none.
   bool AtmosphereSnapshot(HdAkariAtmosphereData &out) const
   {
     std::lock_guard<std::mutex> lock(_mutex);
@@ -573,7 +613,7 @@ public:
     return false;
   }
 
-  /// a counter bumped on every `UpdateAtmosphere` and `RemoveAtmosphere`
+  /// A counter bumped on every `UpdateAtmosphere` and `RemoveAtmosphere`.
   uint64_t AtmosphereRevision() const
   {
     return _atmosphereRevision.load(std::memory_order_relaxed);
@@ -605,7 +645,7 @@ public:
     if (_fields.erase(id) > 0) _volumeRevision.fetch_add(1, std::memory_order_relaxed);
   }
 
-  /// the visible volumes, each with its density field's file resolved
+  /// Returns the visible volumes, each with its density field's file resolved.
   std::vector<HdAkariVolumeData> VolumeSnapshot() const
   {
     std::lock_guard<std::mutex> lock(_mutex);
@@ -625,7 +665,7 @@ public:
     return out;
   }
 
-  /// a counter bumped on every volume or field change
+  /// A counter bumped on every volume or field change.
   uint64_t VolumeRevision() const
   {
     return _volumeRevision.load(std::memory_order_relaxed);
@@ -636,7 +676,7 @@ public:
     std::lock_guard<std::mutex> lock(_mutex);
     auto it = _styles.find(data.primId);
 
-    // skip the revision bump when nothing about the style changed
+    // Skip the revision bump when nothing about the style changed.
     if (it != _styles.end()) {
       HdAkariStyleData const &a = it->second;
       const float x[] = {a.shadingModel, a.color, a.unlit, a.assemble, a.frontX, a.frontY, a.frontZ, a.frontRadius, a.frontBand,
@@ -670,14 +710,14 @@ public:
     return out;
   }
 
-  /// a counter bumped on every `UpdateStyle` and `RemoveStyle`
+  /// A counter bumped on every `UpdateStyle` and `RemoveStyle`.
   uint64_t StyleRevision() const
   {
     return _styleRevision.load(std::memory_order_relaxed);
   }
 
 private:
-  /// counts up from one so a fresh scene never carries the id of a dropped one
+  /// Counts up from one, so a fresh scene never carries the id of a dropped one.
   static uint64_t NextId()
   {
     static std::atomic<uint64_t> counter{0};
@@ -691,6 +731,7 @@ private:
   std::unordered_set<SdfPath, SdfPath::Hash> _dirtyMeshes;
   std::atomic<uint64_t> _revision{0};
   std::atomic<uint64_t> _primIdRevision{0};
+  std::shared_ptr<HdAkariPrimSources> _primSources{HdAkariMakePrimSources()};
 
   std::unordered_map<SdfPath, HdAkariLightData, SdfPath::Hash> _lights;
   std::atomic<uint64_t> _lightRevision{0};

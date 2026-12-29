@@ -68,41 +68,44 @@ PXR_NAMESPACE_OPEN_SCOPE
 class HdSceneDelegate;
 struct HdAkariStencils;
 
-/// a catmull clark, loop or bilinear mesh refined uniformly as hydra expects, with creases, corners, holes and primvars
+/// A Catmull-Clark, Loop or bilinear mesh refined uniformly as Hydra expects, with creases, corners, holes and
+/// primvars.
 class HdAkariSubdivision
 {
 public:
-  /// refines a tagged topology `level` times, null when it can't, each face varying primvar refined by name
+  /// Refines a tagged topology `level` times, or returns null when it can't. Each face varying primvar is refined by
+  /// name.
   static std::shared_ptr<HdAkariSubdivision> Create(HdMeshTopology const &topology, int level,
                                                     std::vector<std::pair<TfToken, VtIntArray>> const &faceVarying);
 
   ~HdAkariSubdivision();
 
-  /// whether `scheme` is one opensubdiv refines
+  /// Returns whether `scheme` is one that OpenSubdiv refines.
   static bool IsSubdivisionScheme(TfToken const &scheme);
 
-  /// the refined faces with holes removed
+  /// Returns the refined faces with holes removed.
   HdMeshTopology const &GetTopology() const { return _topology; }
 
-  /// the cage face each refined face came from
+  /// Returns the cage face that each refined face came from.
   VtIntArray const &GetBaseFaces() const { return _baseFaces; }
 
-  /// how many points the cage has
+  /// Returns how many points the cage has.
   size_t GetCagePointCount() const { return _cageVertices.size(); }
 
-  /// refines a vertex or varying primvar onto the refined points
+  /// Refines a vertex or varying primvar onto the refined points.
   bool RefineVertex(VtValue const &value, bool varying, VtValue *out) const;
 
-  /// refines the cage points and moves them onto the limit surface, the smooth surface the subdivision converges to
+  /// Refines the cage points and moves them onto the limit surface, which is the smooth surface that the subdivision
+  /// converges to.
   bool RefinePoints(VtValue const &points, VtValue *out) const;
 
-  /// refines a face varying primvar to one value per refined face corner
+  /// Refines a face varying primvar to one value per refined face corner.
   bool RefineFaceVarying(TfToken const &name, VtValue const &values, VtValue *out) const;
 
-  /// the weights that build every refined point from the cage points, for refining on the gpu
+  /// Returns the weights that build every refined point from the cage points, for refining on the GPU.
   bool GetStencils(HdAkariStencils *out) const;
 
-  /// moves the cage points onto the limit surface so the cage can stand in for the refined mesh
+  /// Moves the cage points onto the limit surface, so the cage can stand in for the refined mesh.
   bool LimitCage(VtVec3fArray const &cagePoints, VtVec3fArray *out) const;
 
 private:
@@ -117,12 +120,13 @@ private:
   std::vector<int> _cageVertices;
 };
 
-/// reads a refined mesh's primvars by name
+/// Reads a refined mesh's primvars by name.
 struct HdAkariRefinedPrimvars
 {
   HdAkariSubdivision const *subdivision = nullptr;
 
-  /// vertex and varying values come back per refined point, face varying per refined corner and uniform per cage face
+  /// Vertex and varying values come back per refined point, face varying values per refined corner, and uniform values
+  /// per cage face.
   bool Get(HdSceneDelegate *sceneDelegate, SdfPath const &id, TfToken const &name,
            HdInterpolation interpolation, VtValue *out) const;
 };

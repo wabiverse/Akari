@@ -75,7 +75,7 @@ float Linear(float c)
   return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
 }
 
-/// how many texture files the cache may hold open, a quarter of the process limit up to 256
+/// Returns how many texture files the cache may hold open, which is a quarter of the process limit up to 256.
 int PtexOpenFiles()
 {
   struct rlimit limit{};
@@ -88,7 +88,7 @@ int PtexOpenFiles()
   return int(std::clamp<long long>(soft / 4, 16, 256));
 }
 
-/// one cache shared by face averages and streamed tiles, held to a small share of memory
+/// One cache shared by face averages and streamed tiles, held to a small share of memory.
 PtexCache *Cache()
 {
   static PtexCache *cache = [] {
@@ -113,7 +113,7 @@ struct Map
   int id = -1;
 };
 
-/// releases a ptex texture when the scope ends, however it ends
+/// Releases a Ptex texture when the scope ends, however it ends.
 struct TextureHold
 {
   PtexTexture *texture;
@@ -132,7 +132,7 @@ std::mutex mapMutex;
 std::unordered_map<std::string, Map> maps;
 std::vector<std::string> mapPaths;
 
-/// cache lookups go one thread at a time, concurrent ones count a file twice and run out of file handles
+/// Cache lookups go one thread at a time, since concurrent ones count a file twice and run out of file handles.
 std::mutex cacheMutex;
 
 Map const &LoadMap(std::string const &path)
@@ -147,7 +147,7 @@ Map const &LoadMap(std::string const &path)
   bool streams = false;
   Ptex::String error;
 
-  // a standalone reader opens and closes the file right away so the streaming cache isn't clogged with handles
+  // A standalone reader opens and closes the file right away, so the streaming cache isn't clogged with handles.
   if (PtexTexture *texture = PtexTexture::open(path.c_str(), error)) {
     TextureHold hold(texture);
     const int channels = std::min(texture->numChannels(), 3);
@@ -159,7 +159,7 @@ Map const &LoadMap(std::string const &path)
       map.res[size_t(f)] = stored.ulog2 | stored.vlog2 << 4;
     }
 
-    // until faces stream in, the map's average stands in, taken from the single texel level of a few thousand faces
+    // Until faces stream in, the map's average stands in, taken from the single texel level of a few thousand faces.
     GfVec3f sum(0.0f);
     int sampled = 0;
     for (int f = 0; f < faces && channels > 0; f += std::max(faces / 4096, 1), ++sampled) {
@@ -179,7 +179,7 @@ Map const &LoadMap(std::string const &path)
   std::lock_guard<std::mutex> lock(mapMutex);
   auto [it, inserted] = maps.emplace(path, map);
 
-  // the tile key holds the map id plus one in 13 bits
+  // The tile key holds the map id plus one in 13 bits.
   if (inserted && streams && mapPaths.size() + 1 < (1u << 13)) {
     it->second.id = int(mapPaths.size());
     mapPaths.push_back(path);
@@ -188,7 +188,7 @@ Map const &LoadMap(std::string const &path)
   return it->second;
 }
 
-/// one face's texels at one resolution, read as 8 bit rgba
+/// One face's texels at one resolution, read as 8 bit RGBA.
 struct Texels
 {
   PtexFaceData *data;
@@ -255,7 +255,7 @@ void Decode(Tile &tile)
 
   if (!texture) return;
 
-  // declared first so it is released after the face data it hands out
+  // This is declared first, so it is released after the face data it hands out.
   TextureHold hold(texture);
   if (face >= texture->numFaces()) return;
 
@@ -270,7 +270,7 @@ void Decode(Tile &tile)
   std::unique_ptr<Texels> neighbours[4];
   int neighbourEdges[4] = {0, 0, 0, 0};
 
-  // a texel past the face's edge comes from the face across it at the matching resolution
+  // A texel past the face's edge comes from the face across it at the matching resolution.
   auto beyond = [&](int gx, int gy) -> uint32_t {
     const int cx = std::clamp(gx, 0, w - 1), cy = std::clamp(gy, 0, h - 1);
     int edge;
@@ -295,7 +295,7 @@ void Decode(Tile &tile)
 
     Texels const &n = *neighbours[edge];
 
-    // the shared edge runs the other way round the neighbour
+    // The shared edge runs the other way round the neighbour.
     const float s = 1.0f - t;
     switch (neighbourEdges[edge]) {
       case 0: return n.Read(int(s * float(n.width)), 0);
@@ -339,10 +339,10 @@ struct Streamer
       {
         std::unique_lock<std::mutex> lock(mutex);
 
-        // decoded tiles wait for the frame to take them, past a few frames worth decoding waits too
+        // Decoded tiles wait for the frame to take them, and past a few frames' worth, decoding waits too.
         wake.wait(lock, [this] { return !queue.empty() && done.size() < 2048; });
 
-        // the newest requests are what's on screen now
+        // The newest requests are what's on screen now.
         tile.key = queue.back();
         queue.pop_back();
         ++busy;
@@ -389,7 +389,7 @@ void HdAkariPtexRequestTiles(uint64_t const *keys, int count)
     if (streamer.waiting.insert(keys[i]).second) streamer.queue.push_back(keys[i]);
   }
 
-  // past a few frames of requests the oldest ones are off screen
+  // Past a few frames of requests, the oldest ones are off screen.
   while (streamer.queue.size() > 16384) {
     streamer.waiting.erase(streamer.queue.front());
     streamer.queue.pop_front();

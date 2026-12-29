@@ -76,27 +76,29 @@
 #include <mutex>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 PXR_NAMESPACE_OPEN_SCOPE
 
 class HdRenderIndex;
 
-/// the most instances one prototype draws from one instancer with nested instancers composed, it only bounds what they allocate
+/// The most instances that one prototype draws from one instancer with nested instancers composed. It only bounds what
+/// they allocate.
 #if defined(__APPLE__) && TARGET_OS_IPHONE
 inline constexpr size_t HdAkariMaxInstances = size_t(1) << 17;
 #else
 inline constexpr size_t HdAkariMaxInstances = size_t(1) << 22;
 #endif
 
-/// a prototype's instances, the matrices taking its points to world space with nested instancers composed
+/// A prototype's instances, as the matrices that take its points to world space with nested instancers composed.
 struct HdAkariInstanceSet
 {
   VtMatrix4fArray transforms;
-  /// a hash of `transforms`, equal sets from different instancers share it
+  /// A hash of `transforms`. Equal sets from different instancers share it.
   uint64_t key = 0;
 };
 
-/// caches an instancer's primvars and each prototype's composed instances
+/// Caches an instancer's primvars and each prototype's composed instances.
 class HDAKARI_API HdAkariInstancer final : public HdInstancer
 {
 public:
@@ -107,7 +109,7 @@ public:
             HdRenderParam *renderParam,
             HdDirtyBits *dirtyBits) override;
 
-  /// the instances of whichever prototype `path` is or sits under, with parent instancers composed
+  /// Returns the instances of whichever prototype `path` is or sits under, with parent instancers composed.
   HdAkariInstanceSet Instances(HdRenderIndex &index, SdfPath const &path);
 
 private:
@@ -123,7 +125,7 @@ private:
   SdfPathVector _prototypes;
   std::unordered_set<SdfPath, SdfPath::Hash> _prototypeSet;
 
-  /// bumped whenever the primvars or prototypes change
+  /// Bumped whenever the primvars or prototypes change.
   uint64_t _generation = 0;
 
   struct Composed
@@ -136,8 +138,11 @@ private:
   std::unordered_map<SdfPath, Composed, SdfPath::Hash> _sets;
 };
 
-/// the instances of `rprimId` under `instancerId`, empty when it has none
+/// Returns the instances of `rprimId` under `instancerId`, or an empty set when it has none.
 HdAkariInstanceSet HdAkariInstances(HdRenderIndex &index, SdfPath const &instancerId, SdfPath const &rprimId);
+
+/// Returns the order that so many instances are stored in, with only the ones that are drawn.
+std::vector<size_t> HdAkariInstanceOrder(size_t count);
 
 PXR_NAMESPACE_CLOSE_SCOPE
 

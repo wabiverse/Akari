@@ -94,7 +94,7 @@ PXR_NAMESPACE_OPEN_SCOPE
 
 namespace {
 
-/// merged meshes stop growing past this many faces
+/// Merged meshes stop growing past this many faces.
 constexpr size_t kMaxMergedFaces = 262144;
 
 const std::string &MergedPrefix()
@@ -150,7 +150,7 @@ bool Append(VtValue const &value, size_t expected, VtValue &out)
   return true;
 }
 
-/// appends `expected` of one member's values for a varying primvar
+/// Appends `expected` of one member's values for a varying primvar.
 bool AppendAny(VtValue const &value, size_t expected, VtValue &out)
 {
   return Append<float>(value, expected, out) || Append<GfVec2f>(value, expected, out) ||
@@ -159,7 +159,8 @@ bool AppendAny(VtValue const &value, size_t expected, VtValue &out)
          Append<int>(value, expected, out);
 }
 
-/// appends one member's world space normals per face corner, flat where it authors none, and returns whether it authored them
+/// Appends one member's world space normals per face corner, flat where it authors none, and returns whether it
+/// authored them.
 bool AppendCornerNormals(HdPrimvarsSchema &primvars, VtVec3fArray const &points, VtIntArray const &counts,
                          VtIntArray const &indices, bool leftHanded, GfMatrix4d const &xf, VtVec3fArray &out)
 {
@@ -193,7 +194,7 @@ bool AppendCornerNormals(HdPrimvarsSchema &primvars, VtVec3fArray const &points,
   for (size_t f = 0; f < counts.size() && corner < indices.size(); ++f) {
     const size_t count = std::min(size_t(std::max(counts[f], 0)), indices.size() - corner);
 
-    // a face without normals of its own faces the way it winds
+    // A face without normals of its own faces the way it winds.
     GfVec3d flat(0.0);
     for (size_t k = 0; k < count && !authored; ++k) {
       const GfVec3d a = point(corner + k), b = point(corner + (k + 1) % count);
@@ -218,7 +219,7 @@ bool AppendCornerNormals(HdPrimvarsSchema &primvars, VtVec3fArray const &points,
     }
   }
 
-  // every corner gets one, even past faces the counts leave out
+  // Every corner gets one, even past the faces that the counts leave out.
   out.resize(start + indices.size(), GfVec3f(0.0f, 1.0f, 0.0f));
   return authored;
 }
@@ -244,7 +245,7 @@ namespace {
 
 using Group = HdAkariPrototypeMergingSceneIndex::Group;
 
-/// a merged mesh's data, built from its members the first time any of it is asked for
+/// A merged mesh's data, built from its members the first time any of it is asked for.
 class MergedDataSource final : public HdContainerDataSource
 {
 public:
@@ -301,7 +302,7 @@ private:
     std::unordered_map<TfToken, Varying, TfToken::HashFunctor> varying;
     std::vector<std::pair<TfToken, HdDataSourceBaseHandle>> constants;
 
-    // a polygon mesh keeps its members normals, one per corner in world space
+    // A polygon mesh keeps its members' normals, one per corner in world space.
     bool polygonal = false;
     bool anyNormals = false;
     VtVec3fArray cornerNormals;
@@ -458,7 +459,7 @@ private:
   HdContainerDataSourceHandle _merged;
 };
 
-/// the prototype root a mesh is instanced under, empty when it isn't instanced
+/// Returns the prototype root that a mesh is instanced under, or an empty path when it isn't instanced.
 SdfPath PrototypeRootOf(SdfPath const &path, HdContainerDataSourceHandle const &ds)
 {
   HdInstancedBySchema instancedBy = HdInstancedBySchema::GetFromParent(ds);
@@ -477,7 +478,8 @@ VtArray<SdfPath> InstancersOf(HdContainerDataSourceHandle const &ds)
   return instancedBy.GetPaths() ? instancedBy.GetPaths()->GetTypedValue(0.0f) : VtArray<SdfPath>();
 }
 
-/// meshes merge when instancer, material, purpose, sidedness, winding and primvars match, zero when a mesh can't merge
+/// Meshes merge when their instancer, material, purpose, sidedness, winding and primvars match. Returns zero when a
+/// mesh can't merge.
 uint64_t MergeKey(HdContainerDataSourceHandle const &ds)
 {
   if (!ds) return 0;
@@ -578,7 +580,7 @@ HdAkariPrototypeMergingSceneIndex::_GetRoot(SdfPath const &rootPath) const
     stack.pop_back();
     const HdSceneIndexPrim prim = input->GetPrim(path);
 
-    // a nested instancer's prototypes are roots of their own
+    // A nested instancer's prototypes are roots of their own.
     if (path != rootPath && prim.primType == HdPrimTypeTokens->instancer) continue;
     if (prim.primType == HdPrimTypeTokens->mesh) meshes.emplace_back(path, prim.dataSource);
 
@@ -620,7 +622,7 @@ HdAkariPrototypeMergingSceneIndex::_GetRoot(SdfPath const &rootPath) const
     root->memberGroup[path] = slot->second;
   }
 
-  // a lone mesh gains nothing from merging
+  // A lone mesh gains nothing from merging.
   for (auto &group : root->groups) {
     if (group->members.size() == 1) root->memberGroup.erase(group->members.front());
   }
@@ -760,7 +762,7 @@ void HdAkariPrototypeMergingSceneIndex::_PrimsAdded(HdSceneIndexBase const &,
   HdSceneIndexObserver::RemovedPrimEntries removed;
   _Rebuild(stale, &rebuilt, &removed);
 
-  // members arrive without a type so no rprim gets made for them only to be removed again
+  // Members arrive without a type, so no rprim gets made for them only to be removed again.
   HdSceneIndexObserver::AddedPrimEntries added;
   added.reserve(entries.size() + rebuilt.size());
 

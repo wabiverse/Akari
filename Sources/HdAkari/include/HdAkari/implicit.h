@@ -66,7 +66,7 @@
 
 PXR_NAMESPACE_OPEN_SCOPE
 
-/// a cylinder, cone or capsule prim, tessellated about its axis
+/// A cylinder, cone or capsule prim, tessellated about its axis.
 class HdAkariImplicit final : public HdRprim
 {
 public:
@@ -106,6 +106,7 @@ private:
   VtVec3iArray _topologyTriangles;
   VtVec2fArray _topologyUvs;
   uint64_t _topologyRevision = 0;
+  bool _cutAway = false; // its material hides it however the stage shows it
 };
 
 PXR_NAMESPACE_CLOSE_SCOPE

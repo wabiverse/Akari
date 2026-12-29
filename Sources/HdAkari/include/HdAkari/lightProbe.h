@@ -57,7 +57,8 @@ PXR_NAMESPACE_OPEN_SCOPE
 class HdSceneDelegate;
 class HdAkariScene;
 
-/// publishes `id` as a light probe when it authors a light probe primvar, then drops it from the drawn meshes and returns true
+/// Publishes `id` as a light probe when it authors a light probe primvar, then drops it from the drawn meshes and
+/// returns true.
 bool HdAkariSyncLightProbe(HdSceneDelegate *sceneDelegate,
                            SdfPath const &id,
                            HdAkariScene *scene,

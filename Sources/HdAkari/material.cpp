@@ -73,6 +73,7 @@
 #include "HdAkari/textureAtlas.h"
 
 #include <algorithm>
+#include <cmath>
 
 PXR_NAMESPACE_OPEN_SCOPE
 
@@ -96,53 +97,72 @@ HdAkariMaterial::Sync(HdSceneDelegate *sceneDelegate,
   const bool changed = *dirtyBits & (HdMaterial::DirtyResource | HdMaterial::DirtyParams);
   *dirtyBits = HdChangeTracker::Clean;
   if (!atlas || !changed) return;
-  HdAkariForgetMaterial(GetId());
-  if (!_baked) {
-    _baked = true;
-    return;
-  }
+  HdRenderIndex &index = sceneDelegate->GetRenderIndex();
+  HdAkariForgetMaterial(index, GetId());
 
+  // The meshes bake a new material as they sync. One that takes the place of another at the same path finds the old
+  // one's surface still there, and has to replace it like an edit does.
   const std::string key = GetId().GetString();
+  const HdAkariAtlasCell held = atlas->FindCell(key);
+  const bool isNew = !_baked && held.constantIndex < 0 && held.rectIndex < 0;
+  _baked = true;
+  if (isNew) return;
+
   float row[HdAkariTextureAtlas::kConstantTexels * 4] = {0.18f, 0.18f, 0.18f, 1.0f, 0.5f, 0.0f, 0.0f, 0.0f};
   const bool constant = atlas->GetConstants(key, row);
-  GfVec3f color(row[0], row[1], row[2]);
-  float opacity = row[3], roughness = row[4], metallic = row[5], opacityThreshold = row[6];
+  if (!constant) atlas->GetBakedConstants(key, row);
+
+  // What the network leaves unset is each mesh's to fill in, and never what the material that was here before had.
+  const float unset = NAN;
+  GfVec3f color(unset);
+  float opacity = unset, roughness = unset, metallic = unset, opacityThreshold = 0.0f;
   HdAkariMaterialTextures textures;
   SdfPath resolved;
   HdAkariApplyMaterialId(sceneDelegate, GetId(), color, opacity, roughness, metallic, opacityThreshold, textures,
                          resolved);
+  const bool whole = !std::isnan(color[0]) && !std::isnan(opacity) && !std::isnan(roughness) && !std::isnan(metallic);
   const bool untextured = textures.roughnessPath.empty() && textures.metallicPath.empty()
                        && textures.opacityPath.empty() && textures.colorPath.empty()
-                       && textures.normalPath.empty() && textures.emissivePath.empty();
+                       && textures.normalPath.empty() && textures.emissivePath.empty()
+                       && !textures.sources.lobes.IsBrushed();
 
-  // a material folded over each mesh's points has a cell per mesh, so its meshes sync again to bake fresh ones
-  if (constant && untextured && !HdAkariMaterialIsSpatial(GetId())) {
-    // the meshes classify on these, only a change of class needs them synced again.
-    auto emitter = [](GfVec3f const &c, GfVec3f const &e, float a) {
-      const float glow = std::max({e[0], e[1], e[2]});
-      const float albedo = std::max({c[0], c[1], c[2]});
-      return glow > 0.5f && (albedo < 0.02f || a < 0.98f || (glow > 1.0f && glow > 8.0f * albedo));
-    };
-
-    const bool sameClass = (row[3] < 0.98f) == (opacity < 0.98f)
-                        && emitter(GfVec3f(row[0], row[1], row[2]), GfVec3f(row[8], row[9], row[10]), row[3])
-                             == emitter(color, textures.emissiveColor, opacity);
+  // A material folded over each mesh's points has a cell per mesh, so its meshes sync again to bake fresh ones.
+  const bool perMesh = HdAkariMaterialIsSpatial(index, GetId()) || !whole;
+  bool moved = perMesh;
+  if (constant && untextured && !perMesh) {
+    // The meshes classify on these, so only a change of class needs them synced again.
+    HdAkariMaterialTextures plain;
+    plain.emissiveColor = GfVec3f(row[8], row[9], row[10]);
+    const HdAkariSurface before = HdAkariClassifySurface(plain, GfVec3f(row[0], row[1], row[2]), row[3], row[6]);
+    const HdAkariSurface now = HdAkariClassifySurface(textures, color, opacity, opacityThreshold);
+    const bool sameClass = before.transparent == now.transparent && before.hidden == now.hidden
+                        && before.shadowCutout == now.shadowCutout && before.emitter == now.emitter;
     atlas->UpdateConstantMaterial(key, color, opacity, roughness, metallic, opacityThreshold, textures.emissiveColor,
-                                  textures.specular);
+                                  textures.specular, textures.sources);
     if (sameClass) return;
   }
   else {
+    // It bakes here, once for every mesh and subset that wears it. They only lay out their uvs again when it ends up
+    // somewhere else, such as when it gets its first texture.
     atlas->ForgetCell(key);
+    if (!perMesh) {
+      const HdAkariAtlasCell now =
+        atlas->GetOrBakeCell(key, textures.roughnessPath, roughness, textures.metallicPath, metallic,
+                             textures.opacityPath, opacity, opacityThreshold, textures.colorPath, color,
+                             textures.normalPath, textures.emissivePath, textures.emissiveColor, textures.sources,
+                             textures.specular);
+      moved = now.constantIndex != held.constantIndex || now.rectIndex != held.rectIndex
+           || now.tileUSpan != held.tileUSpan || now.tileVSpan != held.tileVSpan;
+    }
   }
 
-  // hydra's scene indices take dirty notices, not the legacy change tracker
-  HdRenderIndex &index = sceneDelegate->GetRenderIndex();
+  // Hydra's scene indices take dirty notices, not the legacy change tracker.
   SdfPathVector users;
-  for (SdfPath const &id : HdAkariMaterialUsers(key)) {
+  for (SdfPath const &id : HdAkariMaterialUsers(index, key)) {
     if (index.HasRprim(id)) users.push_back(id);
   }
 
-  HdAkariMarkMaterialUsersDirty(users);
+  HdAkariMarkMaterialUsersDirty(users, moved);
 }
 
 PXR_NAMESPACE_CLOSE_SCOPE

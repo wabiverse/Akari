@@ -46,7 +46,7 @@
 Overlay::HgiMetalWrapper
 AkariWrapHydraHgiMetal(void *hgi)
 {
-  // hydra keeps the hgi alive, so letting go of the wrapper must not delete it
+  // Hydra keeps the Hgi alive, so letting go of the wrapper must not delete it.
   auto *metal = static_cast<pxr::HgiMetal *>(hgi);
   return Overlay::HgiMetalWrapper(std::shared_ptr<pxr::HgiMetal>(metal, [](pxr::HgiMetal *) {}));
 }

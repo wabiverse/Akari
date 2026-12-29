@@ -61,7 +61,8 @@ PXR_NAMESPACE_OPEN_SCOPE
 class HdAkariScene;
 class HdAkariTextureAtlas;
 
-/// the per delegate state shared with passes and prims, the swift engine, hydra's hgi and the scene the meshes publish into
+/// The per delegate state shared with passes and prims: the Swift engine, Hydra's Hgi and the scene that the meshes
+/// publish into.
 class SWIFT_SHARED_REFERENCE(HdAkariRenderParamRetain, HdAkariRenderParamRelease)
 HdAkariRenderParam final : public HdRenderParam
 {
@@ -74,16 +75,16 @@ public:
       _textureAtlas(textureAtlas)
   {}
 
-  /// the swift `Akari.RenderEngine` as an `Unmanaged` opaque pointer
+  /// Returns the Swift `Akari.RenderEngine` as an `Unmanaged` opaque pointer.
   void *GetRenderEngine() const { return _renderEngine; }
 
-  /// the delegate's mesh registry, owned by the delegate and not this param
+  /// Returns the delegate's mesh registry, which is owned by the delegate and not by this param.
   HdAkariScene SWIFT_RETURNS_UNRETAINED *GetScene() const { return _scene.get(); }
 
-  /// the delegate's shared roughness, metallic and opacity texture atlas
+  /// Returns the delegate's shared roughness, metallic and opacity texture atlas.
   HdAkariTextureAtlas SWIFT_RETURNS_UNRETAINED *GetTextureAtlas() const { return _textureAtlas.get(); }
 
-  /// the hgi shared with hydra, on the same device so aov textures are shared
+  /// Returns the Hgi shared with Hydra, which is on the same device so AOV textures are shared.
   Hgi *GetHgi() const
   {
     std::lock_guard<std::mutex> lock(_hgiMutex);
@@ -96,7 +97,7 @@ public:
     _hgi = hgi;
   }
 
-  /// the render camera's shutter interval, in frames around the current frame
+  /// Sets the render camera's shutter interval, in frames around the current frame.
   void SetShutter(double open, double close)
   {
     _shutterOpen = open;

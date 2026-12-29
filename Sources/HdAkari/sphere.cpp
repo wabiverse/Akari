@@ -151,11 +151,20 @@ HdAkariSphere::Sync(HdSceneDelegate *sceneDelegate,
   data.primId = GetPrimId();
   HdAkariSyncStyle(sceneDelegate, id, data.primId, scene);
 
-  // a point instancer's prototype publishes a matrix per instance and the renderer instances the sphere
+  // A point instancer's prototype publishes a matrix per instance, and the renderer instances the sphere.
   _UpdateInstancer(sceneDelegate, dirtyBits);
   const SdfPath instancerId = GetInstancerId();
   const bool instanced = !instancerId.IsEmpty();
   if (instanced) HdInstancer::_SyncInstancerAndParents(sceneDelegate->GetRenderIndex(), instancerId);
+
+  // Only its place or whether it shows changed, so its shape and material stay as they are.
+  const HdDirtyBits placeBits = HdChangeTracker::Varying | HdChangeTracker::DirtyTransform |
+                                HdChangeTracker::DirtyVisibility;
+  if (!instanced && !_cutAway && !(*dirtyBits & ~placeBits) &&
+      scene->UpdateMeshTransform(id, sceneDelegate->GetTransform(id), sceneDelegate->GetVisible(id))) {
+    *dirtyBits = HdChangeTracker::Clean;
+    return;
+  }
 
   const VtValue radiusVal = sceneDelegate->Get(id, HdSphereSchemaTokens->radius);
   const double radius = radiusVal.IsHolding<double>() ? radiusVal.UncheckedGet<double>() : 1.0;
@@ -182,11 +191,12 @@ HdAkariSphere::Sync(HdSceneDelegate *sceneDelegate,
   HdMeshUtil meshUtil(&meshTopology, id);
   VtIntArray primitiveParams;
   meshUtil.ComputeTriangleIndices(&data.triangleIndices, &primitiveParams);
+  data.innerEdges = HdAkariInnerEdges(primitiveParams);
 
   data.transform = sceneDelegate->GetTransform(id);
   data.visible = sceneDelegate->GetVisible(id);
 
-  // only the first display color is used, todo per vertex color
+  // Only the first display color is used. TODO: support per vertex color.
   const VtValue colorVal = sceneDelegate->Get(id, HdTokens->displayColor);
   if (colorVal.IsHolding<VtVec3fArray>()) {
     const VtVec3fArray colors = colorVal.UncheckedGet<VtVec3fArray>();
@@ -198,13 +208,17 @@ HdAkariSphere::Sync(HdSceneDelegate *sceneDelegate,
   HdAkariTextureAtlas *atlas = param->GetTextureAtlas();
   if (atlas) atlas->EnsureGridSized(sceneDelegate);
 
+  data.spine = GfVec3f::ZAxis();
+  data.isBall = true;
+  const bool shown = data.visible;
   HdAkariSyncMaterial(sceneDelegate, id, atlas, meshUtil, data);
+  _cutAway = shown && !data.visible;
   data.contentKey = HdAkariMeshContentKey(data);
 
-  // bump the revision so the gpu buffer cache knows to rebuild
+  // Bump the revision so the GPU buffer cache knows to rebuild.
   data.dataRevision = ++_dataGeneration;
 
-  // new triangles or atlas uvs lay the shape out again
+  // New triangles or atlas UVs lay the shape out again.
   if (_topologyRevision == 0 || data.triangleIndices != _topologyTriangles || data.uvs != _topologyUvs) {
     _topologyTriangles = data.triangleIndices;
     _topologyUvs = data.uvs;
@@ -218,7 +232,7 @@ HdAkariSphere::Sync(HdSceneDelegate *sceneDelegate,
     data.instances = std::move(set.transforms);
     data.instancesKey = set.key;
 
-    // nothing to draw without instances
+    // There is nothing to draw without instances.
     if (data.instances.empty()) {
       scene->RemoveMesh(id);
       *dirtyBits = HdChangeTracker::Clean;

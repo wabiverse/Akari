@@ -100,7 +100,7 @@ double ImplicitDouble(HdSceneDelegate *sceneDelegate, SdfPath const &id, TfToken
   return fallback;
 }
 
-// the frame turning the generators' +z spine onto the prim's axis.
+// Returns the frame that turns the generators' +z spine onto the prim's axis.
 GfMatrix4d ImplicitBasis(TfToken const &axis)
 {
   if (axis == _tokens->x) return GfMatrix4d(0, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 1);
@@ -177,11 +177,21 @@ HdAkariImplicit::Sync(HdSceneDelegate *sceneDelegate,
   data.primId = GetPrimId();
   HdAkariSyncStyle(sceneDelegate, id, data.primId, scene);
 
-  // a point instancer's prototype publishes a matrix per instance and the renderer instances it instead of copying the mesh
+  // A point instancer's prototype publishes a matrix per instance, and the renderer instances it instead of copying the
+  // mesh.
   _UpdateInstancer(sceneDelegate, dirtyBits);
   const SdfPath instancerId = GetInstancerId();
   const bool instanced = !instancerId.IsEmpty();
   if (instanced) HdInstancer::_SyncInstancerAndParents(sceneDelegate->GetRenderIndex(), instancerId);
+
+  // Only its place or whether it shows changed, so its shape and material stay as they are.
+  const HdDirtyBits placeBits = HdChangeTracker::Varying | HdChangeTracker::DirtyTransform |
+                                HdChangeTracker::DirtyVisibility;
+  if (!instanced && !_cutAway && !(*dirtyBits & ~placeBits) &&
+      scene->UpdateMeshTransform(id, sceneDelegate->GetTransform(id), sceneDelegate->GetVisible(id))) {
+    *dirtyBits = HdChangeTracker::Clean;
+    return;
+  }
 
   const double height = ImplicitDouble(sceneDelegate, id, _tokens->height, _type == HdPrimTypeTokens->capsule ? 1.0 : 2.0);
   const double radius = ImplicitDouble(sceneDelegate, id, _tokens->radius, _type == HdPrimTypeTokens->capsule ? 0.5 : 1.0);
@@ -210,6 +220,7 @@ HdAkariImplicit::Sync(HdSceneDelegate *sceneDelegate,
   HdMeshUtil meshUtil(&meshTopology, id);
   VtIntArray primitiveParams;
   meshUtil.ComputeTriangleIndices(&data.triangleIndices, &primitiveParams);
+  data.innerEdges = HdAkariInnerEdges(primitiveParams);
 
   data.transform = sceneDelegate->GetTransform(id);
   data.visible = sceneDelegate->GetVisible(id);
@@ -224,12 +235,15 @@ HdAkariImplicit::Sync(HdSceneDelegate *sceneDelegate,
 
   HdAkariTextureAtlas *atlas = param->GetTextureAtlas();
   if (atlas) atlas->EnsureGridSized(sceneDelegate);
+  data.spine = GfVec3f(basis.TransformDir(GfVec3d::ZAxis()));
+  const bool shown = data.visible;
   HdAkariSyncMaterial(sceneDelegate, id, atlas, meshUtil, data);
+  _cutAway = shown && !data.visible;
 
   data.contentKey = HdAkariMeshContentKey(data);
   data.dataRevision = ++_dataGeneration;
 
-  // new triangles or atlas uvs lay the shape out again
+  // New triangles or atlas UVs lay the shape out again.
   if (_topologyRevision == 0 || data.triangleIndices != _topologyTriangles || data.uvs != _topologyUvs) {
     _topologyTriangles = data.triangleIndices;
     _topologyUvs = data.uvs;
@@ -243,7 +257,7 @@ HdAkariImplicit::Sync(HdSceneDelegate *sceneDelegate,
     data.instances = std::move(set.transforms);
     data.instancesKey = set.key;
 
-    // nothing to draw without instances.
+    // There is nothing to draw without instances.
     if (data.instances.empty()) {
       scene->RemoveMesh(id);
       *dirtyBits = HdChangeTracker::Clean;

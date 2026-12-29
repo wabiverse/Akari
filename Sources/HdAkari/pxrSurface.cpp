@@ -56,46 +56,69 @@
 PXR_NAMESPACE_OPEN_SCOPE
 
 TF_DEFINE_PRIVATE_TOKENS(_tokens,
-  (clearcoatAbsorptionTint)
+  (clearcoatAnisotropy)
   (clearcoatEdgeColor)
+  (clearcoatEnergyCompensation)
   (clearcoatExtinctionCoeff)
   (clearcoatFaceColor)
   (clearcoatFresnelMode)
+  (clearcoatFresnelShape)
   (clearcoatIor)
+  (clearcoatModelType)
   (clearcoatRoughness)
-  (clearcoatThickness)
   (diffuseColor)
+  (diffuseExponent)
   (diffuseGain)
+  (diffuseRoughness)
   (fuzzColor)
+  (fuzzConeAngle)
   (fuzzGain)
   (glassIor)
   (glassRoughness)
   (glowColor)
   (glowGain)
+  (iridescenceCurve)
+  (iridescenceEdgeGain)
   (iridescenceFaceGain)
+  (iridescenceFlip)
+  (iridescenceFresnelShape)
+  (iridescenceMode)
   (iridescencePrimaryColor)
+  (iridescenceRoughness)
+  (iridescenceScale)
   (iridescenceSecondaryColor)
+  (iridescenceThickness)
   (irradianceTint)
   (presence)
   (reflectionGain)
   (refractionColor)
   (refractionGain)
+  (roughSpecularAnisotropy)
   (roughSpecularEdgeColor)
   (roughSpecularExtinctionCoeff)
   (roughSpecularFaceColor)
   (roughSpecularFresnelMode)
+  (roughSpecularFresnelShape)
   (roughSpecularIor)
+  (roughSpecularModelType)
   (roughSpecularRoughness)
   (singlescatterColor)
+  (singlescatterDirectionality)
   (singlescatterGain)
+  (singlescatterMfpColor)
+  (specularAnisotropy)
   (specularEdgeColor)
+  (specularEnergyCompensation)
   (specularExtinctionCoeff)
   (specularFaceColor)
   (specularFresnelMode)
+  (specularFresnelShape)
   (specularIor)
+  (specularModelType)
   (specularRoughness)
   (subsurfaceColor)
   (subsurfaceGain)
+  (thinGlass)
 );
 
 namespace {
@@ -132,7 +155,7 @@ float Reflectance(float n, float k)
   return ((n - 1.0f) * (n - 1.0f) + k * k) / ((n + 1.0f) * (n + 1.0f) + k * k);
 }
 
-/// a specular lobe's color facing the eye, physical mode tints its conductor fresnel by the edge color
+/// Returns a specular lobe's color facing the eye. Physical mode tints its conductor Fresnel by the edge color.
 GfVec3f FaceReflectance(int mode, GfVec3f const &face, GfVec3f const &edge, GfVec3f const &ior, GfVec3f const &k)
 {
   if (mode == 0) return Saturate(face);
@@ -140,14 +163,47 @@ GfVec3f FaceReflectance(int mode, GfVec3f const &face, GfVec3f const &edge, GfVe
   return Saturate(Mul(GfVec3f(Reflectance(ior[0], k[0]), Reflectance(ior[1], k[1]), Reflectance(ior[2], k[2])), edge));
 }
 
-/// the metallic whose base color reflects `specular` and scatters `diffuse`, after the khronos specular glossiness conversion
+/// Returns the metallic whose base color reflects `specular` and scatters `diffuse`, following the Khronos specular
+/// glossiness conversion.
 float SolveMetallic(float diffuse, float specular, float oneMinusSpecular, float dielectric)
 {
-  if (specular < dielectric) return 0.0f;
+  if (specular < dielectric || dielectric <= 0.0f) return 0.0f;
 
   const float b = diffuse * oneMinusSpecular / (1.0f - dielectric) + specular - 2.0f * dielectric;
   const float c = dielectric - specular;
   return Saturate((-b + std::sqrt(std::max(b * b - 4.0f * dielectric * c, 0.0f))) / (2.0f * dielectric));
+}
+
+GfVec4f Row(GfVec3f const &rgb, float w) { return GfVec4f(rgb[0], rgb[1], rgb[2], w); }
+
+GfVec3f HueSaturationValue(GfVec3f const &c)
+{
+  const float value = MaxOf(c);
+  const float spread = value - std::min({c[0], c[1], c[2]});
+  if (value <= 0.0f || spread <= 0.0f) return GfVec3f(0.0f, 0.0f, value);
+
+  const float sixth = value == c[0] ? (c[1] - c[2]) / spread
+                    : value == c[1] ? 2.0f + (c[2] - c[0]) / spread
+                                    : 4.0f + (c[0] - c[1]) / spread;
+  return GfVec3f((sixth < 0.0f ? sixth + 6.0f : sixth) / 6.0f, spread / value, value);
+}
+
+/// Writes the rainbow that sweeps from the primary color facing the eye to the secondary one at a glance. RenderMan
+/// blends the two hues straight across the wheel, or the other way around it when flipped.
+void SetIridescence(Surface const &s, HdAkariLobes &lobes)
+{
+  const float face = std::max(s.iridescenceFaceGain, 0.0f);
+  if (face <= 0.0f && s.iridescenceEdgeGain <= 0.0f) return;
+
+  const GfVec3f primary = HueSaturationValue(Saturate(s.iridescencePrimaryColor));
+  GfVec3f secondary = HueSaturationValue(Saturate(s.iridescenceSecondaryColor));
+  if (s.iridescenceFlip != 0) secondary[0] += secondary[0] > primary[0] ? -1.0f : 1.0f;
+
+  lobes.rows[HdAkariLobes::IridescenceFace] = Row(primary, face);
+  lobes.rows[HdAkariLobes::IridescenceEdge] = Row(secondary, std::max(s.iridescenceEdgeGain, face));
+  lobes.rows[HdAkariLobes::IridescenceShape] =
+    GfVec4f(std::clamp(s.iridescenceRoughness, 0.01f, 1.0f), std::max(s.iridescenceCurve, 0.01f),
+            std::max(s.iridescenceScale, 0.0f), s.iridescenceMode == 0 ? 0.0f : std::max(s.iridescenceThickness, 1.0f));
 }
 
 }  // namespace
@@ -157,19 +213,36 @@ bool HdAkariSetPxrSurfaceInput(HdAkariPxrSurface &surface, TfToken const &name, 
   static FloatInput const kFloats[] = {
     {_tokens->diffuseGain, &Surface::diffuseGain},
     {_tokens->specularRoughness, &Surface::specularRoughness},
+    {_tokens->specularAnisotropy, &Surface::specularAnisotropy},
     {_tokens->roughSpecularRoughness, &Surface::roughSpecularRoughness},
-    {_tokens->clearcoatThickness, &Surface::clearcoatThickness},
+    {_tokens->roughSpecularAnisotropy, &Surface::roughSpecularAnisotropy},
     {_tokens->clearcoatRoughness, &Surface::clearcoatRoughness},
+    {_tokens->clearcoatAnisotropy, &Surface::clearcoatAnisotropy},
     {_tokens->iridescenceFaceGain, &Surface::iridescenceFaceGain},
     {_tokens->fuzzGain, &Surface::fuzzGain},
+    {_tokens->fuzzConeAngle, &Surface::fuzzConeAngle},
     {_tokens->subsurfaceGain, &Surface::subsurfaceGain},
     {_tokens->singlescatterGain, &Surface::singlescatterGain},
+    {_tokens->singlescatterDirectionality, &Surface::singlescatterDirectionality},
     {_tokens->refractionGain, &Surface::refractionGain},
     {_tokens->reflectionGain, &Surface::reflectionGain},
     {_tokens->glassRoughness, &Surface::glassRoughness},
     {_tokens->glassIor, &Surface::glassIor},
     {_tokens->glowGain, &Surface::glowGain},
     {_tokens->presence, &Surface::presence},
+    {_tokens->diffuseRoughness, &Surface::diffuseRoughness},
+    {_tokens->diffuseExponent, &Surface::diffuseExponent},
+    {_tokens->specularFresnelShape, &Surface::specularFresnelShape},
+    {_tokens->specularEnergyCompensation, &Surface::specularEnergyCompensation},
+    {_tokens->roughSpecularFresnelShape, &Surface::roughSpecularFresnelShape},
+    {_tokens->clearcoatFresnelShape, &Surface::clearcoatFresnelShape},
+    {_tokens->clearcoatEnergyCompensation, &Surface::clearcoatEnergyCompensation},
+    {_tokens->iridescenceEdgeGain, &Surface::iridescenceEdgeGain},
+    {_tokens->iridescenceFresnelShape, &Surface::iridescenceFresnelShape},
+    {_tokens->iridescenceRoughness, &Surface::iridescenceRoughness},
+    {_tokens->iridescenceCurve, &Surface::iridescenceCurve},
+    {_tokens->iridescenceScale, &Surface::iridescenceScale},
+    {_tokens->iridescenceThickness, &Surface::iridescenceThickness},
   };
 
   static ColorInput const kColors[] = {
@@ -187,7 +260,6 @@ bool HdAkariSetPxrSurfaceInput(HdAkariPxrSurface &surface, TfToken const &name, 
     {_tokens->clearcoatEdgeColor, &Surface::clearcoatEdgeColor},
     {_tokens->clearcoatIor, &Surface::clearcoatIor},
     {_tokens->clearcoatExtinctionCoeff, &Surface::clearcoatExtinctionCoeff},
-    {_tokens->clearcoatAbsorptionTint, &Surface::clearcoatAbsorptionTint},
     {_tokens->iridescencePrimaryColor, &Surface::iridescencePrimaryColor},
     {_tokens->iridescenceSecondaryColor, &Surface::iridescenceSecondaryColor},
     {_tokens->fuzzColor, &Surface::fuzzColor},
@@ -195,12 +267,19 @@ bool HdAkariSetPxrSurfaceInput(HdAkariPxrSurface &surface, TfToken const &name, 
     {_tokens->singlescatterColor, &Surface::singlescatterColor},
     {_tokens->refractionColor, &Surface::refractionColor},
     {_tokens->glowColor, &Surface::glowColor},
+    {_tokens->singlescatterMfpColor, &Surface::singlescatterMfpColor},
   };
 
   static ModeInput const kModes[] = {
     {_tokens->specularFresnelMode, &Surface::specularFresnelMode},
+    {_tokens->specularModelType, &Surface::specularModelType},
     {_tokens->roughSpecularFresnelMode, &Surface::roughSpecularFresnelMode},
+    {_tokens->roughSpecularModelType, &Surface::roughSpecularModelType},
     {_tokens->clearcoatFresnelMode, &Surface::clearcoatFresnelMode},
+    {_tokens->clearcoatModelType, &Surface::clearcoatModelType},
+    {_tokens->iridescenceMode, &Surface::iridescenceMode},
+    {_tokens->thinGlass, &Surface::thinGlass},
+    {_tokens->iridescenceFlip, &Surface::iridescenceFlip},
   };
 
   double x = 0.0;
@@ -231,31 +310,62 @@ bool HdAkariSetPxrSurfaceInput(HdAkariPxrSurface &surface, TfToken const &name, 
   return false;
 }
 
-HdAkariSurfaceLook HdAkariApproximatePxrSurface(HdAkariPxrSurface const &s)
+bool HdAkariPxrSurfaceShades(TfToken const &name)
 {
-  constexpr float kFuzzAlbedo = 0.25f;
+  static const TfToken kBumpNormal("bumpNormal");
+  if (name == kBumpNormal) return true;
+
+  HdAkariPxrSurface probe;
+  return HdAkariSetPxrSurfaceInput(probe, name, VtValue(0.0f));
+}
+
+namespace {
+
+/// Returns everything that scatters under the surface or off it. RenderMan adds these up, and none dims another.
+GfVec3f Scattered(Surface const &s)
+{
+  // How much of the light that goes in comes back after one bounce, measured off RenderMan's balls.
+  constexpr float once = 0.145f;
+
+  // Henyey and Greenstein's share of it that turns back to the light's side, where most of what is seen is lit from.
+  const float g = std::clamp(s.singlescatterDirectionality, -0.95f, 0.95f);
+  const float back = (1.0f - g * g) / std::pow(1.0f + g * g + 1.4f * g, 1.5f);
+
+  // The tint colors only the light that scatters under the surface, never the plain diffuse.
+  const GfVec3f under = s.subsurfaceColor * std::max(s.subsurfaceGain, 0.0f)
+                      + Mul(s.singlescatterColor, s.singlescatterMfpColor) * (once * back * std::max(s.singlescatterGain, 0.0f));
+  return s.diffuseColor * std::max(s.diffuseGain, 0.0f) + Mul(under, s.irradianceTint);
+}
+
+/// Folds one specular color over the diffuse into a base color and metallic.
+void SetBase(HdAkariSurfaceLook &look, GfVec3f const &diffuse, GfVec3f const &specular, float transmit)
+{
   constexpr float eps = 1e-6f;
+  const float oneMinusSpecular = 1.0f - MaxOf(specular);
 
-  const GfVec3f coat = FaceReflectance(s.clearcoatFresnelMode, s.clearcoatFaceColor, s.clearcoatEdgeColor,
-                                       s.clearcoatIor, s.clearcoatExtinctionCoeff);
-  const GfVec3f absorbed = Mix(GfVec3f(1.0f), Saturate(s.clearcoatAbsorptionTint), Saturate(s.clearcoatThickness));
-  const GfVec3f under = Mul(GfVec3f(1.0f) - coat, absorbed);
+  // A dielectric reflects at most a quarter facing the eye. Brighter than that, it is behaving as a metal. A surface
+  // with no specular lobe turned on reflects nothing, not even at a glance, as in RenderMan.
+  const float least = MaxOf(specular) <= 0.0f ? 0.0f : 0.01f;
+  const GfVec3f dielectric(std::clamp(specular[0], least, 0.25f),
+                           std::clamp(specular[1], least, 0.25f),
+                           std::clamp(specular[2], least, 0.25f));
+  const float level = Brightness(dielectric);
+  look.specular = dielectric;
+  look.metallic = SolveMetallic(Brightness(diffuse), Brightness(specular), oneMinusSpecular, level)
+                * (1.0f - transmit);
 
-  GfVec3f primary = FaceReflectance(s.specularFresnelMode, s.specularFaceColor, s.specularEdgeColor,
-                                    s.specularIor, s.specularExtinctionCoeff);
-  if (s.iridescenceFaceGain > 0.0f) {
-    GfVec3f film = (s.iridescencePrimaryColor + s.iridescenceSecondaryColor) * 0.5f;
-    film /= std::max(Brightness(film), eps);
-    primary = Saturate(Mix(primary, Mul(primary, film), Saturate(s.iridescenceFaceGain)));
-  }
+  const float m = look.metallic;
+  const GfVec3f fromDiffuse = diffuse * (oneMinusSpecular / (1.0f - level) / std::max(1.0f - m, eps));
+  const GfVec3f fromSpecular = (specular - dielectric * (1.0f - m)) / std::max(m, eps);
+  look.color = Saturate(Mix(fromDiffuse, fromSpecular, m * m));
+}
 
-  const GfVec3f rough = FaceReflectance(s.roughSpecularFresnelMode, s.roughSpecularFaceColor, s.roughSpecularEdgeColor,
-                                        s.roughSpecularIor, s.roughSpecularExtinctionCoeff);
-
-  const float transmit = Saturate(s.refractionGain);
-  const GfVec3f glass = GfVec3f(Reflectance(s.glassIor, 0.0f) * std::max(Saturate(s.reflectionGain), transmit));
-
-  const GfVec3f lobes[] = {coat, Mul(under, primary), Mul(under, rough), Mul(under, glass)};
+/// Glass bends the light of everything behind it, so its lobes fold into one that rides on top.
+void FoldGlass(Surface const &s, float transmit, GfVec3f const &primary, GfVec3f const &rough, GfVec3f const &coat,
+               GfVec3f const &glass, HdAkariSurfaceLook &look)
+{
+  constexpr float eps = 1e-6f;
+  const GfVec3f lobes[] = {coat, primary, rough, glass};
   const float roughnesses[] = {s.clearcoatRoughness, s.specularRoughness, s.roughSpecularRoughness, s.glassRoughness};
 
   GfVec3f specular(0.0f);
@@ -267,35 +377,81 @@ HdAkariSurfaceLook HdAkariApproximatePxrSurface(HdAkariPxrSurface const &s)
     roughness += w * roughnesses[i];
   }
 
-  specular = Saturate(specular);
-
-  GfVec3f diffuse = s.diffuseColor * std::max(s.diffuseGain, 0.0f);
-  diffuse = Mix(diffuse, s.subsurfaceColor, Saturate(s.subsurfaceGain));
-  diffuse = Mix(diffuse, s.singlescatterColor, Saturate(s.singlescatterGain));
-  diffuse = Mix(diffuse, s.fuzzColor, kFuzzAlbedo * Saturate(s.fuzzGain));
-  diffuse = Saturate(Mul(Mul(diffuse, s.irradianceTint), under) * (1.0f - transmit));
-
-  HdAkariSurfaceLook look;
-  const float oneMinusSpecular = 1.0f - MaxOf(specular);
-
-  // a dielectric reflects at most a quarter facing the eye, brighter than that and it is behaving as a metal
-  const GfVec3f dielectric(std::clamp(specular[0], 0.01f, 0.25f),
-                           std::clamp(specular[1], 0.01f, 0.25f),
-                           std::clamp(specular[2], 0.01f, 0.25f));
-  const float level = Brightness(dielectric);
-  look.specular = dielectric;
-  look.metallic = SolveMetallic(Brightness(diffuse), Brightness(specular), oneMinusSpecular, level)
-                * (1.0f - transmit);
-
-  const float m = look.metallic;
-  const GfVec3f fromDiffuse = diffuse * (oneMinusSpecular / (1.0f - level) / std::max(1.0f - m, eps));
-  const GfVec3f fromSpecular = (specular - dielectric * (1.0f - m)) / std::max(m, eps);
-
-  look.color = Saturate(Mix(fromDiffuse, fromSpecular, m * m));
+  SetBase(look, Saturate(Scattered(s) * (1.0f - transmit)), Saturate(specular), transmit);
   look.color = Saturate(Mix(look.color, s.refractionColor, transmit));
   look.roughness = Saturate(weight > eps ? roughness / weight : 1.0f);
+}
+
+}  // namespace
+
+HdAkariSurfaceLook HdAkariApproximatePxrSurface(HdAkariPxrSurface const &s)
+{
+  const GfVec3f coat = FaceReflectance(s.clearcoatFresnelMode, s.clearcoatFaceColor, s.clearcoatEdgeColor,
+                                       s.clearcoatIor, s.clearcoatExtinctionCoeff);
+  const GfVec3f primary = FaceReflectance(s.specularFresnelMode, s.specularFaceColor, s.specularEdgeColor,
+                                          s.specularIor, s.specularExtinctionCoeff);
+  const GfVec3f rough = FaceReflectance(s.roughSpecularFresnelMode, s.roughSpecularFaceColor, s.roughSpecularEdgeColor,
+                                        s.roughSpecularIor, s.roughSpecularExtinctionCoeff);
+  const float transmit = Saturate(s.refractionGain);
+  const GfVec3f glass(Reflectance(s.glassIor, 0.0f) * std::max(Saturate(s.reflectionGain), transmit));
+
+  HdAkariSurfaceLook look;
   look.opacity = Saturate(s.presence) * (1.0f - transmit);
   look.emissive = s.glowColor * std::max(s.glowGain, 0.0f);
+  look.coatRoughness = Saturate(s.clearcoatRoughness);
+  // RenderMan adds fuzz on top without a limit, so a gain past one keeps getting brighter
+  look.fuzz = s.fuzzColor * std::max(s.fuzzGain, 0.0f);
+  // RenderMan takes a cone of up to twenty degrees, and one of zero would be a rim too thin to see
+  look.fuzzSpread = -GfDegreesToRadians(std::clamp(s.fuzzConeAngle, 1.0f, 20.0f));
+  if (transmit > 0.0f) {
+    FoldGlass(s, transmit, primary, rough, coat, glass, look);
+    look.glass = HdAkariGlassCode(s.glassIor, s.thinGlass != 0, s.reflectionGain > 0.0f, s.glassRoughness);
+    return look;
+  }
+
+  auto shaped = [](float exponent) { return std::max(exponent, 0.05f); };
+  auto shows = [](GfVec3f const &face, GfVec3f const &edge) { return MaxOf(face) > 0.0f || MaxOf(edge) > 0.0f; };
+
+  // A surface that scatters next to nothing is a metal, whose color is its reflection. Every other one keeps what it
+  // scatters and what it reflects apart, since neither dims the other.
+  const GfVec3f scattered = Saturate(Scattered(s));
+  const bool isMetal = Brightness(scattered) < 0.04f * Brightness(primary);
+  look.metallic = isMetal ? 1.0f : 0.0f;
+  look.color = isMetal ? primary : scattered;
+  look.specular = primary;
+  look.roughness = Saturate(s.specularRoughness);
+  look.coated = shows(coat, Saturate(s.clearcoatEdgeColor));
+
+  HdAkariLobes &lobes = look.lobes;
+  lobes.rows[HdAkariLobes::Edge] = Row(Saturate(s.specularEdgeColor), shaped(s.specularFresnelShape));
+
+  // A reflection with nothing refracted is one more specular lobe, and takes the second one's place when that is free.
+  const GfVec3f roughEdge = Saturate(s.roughSpecularEdgeColor);
+  if (shows(rough, roughEdge)) {
+    lobes.rows[HdAkariLobes::RoughFace] = Row(rough, std::clamp(s.roughSpecularRoughness, 0.01f, 1.0f));
+    lobes.rows[HdAkariLobes::RoughEdge] = Row(roughEdge, shaped(s.roughSpecularFresnelShape));
+  } else if (MaxOf(glass) > 0.0f) {
+    lobes.rows[HdAkariLobes::RoughFace] = Row(glass, std::clamp(s.glassRoughness, 0.01f, 1.0f));
+    lobes.rows[HdAkariLobes::RoughEdge] = Row(GfVec3f(Saturate(s.reflectionGain)), 5.0f);
+  }
+
+  SetIridescence(s, lobes);
+  if (look.coated) {
+    lobes.rows[HdAkariLobes::CoatFace] = Row(coat, shaped(s.clearcoatFresnelShape));
+    lobes.rows[HdAkariLobes::CoatEdge] = Row(Saturate(s.clearcoatEdgeColor), Saturate(s.clearcoatEnergyCompensation));
+  }
+
+  // The variance that brings Oren and Nayar's model to RenderMan's at a roughness of a half and of one.
+  const float variance = 0.5f * std::pow(Saturate(s.diffuseRoughness), 1.7f);
+  lobes.rows[HdAkariLobes::Diffuse] = GfVec4f(variance, std::clamp(s.diffuseExponent, 0.05f, 50.0f),
+                                              Saturate(s.specularEnergyCompensation), shaped(s.iridescenceFresnelShape));
+
+  // A highlight that is drawn out fully would be a line too thin to see.
+  auto drawnOut = [](float anisotropy) { return std::clamp(anisotropy, -0.98f, 0.98f); };
+  const int wideTails = (s.specularModelType == 1 ? 1 : 0) | (s.roughSpecularModelType == 1 ? 2 : 0)
+                      | (s.clearcoatModelType == 1 ? 4 : 0);
+  lobes.rows[HdAkariLobes::Grain] = GfVec4f(drawnOut(s.specularAnisotropy), drawnOut(s.roughSpecularAnisotropy),
+                                            drawnOut(s.clearcoatAnisotropy), float(wideTails));
   return look;
 }
 

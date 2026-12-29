@@ -124,7 +124,7 @@ const TfTokenVector HdAkariRenderDelegate::SUPPORTED_BPRIM_TYPES = {
 
 namespace {
 
-/// collects the tokens a swift delegate query enumerates into `out`
+/// Collects the tokens that a Swift delegate query enumerates into `out`.
 void FillTokens(TfTokenVector &out, void *delegate,
                 void (*enumerate)(void *, AKStringCallback, void *))
 {
@@ -151,7 +151,7 @@ HdAkariRenderDelegate::HdAkariRenderDelegate(HdRenderSettingsMap const &settings
 void
 HdAkariRenderDelegate::_Initialize()
 {
-  // the swift render engine and render delegate, handed over before the renderer is selected
+  // The Swift render engine and render delegate, handed over before the renderer is selected.
   AkariHydraEnsureRenderer();
   _renderEngine = AkariHydraGetRenderEngine();
   _swiftDelegate = AkariHydraGetRenderDelegate();
@@ -161,7 +161,7 @@ HdAkariRenderDelegate::_Initialize()
   _textureAtlas = std::make_shared<HdAkariTextureAtlas>();
   _renderParam = std::make_shared<HdAkariRenderParam>(_renderEngine, _hgi, _scene, _textureAtlas);
 
-  // swift holds references to these too
+  // Swift holds references to these too.
   Tf_SharedPtrRetainReleaseHelper<HdAkariScene>::Register(_scene);
   Tf_SharedPtrRetainReleaseHelper<HdAkariTextureAtlas>::Register(_textureAtlas);
   Tf_SharedPtrRetainReleaseHelper<HdAkariRenderParam>::Register(_renderParam);
@@ -186,7 +186,7 @@ HdAkariRenderDelegate::SetDrivers(HdDriverVector const &drivers)
     }
   }
 
-  // rebuild the shared param now that hgi is known
+  // Rebuild the shared param now that Hgi is known.
   if (_renderParam) {
     _renderParam->SetHgi(_hgi);
   }
@@ -229,7 +229,8 @@ HdResourceRegistrySharedPtr HdAkariRenderDelegate::GetResourceRegistry() const {
 
 TfTokenVector HdAkariRenderDelegate::GetMaterialRenderContexts() const
 {
-  // renderman materials come first so a look shades the way renderman renders it, then a materialx graph over its preview fallback
+  // The ri materials come first, so a look shades the way its own renderer renders it. A MaterialX graph comes next,
+  // ahead of its preview fallback.
   return {_tokens->ri, _tokens->mtlx, TfToken(), _tokens->glslfx};
 }
 
@@ -312,7 +313,7 @@ HdAkariRenderDelegate::CreateSprim(TfToken const &typeId, SdfPath const &sprimId
     return new HdAkariMaterial(sprimId);
   }
 
-  // anything else is accepted so bindings resolve, but nothing reads it
+  // Anything else is accepted so bindings resolve, but nothing reads it.
   return new HdCamera(sprimId);
 }
 
@@ -400,10 +401,10 @@ void HdAkariRenderDelegate::DestroyBprim(HdBprim *bPrim) { delete bPrim; }
 void
 HdAkariRenderDelegate::CommitResources(HdChangeTracker * /*tracker*/)
 {
-  // the engine uploads resources each frame, here the array bins only age
+  // The engine uploads resources each frame, so here the array bins only age.
   HdAkariPruneArrayBins();
 
-  // the sync is over here, so the meshes a material sync asked for can be sent to hydra safely
+  // The sync is over here, so the meshes that a material sync asked for can be sent to Hydra safely.
   HdAkariSendMaterialUsersDirty();
 }
 
@@ -430,7 +431,7 @@ HdAkariRenderDelegate::GetDefaultAovDescriptor(TfToken const &name) const
 
 namespace {
 
-/// a setting value the swift engine reported, as the vt value hydra hosts expect
+/// Returns a setting value that the Swift engine reported, as the VtValue that Hydra hosts expect.
 VtValue SettingValue(int32_t kind, const double *numbers, const char *text)
 {
   const double number = numbers ? numbers[0] : 0.0;
@@ -468,7 +469,7 @@ HdAkariRenderDelegate::GetRenderSettingDescriptors() const
 void
 HdAkariRenderDelegate::SetRenderSetting(TfToken const &key, VtValue const &value)
 {
-  // the base keeps the map and bumps the settings version either way
+  // The base keeps the map and bumps the settings version either way.
   HdRenderDelegate::SetRenderSetting(key, value);
   if (!_renderEngine) return;
 
@@ -482,7 +483,7 @@ HdAkariRenderDelegate::SetRenderSetting(TfToken const &key, VtValue const &value
 TfTokenVector
 HdAkariRenderDelegate::GetRenderSettingsNamespaces() const
 {
-  // only the akari attributes on a render settings prim reach the engine
+  // Only the Akari attributes on a render settings prim reach the engine.
   return {TfToken("akari")};
 }
 

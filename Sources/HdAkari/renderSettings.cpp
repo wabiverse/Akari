@@ -78,10 +78,10 @@ PXR_NAMESPACE_OPEN_SCOPE
 
 namespace {
 
-/// the namespace every akari render setting is authored in
+/// The namespace that every Akari render setting is authored in.
 constexpr char const *AkariPrefix = "akari:";
 
-/// the value of `value` when it holds a `T`, written into `out`
+/// Writes the value of `value` into `out` when it holds a `T`.
 template <typename T>
 bool Holding(VtValue const &value, T *out)
 {
@@ -107,7 +107,7 @@ HdAkariRenderSettingParts(VtValue const &value, HdAkariRenderSettingValue *out)
     return true;
   }
 
-  // whole numbers of every width read the same way
+  // Whole numbers of every width read the same way.
   int whole = 0;
   int64_t wide = 0;
   unsigned int positive = 0;
@@ -134,7 +134,7 @@ HdAkariRenderSettingParts(VtValue const &value, HdAkariRenderSettingValue *out)
     return true;
   }
 
-  // colors and points are three numbers, whatever precision they were authored in
+  // Colors and points are three numbers, whatever precision they were authored in.
   GfVec3d vector;
   if (value.IsHolding<GfVec3f>()) {
     vector = GfVec3d(value.UncheckedGet<GfVec3f>());
@@ -168,11 +168,12 @@ HdAkariNameStageRenderSettings(UsdStage *stage, std::string const &path)
 {
   if (!stage || !SdfPath::IsValidPathString(path)) return false;
 
-  // a stage that already names a render settings prim it has keeps it, it may render through another one on purpose
+  // A stage that already names a render settings prim it has keeps it, since it may render through another one on
+  // purpose.
   const std::string named = HdAkariStageRenderSettingsPath(stage);
   if (!named.empty() && stage->GetPrimAtPath(SdfPath(named))) return false;
 
-  // the metadata only counts in the root layer, whatever the edit target is
+  // The metadata only counts in the root layer, whatever the edit target is.
   stage->GetRootLayer()->SetField(SdfPath::AbsoluteRootPath(), UsdRenderTokens->renderSettingsPrimPath, VtValue(path));
   return true;
 }
@@ -211,7 +212,7 @@ HdAkariSetRenderSetting(UsdStage *stage, std::string const &settings, std::strin
   const UsdPrim prim = stage->GetPrimAtPath(SdfPath(settings));
   if (!prim) return false;
 
-  // an attribute the file already has keeps the type it was authored with
+  // An attribute that the file already has keeps the type it was authored with.
   const TfToken token(name);
   UsdAttribute attribute = prim.GetAttribute(token);
   SdfValueTypeName typeName = attribute ? attribute.GetTypeName() : SdfSchema::GetInstance().FindType(type);
@@ -269,7 +270,7 @@ HdAkariRenderSettings::_Sync(HdSceneDelegate * /*sceneDelegate*/, HdRenderParam 
 void
 HdAkariRenderSettings::_Apply(void *engine)
 {
-  // a prim that isn't the stage's active one takes back what it handed the engine
+  // A prim that isn't the stage's active one takes back what it handed the engine.
   if (!engine || !IsActive()) {
     if (_engine) AKRenderEngineSetStageSettings(_engine, 0, nullptr, nullptr, nullptr, nullptr);
     _engine = nullptr;
@@ -285,7 +286,7 @@ HdAkariRenderSettings::_Apply(void *engine)
     HdAkariRenderSettingValue setting;
     if (!HdAkariRenderSettingParts(value, &setting)) continue;
 
-    // hydra may hand the names with or without the namespace they were authored in
+    // Hydra may hand over the names with or without the namespace they were authored in.
     keys.push_back(TfStringStartsWith(key, AkariPrefix) ? key : std::string(AkariPrefix) + key);
     kinds.push_back(setting.kind);
     numbers.insert(numbers.end(), {setting.x, setting.y, setting.z});

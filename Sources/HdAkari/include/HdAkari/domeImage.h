@@ -55,7 +55,8 @@
 
 PXR_NAMESPACE_OPEN_SCOPE
 
-/// a dome light's latlong image as half float rgba, top row first, with a small filtered copy to bake the environment from
+/// A dome light's latlong image as half float RGBA, top row first, with a small filtered copy to bake the environment
+/// from.
 struct HdAkariDomeImage
 {
   int width = 0;
@@ -65,20 +66,21 @@ struct HdAkariDomeImage
   int smallHeight = 0;
   std::vector<uint16_t> small;
 
-  /// the same copy with its sun left in, for a scene whose own distant light shades as the sun
+  /// The same copy with its sun left in, for a scene whose own distant light shades as the sun.
   std::vector<uint16_t> smallFull;
 
-  /// the sun pulled out as the radiance over the threshold, along its energy weighted direction with its summed irradiance
+  /// The sun, pulled out as the radiance over the threshold, along its energy weighted direction and with its summed
+  /// irradiance.
   bool hasSun = false;
   float sunX = 0.0f, sunY = 1.0f, sunZ = 0.0f;
   float sunR = 0.0f, sunG = 0.0f, sunB = 0.0f;
 
-  /// the angular diameter in radians of the disk its energy spreads over
+  /// The angular diameter in radians of the disk that its energy spreads over.
   float sunAngle = 0.0f;
 };
 
-/// reads `path`, null when it can't, free it with `HdAkariFreeDomeImage`
-/// an acescg image turns to the rec.709 primaries akari shades in
+/// Reads `path`, or returns null when it can't. Free the result with `HdAkariFreeDomeImage`. An ACEScg image is
+/// converted to the Rec.709 primaries that Akari shades in.
 HDAKARI_API
 HdAkariDomeImage *HdAkariLoadDomeImage(std::string const &path,
                                        int smallWidth,
@@ -89,11 +91,11 @@ HdAkariDomeImage *HdAkariLoadDomeImage(std::string const &path,
 HDAKARI_API
 void HdAkariFreeDomeImage(HdAkariDomeImage *image);
 
-/// the size and sun threshold the renderer loads domes with
+/// The size and sun threshold that the renderer loads domes with.
 constexpr int HdAkariDomeSmallWidth = 1024;
 constexpr float HdAkariDomeSunThreshold = 10.0f;
 
-/// starts reading `path` in the background for the next `HdAkariLoadDomeImage` of it
+/// Starts reading `path` in the background for the next `HdAkariLoadDomeImage` of it.
 HDAKARI_API
 void HdAkariPrefetchDomeImage(std::string const &path,
                               int smallWidth,

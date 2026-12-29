@@ -68,7 +68,7 @@ PXR_NAMESPACE_OPEN_SCOPE
 
 class Hgi;
 
-/// an aov render target backed by an hgi texture, shared with the swift engine and hydra's present tasks
+/// An AOV render target backed by an Hgi texture, shared with the Swift engine and Hydra's present tasks.
 class SWIFT_UNSAFE_REFERENCE HdAkariRenderBuffer final : public HdRenderBuffer
 {
  public:
@@ -93,7 +93,7 @@ class SWIFT_UNSAFE_REFERENCE HdAkariRenderBuffer final : public HdRenderBuffer
   HdFormat GetFormat() const override { return _format; }
   bool IsMultiSampled() const override { return _multiSampled; }
 
-  /// reads the aov back to the cpu, hydra's selection and picking tasks read ids this way
+  /// Reads the AOV back to the CPU. Hydra's selection and picking tasks read ids this way.
   HDAKARI_API
   void *Map() override;
 
@@ -105,24 +105,25 @@ class SWIFT_UNSAFE_REFERENCE HdAkariRenderBuffer final : public HdRenderBuffer
   HDAKARI_API
   VtValue GetResource(bool multiSampled) const override;
 
-  /// the raw `HgiTexture` the swift engine renders into, null until `Allocate` runs
+  /// Returns the raw `HgiTexture` that the Swift engine renders into, or null until `Allocate` runs.
   HDAKARI_API
   void *GetHgiTexture() const;
 
-  /// the hgi texture handle the command recorders bind as an attachment, invalid until `Allocate` runs
+  /// Returns the Hgi texture handle that the command recorders bind as an attachment. It is invalid until `Allocate`
+  /// runs.
   HgiTextureHandle const &GetTextureHandle() const { return _texture; }
 
-  /// adopts an externally wrapped texture as the aov, hgi owns the handle but its creator keeps the metal object
+  /// Adopts an externally wrapped texture as the AOV. Hgi owns the handle, but its creator keeps the Metal object.
   HDAKARI_API
   void SetWrappedTexture(HgiTextureHandle const &wrapped, uint64_t rawResource);
 
-  /// whether the aov texture already wraps `rawResource`
+  /// Returns whether the AOV texture already wraps `rawResource`.
   bool Wraps(uint64_t rawResource) const { return _wrappedResource == rawResource; }
 
-  /// the hgi shared with hydra, null until the first sync
+  /// Returns the Hgi shared with Hydra, or null until the first sync.
   Hgi *GetHgi() const { return _hgi; }
 
-  /// maps an `HdFormat` to an `HgiFormat` for the aovs akari produces
+  /// Maps an `HdFormat` to an `HgiFormat` for the AOVs that Akari produces.
   HDAKARI_API
   static HgiFormat ToHgiFormat(HdFormat format);
 
@@ -141,7 +142,7 @@ class SWIFT_UNSAFE_REFERENCE HdAkariRenderBuffer final : public HdRenderBuffer
   HdFormat _format = HdFormatInvalid;
   bool _multiSampled = false;
 
-  // page aligned, metal copies into it without a staging buffer
+  // This is page aligned, so Metal copies into it without a staging buffer.
   void *_mapped = nullptr;
   size_t _mappedSize = 0;
   int _mappers = 0;
