@@ -49,8 +49,8 @@
 // every frame before, after and where it changed. The first run has nothing to compare with, so its frames become the
 // reference. The script fails when a frame changed or didn't render.
 //
-// Another graphics card never draws quite the same pixels, so git leaves the Renders folder out, and ci compares with
-// the frames that it rendered itself for the push before.
+// Git keeps the reference and leaves the rest of the Renders folder out. Another graphics card never draws quite the
+// same pixels, so ci compares with the frames that it rendered itself for the push before.
 
 import Kraken
 

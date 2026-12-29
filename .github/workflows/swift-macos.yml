@@ -110,10 +110,12 @@ jobs:
         run: |
           mkdir -p .build/bundler/apps/Kraken
           tar -xzf Kraken.tar.gz -C .build/bundler/apps/Kraken
+      # the frames in git come from the mac they were accepted on, whose graphics card draws other pixels than this one
       - name: 🕰️ Download Last Frames
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          rm -rf Tools/Showcases/Renders/Reference
           last=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=kraken-showcase-frames&per_page=100" --jq "
             [.artifacts[] | select(.expired == false
               and .workflow_run.head_branch == \"$GITHUB_REF_NAME\"
