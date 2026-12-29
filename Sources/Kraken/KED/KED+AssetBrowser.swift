@@ -50,32 +50,39 @@ import SwiftCrossUI
 #if os(macOS)
   extension NSPasteboard.PasteboardType
   {
-    /// a library asset dragged out of the asset browser, as json
+    /// A library asset dragged out of the asset browser, encoded as json.
     static let krakenAsset = NSPasteboard.PasteboardType("org.wabi.kraken.asset")
   }
 #endif
 
 extension Kraken
 {
-  /// the asset browser area: the libraries' catalogs, and their assets as rendered tiles to drag into the viewport.
+  /// The asset browser area, which shows the libraries' catalogs and their assets as rendered tiles that can be dragged
+  /// into the viewport.
   @MainActor
   struct AssetBrowser: View
   {
     let layout: Layout
-    /// a narrow browser without the catalog tree or the shelf's title, for the touch add panel
+    /// A narrow browser without the catalog tree or the shelf's title, used by the touch add panel.
     let compact: Bool
+    /// The area it shows in, for its editor button.
+    let slot: AreaSlot?
     @State private var library = AssetLibrary.shared
     @State private var thumbnails = AssetThumbnails.shared
     @State private var shelf: AssetShelf
 
-    init(layout: Layout, shelf: AssetShelf, compact: Bool = false)
+    init(layout: Layout,
+         shelf: AssetShelf,
+         compact: Bool = false,
+         slot: AreaSlot? = nil)
     {
       self.layout = layout
       self.compact = compact
+      self.slot = slot
       _shelf = State(wrappedValue: shelf)
     }
 
-    /// what the browser is busy with, else how many assets show
+    /// What the browser is busy with, or otherwise how many assets are showing.
     private var status: String
     {
       if library.scanning { return "Scanning…" }
@@ -89,6 +96,7 @@ extension Kraken
       {
         HStack(spacing: 8)
         {
+          if let slot { AreaKindButton(layout: layout, slot: slot) }
           if !compact
           {
             Text(shelf.title)
@@ -98,15 +106,13 @@ extension Kraken
 
           Text(status)
             .font(Properties.font)
-            .foregroundColor(Color(white: 0.55))
+            .foregroundColor(Color(srgbWhite: 0.55))
           Spacer()
           #if os(macOS)
-            NativeTextField(text: Binding(get: { shelf.search }, set: { shelf.search = $0 }), width: 140)
+            SearchField(text: Binding(get: { shelf.search }, set: { shelf.search = $0 }), width: 140)
           #else
-            TextField("Search", text: Binding(get: { shelf.search }, set: { shelf.search = $0 }))
-              .font(Properties.font)
-              .frame(width: compact ? 120 : 140)
-              .onSubmit { Kraken.AssetBrowserView.endSearch() }
+            SearchField(text: Binding(get: { shelf.search }, set: { shelf.search = $0 }),
+                        width: compact ? 120 : 140) { _ in Kraken.AssetBrowserView.endSearch() }
           #endif
           #if os(macOS)
             HeaderButton(title: "Add Folder…") { Self.chooseFolder() }
@@ -114,16 +120,21 @@ extension Kraken
           #else
             MenuButton(symbol: "ellipsis.circle", size: 26)
             {
-              [MenuEntry(title: "Add Folder…") { Dialogs.chooseFolder { AssetLibrary.shared.add(folder: $0) } },
-               MenuEntry(title: "Open Assets Folder in Files") { Dialogs.showInFiles(AssetLibrary.mine) },
-               MenuEntry(title: "Rescan") { AssetLibrary.shared.rescan() }]
+              [
+                MenuEntry(title: "Add Folder…") { Lib.Dialogs.chooseFolder { AssetLibrary.shared.add(folder: $0) } },
+                MenuEntry(title: "Open Assets Folder in Files") { Lib.Dialogs.showInFiles(AssetLibrary.mine) },
+                MenuEntry(title: "Rescan") { AssetLibrary.shared.rescan() },
+              ]
             }
           #endif
         }
         .padding(.horizontal, 8)
-        .frame(height: 26)
+        .headerRow(height: 26)
+        // The background stays put behind the row, so only the buttons fade at the edges.
         .background(Properties.menu)
-        NativeView(make: { [layout, shelf, compact] in AssetBrowserView(layout: layout, shelf: shelf, catalogs: !compact) },
+        NativeView(make: { [layout, shelf, compact] in AssetBrowserView(layout: layout,
+                                                                        shelf: shelf,
+                                                                        catalogs: !compact) },
                    size: { ViewSize($0.width ?? 600, $0.height ?? 200) })
       }
     }
@@ -131,14 +142,10 @@ extension Kraken
     #if os(macOS)
       private static func chooseFolder()
       {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = false
-        panel.prompt = "Add Library"
-        panel.message = "Choose a folder of USD assets to show in the asset browser"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        AssetLibrary.shared.add(folder: url)
+        let request = FileRequest("Add a Library of Assets",
+                                  action: "Add Library",
+                                  goal: .folder)
+        FileBrowser.askOne(request) { AssetLibrary.shared.add(folder: $0) }
       }
     #endif
   }
@@ -150,7 +157,8 @@ extension Kraken
     let tap: () -> Void
     @State private var hovered = false
 
-    init(title: String, tap: @escaping () -> Void)
+    init(title: String,
+         tap: @escaping () -> Void)
     {
       self.title = title
       self.tap = tap
@@ -169,7 +177,7 @@ extension Kraken
     }
   }
 
-  /// draws the catalog tree and the asset tiles, and starts the drags that carry an asset into the viewport.
+  /// Draws the catalog tree and the asset tiles, and starts the drags that carry an asset into the viewport.
   final class AssetBrowserView: CanvasView
   {
     private let layout: Layout
@@ -188,15 +196,15 @@ extension Kraken
     #if os(macOS)
       private var tracking: NSTrackingArea?
     #else
-      /// lifts a held tile so it can be carried into the viewport
+      /// Lifts a held tile so it can be carried into the viewport.
       private var lift: Timer?
-      /// the drop a lifted tile makes once it's over the viewport
+      /// The drop a lifted tile makes once it is over the viewport.
       private var carried: AssetDrop?
-      /// drives the tiles scrolling.
+      /// Drives the scrolling of the tiles.
       private let scroller = TileScroller()
     #endif
 
-    private static let touch = FormFactor.isTouch
+    private static let touch = Lib.FormFactor.isTouch
     private static let catalogSide: CGFloat = touch ? 200 : 170
     private static let rowHeight: CGFloat = touch ? 34 : 20
     private static let tileWidth: CGFloat = touch ? 120 : 104
@@ -212,7 +220,9 @@ extension Kraken
     private static let font = PlatformFont.systemFont(ofSize: touch ? 13 : 11)
     private static let small = PlatformFont.systemFont(ofSize: touch ? 11 : 9)
 
-    init(layout: Layout, shelf: AssetShelf, catalogs: Bool)
+    init(layout: Layout,
+         shelf: AssetShelf,
+         catalogs: Bool)
     {
       self.layout = layout
       self.shelf = shelf
@@ -220,11 +230,11 @@ extension Kraken
       super.init()
       AssetThumbnails.shared.attach(layout.hydra)
 
-      // tiles scrolled past the top would otherwise draw over the header above the canvas
+      // Tiles scrolled past the top would otherwise draw over the header above the canvas.
       clipsToBounds = true
 
       #if !os(macOS)
-        // the scroller draws nothing and takes no touches, its pan works the canvas and its offset moves the tiles
+        // The scroller draws nothing and takes no touches. Its pan moves the canvas and its offset moves the tiles.
         scroller.isUserInteractionEnabled = false
         scroller.alwaysBounceVertical = true
         scroller.catalogWidth = catalogWidth
@@ -232,7 +242,8 @@ extension Kraken
         addSubview(scroller)
         addGestureRecognizer(scroller.panGestureRecognizer)
       #endif
-      let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
+      let timer = Timer(timeInterval: 0.2, repeats: true)
+      { [weak self] _ in
         MainActor.assumeIsolated { self?.tick() }
       }
 
@@ -266,12 +277,12 @@ extension Kraken
         syncScroller()
       }
 
-      /// sizes the scroller to the tiles and brings it to their offset when something other than a finger moved them
+      /// Sizes the scroller to the tiles, and moves it to their offset when something other than a finger moved them.
       private func syncScroller()
       {
         scroller.frame = bounds
         let tileRows = (shelf.shown.count + columns - 1) / columns
-        let content = Self.gap + CGFloat(tileRows) * (Self.tileHeight + Self.gap)
+        let content = Self.gap + CGFloat(tileRows) * (tileSize.height + Self.gap)
         let size = CGSize(width: bounds.width, height: max(content, bounds.height))
         if scroller.contentSize != size { scroller.contentSize = size }
         if !scroller.isTracking, !scroller.isDecelerating, scroller.contentOffset.y != tileOffset
@@ -280,16 +291,19 @@ extension Kraken
         }
       }
 
-      /// puts the search keyboard away
+      /// Puts the search keyboard away.
       static func endSearch()
       {
-        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
+                                        to: nil,
+                                        from: nil,
+                                        for: nil)
       }
     #endif
 
     // MARK: layout
 
-    /// the catalog rows that show, the children of collapsed catalogs hidden
+    /// The catalog rows that show, with the children of collapsed catalogs hidden.
     private var rows: [AssetShelf.CatalogRow]
     {
       shelf.catalogs.filter
@@ -300,7 +314,10 @@ extension Kraken
 
     private var tileArea: CGRect
     {
-      CGRect(x: catalogWidth, y: 0, width: max(bounds.width - catalogWidth, 0), height: bounds.height)
+      CGRect(x: catalogWidth,
+             y: 0,
+             width: max(bounds.width - catalogWidth, 0),
+             height: bounds.height)
     }
 
     private var columns: Int
@@ -308,12 +325,22 @@ extension Kraken
       max(Int((tileArea.width - Self.gap) / (Self.tileWidth + Self.gap)), 1)
     }
 
+    /// Tiles stretch to fill each row and keep their pictures square.
+    private var tileSize: CGSize
+    {
+      let width = max((tileArea.width - Self.gap * CGFloat(columns + 1)) / CGFloat(columns), Self.tileWidth)
+      return CGSize(width: width, height: width + Self.tileHeight - Self.tileWidth)
+    }
+
     private func tileRect(_ i: Int) -> CGRect
     {
-      let column = i % columns, row = i / columns
-      return CGRect(x: tileArea.minX + Self.gap + CGFloat(column) * (Self.tileWidth + Self.gap),
-                    y: Self.gap + CGFloat(row) * (Self.tileHeight + Self.gap) - tileOffset,
-                    width: Self.tileWidth, height: Self.tileHeight)
+      let column = i % columns
+      let row = i / columns
+      let size = tileSize
+      return CGRect(x: tileArea.minX + Self.gap + CGFloat(column) * (size.width + Self.gap),
+                    y: Self.gap + CGFloat(row) * (size.height + Self.gap) - tileOffset,
+                    width: size.width,
+                    height: size.height)
     }
 
     private func tile(at p: CGPoint) -> Int?
@@ -333,7 +360,7 @@ extension Kraken
     private func clampOffsets()
     {
       let tileRows = (shelf.shown.count + columns - 1) / columns
-      let content = Self.gap + CGFloat(tileRows) * (Self.tileHeight + Self.gap)
+      let content = Self.gap + CGFloat(tileRows) * (tileSize.height + Self.gap)
       tileOffset = max(0, min(tileOffset, content - bounds.height))
       let catalogContent = CGFloat(rows.count + 1) * Self.rowHeight + 8
       catalogOffset = max(0, min(catalogOffset, catalogContent - bounds.height))
@@ -355,7 +382,13 @@ extension Kraken
       {
         super.updateTrackingAreas()
         if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: bounds, options: [.mouseMoved, .mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
+        let area = NSTrackingArea(rect: bounds,
+                                  options: [
+                                    .mouseMoved,
+                                    .mouseEnteredAndExited,
+                                    .activeInActiveApp,
+                                    .inVisibleRect,
+                                  ],
                                   owner: self)
         addTrackingArea(area)
         tracking = area
@@ -399,16 +432,17 @@ extension Kraken
       defer { self.press = press }
 
       #if !os(macOS)
-        // viewing an asset leaves the scene alone, so a held tile only carries into it while adding
+        // Viewing an asset leaves the scene alone, so a held tile only carries into the scene while adding.
         if press.dragging, let i = press.tile, i < shelf.shown.count
         {
-          if !layout.viewsAssets { carry(shelf.shown[i], to: point) }
+          if !layout.viewsAssets, shelf.shown[i].kind != .showcase { carry(shelf.shown[i], to: point) }
           return
         }
       #endif
 
       let moved = hypot(point.x - press.point.x, point.y - press.point.y) > 5
-      guard moved, !press.dragging else
+      guard moved, !press.dragging
+      else
       {
         if press.scrolling { scrollBy(press, point) }
         return
@@ -417,13 +451,16 @@ extension Kraken
       #if os(macOS)
         if let i = press.tile, i < shelf.shown.count
         {
+          // A showcase opens rather than being placed, so there is nothing to carry into the viewport.
+          guard shelf.shown[i].kind != .showcase else { return }
+
           press.dragging = true
           startDrag(shelf.shown[i], from: tileRect(i))
           return
         }
       #endif
 
-      // on glass a drag scrolls whichever side it's on
+      // On glass, a drag scrolls whichever side it is on.
       #if !os(macOS)
         lift?.invalidate()
       #endif
@@ -432,7 +469,7 @@ extension Kraken
     }
 
     #if !os(macOS)
-      /// a tile held still lifts, ready to carry into the viewport
+      /// A tile held still lifts, ready to be carried into the viewport.
       private func liftTile()
       {
         guard var press, !press.scrolling, !press.dragging, let i = press.tile, i < shelf.shown.count else { return }
@@ -440,12 +477,15 @@ extension Kraken
         self.press = press
         scroller.panGestureRecognizer.isEnabled = false
         selected = shelf.shown[i].id
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        #if os(iOS)
+          UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        #endif
         invalidate()
       }
 
-      /// the lifted tile's drop follows the finger over the viewport and is taken back when it leaves
-      private func carry(_ asset: LibraryAsset, to point: CGPoint)
+      /// The lifted tile's drop follows the finger over the viewport and is taken back when the finger leaves it.
+      private func carry(_ asset: LibraryAsset,
+                         to point: CGPoint)
       {
         guard let viewport = layout.viewport else { return }
         let inside = convert(point, to: viewport)
@@ -485,7 +525,7 @@ extension Kraken
       if press.point.x < catalogWidth { catalogOffset = press.offset - (point.y - press.point.y) }
       else
       {
-        // on touch the scroller moves the tiles
+        // On touch, the scroller moves the tiles.
         #if os(macOS)
           tileOffset = press.offset - (point.y - press.point.y)
         #else
@@ -510,10 +550,12 @@ extension Kraken
           return
         }
 
-        // a tile held and let go where it was offers what can be done with it
+        // A tile that is held and let go where it was offers what can be done with it.
         if let press, press.dragging, let i = press.tile, i < shelf.shown.count
         {
-          MenuEntry.present(actions(for: shelf.shown[i]), from: self, at: CGPoint(x: tileRect(i).midX, y: tileRect(i).midY),
+          MenuEntry.present(actions(for: shelf.shown[i]),
+                            from: self,
+                            at: CGPoint(x: tileRect(i).midX, y: tileRect(i).midY),
                             title: shelf.shown[i].name)
           return
         }
@@ -524,7 +566,7 @@ extension Kraken
       {
         selected = shelf.shown[i].id
 
-        // a tap adds or views on touch, a click only picks
+        // On touch a tap adds or views the asset, while a click only picks it.
         if Self.touch { layout.tap(shelf.shown[i]) }
       }
       else if let r = press.row
@@ -549,19 +591,39 @@ extension Kraken
       invalidate()
     }
 
-    /// what can be done with an asset from its tile, using it and taking it out of the library
+    /// Whether a script sits beside a showcase and plays it.
+    private static func isPlayable(_ asset: LibraryAsset) -> Bool
+    {
+      ScriptHost.script(of: URL(fileURLWithPath: asset.file)) != nil
+    }
+
+    /// The things that can be done with an asset from its tile, which are using it and taking it out of the library.
     private func actions(for asset: LibraryAsset) -> [MenuEntry]
     {
-      let layout = layout, library = library
-      var entries = [MenuEntry(title: layout.viewsAssets && asset.kind == .model ? "View" : "Add to Scene") { layout.tap(asset) }]
+      let layout = layout
+      let library = library
+      let use = asset.kind == .showcase ? "Open" : layout.viewsAssets
+        && asset.kind == .model ? "View" : "Add to Scene"
+      var entries = [MenuEntry(title: use) { layout.tap(asset) }]
+      if asset.kind == .showcase, Self.isPlayable(asset)
+      {
+        entries.append(MenuEntry(title: "Open and Play")
+        { [layout] in
+          layout.replaceStage(with: URL(fileURLWithPath: asset.file),
+                              asking: true)
+          { [weak layout] in
+            if layout?.sceneURL?.path == asset.file { layout?.game.play() }
+          }
+        })
+      }
       switch library.removal(for: asset)
       {
         case let .delete(url)?:
           var delete = MenuEntry(title: "Delete \(url.lastPathComponent)…")
           {
-            Dialogs.confirm("Delete \(url.lastPathComponent)?",
-                            message: "It's deleted from Kraken's assets folder with everything imported with it. This can't be undone.",
-                            action: "Delete") { library.remove(.delete(url)) }
+            Lib.Dialogs.confirm("Delete \(url.lastPathComponent)?",
+                                message: "It's deleted from Kraken's assets folder with everything imported with it. This can't be undone.",
+                                action: "Delete") { library.remove(.delete(url)) }
           }
           delete.isDestructive = true
           entries.append(delete)
@@ -583,7 +645,9 @@ extension Kraken
         guard let i = tile(at: point), i < shelf.shown.count else { return }
         selected = shelf.shown[i].id
         invalidate()
-        MenuEntry.menu(actions(for: shelf.shown[i])).popUp(positioning: nil, at: point, in: self)
+        MenuPanel.show(MenuEntry.menu(actions(for: shelf.shown[i])),
+                       at: point,
+                       in: self)
       }
     #endif
 
@@ -619,7 +683,10 @@ extension Kraken
     private func drawCatalogs()
     {
       Self.side.setFill()
-      CGRect(x: 0, y: 0, width: catalogWidth, height: bounds.height).fill()
+      CGRect(x: 0,
+             y: 0,
+             width: catalogWidth,
+             height: bounds.height).fill()
       let entries: [(title: String, depth: Int, count: Int, children: Bool, path: [String])] =
         [("All", 0, shelf.all.count, false, [])]
           + rows.map { ($0.path.last ?? "", $0.path.count, $0.count, $0.hasChildren, $0.path) }
@@ -627,12 +694,17 @@ extension Kraken
       {
         let y = 4 + CGFloat(i) * Self.rowHeight - catalogOffset
         guard y > -Self.rowHeight, y < bounds.height else { continue }
-        let rect = CGRect(x: 4, y: y, width: catalogWidth - 8, height: Self.rowHeight - 2)
+        let rect = CGRect(x: 4,
+                          y: y,
+                          width: catalogWidth - 8,
+                          height: Self.rowHeight - 2)
         let chosen = entry.path == shelf.catalog
         if chosen || (hovered.map(rect.contains) ?? false)
         {
           (chosen ? Self.selectedColor : Self.hoverColor).setFill()
-          PlatformBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4).fill()
+          PlatformBezierPath(roundedRect: rect,
+                             xRadius: 4,
+                             yRadius: 4).fill()
         }
 
         let x = 8 + CGFloat(max(entry.depth - 1, 0)) * 12
@@ -660,14 +732,24 @@ extension Kraken
         }
 
         let title = entry.title as NSString
-        let attributes: [NSAttributedString.Key: Any] = [.font: Self.font, .foregroundColor: Self.ink]
+        let attributes: [NSAttributedString.Key: Any] = [
+          .font: Self.font,
+          .foregroundColor: Self.ink,
+        ]
         let height = title.size(withAttributes: attributes).height
-        title.draw(in: CGRect(x: x + 14, y: rect.midY - height / 2, width: rect.maxX - x - 44, height: height),
+        title.draw(in: CGRect(x: x + 14,
+                              y: rect.midY - height / 2,
+                              width: rect.maxX - x - 44,
+                              height: height),
                    withAttributes: attributes)
         let count = "\(entry.count)" as NSString
-        let countAttributes: [NSAttributedString.Key: Any] = [.font: Self.small, .foregroundColor: Self.dim]
+        let countAttributes: [NSAttributedString.Key: Any] = [
+          .font: Self.small,
+          .foregroundColor: Self.dim,
+        ]
         let size = count.size(withAttributes: countAttributes)
-        count.draw(at: CGPoint(x: rect.maxX - size.width - 6, y: rect.midY - size.height / 2), withAttributes: countAttributes)
+        count.draw(at: CGPoint(x: rect.maxX - size.width - 6, y: rect.midY - size.height / 2),
+                   withAttributes: countAttributes)
       }
     }
 
@@ -678,17 +760,29 @@ extension Kraken
       {
         let message = (library.scanning ? "Scanning libraries…" : library.assets.isEmpty
           ? "No assets yet, add a folder of USD assets" : shelf.all.isEmpty ? "No \(shelf.title.lowercased()) in the libraries" : "Nothing matches") as NSString
-        let attributes: [NSAttributedString.Key: Any] = [.font: Self.font, .foregroundColor: Self.dim]
+        let attributes: [NSAttributedString.Key: Any] = [
+          .font: Self.font,
+          .foregroundColor: Self.dim,
+        ]
         let size = message.size(withAttributes: attributes)
-        message.draw(at: CGPoint(x: tileArea.midX - size.width / 2, y: bounds.midY - size.height / 2), withAttributes: attributes)
+        message.draw(at: CGPoint(x: tileArea.midX - size.width / 2, y: bounds.midY - size.height / 2),
+                     withAttributes: attributes)
         return
       }
 
       let paragraph = NSMutableParagraphStyle()
       paragraph.alignment = .center
       paragraph.lineBreakMode = .byTruncatingTail
-      let attributes: [NSAttributedString.Key: Any] = [.font: Self.font, .foregroundColor: Self.ink, .paragraphStyle: paragraph]
-      let captionAttributes: [NSAttributedString.Key: Any] = [.font: Self.small, .foregroundColor: Self.dim, .paragraphStyle: paragraph]
+      let attributes: [NSAttributedString.Key: Any] = [
+        .font: Self.font,
+        .foregroundColor: Self.ink,
+        .paragraphStyle: paragraph,
+      ]
+      let captionAttributes: [NSAttributedString.Key: Any] = [
+        .font: Self.small,
+        .foregroundColor: Self.dim,
+        .paragraphStyle: paragraph,
+      ]
       for (i, asset) in shown.enumerated()
       {
         let rect = tileRect(i)
@@ -696,36 +790,77 @@ extension Kraken
         let chosen = asset.id == selected
         let hover = hovered.map(rect.contains) ?? false
         (chosen ? Self.selectedColor : hover ? Self.hoverColor : Self.tileColor).setFill()
-        PlatformBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5).fill()
+        PlatformBezierPath(roundedRect: rect,
+                           xRadius: 5,
+                           yRadius: 5).fill()
         let side = rect.width - 12
-        let picture = CGRect(x: rect.minX + 6, y: rect.minY + 6, width: side, height: side)
+        let picture = CGRect(x: rect.minX + 6,
+                             y: rect.minY + 6,
+                             width: side,
+                             height: side)
         if let image = AssetThumbnails.shared.image(asset)
         {
           withSavedState
           {
-            PlatformBezierPath(roundedRect: picture, xRadius: 4, yRadius: 4).addClip()
+            PlatformBezierPath(roundedRect: picture,
+                               xRadius: 4,
+                               yRadius: 4).addClip()
+
+            // A wide picture fills the square and loses its sides instead of being squeezed.
+            let short = max(min(image.size.width, image.size.height), 1)
+            let wide = side * image.size.width / short
+            let tall = side * image.size.height / short
+            let filled = CGRect(x: picture.midX - wide / 2,
+                                y: picture.midY - tall / 2,
+                                width: wide,
+                                height: tall)
             #if os(macOS)
-              image.draw(in: picture, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+              image.draw(in: filled,
+                         from: .zero,
+                         operation: .sourceOver,
+                         fraction: 1,
+                         respectFlipped: true,
+                         hints: nil)
             #else
-              image.draw(in: picture)
+              image.draw(in: filled)
             #endif
           }
         }
         else
         {
           PlatformColor(white: 0.13, alpha: 1).setFill()
-          PlatformBezierPath(roundedRect: picture, xRadius: 4, yRadius: 4).fill()
-          let glyph = (asset.kind == .material ? "●" : "▣") as NSString
-          let glyphAttributes: [NSAttributedString.Key: Any] = [.font: PlatformFont.systemFont(ofSize: 28), .foregroundColor: Self.dim,
-                                                                .paragraphStyle: paragraph]
-          glyph.draw(in: CGRect(x: picture.minX, y: picture.midY - 18, width: picture.width, height: 36), withAttributes: glyphAttributes)
+          PlatformBezierPath(roundedRect: picture,
+                             xRadius: 4,
+                             yRadius: 4).fill()
+          let glyph = (asset.kind == .material ? "●" : asset.kind == .showcase ? "▶" : "▣") as NSString
+          let glyphAttributes: [NSAttributedString.Key: Any] = [
+            .font: PlatformFont.systemFont(ofSize: 28),
+            .foregroundColor: Self.dim,
+            .paragraphStyle: paragraph,
+          ]
+          glyph.draw(in: CGRect(x: picture.minX,
+                                y: picture.midY - 18,
+                                width: picture.width,
+                                height: 36),
+                     withAttributes: glyphAttributes)
         }
 
-        (asset.name as NSString).draw(in: CGRect(x: rect.minX + 3, y: picture.maxY + 2, width: rect.width - 6, height: 15),
+        (asset.name as NSString).draw(in: CGRect(x: rect.minX + 3,
+                                                 y: picture.maxY + 2,
+                                                 width: rect.width - 6,
+                                                 height: 15),
                                       withAttributes: attributes)
-        let kind = asset.kind == .material ? "Material" : asset.modelKind.isEmpty ? "Scene" : asset.modelKind.capitalized
+        let kind = switch asset.kind
+        {
+          case .material: "Material"
+          case .showcase: "Showcase"
+          case .model: asset.modelKind.isEmpty ? "Scene" : asset.modelKind.capitalized
+        }
         let caption = AssetThumbnails.shared.waits(asset) ? "Rendering…" : kind
-        (caption as NSString).draw(in: CGRect(x: rect.minX + 3, y: picture.maxY + 16, width: rect.width - 6, height: 12),
+        (caption as NSString).draw(in: CGRect(x: rect.minX + 3,
+                                              y: picture.maxY + 16,
+                                              width: rect.width - 6,
+                                              height: 12),
                                    withAttributes: captionAttributes)
       }
     }
@@ -735,8 +870,9 @@ extension Kraken
 #if os(macOS)
   extension Kraken.AssetBrowserView: NSDraggingSource
   {
-    /// hands the asset to a drag the viewport takes, its thumbnail following the pointer
-    fileprivate func startDrag(_ asset: Kraken.LibraryAsset, from rect: CGRect)
+    /// Hands the asset to a drag that the viewport accepts, with its thumbnail following the pointer.
+    fileprivate func startDrag(_ asset: Kraken.LibraryAsset,
+                               from rect: CGRect)
     {
       guard let event = NSApp.currentEvent, let data = try? JSONEncoder().encode(asset) else { return }
       let item = NSPasteboardItem()
@@ -744,11 +880,18 @@ extension Kraken
       let dragging = NSDraggingItem(pasteboardWriter: item)
       let image = Kraken.AssetThumbnails.shared.image(asset) ?? NSImage(size: NSSize(width: 64, height: 64))
       let side: CGFloat = 72
-      dragging.setDraggingFrame(CGRect(x: rect.midX - side / 2, y: rect.minY + 6, width: side, height: side), contents: image)
-      beginDraggingSession(with: [dragging], event: event, source: self)
+      dragging.setDraggingFrame(CGRect(x: rect.midX - side / 2,
+                                       y: rect.minY + 6,
+                                       width: side,
+                                       height: side),
+                                contents: image)
+      beginDraggingSession(with: [dragging],
+                           event: event,
+                           source: self)
     }
 
-    func draggingSession(_: NSDraggingSession, sourceOperationMaskFor _: NSDraggingContext) -> NSDragOperation
+    func draggingSession(_: NSDraggingSession,
+                         sourceOperationMaskFor _: NSDraggingContext) -> NSDragOperation
     {
       .copy
     }
@@ -781,7 +924,7 @@ extension Kraken
 
   extension Kraken
   {
-    /// the asset browser's scroller.
+    /// The asset browser's scroller.
     final class TileScroller: UIScrollView
     {
       var catalogWidth: CGFloat = 0
@@ -789,7 +932,8 @@ extension Kraken
       override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool
       {
         guard recognizer === panGestureRecognizer, let host = recognizer.view else { return super.gestureRecognizerShouldBegin(recognizer) }
-        return recognizer.location(in: host).x >= catalogWidth && super.gestureRecognizerShouldBegin(recognizer)
+        return recognizer.location(in: host).x >= catalogWidth
+          && super.gestureRecognizerShouldBegin(recognizer)
       }
     }
   }

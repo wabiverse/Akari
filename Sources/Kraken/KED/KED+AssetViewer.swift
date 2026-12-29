@@ -46,7 +46,6 @@ import Foundation
 import HdAkari
 import HydraKit
 import HydraKitUI
-import simd
 import SwiftCrossUI
 import protocol SwiftCrossUI.ObservableObject
 import class SwiftCrossUI.Published
@@ -57,26 +56,29 @@ import class SwiftCrossUI.Published
 
 extension Kraken
 {
-  /// a lit set the asset viewer stands an artifact in, a usd layer in the app's studios folder
+  /// A lit set that the asset viewer stands an artifact in. It is a usd layer in the app's studios folder.
   struct Studio: Hashable
   {
     var name: String
     var file: String
 
-    /// every studio frames a subject this many meters across standing on its origin
+    /// Every studio frames a subject this many meters across, standing on its origin.
     static let subjectSize = 0.4
 
-    /// the studios shipped with the app, the copy stand first
-    static let all: [Studio] = {
+    /// The studios shipped with the app, with the copy stand first.
+    static let all: [Studio] =
+    {
       guard let folder = Bundle.akariResource("Studios", in: "Akari_Kraken") else { return [] }
-      let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+      let files = (try? FileManager.default.contentsOfDirectory(at: folder,
+                                                                includingPropertiesForKeys: nil)) ?? []
       return files.filter { $0.pathExtension == "usda" }
         .map { Studio(name: $0.deletingPathExtension().lastPathComponent, file: $0.path) }
         .sorted { ($0.name == "Copy Stand" ? 0 : 1, $0.name) < ($1.name == "Copy Stand" ? 0 : 1, $1.name) }
     }()
   }
 
-  /// the studios' preview pictures from their asset info, read off the main thread since a studio can be a heavy rig
+  /// The studios' preview pictures from their asset info. They are read off the main thread, since a studio can be a
+  /// heavy rig.
   @MainActor
   final class StudioPreviews: ObservableObject
   {
@@ -94,7 +96,11 @@ extension Kraken
         {
           let stage = UsdStage.open(studio.file, load: .none)
           let image = AssetScan.info(stage.GetDefaultPrim(), "previews:thumbnails:default:defaultImage")
-          if !image.isEmpty { found[studio.name] = URL(fileURLWithPath: AssetScan.anchored(image, to: studio.file)) }
+          if !image.isEmpty
+          {
+            found[studio.name] = URL(fileURLWithPath: AssetScan.anchored(image,
+                                                                         to: studio.file))
+          }
         }
 
         let urls = found
@@ -103,7 +109,7 @@ extension Kraken
     }
   }
 
-  /// the studios as pictures to pick from, the one assets stand in marked, picking one opens it
+  /// Shows the studios as pictures to pick from, with the one assets stand in marked. Picking a studio opens it.
   @MainActor
   struct StudioStrip: View
   {
@@ -117,7 +123,8 @@ extension Kraken
 
     var body: some View
     {
-      // the studios scroll sideways at a size their pictures and names read at, however narrow the panel
+      // The studios scroll sideways at a size where their pictures and names stay readable, however narrow the panel
+      // is.
       ScrollView(.horizontal)
       {
         HStack(spacing: 6)
@@ -164,30 +171,31 @@ extension Kraken
       else
       {
         Rectangle()
-          .fill(Color(white: 0.12))
+          .fill(Color(srgbWhite: 0.12))
       }
     }
 
     private typealias Properties = Kraken.Properties
   }
 
-  /// shows one library asset at a time in a studio on its own akari engine over the viewport, the scene left as it was
+  /// Shows one library asset at a time in a studio, on its own akari engine over the viewport, leaving the scene as it
+  /// was.
   @MainActor
   final class AssetViewer: ObservableObject
   {
     @Published private(set) var hydra: Hydra.RenderEngine?
-    /// the renderer the studio's viewport draws with, made once with the studio's engine.
+    /// The renderer the studio's viewport draws with, made once with the studio's engine.
     @Published private(set) var viewportRenderer: ViewportRenderer?
     @Published private(set) var asset: LibraryAsset?
     @Published private(set) var studio: Studio
-    /// showing over the viewport, an empty studio until an asset is tapped
+    /// Whether the viewer is showing over the viewport. The studio stays empty until an asset is tapped.
     @Published private(set) var isOpen = false
 
-    /// the viewport's width over its height, for framing
+    /// The viewport's width over its height, used for framing.
     var aspect = 1.0
 
     private let host: Hydra.RenderEngine
-    /// the scene's engine, whose settings the viewer draws with
+    /// The scene's engine, whose settings the viewer draws with.
     private let scene: Akari.RenderEngine
     private var engine: Akari.RenderEngine?
     private var driver: Akari.FrameDriver?
@@ -195,7 +203,8 @@ extension Kraken
     private static let studioKey = "KrakenViewerStudio"
     nonisolated static let subjectPath = "/Subject"
 
-    init(host: Hydra.RenderEngine, scene: Akari.RenderEngine)
+    init(host: Hydra.RenderEngine,
+         scene: Akari.RenderEngine)
     {
       self.host = host
       self.scene = scene
@@ -203,14 +212,14 @@ extension Kraken
       studio = Studio.all.first { $0.name == chosen } ?? Studio.all.first ?? Studio(name: "", file: "")
     }
 
-    /// stands the asset in the studio, opening the viewer if it isn't showing
+    /// Stands the asset in the studio, opening the viewer if it isn't showing.
     func show(_ asset: LibraryAsset)
     {
       self.asset = asset
       open()
     }
 
-    /// shows the studio over the viewport, with whatever asset is in it
+    /// Shows the studio over the viewport, with whatever asset is in it.
     func open()
     {
       #if !os(macOS)
@@ -219,19 +228,26 @@ extension Kraken
       isOpen = true
       guard let hydra else { return start() }
 
-      let asset = asset, aspect = aspect
+      let asset = asset
+      let aspect = aspect
       hydra.performOnFrameQueue
       {
-        if let asset { Self.place(asset, on: hydra.stage) } else { _ = hydra.stage.RemovePrim(Sdf.Path(Self.subjectPath)) }
+        if let asset
+        {
+          Self.place(asset,
+                     on: hydra.stage)
+        }
+        else { _ = hydra.stage.RemovePrim(Sdf.Path(Self.subjectPath)) }
         Self.frame(hydra, asset, aspect: aspect)
       }
     }
 
-    /// looks at the asset from the start again
+    /// Looks at the asset from the starting view again.
     func reframe()
     {
       guard let hydra else { return }
-      let asset = asset, aspect = aspect
+      let asset = asset
+      let aspect = aspect
       hydra.performOnFrameQueue { Self.frame(hydra, asset, aspect: aspect) }
     }
 
@@ -245,7 +261,7 @@ extension Kraken
       hydra.performOnFrameQueue { Self.light(hydra.stage, in: studio, engine: lit) }
     }
 
-    /// back to the scene, just as it was
+    /// Goes back to the scene, just as it was.
     func close()
     {
       guard isOpen else { return }
@@ -260,16 +276,18 @@ extension Kraken
     {
       guard engine == nil else { return }
 
-      // drawn like the viewport it stands in for, without the haze the studio lights would veil the artifact in
+      // The studio is drawn like the viewport it stands in for, without the haze that the studio lights would veil the
+      // artifact in.
       var settings = scene.settings
       settings.features.subtract([.volumetrics])
 
-      // an artifact is always seen rendered in its studio, never solid and never under the viewport's grid
+      // An artifact is always seen rendered in its studio, never in solid shading and never under the viewport's grid.
       settings.shading = .rendered
       settings.overlays = false
       nonisolated(unsafe) let engine = Akari.RenderEngine(settings: settings)
       self.engine = engine
-      let host = host, studio = studio
+      let host = host
+      let studio = studio
       host.performOnFrameQueue
       { [weak self] in
         let stage = UsdStage.createInMemory("viewer.usda")
@@ -277,10 +295,14 @@ extension Kraken
         _ = UsdGeom.setMetersPerUnit(for: stage, to: 1)
         engine.labfx.setStageUpAxis(isZUp: true)
         engine.labfx.setStageMetersPerUnit(1)
-        Self.light(stage, in: studio, engine: engine)
+        Self.light(stage,
+                   in: studio,
+                   engine: engine)
         let hydra = withAkariRenderer(engine)
         {
-          Hydra.RenderEngine(stage: stage, rendererPluginId: Tf.Token(Akari.rendererPluginId), sharing: host)
+          Hydra.RenderEngine(stage: stage,
+                             rendererPluginId: Tf.Token(Akari.rendererPluginId),
+                             sharing: host)
         }
 
         DispatchQueue.main.async
@@ -298,8 +320,11 @@ extension Kraken
 
     // MARK: stage
 
-    /// the studio as the layer under the viewer's, its exposure and view transform on the engine
-    private nonisolated static func light(_ stage: UsdStage, in studio: Studio, engine: Akari.RenderEngine)
+    /// Puts the studio in as the layer under the viewer's layer, with its exposure and view transform set on the
+    /// engine.
+    private nonisolated static func light(_ stage: UsdStage,
+                                          in studio: Studio,
+                                          engine: Akari.RenderEngine)
     {
       let root = stage.getRootLayer().pointee
       while root.GetNumSubLayerPaths() > 0
@@ -313,11 +338,13 @@ extension Kraken
       realScale = AssetScan.info(set.GetDefaultPrim(), "akari:subjectScale") == "real"
     }
 
-    /// the studio stands subjects at their own size, set and read on the frame queue
+    /// The studio stands subjects at their own size, which is set and read on the frame queue.
     private nonisolated(unsafe) static var realScale = false
 
-    /// the asset referenced in, through its akari sidecar when it has one, turned z up and fitted standing on the origin
-    private nonisolated static func place(_ asset: LibraryAsset, on stage: UsdStage)
+    /// References the asset in, through its akari sidecar when it has one, turned to z up and fitted to stand on the
+    /// origin.
+    private nonisolated static func place(_ asset: LibraryAsset,
+                                          on stage: UsdStage)
     {
       let path = Sdf.Path(subjectPath)
       _ = stage.RemovePrim(path)
@@ -326,7 +353,7 @@ extension Kraken
       if asset.prim.isEmpty { references.addReference(assetPath: asset.file) }
       else { references.addReference(assetPath: asset.file, primPath: Sdf.Path(asset.prim)) }
 
-      // the fit replaces whatever transform the asset's root carries, as its bounds leave that transform out
+      // The fit replaces whatever transform the asset's root carries, because its bounds leave that transform out.
       let fit = fitting(asset)
       let xformable = Pixar.UsdGeomXformable(prim)
       _ = xformable.ClearXformOpOrder()
@@ -334,7 +361,7 @@ extension Kraken
         .Set(SceneEdit.matrix(Layout.array(fit.matrix)), Pixar.UsdTimeCode.Default())
     }
 
-    /// the asset's bounds turned z up, in its own units
+    /// The asset's bounds turned to z up, in its own units.
     private nonisolated static func upright(_ asset: LibraryAsset) -> (lo: SIMD3<Double>, hi: SIMD3<Double>)
     {
       let b = asset.bounds.count == 6 ? asset.bounds : [-0.5, -0.5, -0.5, 0.5, 0.5, 0.5].map { $0 / asset.metersPerUnit }
@@ -342,8 +369,9 @@ extension Kraken
       return (SIMD3(b[0], -b[5], b[1]), SIMD3(b[3], -b[2], b[4]))
     }
 
-    /// what stands the asset on the origin at the studio's subject size, and how big it then is in meters
-    private nonisolated static func fitting(_ asset: LibraryAsset) -> (matrix: simd_double4x4, size: SIMD3<Double>)
+    /// The transform that stands the asset on the origin at the studio's subject size, and how big the asset then is in
+    /// meters.
+    private nonisolated static func fitting(_ asset: LibraryAsset) -> (matrix: Akari.Math.Double4x4, size: SIMD3<Double>)
     {
       let (lo, hi) = upright(asset)
       let meters = (hi - lo) * asset.metersPerUnit
@@ -351,21 +379,30 @@ extension Kraken
       let s = asset.metersPerUnit * fit
       let center = (lo + hi) * 0.5
 
-      // a y up asset turns a quarter about x to stand z up
-      let turn = asset.isZUp ? matrix_identity_double4x4
-        : simd_double4x4(columns: (SIMD4(1, 0, 0, 0), SIMD4(0, 0, 1, 0), SIMD4(0, -1, 0, 0), SIMD4(0, 0, 0, 1)))
-      var place = matrix_identity_double4x4
-      place.columns.3 = SIMD4(-center.x * s, -center.y * s, -lo.z * s + 0.002, 1)
-      let scale = simd_double4x4(diagonal: SIMD4(s, s, s, 1))
+      // A y up asset turns a quarter turn about x to stand z up.
+      let turn = asset.isZUp ? Akari.Math.Double4x4.identity
+        : Akari.Math.Double4x4(columns: (SIMD4(1, 0, 0, 0), SIMD4(0, 0, 1, 0), SIMD4(0, -1, 0, 0), SIMD4(0, 0, 0, 1)))
+      var place = Akari.Math.Double4x4.identity
+      place.columns.3 = SIMD4(-center.x * s,
+                              -center.y * s,
+                              -lo.z * s + 0.002,
+                              1)
+      let scale = Akari.Math.Double4x4(diagonal: SIMD4(s,
+                                                       s,
+                                                       s,
+                                                       1))
       return (place * scale * turn, meters * fit)
     }
 
-    /// a three quarter view from a little above, the whole artifact in frame whichever way the viewport is turned
-    private nonisolated static func frame(_ hydra: Hydra.RenderEngine, _ asset: LibraryAsset?, aspect: Double)
+    /// A three quarter view from a little above, with the whole artifact in frame whichever way the viewport is turned.
+    private nonisolated static func frame(_ hydra: Hydra.RenderEngine,
+                                          _ asset: LibraryAsset?,
+                                          aspect: Double)
     {
       let size = asset.map { fitting($0).size } ?? SIMD3(repeating: Studio.subjectSize)
-      let radius = 0.5 * simd_length(size)
-      let focal = 50.0, aperture = 15.2908
+      let radius = 0.5 * Akari.Math.length(size)
+      let focal = 50.0
+      let aperture = 15.2908
       let vertical = atan(aperture * 0.5 / focal)
       let horizontal = atan(tan(vertical) * min(aspect, 1))
       hydra.stopFlick()
@@ -376,23 +413,28 @@ extension Kraken
       hydra.viewCamera.distance = radius / sin(min(vertical, horizontal)) * 1.12
     }
 
-    /// the asset's size in its own space, as a curator would read it
+    /// The asset's size in its own space, as a curator would read it.
     static func dimensions(_ asset: LibraryAsset) -> String
     {
       let (lo, hi) = upright(asset)
       let m = (hi - lo) * asset.metersPerUnit
       let centimeters = m.max() < 1
-      let values = [m.x, m.y, m.z].map { String(format: centimeters ? "%.1f" : "%.2f", centimeters ? $0 * 100 : $0) }
+      let values = [m.x, m.y, m.z].map
+      {
+        String(format: centimeters ? "%.1f" : "%.2f",
+               centimeters ? $0 * 100 : $0)
+      }
       return values.joined(separator: " × ") + (centimeters ? " cm" : " m")
     }
 
     #if !os(macOS)
-      /// the views drawing when the viewer opened, the scene's viewport among them, paused so the gpu is the viewer's
+      /// The views that were drawing when the viewer opened, including the scene's viewport. They are paused so the gpu
+      /// belongs to the viewer.
       private var paused: [MTKView] = []
 
       private func pauseScene(_ pause: Bool)
       {
-        if pause, let window = Dialogs.window
+        if pause, let window = Lib.Dialogs.window
         {
           paused = Self.drawing(in: window).filter { !$0.isPaused }
           for view in paused
@@ -418,14 +460,15 @@ extension Kraken
     #endif
   }
 
-  /// the viewer over the viewport, the artifact's card, its studio and the way back to the scene
+  /// The viewer over the viewport, with the artifact's card, its studio and the way back to the scene.
   @MainActor
   struct AssetViewerView: View
   {
     @State private var viewer: AssetViewer
     let layout: Layout
 
-    init(viewer: AssetViewer, layout: Layout)
+    init(viewer: AssetViewer,
+         layout: Layout)
     {
       _viewer = State(wrappedValue: viewer)
       self.layout = layout
@@ -448,7 +491,7 @@ extension Kraken
       }
     }
 
-    /// what an empty studio waits for
+    /// What an empty studio waits for.
     private var hint: some View
     {
       Text("Tap an asset to view it in \(viewer.studio.name)")
@@ -475,7 +518,7 @@ extension Kraken
       else
       {
         Rectangle()
-          .fill(Color(white: 0.06))
+          .fill(Color(srgbWhite: 0.06))
           .overlay
           {
             Text("Opening \(asset?.name ?? viewer.studio.name)…")
@@ -510,13 +553,15 @@ extension Kraken
 
     private func controls(_ asset: LibraryAsset?) -> some View
     {
-      let viewer = viewer, layout = layout
+      let viewer = viewer
+      let layout = layout
       return VStack(spacing: 8)
       {
         TouchButton("xmark") { viewer.close() }
         MenuButton(symbol: "light.max")
         {
-          Studio.all.map { studio in MenuEntry(title: studio.name, checked: studio == viewer.studio) { viewer.use(studio) } }
+          Studio.all.map { studio in MenuEntry(title: studio.name,
+                                               checked: studio == viewer.studio) { viewer.use(studio) } }
         }
         if let asset
         {
@@ -538,7 +583,8 @@ extension Kraken
   }
 
   #if !os(macOS)
-    /// turns the viewer's camera with one finger, pans with two, pinches closer and double taps to look again from the start
+    /// Turns the viewer's camera with one finger, pans with two, pinches to move closer, and double taps to look again
+    /// from the starting view.
     final class AssetViewerTouch: UIView
     {
       private let viewer: AssetViewer
@@ -585,7 +631,8 @@ extension Kraken
         guard let hydra = viewer.hydra else { return }
         switch gesture.state
         {
-          case .began, .changed:
+          case .began,
+               .changed:
             hydra.stopFlick()
             // The drag turns the asset as if the finger grabs it, so the engine's yaw and pitch are negated.
             let d = gesture.translation(in: self)
@@ -604,12 +651,17 @@ extension Kraken
         guard let hydra = viewer.hydra, gesture.state == .changed || gesture.state == .began else { return }
         let d = gesture.translation(in: self)
         gesture.setTranslation(.zero, in: self)
-        hydra.pan(deltaX: Double(d.x), deltaY: Double(d.y), viewHeight: Double(bounds.height))
+        hydra.pan(deltaX: Double(d.x),
+                  deltaY: Double(d.y),
+                  viewHeight: Double(bounds.height))
       }
 
       @objc private func pinched(_ gesture: UIPinchGestureRecognizer)
       {
-        guard let hydra = viewer.hydra, gesture.state == .changed || gesture.state == .began, gesture.scale > 0 else { return }
+        guard let hydra = viewer.hydra,
+              gesture.state == .changed
+              || gesture.state == .began,
+              gesture.scale > 0 else { return }
         hydra.dolly(by: Double(1 / gesture.scale) - 1)
         gesture.scale = 1
       }
@@ -625,8 +677,9 @@ extension Kraken
 #if !os(macOS)
   extension Kraken.AssetViewerTouch: UIGestureRecognizerDelegate
   {
-    /// two fingers pan and pinch at once
-    func gestureRecognizer(_: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool
+    /// Two fingers pan and pinch at the same time.
+    func gestureRecognizer(_: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool
     {
       other is UIPinchGestureRecognizer || (other as? UIPanGestureRecognizer)?.minimumNumberOfTouches == 2
     }

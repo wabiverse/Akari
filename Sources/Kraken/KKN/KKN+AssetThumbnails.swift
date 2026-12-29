@@ -45,7 +45,6 @@ import CxxStdlib
 import Foundation
 import HdAkari
 import HydraKit
-import simd
 import protocol SwiftCrossUI.ObservableObject
 import class SwiftCrossUI.Published
 #if os(macOS)
@@ -62,31 +61,38 @@ extension Kraken
     typealias PlatformImage = UIImage
   #endif
 
-  /// the asset browser's pictures, an asset's own preview or one akari renders in the background, cached until the asset changes
+  /// The asset browser's pictures: an asset's own preview, or one that Akari renders in the background, cached until
+  /// the asset changes.
   @MainActor
   final class AssetThumbnails: ObservableObject
   {
     static let shared = AssetThumbnails()
 
     private(set) var images: [String: PlatformImage] = [:]
-    /// assets waiting for a render, and whether one is running
+    /// The assets waiting for a render, and whether a render is running.
     private var pending: [LibraryAsset] = []
     private var rendering = false
+    /// Whether a game has the gpu to itself, which holds the renders back until it stops.
+    private var isHeld = false
+    #if os(macOS)
+      /// The running worker, stopped when a game starts.
+      private var worker: Process?
+    #endif
     private var failed: Set<String> = []
-    /// whether this run has trimmed the cached thumbnails yet
+    /// Whether this run has trimmed the cached thumbnails yet.
     private var pruned = false
-    /// the assets the running render is drawing
+    /// The assets the running render is drawing.
     private var inFlight: Set<String> = []
-    /// the viewport's hydra engine, a render in the app shares its gpu
+    /// The viewport's hydra engine. A render in the app shares its gpu.
     private weak var host: Hydra.RenderEngine?
 
-    /// the running render's progress, how many of its thumbnails are done out of how many
+    /// The running render's progress, as how many of its thumbnails are done out of how many.
     @Published private(set) var rendered = 0
     @Published private(set) var queued = 0
 
     nonisolated static let size = 256
 
-    // how many assets one render takes, a few at a time in the app so their textures never all load at once
+    // How many assets one render takes. The app takes a few at a time so that their textures never all load at once.
     #if os(macOS)
       private static let batchSize = Int.max
     #else
@@ -98,11 +104,14 @@ extension Kraken
       Akari.CacheFolder.named("Thumbnails")
     }
 
-    /// the cached render of an asset, named by what its layer holds
+    /// Raised whenever the pictures are framed or lit differently, so that none of the old ones show.
+    private nonisolated static let look = 2
+
+    /// Returns the cached render of an asset, named by what its layers hold.
     nonisolated static func cached(_ asset: LibraryAsset) -> URL
     {
       var hash: UInt64 = 0xCBF2_9CE4_8422_2325
-      for byte in "\(asset.fingerprint)<\(asset.prim)>".utf8
+      for byte in "\(look):\(asset.fingerprint)<\(asset.prim)>".utf8
       {
         hash = (hash ^ UInt64(byte)) &* 0x100_0000_01B3
       }
@@ -110,7 +119,7 @@ extension Kraken
       return cache.appendingPathComponent(String(hash, radix: 16) + ".png")
     }
 
-    /// lets the renders that failed run again, a worker that was stopped part way leaves its assets failed
+    /// Lets the renders that failed run again. A worker that was stopped part way leaves its assets marked as failed.
     func retryFailed()
     {
       failed.removeAll()
@@ -121,31 +130,51 @@ extension Kraken
       images[asset.id]
     }
 
-    /// whether the asset's thumbnail is still to be rendered
+    /// Returns whether the asset's thumbnail is still waiting to be rendered.
     func waits(_ asset: LibraryAsset) -> Bool
     {
       images[asset.id] == nil && (inFlight.contains(asset.id) || pending.contains { $0.id == asset.id })
     }
 
-    /// renders in the app beside the viewport, where no worker process can be started
+    /// Renders in the app beside the viewport, where no worker process can be started.
     func attach(_ hydra: Hydra.RenderEngine)
     {
       host = hydra
       renderPending()
     }
 
-    /// loads what's on disk and renders the rest
+    /// Stops rendering while a game runs, and leaves what is not done for later.
+    func hold()
+    {
+      isHeld = true
+      #if os(macOS)
+        worker?.terminate()
+      #endif
+    }
+
+    /// Goes on rendering once the game has stopped.
+    func letGo()
+    {
+      guard isHeld else { return }
+
+      isHeld = false
+      renderPending()
+    }
+
+    /// Loads what is on disk and renders the rest.
     func prepare(_ assets: [LibraryAsset])
     {
-      // the cached renders of assets that changed or went away are never read again, so once a run the ones nobody has looked at
-      // for a while, and the oldest past the limits, are removed. Every load below marks its file as used.
+      // The cached renders of assets that changed or went away are never read again. So once per run, the ones nobody
+      // has looked at for a while, and the oldest ones past the limits, are removed. Every load below marks its file as
+      // used.
       if !pruned
       {
         pruned = true
         let folder = Self.cache
         DispatchQueue.global(qos: .utility).async
         {
-          Akari.CacheFolder.prune(folder, limits: .thumbnails) { $0.pathExtension == "png" && !$0.lastPathComponent.hasPrefix("batch_") }
+          Akari.CacheFolder.prune(folder,
+                                  limits: .thumbnails) { $0.pathExtension == "png" && !$0.lastPathComponent.hasPrefix("batch_") }
         }
       }
 
@@ -158,6 +187,7 @@ extension Kraken
           Akari.CacheFolder.touch(Self.cached(asset))
           toLoad.append((asset.id, Self.cached(asset).path))
         }
+        else if asset.kind == .showcase { continue }
         else if !failed.contains(asset.id), !inFlight.contains(asset.id), !pending.contains(where: { $0.id == asset.id }) { pending.append(asset) }
       }
 
@@ -185,10 +215,11 @@ extension Kraken
 
     // MARK: rendering
 
-    /// renders every waiting asset as one frame each of an animation, in a worker process on macos and in the app elsewhere
+    /// Renders every waiting asset as one frame each of an animation, in a worker process on macOS and in the app
+    /// elsewhere.
     private func renderPending()
     {
-      guard !rendering, !pending.isEmpty else { return }
+      guard !rendering, !isHeld, !pending.isEmpty else { return }
       #if os(macOS)
         guard let executable = Bundle.main.executableURL else { return }
       #else
@@ -212,7 +243,7 @@ extension Kraken
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         Self.writeBatch(batch, to: stagePath)
 
-        // each frame moves into the cache and shows as soon as it's written
+        // Each frame moves into the cache and shows as soon as it is written.
         let collect: @Sendable (Int) -> Void =
         { i in
           guard batch.indices.contains(i) else { return }
@@ -237,7 +268,24 @@ extension Kraken
                               stagePath,
                               output: output,
                               frames: batch.count)
-          for i in batch.indices
+          { process in
+            DispatchQueue.main.async
+            {
+              self.worker = process
+              if self.isHeld { process.terminate() }
+            }
+          }
+
+          // A worker that was stopped can leave its last picture half written.
+          let written = batch.indices.filter
+          { i in
+            let frame = output.replacingOccurrences(of: "####", with: String(format: "%04d", i + 1)) + ".png"
+            guard let data = FileManager.default.contents(atPath: frame) else { return false }
+            if data.suffix(8).starts(with: Data("IEND".utf8)) { return true }
+            try? FileManager.default.removeItem(atPath: frame)
+            return false
+          }
+          for i in written
           {
             collect(i)
           }
@@ -250,18 +298,29 @@ extension Kraken
         #endif
 
         try? FileManager.default.removeItem(atPath: stagePath)
-        let misses = batch.filter { !FileManager.default.fileExists(atPath: Self.cached($0).path) }.map(\.id)
+        let misses = batch.filter { !FileManager.default.fileExists(atPath: Self.cached($0).path) }
         DispatchQueue.main.async
         {
           self.rendering = false
           self.inFlight = []
+          #if os(macOS)
+            self.worker = nil
+          #endif
+
+          // What a game cut short is not a failure, and it goes on once the game stops.
+          if self.isHeld
+          {
+            self.pending = misses + self.pending
+            AssetLibrary.shared.changed()
+            return
+          }
           if self.pending.isEmpty
           {
             self.rendered = 0
             self.queued = 0
           }
 
-          self.failed.formUnion(misses)
+          self.failed.formUnion(misses.map(\.id))
           AssetLibrary.shared.changed()
           self.renderPending()
         }
@@ -269,15 +328,24 @@ extension Kraken
     }
 
     #if os(macOS)
-      /// renders the batch stage in a background kraken, one png per frame
-      private nonisolated static func renderInWorker(_ executable: URL,
-                                                     _ stagePath: String,
-                                                     output: String,
-                                                     frames: Int)
+      /// Renders the batch stage in a background Kraken, writing one png per frame. It runs the app as a renderer of
+      /// `stagePath` and writes its output to `log` when one is given. It is stopped once it has run for `timeout`
+      /// seconds, so that a stuck worker can't hold the pictures back for good. Returns its exit status, or nil when it
+      /// couldn't start or was stopped.
+      @discardableResult
+      nonisolated static func renderInWorker(_ executable: URL,
+                                             _ stagePath: String,
+                                             output: String,
+                                             frames: Int,
+                                             log: URL? = nil,
+                                             timeout: TimeInterval? = nil,
+                                             started: (Process) -> Void = { _ in }) -> Int32?
       {
         let process = Process()
         process.executableURL = executable
+        // going straight to the worker keeps pictures out of the dock and the menu bar
         process.arguments = [
+          "--akari-background-worker",
           "--usd",
           stagePath,
           "-b",
@@ -295,25 +363,56 @@ extension Kraken
           "--camera",
           "/Thumbs/Camera",
         ]
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
+        // nothing collects the pictures once this app is gone, so the worker leaves with it
+        var environment = ProcessInfo.processInfo.environment
+        environment["AKARI_OWNER"] = String(getpid())
+        process.environment = environment
+
+        let written = log.flatMap
+        { url -> FileHandle? in
+          FileManager.default.createFile(atPath: url.path, contents: nil)
+          return try? FileHandle(forWritingTo: url)
+        }
+        process.standardOutput = written ?? FileHandle.nullDevice
+        process.standardError = written ?? FileHandle.nullDevice
+        defer { try? written?.close() }
+        // Set this before the worker starts, so that a worker that ends at once still signals.
+        let done = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in done.signal() }
         do
         {
           try process.run()
-          process.waitUntilExit()
         }
         catch
         {
-          Console.warn("couldn't render asset thumbnails, \(error.localizedDescription)")
+          Console.warn("couldn't render thumbnails, \(error.localizedDescription)")
+          return nil
         }
+        started(process)
+
+        guard let timeout
+        else
+        {
+          done.wait()
+          return process.terminationStatus
+        }
+
+        if done.wait(timeout: .now() + timeout) == .timedOut
+        {
+          process.terminate()
+          process.waitUntilExit()
+          return nil
+        }
+        return process.terminationStatus
       }
     #else
-      /// renders the batch stage in the app with its own akari engine on the viewport's gpu, reporting each frame once written
-      private nonisolated static func renderHere(_ stagePath: String,
-                                                 output: String,
-                                                 frames: Int,
-                                                 sharing host: Hydra.RenderEngine,
-                                                 written: @escaping @Sendable (Int) -> Void)
+      /// Renders the batch stage in the app with its own Akari engine on the viewport's gpu, reporting each frame once
+      /// it is written.
+      nonisolated static func renderHere(_ stagePath: String,
+                                         output: String,
+                                         frames: Int,
+                                         sharing host: Hydra.RenderEngine,
+                                         written: @escaping @Sendable (Int) -> Void)
       {
         let stage = UsdStage.open(stagePath)
         let engine = Akari.RenderEngine(settings: RenderSettings(quality: .high))
@@ -321,7 +420,7 @@ extension Kraken
         engine.labfx.setStageMetersPerUnit(1)
         engine.adoptColorManagement(of: stage)
 
-        // made on the viewport's frame queue like the material preview, so the two share its gpu
+        // The engine is made on the viewport's frame queue like the material preview, so that the two share its gpu.
         nonisolated(unsafe) var made: Hydra.RenderEngine?
         host.frameQueue.sync
         {
@@ -355,7 +454,7 @@ extension Kraken
       }
     #endif
 
-    /// a stage with each asset alone in view on its own frame, scaled to fit the one camera
+    /// Writes a stage with each asset alone in view on its own frame, scaled to fit the one camera.
     private nonisolated static func writeBatch(_ batch: [LibraryAsset],
                                                to path: String)
     {
@@ -369,13 +468,14 @@ extension Kraken
       let any = Pixar.VtValue()
       let time = Pixar.UsdTimeCode.Default()
 
-      // a three quarter view from a little above, the subject a unit sphere at the origin
+      // Use a three-quarter view from a little above, with the subject as a unit sphere at the origin.
       let camera = UsdGeom.Camera.define(stage, path: root.AppendChild(Tf.Token("Camera")))
       camera.CreateFocalLengthAttr(any, false).set(Float(50))
       camera.CreateHorizontalApertureAttr(any, false).set(Float(24))
       camera.CreateVerticalApertureAttr(any, false).set(Float(24))
       _ = camera.CreateClippingRangeAttr(any, false).Set(Pixar.GfVec2f(0.1, 100), time)
-      let eye = simd_normalize(SIMD3<Double>(0.9, 0.62, 1.25)) * 4.7
+      let distance = 4.7
+      let eye = Akari.Math.unit(SIMD3<Double>(0.9, 0.62, 1.25)) * distance
       _ = UsdGeom.Xformable(camera.GetPrim()).addXformOp(type: .transform, precision: .double)
         .Set(SceneEdit.matrix(Layout.array(look(from: eye, at: .zero))), time)
 
@@ -387,6 +487,19 @@ extension Kraken
       let dome = UsdLux.DomeLight.define(stage, path: root.AppendChild(Tf.Token("Fill")))
       dome.CreateIntensityAttr(any, false).set(Float(0.35))
       dome.CreateColorAttr(any, false).Set(Pixar.GfVec3f(0.32, 0.33, 0.36), time)
+
+      // A soft light on the shaded side brings a dark asset out of the background without a highlight of its own. The
+      // material balls go without it.
+      let side = UsdLux.SphereLight.define(stage, path: root.AppendChild(Tf.Token("Side")))
+      side.CreateRadiusAttr(any, false).set(Float(1))
+      side.CreateSpecularAttr(any, false).set(Float(0.15))
+      _ = UsdGeom.Xformable(side.GetPrim()).addXformOp(type: .translate,
+                                                       precision: .double).Set(Pixar.GfVec3d(-3, 1.8, 4), time)
+      let strength = side.CreateIntensityAttr(any, false)
+      for (i, asset) in batch.enumerated()
+      {
+        _ = strength.Set(Float(asset.kind == .material ? 0 : 36), Pixar.UsdTimeCode(Double(i + 1)))
+      }
 
       for (i, asset) in batch.enumerated()
       {
@@ -405,7 +518,7 @@ extension Kraken
             if asset.prim.isEmpty { references.addReference(assetPath: asset.file) }
             else { references.addReference(assetPath: asset.file, primPath: Sdf.Path(asset.prim)) }
 
-            // a kit asset scanned without its payload is measured here, where its geometry is loaded
+            // A kit asset scanned without its payload is measured here, where its geometry is loaded.
             var sized = asset
             if sized.bounds.count != 6, let measured = SceneEdit.localBounds(stage, model.string, Pixar.UsdTimeCode.Default().GetValue())
             {
@@ -413,11 +526,25 @@ extension Kraken
             }
 
             let center = (sized.lo + sized.hi) / 2
-            let radius = max(simd_length(sized.hi - sized.lo) / 2, 1e-6)
-            var fit = matrix_identity_double4x4
+            var fit = Akari.Math.Double4x4.identity
             fit.columns.3 = SIMD4(-center, 1)
-            let upright = asset.isZUp ? AssetPlace.rotation(x: -.pi / 2) : matrix_identity_double4x4
-            var scale = matrix_identity_double4x4
+            let upright = asset.isZUp ? AssetPlace.rotation(x: -.pi / 2) : Akari.Math.Double4x4.identity
+
+            // The corners of its box, seen from the camera, scale it until the outermost one reaches the edge of the
+            // picture. A corner nearer the camera reaches it sooner.
+            let toView = look(from: eye, at: .zero).inverse * upright
+            let half = (sized.hi - sized.lo) / 2
+            let reach = (0 ..< 8).map
+            { corner -> Double in
+              let side = SIMD4(corner & 1 == 0 ? -half.x : half.x,
+                               corner & 2 == 0 ? -half.y : half.y,
+                               corner & 4 == 0 ? -half.z : half.z,
+                               0)
+              let seen = toView * side
+              return max(abs(seen.x), abs(seen.y)) / 1.03 + seen.z / distance
+            }
+            let radius = max(reach.max() ?? 0, 1e-6)
+            var scale = Akari.Math.Double4x4.identity
             scale.columns.0.x = 1 / radius
             scale.columns.1.y = 1 / radius
             scale.columns.2.z = 1 / radius
@@ -445,20 +572,23 @@ extension Kraken
             }
 
             _ = UsdShade.MaterialBindingAPI.apply(ball.GetPrim()).bind(Pixar.UsdShadeMaterial(stage.GetPrimAtPath(materialPath)))
+          case .showcase:
+            // A showcase ships with its picture and never waits for one.
+            break
         }
       }
 
       _ = stage.GetRootLayer().pointee.Save(false)
     }
 
-    /// a camera transform at `eye` looking at `target`, y up
+    /// Returns a camera transform at `eye` looking at `target`, with y up.
     nonisolated static func look(from eye: SIMD3<Double>,
-                                 at target: SIMD3<Double>) -> simd_double4x4
+                                 at target: SIMD3<Double>) -> Akari.Math.Double4x4
     {
-      let back = simd_normalize(eye - target)
-      let side = simd_normalize(simd_cross(SIMD3(0, 1, 0), back))
-      let up = simd_cross(back, side)
-      return simd_double4x4(columns: (SIMD4(side, 0), SIMD4(up, 0), SIMD4(back, 0), SIMD4(eye, 1)))
+      let back = Akari.Math.unit(eye - target)
+      let side = Akari.Math.unit(Akari.Math.cross(SIMD3(0, 1, 0), back))
+      let up = Akari.Math.cross(back, side)
+      return Akari.Math.Double4x4(columns: (SIMD4(side, 0), SIMD4(up, 0), SIMD4(back, 0), SIMD4(eye, 1)))
     }
   }
 }

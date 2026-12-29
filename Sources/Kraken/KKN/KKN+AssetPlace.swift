@@ -38,24 +38,25 @@
  *  . x x x . o o o . x x x . : : : .    o  x  o    . : : : .
  * ----------------------------------------------------------------- */
 
+import AkariCore
 import CxxStdlib
 import Foundation
 import HdAkari
 import HydraKit
-import simd
 
 extension Kraken
 {
-  /// casts rays against what the scene draws, meshes by triangle and other gprims by bounds, reading each mesh only once a ray reaches it
+  /// Casts rays against what the scene draws. Meshes are hit by triangle and other gprims by their bounds, and each
+  /// mesh is read only once a ray reaches it.
   final class SceneRaycast: @unchecked Sendable
   {
     struct Hit
     {
       var point: SIMD3<Double>
       var normal: SIMD3<Double>
-      /// the gprim hit, empty for the ground plane
+      /// The gprim that was hit, or empty for the ground plane.
       var path: String
-      /// the world bounds of what was hit
+      /// The world bounds of what was hit.
       var lo: SIMD3<Double>
       var hi: SIMD3<Double>
     }
@@ -109,7 +110,8 @@ extension Kraken
       visit(stage.GetPseudoRoot())
     }
 
-    /// the nearest surface along the ray, skipping what's under `excluding`, else the ground plane in front of it
+    /// Returns the nearest surface along the ray, skipping anything under `excluding`, or else the ground plane in
+    /// front of the ray.
     func cast(_ stage: UsdStage,
               _ origin: SIMD3<Double>,
               _ direction: SIMD3<Double>,
@@ -123,8 +125,8 @@ extension Kraken
         if let excluding, SceneEdit.within(target.path, excluding) { continue }
         let a = (target.lo - origin) * inverse
         let b = (target.hi - origin) * inverse
-        let near = simd_min(a, b).max()
-        let far = simd_max(a, b).min()
+        let near = Akari.Math.min(a, b).max()
+        let far = Akari.Math.max(a, b).min()
         if far >= max(near, 0) { candidates.append((max(near, 0), i)) }
       }
 
@@ -148,8 +150,8 @@ extension Kraken
               t < bestT
             {
               bestT = t
-              var n = simd_normalize(simd_cross(soup[i + 1] - soup[i], soup[i + 2] - soup[i]))
-              if simd_dot(n, direction) > 0 { n = -n }
+              var n = Akari.Math.unit(Akari.Math.cross(soup[i + 1] - soup[i], soup[i + 2] - soup[i]))
+              if Akari.Math.dot(n, direction) > 0 { n = -n }
               best = Hit(point: origin + direction * t,
                          normal: n,
                          path: target.path,
@@ -162,10 +164,10 @@ extension Kraken
         }
         else
         {
-          // other gprims are hit on their bounds, the face the ray enters through giving the normal
+          // Other gprims are hit on their bounds, and the face the ray enters through gives the normal.
           let a = (target.lo - origin) * inverse
           let b = (target.hi - origin) * inverse
-          let lows = simd_min(a, b)
+          let lows = Akari.Math.min(a, b)
           let t = lows.max()
           guard t > 0, t < bestT else { continue }
           let axis = lows.x == t ? 0 : lows.y == t ? 1 : 2
@@ -193,7 +195,7 @@ extension Kraken
       return best
     }
 
-    /// the mesh's world space triangles, fanned from each face's first corner
+    /// Returns the mesh's world space triangles, fanned from each face's first corner.
     private func load(_ stage: UsdStage,
                       _ path: String) -> [SIMD3<Double>]
     {
@@ -251,7 +253,7 @@ extension Kraken
       return soup
     }
 
-    /// where a ray meets a triangle, its distance along the ray
+    /// Returns where a ray meets a triangle, as its distance along the ray.
     static func intersect(_ o: SIMD3<Double>,
                           _ d: SIMD3<Double>,
                           _ a: SIMD3<Double>,
@@ -260,87 +262,87 @@ extension Kraken
     {
       let e1 = b - a
       let e2 = c - a
-      let p = simd_cross(d, e2)
-      let det = simd_dot(e1, p)
+      let p = Akari.Math.cross(d, e2)
+      let det = Akari.Math.dot(e1, p)
       guard abs(det) > 1e-14 else { return nil }
       let inv = 1 / det
       let s = o - a
-      let u = simd_dot(s, p) * inv
+      let u = Akari.Math.dot(s, p) * inv
       guard u >= 0, u <= 1 else { return nil }
-      let q = simd_cross(s, e1)
-      let v = simd_dot(d, q) * inv
+      let q = Akari.Math.cross(s, e1)
+      let v = Akari.Math.dot(d, q) * inv
       guard v >= 0, u + v <= 1 else { return nil }
-      let t = simd_dot(e2, q) * inv
+      let t = Akari.Math.dot(e2, q) * inv
       return t > 1e-9 ? t : nil
     }
 
-    /// where a ray meets the plane through the origin facing `normal`, in front of it
+    /// Returns where a ray meets the plane through the origin facing `normal`, in front of the ray.
     static func plane(_ o: SIMD3<Double>,
                       _ d: SIMD3<Double>,
                       _ normal: SIMD3<Double>) -> Double?
     {
-      let denominator = simd_dot(d, normal)
+      let denominator = Akari.Math.dot(d, normal)
       guard abs(denominator) > 1e-9 else { return nil }
-      let t = -simd_dot(o, normal) / denominator
+      let t = -Akari.Math.dot(o, normal) / denominator
       return t > 0 ? t : nil
     }
   }
 
-  /// where a dropped asset goes: how it turns to stand, hang or lie on the surface under the pointer.
+  /// Decides where a dropped asset goes: how it turns to stand, hang or lie on the surface under the pointer.
   enum AssetPlace
   {
-    static func rotation(x angle: Double) -> simd_double4x4
+    static func rotation(x angle: Double) -> Akari.Math.Double4x4
     {
       let c = cos(angle)
       let s = sin(angle)
-      return simd_double4x4(columns: (SIMD4(1, 0, 0, 0), SIMD4(0,
-                                                               c,
-                                                               s,
-                                                               0), SIMD4(0,
-                                                                         -s,
-                                                                         c,
-                                                                         0), SIMD4(0, 0, 0, 1)))
+      return Akari.Math.Double4x4(columns: (SIMD4(1, 0, 0, 0), SIMD4(0,
+                                                                     c,
+                                                                     s,
+                                                                     0), SIMD4(0,
+                                                                               -s,
+                                                                               c,
+                                                                               0), SIMD4(0, 0, 0, 1)))
     }
 
-    static func translation(_ t: SIMD3<Double>) -> simd_double4x4
+    static func translation(_ t: SIMD3<Double>) -> Akari.Math.Double4x4
     {
-      var m = matrix_identity_double4x4
+      var m = Akari.Math.Double4x4.identity
       m.columns.3 = SIMD4(t, 1)
       return m
     }
 
-    /// a rotation taking the columns of `from` onto the columns of `to`, both orthonormal frames
-    static func turn(from: simd_double3x3,
-                     to: simd_double3x3) -> simd_double4x4
+    /// Returns a rotation taking the columns of `from` onto the columns of `to`, which are both orthonormal frames.
+    static func turn(from: Akari.Math.Double3x3,
+                     to: Akari.Math.Double3x3) -> Akari.Math.Double4x4
     {
       let r = to * from.transpose
-      return simd_double4x4(columns: (SIMD4(r.columns.0, 0), SIMD4(r.columns.1, 0), SIMD4(r.columns.2, 0), SIMD4(0, 0, 0, 1)))
+      return Akari.Math.Double4x4(columns: (SIMD4(r.columns.0, 0), SIMD4(r.columns.1, 0), SIMD4(r.columns.2, 0), SIMD4(0, 0, 0, 1)))
     }
 
-    /// the scene's own side, up and front, the way an asset authored for it faces
-    static func frame(zUp: Bool) -> simd_double3x3
+    /// Returns the scene's own side, up and front axes, which is the way an asset authored for the scene faces.
+    static func frame(zUp: Bool) -> Akari.Math.Double3x3
     {
-      zUp ? simd_double3x3(columns: (SIMD3(1, 0, 0), SIMD3(0, 0, 1), SIMD3(0, -1, 0)))
-        : simd_double3x3(columns: (SIMD3(1, 0, 0), SIMD3(0, 1, 0), SIMD3(0, 0, 1)))
+      zUp ? Akari.Math.Double3x3(columns: (SIMD3(1, 0, 0), SIMD3(0, 0, 1), SIMD3(0, -1, 0)))
+        : Akari.Math.Double3x3(columns: (SIMD3(1, 0, 0), SIMD3(0, 1, 0), SIMD3(0, 0, 1)))
     }
 
-    /// the asset turned upright for the scene and scaled to its units, about the asset's own origin
+    /// Returns the asset turned upright for the scene and scaled to its units, about the asset's own origin.
     static func conform(_ asset: LibraryAsset,
                         zUp: Bool,
-                        metersPerUnit: Double) -> simd_double4x4
+                        metersPerUnit: Double) -> Akari.Math.Double4x4
     {
       let s = asset.metersPerUnit / max(metersPerUnit, 1e-12)
-      var scale = matrix_identity_double4x4
+      var scale = Akari.Math.Double4x4.identity
       scale.columns.0.x = s
       scale.columns.1.y = s
       scale.columns.2.z = s
-      let upright = asset.isZUp == zUp ? matrix_identity_double4x4 : rotation(x: zUp ? .pi / 2 : -.pi / 2)
+      let upright = asset.isZUp == zUp ? Akari.Math.Double4x4.identity : rotation(x: zUp ? .pi / 2 : -.pi / 2)
       return scale * upright
     }
 
-    /// the asset's bounds once conformed, in the scene's axes
+    /// Returns the asset's bounds once conformed, in the scene's axes.
     static func bounds(_ asset: LibraryAsset,
-                       _ conformed: simd_double4x4) -> (lo: SIMD3<Double>, hi: SIMD3<Double>)
+                       _ conformed: Akari.Math.Double4x4) -> (lo: SIMD3<Double>, hi: SIMD3<Double>)
     {
       var lo = SIMD3(repeating: Double.infinity)
       var hi = -lo
@@ -350,41 +352,42 @@ extension Kraken
       {
         let corner = SIMD3(i & 1 == 0 ? a.x : b.x, i & 2 == 0 ? a.y : b.y, i & 4 == 0 ? a.z : b.z)
         let p = conformed * SIMD4(corner, 1)
-        lo = simd_min(lo, SIMD3(p.x, p.y, p.z))
-        hi = simd_max(hi, SIMD3(p.x, p.y, p.z))
+        lo = Akari.Math.min(lo, SIMD3(p.x, p.y, p.z))
+        hi = Akari.Math.max(hi, SIMD3(p.x, p.y, p.z))
       }
 
       return (lo, hi)
     }
 
-    /// a unit direction in the ground plane, `toward` flattened, else `fallback`
+    /// Returns a unit direction in the ground plane: `toward` flattened, or else `fallback`.
     static func flat(_ toward: SIMD3<Double>,
                      up: SIMD3<Double>,
                      fallback: SIMD3<Double>) -> SIMD3<Double>
     {
-      let d = toward - up * simd_dot(toward, up)
-      return simd_length(d) > 1e-6 ? simd_normalize(d) : fallback
+      let d = toward - up * Akari.Math.dot(toward, up)
+      return Akari.Math.length(d) > 1e-6 ? Akari.Math.unit(d) : fallback
     }
 
-    /// turns `front` about `up` to the nearest eighth of a turn
+    /// Turns `front` about `up` to the nearest eighth of a turn.
     static func snapped(_ front: SIMD3<Double>,
                         up: SIMD3<Double>,
                         base: SIMD3<Double>) -> SIMD3<Double>
     {
-      let side = simd_cross(up, base)
-      let angle = atan2(simd_dot(front, side), simd_dot(front, base))
+      let side = Akari.Math.cross(up, base)
+      let angle = atan2(Akari.Math.dot(front, side), Akari.Math.dot(front, base))
       let step = Double.pi / 4
       let a = (angle / step).rounded() * step
       return base * cos(a) + side * sin(a)
     }
 
-    /// the world transform for `asset` dropped on `hit`, seen from `eye`, `below` finding the floor under a point
+    /// Returns the world transform for `asset` dropped on `hit` as seen from `eye`. `below` finds the floor under a
+    /// point.
     static func matrix(_ asset: LibraryAsset,
                        hit: SceneRaycast.Hit,
                        eye: SIMD3<Double>,
                        zUp: Bool,
                        metersPerUnit: Double,
-                       below: (SIMD3<Double>) -> SceneRaycast.Hit?) -> simd_double4x4
+                       below: (SIMD3<Double>) -> SceneRaycast.Hit?) -> Akari.Math.Double4x4
     {
       let conformed = conform(asset,
                               zUp: zUp,
@@ -395,9 +398,9 @@ extension Kraken
       let front = canonical.columns.2
       let mid = (box.lo + box.hi) / 2
 
-      // the bottom center, the side the scene's up comes out of turned under
-      let base = mid - up * simd_dot(mid - box.lo, up)
-      let n = simd_normalize(hit.normal)
+      // Find the bottom center, turning under the side that the scene's up axis comes out of.
+      let base = mid - up * Akari.Math.dot(mid - box.lo, up)
+      let n = Akari.Math.unit(hit.normal)
       let facing = flat(eye - hit.point,
                         up: up,
                         fallback: front)
@@ -405,38 +408,39 @@ extension Kraken
       switch asset.placement
       {
         case .wall:
-          // its back on the surface, its front out along the normal and its up as close to the scene's as the wall lets it
-          let back = mid - front * simd_dot(mid - box.lo, front) * (simd_dot(front, box.hi - box.lo) >= 0 ? 1 : -1)
-          var upward = up - n * simd_dot(up, n)
-          upward = simd_length(upward) > 1e-3 ? simd_normalize(upward) : facing
-          let side = simd_cross(upward, n)
-          let turn = turn(from: canonical, to: simd_double3x3(columns: (side, upward, n)))
+          // The asset's back goes on the surface, its front points out along the normal, and its up is as close to the
+          // scene's up as the wall allows.
+          let back = mid - front * Akari.Math.dot(mid - box.lo, front) * (Akari.Math.dot(front, box.hi - box.lo) >= 0 ? 1 : -1)
+          var upward = up - n * Akari.Math.dot(up, n)
+          upward = Akari.Math.length(upward) > 1e-3 ? Akari.Math.unit(upward) : facing
+          let side = Akari.Math.cross(upward, n)
+          let turn = turn(from: canonical, to: Akari.Math.Double3x3(columns: (side, upward, n)))
           return translation(hit.point) * turn * translation(-back) * conformed
         case .surface:
           let ahead = flat(facing,
                            up: n,
-                           fallback: simd_cross(SIMD3(1, 0, 0), n))
-          let side = simd_cross(n, ahead)
-          let turn = turn(from: canonical, to: simd_double3x3(columns: (side, n, ahead)))
+                           fallback: Akari.Math.cross(SIMD3(1, 0, 0), n))
+          let side = Akari.Math.cross(n, ahead)
+          let turn = turn(from: canonical, to: Akari.Math.Double3x3(columns: (side, n, ahead)))
           return translation(hit.point) * turn * translation(-base) * conformed
         case .floor:
           var point = hit.point
           var ahead = snapped(facing,
                               up: up,
                               base: front)
-          if simd_dot(n, up) < 0.6, !hit.path.isEmpty
+          if Akari.Math.dot(n, up) < 0.6, !hit.path.isEmpty
           {
-            // dropped on a wall it backs onto the wall facing out, standing on the floor below
+            // When dropped on a wall, the asset backs onto the wall facing out and stands on the floor below.
             ahead = flat(n,
                          up: up,
                          fallback: facing)
-            let depth = simd_dot(box.hi - box.lo, SIMD3(abs(front.x), abs(front.y), abs(front.z)))
+            let depth = Akari.Math.dot(box.hi - box.lo, SIMD3(abs(front.x), abs(front.y), abs(front.z)))
             point = hit.point + ahead * depth * 0.52
-            if let floor = below(point + up * simd_dot(box.hi - box.lo, up) * 0.01) { point = floor.point }
+            if let floor = below(point + up * Akari.Math.dot(box.hi - box.lo, up) * 0.01) { point = floor.point }
           }
 
-          let side = simd_cross(up, ahead)
-          let turn = turn(from: canonical, to: simd_double3x3(columns: (side, up, ahead)))
+          let side = Akari.Math.cross(up, ahead)
+          let turn = turn(from: canonical, to: Akari.Math.Double3x3(columns: (side, up, ahead)))
           return translation(point) * turn * translation(-base) * conformed
       }
     }
@@ -447,12 +451,12 @@ extension Kraken
 
 extension Kraken.SceneEdit
 {
-  /// `file` as an asset path from the layer `from`, relative when they share a folder above them
+  /// Returns `file` as an asset path from the layer `from`, relative when they share a folder above them.
   nonisolated static func assetPath(_ file: String,
                                     from layer: SdfLayerHandle) -> String
   {
-    // the app folder changes with every install, so the bundled library goes through the search path
-    if let portable = Kraken.StageManager.libraryPath(file) { return portable }
+    // The app folder changes with every install, so the bundled library goes through the search path.
+    if let portable = Kraken.Lib.StageManager.libraryPath(file) { return portable }
     guard !layer.pointee.IsAnonymous() else { return file }
     let home = URL(fileURLWithPath: Kraken.Authoring.identifier(layer)).deletingLastPathComponent().standardizedFileURL.pathComponents
     let target = URL(fileURLWithPath: file).standardizedFileURL.pathComponents
@@ -462,17 +466,17 @@ extension Kraken.SceneEdit
       shared += 1
     }
 
-    // only the root in common, an absolute path reads better
+    // When only the root is in common, an absolute path reads better.
     guard shared > 1 else { return file }
     let ups = home.count - shared
     let rest = target[shared...].joined(separator: "/")
     return ups == 0 ? "./" + rest : String(repeating: "../", count: ups) + rest
   }
 
-  /// a new prim in the department layer referencing `asset`, placed at `world`, giving its path
+  /// Makes a new prim in the department layer that references `asset`, places it at `world`, and returns its path.
   nonisolated static func placeAsset(_ stage: UsdStage,
                                      _ asset: Kraken.LibraryAsset,
-                                     world: simd_double4x4) -> String
+                                     world: Akari.Math.Double4x4) -> String
   {
     let home = stage.GetDefaultPrim()
     let nested = home.isValid
@@ -484,7 +488,7 @@ extension Kraken.SceneEdit
 
     return Kraken.Authoring.inDepartment(stage, for: path)
     { () -> String in
-      // typeless, so the asset's own root type comes through the reference
+      // The prim is typeless, so the asset's own root type comes through the reference.
       let prim = stage.DefinePrim(path, Tf.Token())
       var references = prim.getReferences()
       let file = assetPath(asset.file, from: Kraken.Authoring.department(stage))
@@ -501,7 +505,7 @@ extension Kraken.SceneEdit
         local = Kraken.Layout.matrix(rows(cache.GetLocalToWorldTransform(home))).inverse * world
       }
 
-      // the placement replaces whatever transform the asset's root carries
+      // The placement replaces whatever transform the asset's root carries.
       let xformable = Pixar.UsdGeomXformable(prim)
       _ = xformable.ClearXformOpOrder()
       _ = xformable.addXformOp(type: .transform,
@@ -510,39 +514,36 @@ extension Kraken.SceneEdit
     }
   }
 
-  /// a prim's bounds in its own space, min then max, nil when it draws nothing
+  /// Returns a prim's bounds in its own space, min followed by max, or nil when it draws nothing.
   nonisolated static func localBounds(_ stage: UsdStage,
                                       _ path: String,
                                       _ time: Double) -> [Double]?
   {
     guard let prim = prim(stage, path) else { return nil }
-    var cache = bboxCache(Pixar.UsdTimeCode(time))
-    let range = cache.ComputeUntransformedBound(prim).ComputeAlignedRange()
-    guard !range.IsEmpty() else { return nil }
-    #if compiler(>=6.4) && canImport(Usd)
-      return numbers(range.GetMinConsuming()) + numbers(range.GetMaxConsuming())
-    #else
-      return numbers(range.GetMin()) + numbers(range.GetMax())
-    #endif
+
+    let time = Pixar.UsdTimeCode(time)
+    var cache = bboxCache(time)
+    return drawnBounds(prim, &cache, time)
   }
 
-  /// moves a placed asset to `world`
+  /// Moves a placed asset to `world`.
   nonisolated static func movePlaced(_ stage: UsdStage,
                                      _ path: String,
-                                     world: simd_double4x4,
+                                     world: Akari.Math.Double4x4,
                                      _ time: Double)
   {
     guard let placed = transform(stage, path, time) else { return }
     setTransform(stage, path, Kraken.Layout.array(Kraken.Layout.matrix(placed.parent).inverse * world))
   }
 
-  /// letters and digits only, lowercased, so `Painted Teal` matches `PaintedTeal`
+  /// Keeps only letters and digits, lowercased, so that `Painted Teal` matches `PaintedTeal`.
   nonisolated static func lookKey(_ name: String) -> String
   {
     String(name.lowercased().filter { $0.isLetter || $0.isNumber })
   }
 
-  /// the material for `asset` in the scene, a prim in the looks scope referencing it, made when not there yet
+  /// Returns the material for `asset` in the scene, which is a prim in the looks scope referencing it. The prim is made
+  /// when it isn't there yet.
   nonisolated static func referenceMaterial(_ stage: UsdStage,
                                             _ asset: Kraken.LibraryAsset) -> String
   {
@@ -564,7 +565,8 @@ extension Kraken.SceneEdit
     }
   }
 
-  /// removes the bindings a drop authored at and below `path` from the department layer so variants can switch the look again
+  /// Removes the bindings a drop authored at and below `path` from the department layer, so that variants can switch
+  /// the look again.
   nonisolated static func clearBindings(_ stage: UsdStage,
                                         under path: String)
   {
@@ -579,12 +581,13 @@ extension Kraken.SceneEdit
         Kraken.Authoring.inDepartment(stage, for: prim.GetPath()) { _ = bound.RemoveProperty(name) }
       }
 
-      // what's inside an instance belongs to its prototype, the instance itself is the only place a drop binds
+      // What is inside an instance belongs to its prototype, so the instance itself is the only place a drop binds.
       if !prim.isInstance { prims += Kraken.OutlinerScan.children(prim).filter { !$0.IsInstanceProxy() } }
     }
   }
 
-  /// puts a dropped material on what it hit, the matching shading variant if there is one, else the material bound over the prim or its instance
+  /// Puts a dropped material on what it hit. It selects the matching shading variant if there is one, or else binds the
+  /// material over the prim or its instance.
   nonisolated static func applyMaterial(_ stage: UsdStage,
                                         _ asset: Kraken.LibraryAsset,
                                         to hitPath: String) -> String
@@ -610,13 +613,14 @@ extension Kraken.SceneEdit
     let materialPath = referenceMaterial(stage, asset)
     let material = Pixar.UsdShadeMaterial(stage.GetPrimAtPath(Sdf.Path(materialPath)))
 
-    // a part of an instance can't take its own binding, so the instance a drop customizes stops being one and the part takes it
+    // A part of an instance can't take its own binding, so the instance that a drop customizes stops being an instance
+    // and the part takes the binding.
     let instance = hit(for: hitPath, stage)
     if instance != hitPath, let root = prim(stage, instance)
     {
       setInstanceable(stage, instance, false)
 
-      // a binding an earlier drop put over the whole instance would still win over the part's own
+      // A binding that an earlier drop put over the whole instance would still win over the part's own binding.
       var bound = root
       Kraken.Authoring.inDepartment(stage,
                                     for: root.GetPath()) { _ = bound.RemoveProperty(Tf.Token("material:binding")) }
@@ -637,28 +641,29 @@ extension Kraken.SceneEdit
 
 extension Kraken
 {
-  /// one asset dragged into the viewport, a model follows the surface and a material shows what it lands on, the drop is one undo step
+  /// One asset dragged into the viewport. A model follows the surface, a material shows what it lands on, and the drop
+  /// is one undo step.
   @MainActor
   final class AssetDrop
   {
-    /// what the frame queue keeps between a drag's casts
+    /// What the frame queue keeps between a drag's casts.
     private final class Shared: @unchecked Sendable
     {
       var raycast: SceneRaycast?
       var path: String?
       var start = 0
-      /// the asset's bounds measured once placed, for an asset that didn't author its extents
+      /// The asset's bounds measured once it is placed, for an asset that didn't author its extents.
       var bounds: [Double]?
     }
 
     var asset: LibraryAsset?
-    /// what the drop is about to do, shown by the pointer
+    /// What the drop is about to do, shown by the pointer.
     var caption = ""
     var point = CGPoint.zero
     var hit: SceneRaycast.Hit?
-    var placed: simd_double4x4?
+    var placed: Akari.Math.Double4x4?
     var finished = false
-    /// the pointer was let go, waiting on the asset when a dropped file is still being read
+    /// Whether the pointer was let go. The drop waits on the asset when a dropped file is still being read.
     private(set) var released = false
 
     private let layout: Layout
@@ -675,7 +680,7 @@ extension Kraken
       caption = asset.map(\.name) ?? "Reading…"
     }
 
-    /// starts once the asset is known, a step for undo and the scene snapshot for the casts
+    /// Starts once the asset is known, opening a step for undo and taking the scene snapshot for the casts.
     func begin()
     {
       guard let asset, !began, !finished else { return }
@@ -693,7 +698,7 @@ extension Kraken
       if let view { move(to: point, in: view) }
     }
 
-    /// follows the pointer, at `point` in the viewport's top down coordinates
+    /// Follows the pointer, at `point` in the viewport's top-down coordinates.
     func move(to point: CGPoint,
               in view: LayoutView)
     {
@@ -713,7 +718,7 @@ extension Kraken
                                ray.origin,
                                ray.direction,
                                excluding: shared.path)
-        var world: simd_double4x4?
+        var world: Akari.Math.Double4x4?
         var created: String?
         var sized = asset
         if sized.bounds.count != 6, let measured = shared.bounds { sized.bounds = measured }
@@ -721,7 +726,7 @@ extension Kraken
         {
           if shared.path == nil, sized.bounds.count != 6
           {
-            // a kit asset keeps its geometry in a payload, so its size is known once it's in the scene
+            // A kit asset keeps its geometry in a payload, so its size is known only once it is in the scene.
             let path = SceneEdit.placeAsset(stage, asset, world: AssetPlace.translation(hit.point))
             shared.path = path
             created = path
@@ -776,14 +781,14 @@ extension Kraken
       return "\(asset.name) on \(on)"
     }
 
-    /// the pointer let go over the viewport, the drop lands now or once its asset is read
+    /// The pointer was let go over the viewport, so the drop lands now or once its asset is read.
     func release()
     {
       released = true
       if began { drop() }
     }
 
-    /// lands the asset where it is now
+    /// Lands the asset where it is now.
     func drop()
     {
       guard let asset, began, !finished
@@ -835,22 +840,25 @@ extension Kraken
               layout.inspector.reload()
             }
           }
+        case .showcase:
+          layout.use(asset)
       }
 
       view?.invalidate()
     }
 
-    /// takes back everything the drag did, the drag left the viewport or was let go of nowhere
+    /// Takes back everything the drag did, when the drag left the viewport or was let go over nothing.
     func cancel()
     {
-      // a drop that already landed stays, the next drag cancels whatever drop came before it
+      // A drop that already landed stays. The next drag cancels whatever drop came before it.
       guard !finished else { return }
       let wasBegun = began && asset?.kind == .model
       finished = true
       view?.invalidate()
       guard wasBegun else { return }
 
-      // the drag started its own action, so cancelling that action reverts what it placed and leaves nothing in the history
+      // The drag started its own action, so cancelling that action reverts what it placed and leaves nothing in the
+      // history.
       let layout = layout
       let shared = shared
       layout.cancelAction()
@@ -867,15 +875,24 @@ extension Kraken
 
 extension Kraken.Layout
 {
-  /// a tap on a library asset, standing it in the viewer's studio in view mode and adding it to the scene otherwise
+  /// Handles a tap on a library asset. In view mode it stands the asset in the viewer's studio, and otherwise it adds
+  /// the asset to the scene.
   func tap(_ asset: Kraken.LibraryAsset)
   {
     if viewsAssets, asset.kind == .model { viewer.show(asset) } else { use(asset) }
   }
 
-  /// places a library asset under the middle of the viewport, or puts a material on the active object, for a tap or double click
+  /// Places a library asset under the middle of the viewport, or puts a material on the active object, for a tap or
+  /// double click. A showcase opens in place of the scene.
   func use(_ asset: Kraken.LibraryAsset)
   {
+    if asset.kind == .showcase
+    {
+      replaceStage(with: URL(fileURLWithPath: asset.file),
+                   asking: true)
+      return
+    }
+
     guard let view = viewport else { return }
     if asset.kind == .material
     {
