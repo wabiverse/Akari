@@ -43,16 +43,15 @@ import AkariRender
 import CxxStdlib
 import Foundation
 import HydraKit
-import simd
 import VoxSplat
 
 extension Kraken
 {
-  /// reading and writing a sculpt as usd prims in its own binary layer beside the scene, the whole sculpt kept there
+  /// Reads and writes a sculpt as usd prims in its own binary layer beside the scene, which keeps the whole sculpt.
   enum SculptUSD
   {
     nonisolated static let voxelName = Tf.Token("akari:sculpt:voxelSize")
-    /// where older scenes pointed at a volume file beside them, read but never written
+    /// Where older scenes pointed at a volume file beside them. It is read but never written.
     nonisolated static let volumeName = Tf.Token("akari:sculpt:volume")
     nonisolated static let baseName = Tf.Token("akari:sculpt:base")
     nonisolated static let glossName = Tf.Token("akari:gloss")
@@ -62,29 +61,29 @@ extension Kraken
     nonisolated static let strokesName = Tf.Token("Strokes")
     nonisolated static let pencilName = Tf.Token("Pencil")
 
-    /// everything a write puts on the stage, made off the main thread
+    /// Everything a write puts on the stage, made off the main thread.
     struct Payload
     {
       var path: String?
       var voxel: Float
       var base: SIMD4<UInt8>
-      /// the scene the sculpt's own layer goes beside, nil while the scene has never been saved
+      /// The scene that the sculpt's own layer goes beside, or nil while the scene has never been saved.
       var scene: URL?
       var reference: String?
       var points: [SIMD3<Float>] = []
       var normals: [SIMD3<Float>] = []
       var colors: [SIMD3<Float>] = []
       var gloss: [Float] = []
-      /// the mask one per point, empty when nothing is masked
+      /// The mask, one per point, or empty when nothing is masked.
       var mask: [Float] = []
       var indices: [Int32] = []
       var splats: SculptSplats?
       var pencil: [SculptPencilStroke] = []
-      /// what the surface hashes to, the name its volume is cached under
+      /// What the surface hashes to, which is the name its volume is cached under.
       var key = ""
     }
 
-    /// a surface color byte as the linear value usd keeps colors in
+    /// Returns a surface color byte as the linear value that usd keeps colors in.
     nonisolated static func linear(_ byte: UInt8) -> Float
     {
       let c = Float(byte) / 255
@@ -105,7 +104,7 @@ extension Kraken
             c.z <= 0.0031308 ? c.z * 12.92 : 1.055 * pow(c.z, 1 / 2.4) - 0.055)
     }
 
-    /// builds the payload, the welded surface and the splats laid over it
+    /// Builds the payload: the welded surface and the splats laid over it.
     nonisolated static func payload(chunks: [SculptChunk],
                                     pencil: [SculptPencilStroke],
                                     frozen: SculptVolume.Frozen,
@@ -120,7 +119,8 @@ extension Kraken
                         base: frozen.base,
                         scene: scene)
 
-      // the scene gets the surface thinned where it is flat and one paint, the painterly strokes still sit on every point
+      // The scene gets the surface thinned where it is flat and has one paint color, while the painterly strokes still
+      // sit on every point.
       let dense = SculptSimplify.Surface(points: mesh.points,
                                          normals: mesh.normals,
                                          colors: mesh.colors,
@@ -153,7 +153,7 @@ extension Kraken
       return out
     }
 
-    /// the points one after another as plain floats, the way usd lays them out
+    /// Returns the points one after another as plain floats, the way usd lays them out.
     nonisolated static func flat(_ points: [SIMD3<Float>]) -> [Float]
     {
       var out: [Float] = []
@@ -165,7 +165,7 @@ extension Kraken
       return out
     }
 
-    /// the mask at each point from the grid point nearest it, empty when the volume has none
+    /// Returns the mask at each point from the grid point nearest it, or an empty array when the volume has none.
     nonisolated static func mask(at points: [SIMD3<Float>],
                                  _ frozen: SculptVolume.Frozen) -> [Float]
     {
@@ -185,7 +185,8 @@ extension Kraken
       }
     }
 
-    /// the sculpt's own layer beside the scene, made and sublayered the first time, nil for a scene never saved
+    /// Returns the sculpt's own layer beside the scene, made and sublayered the first time, or nil for a scene that was
+    /// never saved.
     private nonisolated static func layer(_ stage: UsdStage,
                                           scene: URL,
                                           name: String) -> SdfLayerHandle?
@@ -202,12 +203,13 @@ extension Kraken
 
       if let found = inStack() { return found }
 
-      // a new layer named usd is written binary, the scene keeps it as a sublayer so it reads as part of the scene
+      // A new layer named usd is written as binary, and the scene keeps it as a sublayer so it reads as part of the
+      // scene.
       let made = FileManager.default.fileExists(atPath: url.path)
         ? Pixar.SdfLayer.FindOrOpen(std.string(url.path), Pixar.SdfLayer.FileFormatArguments())
         : Pixar.SdfLayer.CreateNew(std.string(url.path), Pixar.SdfLayer.FileFormatArguments())
 
-      // a scene opened from somewhere the app can only read keeps its sculpt in the scene's own layers
+      // A scene opened from somewhere the app can only read keeps its sculpt in the scene's own layers.
       guard Pixar.HdAkariIsLayer(made) else { return nil }
       _ = made.pointee.Save(false)
       layers.append(made)
@@ -217,7 +219,8 @@ extension Kraken
 
     private nonisolated(unsafe) static var layers: [Pixar.SdfLayerRefPtr] = []
 
-    /// moves what the scene's other layers hold of the sculpt into its own layer, so none of it stays behind as text
+    /// Moves whatever the scene's other layers hold of the sculpt into its own layer, so none of it stays behind as
+    /// text.
     private nonisolated static func gather(_ stage: UsdStage,
                                            _ path: Pixar.SdfPath,
                                            into layer: SdfLayerHandle)
@@ -243,7 +246,7 @@ extension Kraken
       }
     }
 
-    /// what a mesh holds of its surface, the part a sculpt on it rewrites
+    /// What a mesh holds of its surface, which is the part a sculpt on it rewrites.
     private nonisolated static let surfaceProperties = [
       "points",
       "faceVertexCounts",
@@ -260,7 +263,8 @@ extension Kraken
       "akari:sharpEdges",
     ]
 
-    /// moves a mesh's surface out of the scene's other layers into `layer`, leaving its definition and placement in place
+    /// Moves a mesh's surface out of the scene's other layers into `layer`, leaving its definition and placement where
+    /// they are.
     private nonisolated static func gatherSurface(_ stage: UsdStage,
                                                   _ path: Pixar.SdfPath,
                                                   into layer: SdfLayerHandle)
@@ -289,7 +293,7 @@ extension Kraken
         let held = names.map { Tf.Token($0) }.filter { handle.pointee.HasSpec(path.AppendProperty($0)) }
         guard !held.isEmpty else { continue }
 
-        // the strongest layer goes first, so what the stage showed is what lands in the sculpt's layer
+        // The strongest layer goes first, so what the stage showed is what lands in the sculpt's layer.
         for name in held where !layer.pointee.HasSpec(path.AppendProperty(name))
         {
           _ = Pixar.SdfCreatePrimInLayer(layer, path)
@@ -311,7 +315,7 @@ extension Kraken
       }
     }
 
-    /// an image path as the sculpt keeps it, beside the scene when it lives in the scene's folder
+    /// Returns an image path as the sculpt keeps it, relative to the scene when it lives in the scene's folder.
     private nonisolated static func asset(_ path: String,
                                           scene: URL?) -> String
     {
@@ -321,7 +325,8 @@ extension Kraken
       return file.hasPrefix(folder) ? "./" + file.dropFirst(folder.count) : path
     }
 
-    /// puts the payload in the sculpt's own layer, or the department layer for an unsaved scene, and returns the sculpt's path
+    /// Puts the payload in the sculpt's own layer, or in the department layer for an unsaved scene, and returns the
+    /// sculpt's path.
     nonisolated static func author(_ stage: UsdStage,
                                    _ payload: Payload) -> String
     {
@@ -339,7 +344,8 @@ extension Kraken
         path = SceneEdit.uniqueChild(stage, parent, "Sculpt")
       }
 
-      // a mesh sculpted in place carries the sculpt on itself, a sculpt of its own is an xform holding its surface
+      // A mesh sculpted in place carries the sculpt on itself, while a sculpt of its own is an xform holding its
+      // surface.
       let onMesh = stage.GetPrimAtPath(path).isValid && stage.GetPrimAtPath(path).isA(.mesh)
       let surface = onMesh ? path : path.AppendChild(surfaceName)
 
@@ -353,24 +359,24 @@ extension Kraken
         {
           root = UsdGeom.Xform.define(stage, path: path).GetPrim()
 
-          // the sculpt is y up in meters, the stage may be z up in other units
+          // The sculpt is y up in meters, while the stage may be z up in other units.
           let unit = Double(SceneEdit.units(stage))
-          var m = simd_double4x4(diagonal: SIMD4(unit,
-                                                 unit,
-                                                 unit,
-                                                 1))
+          var m = Akari.Math.Double4x4(diagonal: SIMD4(unit,
+                                                       unit,
+                                                       unit,
+                                                       1))
           if !SceneEdit.yUp(stage)
           {
-            m = simd_double4x4(columns: (SIMD4(unit,
-                                               0,
-                                               0,
-                                               0), SIMD4(0,
-                                                         0,
-                                                         unit,
-                                                         0), SIMD4(0,
-                                                                   -unit,
-                                                                   0,
-                                                                   0), SIMD4(0, 0, 0, 1)))
+            m = Akari.Math.Double4x4(columns: (SIMD4(unit,
+                                                     0,
+                                                     0,
+                                                     0), SIMD4(0,
+                                                               0,
+                                                               unit,
+                                                               0), SIMD4(0,
+                                                                         -unit,
+                                                                         0,
+                                                                         0), SIMD4(0, 0, 0, 1)))
           }
 
           let op = UsdGeom.Xformable(root).addXformOp(type: .transform, precision: .double)
@@ -384,7 +390,7 @@ extension Kraken
           attribute.set(payload.voxel)
         }
 
-        // the volume lives in the caches folder now, found by what the surface hashes to
+        // The volume lives in the caches folder now, found by what the surface hashes to.
         if root.attribute(named: volumeName) != nil { _ = root.RemoveProperty(volumeName) }
 
         let base = payload.base
@@ -415,7 +421,7 @@ extension Kraken
                       time: time,
                       any: any)
 
-        // a mesh keeps the material it already wears, the paint only gets one of its own when it has none
+        // A mesh keeps the material it already wears, and the paint only gets a material of its own when it has none.
         let own = stage.GetPrimAtPath(path.AppendChild(Tf.Token("Material"))).isValid
         let worn = Pixar.UsdShadeMaterialBindingAPI(root).ComputeBoundMaterial(.allPurpose, nil, true).GetPrim().isValid
         if !onMesh
@@ -462,7 +468,7 @@ extension Kraken
         return Kraken.Authoring.inDepartment(stage, for: path, write)
       }
 
-      // a mesh stays defined and placed where it was, only its surface moves into the sculpt's layer
+      // A mesh stays defined and placed where it was, and only its surface moves into the sculpt's layer.
       if onMesh { gatherSurface(stage, path, into: layer) } else { gather(stage, path, into: layer) }
       let previous = Kraken.Authoring.editTarget(stage)
       Pixar.HdAkariJournalWatch(layer)
@@ -479,7 +485,15 @@ extension Kraken
                                                   any: Pixar.VtValue)
     {
       let mesh = UsdGeom.Mesh.define(stage, path: path)
+      let skin = replacing ? Skin.read(mesh.GetPrim(), time) : nil
       if replacing { forget(mesh.GetPrim()) }
+      defer
+      {
+        skin?.spread(over: payload.points,
+                     on: mesh.GetPrim(),
+                     time)
+      }
+
       let points = SceneEdit.vec3fArray(payload.points)
       _ = mesh.GetPointsAttr().Set(points, time)
       _ = mesh.GetFaceVertexCountsAttr().Set(SceneEdit.intArray([Int32](repeating: 3,
@@ -516,7 +530,7 @@ extension Kraken
       }
     }
 
-    /// what a mesh held about its old faces, blocked so none of it is read against the sculpted surface
+    /// Blocks what a mesh held about its old faces, so none of it is read against the sculpted surface.
     private nonisolated static func forget(_ prim: UsdPrim)
     {
       let primvars = Pixar.UsdGeomPrimvarsAPI(prim)
@@ -545,7 +559,7 @@ extension Kraken
         if let attribute = prim.attribute(named: Tf.Token(name)) { attribute.Block() }
       }
 
-      // face sets name faces that are gone
+      // Face sets name faces that are gone.
       var children = prim.GetAllChildren()
       while let child = children.next()
       {
@@ -554,7 +568,8 @@ extension Kraken
       }
     }
 
-    /// a pxrsurface reading the paint through a primvar, with its preview surface beside it, made once and kept in the sculpt
+    /// Makes a pxrsurface that reads the paint through a primvar, with its preview surface beside it, made once and
+    /// kept in the sculpt.
     private nonisolated static func authorMaterial(_ stage: UsdStage,
                                                    root: Pixar.SdfPath,
                                                    surface: Pixar.SdfPath,
@@ -614,7 +629,7 @@ extension Kraken
         _ = UsdShade.MaterialBindingAPI.apply(stage.GetPrimAtPath(surface)).bind(material)
       }
 
-      // gloss painted on the surface sets how rough the material reads overall
+      // Gloss painted on the surface sets how rough the material reads overall.
       let shader = stage.GetPrimAtPath(path.AppendChild(Tf.Token("PxrSurface")))
       guard shader.isValid else { return }
       var surface = Pixar.UsdShadeShader(shader)
@@ -660,7 +675,7 @@ extension Kraken
 
     // MARK: reading
 
-    /// what a scene keeps of a sculpt, voxel size, base paint, painted surface and pencil strokes
+    /// What a scene keeps of a sculpt: the voxel size, base paint, painted surface and pencil strokes.
     struct Found
     {
       var path: String
@@ -669,14 +684,21 @@ extension Kraken
       var volume: URL?
       var reference: URL?
       var surface: SceneEdit.Mesh
-      /// normals, linear paint, gloss and mask one per point as plain floats, empty when the surface has none
+      /// Normals, linear paint, gloss and mask, one per point as plain floats, or empty when the surface has none.
       var normals: [Float] = []
       var colors: [Float] = []
       var gloss: [Float] = []
       var mask: [Float] = []
       var pencil: [SculptPencilStroke]
 
-      /// what the surface hashes to, matching the key it was cached under when written
+      /// Whether the surface can still be the one a sculpt left, which is all triangles. A mesh that was remeshed or
+      /// written anew since then has to be turned into clay again.
+      var isAsSculpted: Bool
+      {
+        surface.counts.allSatisfy { $0 == 3 }
+      }
+
+      /// What the surface hashes to, matching the key it was cached under when written.
       var key: String
       {
         SculptCache.key(points: surface.points,
@@ -686,7 +708,7 @@ extension Kraken
                         mask: mask)
       }
 
-      /// the surface ready to rebuild a volume from, nil unless it is all triangles
+      /// The surface, ready to rebuild a volume from, or nil unless it is all triangles.
       var triangles: SculptSurface?
       {
         guard surface.valid, !surface.counts.isEmpty, surface.counts.allSatisfy({ $0 == 3 }) else { return nil }
@@ -709,17 +731,17 @@ extension Kraken
           out.colors = (0 ..< count).map
           { i in
             let c = SculptUSD.display(SIMD3(colors[i * 3], colors[i * 3 + 1], colors[i * 3 + 2]))
-            let rgb = SIMD3<UInt8>(simd_clamp(c * 255, SIMD3(repeating: 0), SIMD3(repeating: 255)).rounded(.toNearestOrAwayFromZero))
-            let g = glossy ? UInt8(simd_clamp(gloss[i] * 255, 0, 255).rounded()) : (base?.w ?? 40)
+            let rgb = SIMD3<UInt8>(Akari.Math.clamp(c * 255, SIMD3(repeating: 0), SIMD3(repeating: 255)).rounded(.toNearestOrAwayFromZero))
+            let g = glossy ? UInt8(Akari.Math.clamp(gloss[i] * 255, 0, 255).rounded()) : (base?.w ?? 40)
             return SIMD4(rgb, g)
           }
         }
-        if mask.count == count { out.mask = mask.map { UInt8(simd_clamp($0 * 255, 0, 255).rounded()) } }
+        if mask.count == count { out.mask = mask.map { UInt8(Akari.Math.clamp($0 * 255, 0, 255).rounded()) } }
         return out
       }
     }
 
-    /// whether the prim at path, or the one above it, is a sculpt
+    /// Returns whether the prim at path, or the one above it, is a sculpt.
     nonisolated static func sculptPath(_ stage: UsdStage,
                                        _ path: String) -> String?
     {
@@ -734,9 +756,21 @@ extension Kraken
       return nil
     }
 
-    /// what sculpting opens with nothing selected, the default prim if it has geometry, else the biggest surface under it or on the stage
+    /// Returns what sculpting opens with nothing selected: the default prim if it has geometry, otherwise the biggest
+    /// surface under it or on the stage.
     nonisolated static func defaultTarget(_ stage: UsdStage,
                                           _ time: Double) -> String?
+    {
+      let home = stage.GetDefaultPrim()
+      if home.isValid, let target = target(home, time) { return target }
+
+      return target(stage.GetPseudoRoot(), time)
+    }
+
+    /// Returns what sculpting opens for a prim: the prim itself if it has a surface, otherwise the biggest surface
+    /// under it, such as the largest piece of a character.
+    nonisolated static func target(_ root: UsdPrim,
+                                   _ time: Double) -> String?
     {
       let t = Pixar.UsdTimeCode(time)
       var boxes = SceneEdit.bboxCache(t)
@@ -759,42 +793,31 @@ extension Kraken
           let lo = SceneEdit.numbers(range.GetMin())
           let hi = SceneEdit.numbers(range.GetMax())
         #endif
-        return simd_length(SIMD3(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]))
+        return Akari.Math.length(SIMD3(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]))
       }
 
-      /// a sculpt prim counts once, its surface mesh below it is part of it
-      func biggest(under root: UsdPrim) -> String?
+      // A sculpt prim counts once, since the surface mesh below it is part of it.
+      var best: (path: String, size: Double)?
+      func visit(_ prim: UsdPrim)
       {
-        var best: (path: String, size: Double)?
-        func visit(_ prim: UsdPrim)
+        for child in SceneEdit.children(prim) where !child.IsInstanceProxy()
         {
-          for child in SceneEdit.children(prim) where !child.IsInstanceProxy()
+          if SceneEdit.invisible(child, t) { continue }
+          guard sculptable(child)
+          else
           {
-            if SceneEdit.invisible(child, t) { continue }
-            guard sculptable(child)
-            else
-            {
-              visit(child)
-              continue
-            }
-
-            let s = size(child)
-            if best == nil || s > best!.size { best = (child.GetPath().string, s) }
+            visit(child)
+            continue
           }
+
+          let s = size(child)
+          if best == nil || s > best!.size { best = (child.GetPath().string, s) }
         }
-
-        visit(root)
-        return best?.path
       }
 
-      let home = stage.GetDefaultPrim()
-      if home.isValid
-      {
-        if sculptable(home) { return home.GetPath().string }
-        if let inside = biggest(under: home) { return inside }
-      }
-
-      return biggest(under: stage.GetPseudoRoot())
+      if sculptable(root) { return root.GetPath().string }
+      visit(root)
+      return best?.path
     }
 
     nonisolated static func read(_ stage: UsdStage,
@@ -840,7 +863,7 @@ extension Kraken
       let surfacePath = root.isA(.mesh) ? root.GetPath() : root.GetPath().AppendChild(surfaceName)
       let surface = SceneEdit.mesh(stage, surfacePath.string, time.GetValue())
 
-      // what is painted on the surface, read back exactly as it was written
+      // What is painted on the surface, read back exactly as it was written.
       var normals: [Float] = []
       var colors: [Float] = []
       var gloss: [Float] = []
@@ -955,7 +978,7 @@ extension Kraken
                    pencil: pencil)
     }
 
-    /// a mesh in the sculpt's space as flat triangles, from a prim anywhere in the scene
+    /// Returns a mesh in the sculpt's space as flat triangles, from a prim anywhere in the scene.
     nonisolated static func triangles(_ stage: UsdStage,
                                       mesh path: String,
                                       into sculpt: String?)
@@ -968,8 +991,8 @@ extension Kraken
       var cache = Pixar.UsdGeomXformCache(time)
       let world = Kraken.Layout.matrix(SceneEdit.rows(cache.GetLocalToWorldTransform(stage.GetPrimAtPath(Sdf.Path(path)))))
 
-      // into the sculpt's frame, or the frame a new sculpt would get
-      var frame: simd_double4x4
+      // Transforms into the sculpt's frame, or the frame a new sculpt would get.
+      var frame: Akari.Math.Double4x4
       if let sculpt, case let root = stage.GetPrimAtPath(Sdf.Path(sculpt)), root.isValid
       {
         frame = Kraken.Layout.matrix(SceneEdit.rows(cache.GetLocalToWorldTransform(root)))
@@ -978,20 +1001,20 @@ extension Kraken
       {
         let unit = Double(SceneEdit.units(stage))
         frame = SceneEdit.yUp(stage)
-          ? simd_double4x4(diagonal: SIMD4(unit,
-                                           unit,
-                                           unit,
-                                           1))
-          : simd_double4x4(columns: (SIMD4(unit,
-                                           0,
-                                           0,
-                                           0), SIMD4(0,
-                                                     0,
-                                                     unit,
-                                                     0), SIMD4(0,
-                                                               -unit,
-                                                               0,
-                                                               0), SIMD4(0, 0, 0, 1)))
+          ? Akari.Math.Double4x4(diagonal: SIMD4(unit,
+                                                 unit,
+                                                 unit,
+                                                 1))
+          : Akari.Math.Double4x4(columns: (SIMD4(unit,
+                                                 0,
+                                                 0,
+                                                 0), SIMD4(0,
+                                                           0,
+                                                           unit,
+                                                           0), SIMD4(0,
+                                                                     -unit,
+                                                                     0,
+                                                                     0), SIMD4(0, 0, 0, 1)))
       }
 
       let toSculpt = frame.inverse * world
@@ -1033,7 +1056,8 @@ extension Kraken
       return (points, tris)
     }
 
-    /// a plain mesh as clay in its own space, triangles split for voxelizing and one flat color, nil when it isn't a mesh
+    /// Returns a plain mesh as clay in its own space, with triangles split for voxelizing and one flat color, or nil
+    /// when it isn't a mesh.
     nonisolated static func clay(_ stage: UsdStage,
                                  mesh path: String)
       -> (surface: SculptSurface, base: SIMD4<UInt8>?, counts: (vertices: Int, faces: Int))?
@@ -1057,25 +1081,26 @@ extension Kraken
          let c: UnsafePointer<Pixar.GfVec3f> = Overlay.cdata(colors)
       {
         let rgb = UnsafeRawPointer(c).assumingMemoryBound(to: Float.self)
-        let shown = simd_clamp(display(SIMD3(rgb[0], rgb[1], rgb[2])) * 255, SIMD3(repeating: 0), SIMD3(repeating: 255))
+        let shown = Akari.Math.clamp(display(SIMD3(rgb[0], rgb[1], rgb[2])) * 255, SIMD3(repeating: 0), SIMD3(repeating: 255))
         base = SIMD4(SIMD3<UInt8>(shown.rounded(.toNearestOrAwayFromZero)), 40)
       }
 
       return (surface, base, (mesh.points.count, faces))
     }
 
-    /// how big a sculpt's space is, half its widest side, so a detail level means the same on a pebble and a house
+    /// Returns how big a sculpt's space is, which is half its widest side, so a detail level means the same on a pebble
+    /// and a house.
     nonisolated static func unit(of points: [SIMD3<Float>]) -> Float
     {
       guard var lo = points.first else { return 1 }
       var hi = lo
       for p in points
       {
-        lo = simd_min(lo, p)
-        hi = simd_max(hi, p)
+        lo = Akari.Math.min(lo, p)
+        hi = Akari.Math.max(hi, p)
       }
 
-      let widest = simd_reduce_max(hi - lo)
+      let widest = Akari.Math.largest(hi - lo)
       return widest > 1e-6 ? widest / 2 : 1
     }
   }
@@ -1083,7 +1108,8 @@ extension Kraken
 
 extension Kraken.SculptSurface
 {
-  /// the surface with every triangle longer than `longest` split until none is, so voxelizing never searches a huge box
+  /// Returns the surface with every triangle longer than `longest` split until none is, so voxelizing never searches a
+  /// huge box.
   func split(longest: Float) -> Kraken.SculptSurface
   {
     guard longest > 0 else { return self }
@@ -1098,7 +1124,7 @@ extension Kraken.SculptSurface
     if hasMask { out.mask = mask }
     var middles: [SIMD2<Int32>: Int32] = [:]
 
-    /// a new point halfway along an edge, its paint, normal and mask halfway between the ends too
+    /// Adds a new point halfway along an edge, with its paint, normal and mask also halfway between the ends.
     func middle(_ a: Int32,
                 _ b: Int32) -> Int32
     {
@@ -1110,7 +1136,7 @@ extension Kraken.SculptSurface
       if hasNormals
       {
         let n = out.normals[i] + out.normals[j]
-        out.normals.append(simd_length_squared(n) > 1e-12 ? simd_normalize(n) : out.normals[i])
+        out.normals.append(Akari.Math.lengthSquared(n) > 1e-12 ? Akari.Math.unit(n) : out.normals[i])
       }
       if hasColors
       {
@@ -1130,12 +1156,13 @@ extension Kraken.SculptSurface
       SIMD3(triangles[$0], triangles[$0 + 1], triangles[$0 + 2])
     }
 
-    // only the longest edge is halved each time, so a long thin triangle becomes a short row rather than thousands
+    // Only the longest edge is halved each time, so a long thin triangle becomes a short row rather than thousands of
+    // triangles.
     while let t = pending.popLast()
     {
-      let ab = simd_distance(out.points[Int(t.x)], out.points[Int(t.y)])
-      let bc = simd_distance(out.points[Int(t.y)], out.points[Int(t.z)])
-      let ca = simd_distance(out.points[Int(t.z)], out.points[Int(t.x)])
+      let ab = Akari.Math.distance(out.points[Int(t.x)], out.points[Int(t.y)])
+      let bc = Akari.Math.distance(out.points[Int(t.y)], out.points[Int(t.z)])
+      let ca = Akari.Math.distance(out.points[Int(t.z)], out.points[Int(t.x)])
       guard max(ab, max(bc, ca)) > longest
       else
       {
@@ -1143,7 +1170,7 @@ extension Kraken.SculptSurface
         continue
       }
 
-      // turned so the longest edge runs from the first corner to the second, the winding kept
+      // The triangle is rotated so the longest edge runs from the first corner to the second, keeping the winding.
       let r = ab >= bc && ab >= ca ? t : bc >= ca ? SIMD3(t.y, t.z, t.x) : SIMD3(t.z, t.x, t.y)
       let m = middle(r.x, r.y)
       pending += [
@@ -1162,7 +1189,7 @@ extension Kraken.SculptVolume
 {
   private static let magic: UInt32 = 0x4C56_4B41
 
-  /// the bricks as plain arrays, safe to encode on another thread while strokes go on
+  /// The bricks as plain arrays, safe to encode on another thread while strokes go on.
   struct Frozen
   {
     var voxel: Float
@@ -1186,7 +1213,7 @@ extension Kraken.SculptVolume
                   inside: Array(inside))
   }
 
-  /// the volume as a compressed file, distances as halves
+  /// Returns the volume as a compressed file, with distances as halves.
   static func encode(_ frozen: Frozen) -> Data?
   {
     var data = Data()
@@ -1287,7 +1314,8 @@ extension Kraken.SculptVolume
     return volume
   }
 
-  /// a volume from a voxelized surface, distances to the surface planes near it and inside marked by flooding from outside
+  /// Returns a volume from a voxelized surface, with distances to the nearby surface planes and the inside marked by
+  /// flooding from outside.
   static func fromSurface(_ voxels: [VoxSplat.SurfaceVoxel],
                           voxel: Float) -> Kraken.SculptVolume
   {
@@ -1299,10 +1327,10 @@ extension Kraken.SculptVolume
     var nearest: [SIMD3<Int32>: Float] = [:]
     nearest.reserveCapacity(voxels.count * 20)
 
-    // every grid point near a surface voxel takes the plane distance of the closest one
+    // Every grid point near a surface voxel takes the plane distance of the closest one.
     for sample in voxels
     {
-      let n = simd_length(sample.normal) > 1e-6 ? simd_normalize(sample.normal) : SIMD3<Float>(0, 1, 0)
+      let n = Akari.Math.length(sample.normal) > 1e-6 ? Akari.Math.unit(sample.normal) : SIMD3<Float>(0, 1, 0)
       let center = SIMD3<Int32>((sample.point / voxel).rounded(.toNearestOrAwayFromZero))
       for z in -reach ... reach
       {
@@ -1313,10 +1341,10 @@ extension Kraken.SculptVolume
             let g = center &+ SIMD3(x, y, z)
             let p = SIMD3<Float>(g) * voxel
             let offset = p - sample.point
-            let euclid = simd_length(offset)
+            let euclid = Akari.Math.length(offset)
             guard euclid <= Float(reach) * voxel else { continue }
 
-            let signed = simd_dot(offset, n)
+            let signed = Akari.Math.dot(offset, n)
             let d = (signed < 0 ? -1 : 1) * min(euclid, max(abs(signed), euclid * 0.5))
             if let old = nearest[g], abs(old) <= abs(d) { continue }
             nearest[g] = d
@@ -1345,7 +1373,8 @@ extension Kraken.SculptVolume
 
 extension Kraken.Layout
 {
-  /// writes the sculpt into the scene off the main thread unless `now` is set for a save, its volume going to the cache
+  /// Writes the sculpt into the scene off the main thread, unless `now` is set for a save, with its volume going to the
+  /// cache.
   func writeSculpt(_ sculpt: Kraken.Sculpt,
                    now: Bool = false)
   {
@@ -1380,6 +1409,12 @@ extension Kraken.Layout
       let counts = (vertices: payload.points.count, faces: payload.indices.count / 3)
       hydra.performOnFrameQueue
       { [weak self, weak sculpt] in
+        // A mesh deleted while its last strokes were being written stays deleted.
+        if let path
+        {
+          let prim = hydra.stage.GetPrimAtPath(Sdf.Path(path))
+          guard prim.isValid, prim.isActive else { return }
+        }
         let written = Kraken.SculptUSD.author(hydra.stage, payload)
         DispatchQueue.main.async
         { [weak self, weak sculpt] in
@@ -1393,10 +1428,20 @@ extension Kraken.Layout
       }
     }
 
-    if now { work() } else { DispatchQueue.global(qos: .userInitiated).async(execute: work) }
+    if now { sculpt.writer.sync(execute: work) } else { sculpt.writer.async(execute: work) }
   }
 
-  /// opens the sculpt at `path` or the one the selection belongs to, turning a plain mesh into clay in place
+  /// Lets go of the open sculpt when another tool gave its mesh a new surface, since the next stroke would put the old
+  /// clay back over it. The sculpting tab opens the new surface right away.
+  func reopenSculpt(changed paths: [String])
+  {
+    guard let open = sculpt.primPath, paths.contains(open) else { return }
+
+    sculpt.close()
+    if tab == .sculpting { loadSculpt(open) }
+  }
+
+  /// Opens the sculpt at `path`, or the one the selection belongs to, turning a plain mesh into clay in place.
   func loadSculpt(_ path: String)
   {
     let sculpt = sculpt
@@ -1407,10 +1452,12 @@ extension Kraken.Layout
     onStage
     { [weak self] stage in
       let upright = Kraken.Layout.sculptUpright(stage)
-      guard let root = Kraken.SculptUSD.sculptPath(stage, path), let found = Kraken.SculptUSD.read(stage, root)
+      guard let root = Kraken.SculptUSD.sculptPath(stage, path),
+            let found = Kraken.SculptUSD.read(stage, root),
+            root != path || found.isAsSculpted
       else
       {
-        // a cube, sphere or other implicit shape becomes the mesh it draws as first, the way edit mode takes it
+        // A cube, sphere or other implicit shape first becomes the mesh it draws as, the way edit mode takes it.
         if let prim = Kraken.SceneEdit.prim(stage, path),
            !prim.IsInstanceProxy(),
            Kraken.SceneEdit.implicitMesh(prim, Pixar.UsdTimeCode.Default().GetValue()) != nil
@@ -1437,11 +1484,21 @@ extension Kraken.Layout
         guard let clay = Kraken.SculptUSD.clay(stage, mesh: path)
         else
         {
+          // A character or a group opens on the biggest mesh inside it.
+          let prim = stage.GetPrimAtPath(Sdf.Path(path))
+          let inside = prim.isValid ? Kraken.SculptUSD.target(prim, Pixar.UsdTimeCode.Default().GetValue()) : nil
           DispatchQueue.main.async
           {
-            guard sculpt.opening == path else { return }
+            guard let self, sculpt.opening == path else { return }
             sculpt.opening = nil
+            if let inside, inside != path
+            {
+              self.loadSculpt(inside)
+              return
+            }
+
             sculpt.status = "\(name) is not a mesh"
+            self.refreshSculptScene(takesCamera: false)
           }
           return
         }
@@ -1451,9 +1508,9 @@ extension Kraken.Layout
         {
           let unit = Kraken.SculptUSD.unit(of: clay.surface.points)
           let voxel = detail.voxel * unit
-          let volume = Kraken.SculptVolume.fromMesh(clay.surface.split(longest: voxel * 12),
-                                                    voxel: voxel,
-                                                    base: clay.base ?? Kraken.SculptVolume(voxel: voxel).base)
+          let volume = Kraken.SculptVolume.melted(clay.surface.split(longest: voxel * 12),
+                                                  voxel: voxel,
+                                                  base: clay.base ?? Kraken.SculptVolume(voxel: voxel).base)
           let meshed = Kraken.Sculpt.meshAll(volume)
           DispatchQueue.main.async
           {
@@ -1482,7 +1539,7 @@ extension Kraken.Layout
 
       let frame = Kraken.Layout.sculptFrame(stage, found.path, upright: upright)
 
-      // a sculpt kept on a mesh sizes its detail to that mesh, one of its own is in meters
+      // A sculpt kept on a mesh sizes its detail to that mesh, while a sculpt of its own is in meters.
       let flat = found.surface.points
       let unit = stage.GetPrimAtPath(Sdf.Path(found.path)).isA(.mesh)
         ? Kraken.SculptUSD.unit(of: stride(from: 0,
@@ -1490,16 +1547,17 @@ extension Kraken.Layout
                                            by: 3).map { SIMD3(flat[$0], flat[$0 + 1], flat[$0 + 2]) })
         : 1
 
-      // the cached volume when its surface is unchanged, else the file an older scene pointed at
+      // Uses the cached volume when its surface is unchanged, or otherwise the file an older scene pointed at.
       let key = found.key
       var volume = Kraken.SculptCache.load(key) ?? found.volume.flatMap { try? Data(contentsOf: $0) }.flatMap { Kraken.SculptVolume.decode($0) }
 
-      // without either it is rebuilt from the surface, which holds the whole sculpt, and cached for next time
+      // Without either, it is rebuilt from the surface, which holds the whole sculpt, and cached for next time.
       if volume == nil, let surface = found.triangles
       {
         let voxel = found.voxel > 0 ? found.voxel : Kraken.SculptDetail.standard.voxel
 
-        // the scene keeps flat ground as a few large triangles, split fine again so the rebuild stays local
+        // The scene keeps flat ground as a few large triangles, which are split finely again so the rebuild stays
+        // local.
         let rebuilt = Kraken.SculptVolume.fromMesh(surface.split(longest: voxel * 12),
                                                    voxel: voxel,
                                                    base: found.base ?? Kraken.SculptVolume(voxel: voxel).base)
@@ -1516,7 +1574,7 @@ extension Kraken.Layout
         }
       }
 
-      // a surface that is not the sculpt's own triangles is voxelized the plain way
+      // A surface that isn't the sculpt's own triangles is voxelized the plain way.
       if volume == nil, found.surface.valid
       {
         let flat = found.surface.points
@@ -1537,7 +1595,7 @@ extension Kraken.Layout
         return
       }
 
-      // the meshing leaves the stage queue free, the scene keeps drawing while the sculpt is meshed
+      // The meshing leaves the stage queue free, so the scene keeps drawing while the sculpt is meshed.
       DispatchQueue.global(qos: .userInitiated).async
       {
         let meshed = Kraken.Sculpt.meshAll(volume)

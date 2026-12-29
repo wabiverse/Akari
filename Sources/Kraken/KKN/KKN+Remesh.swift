@@ -38,44 +38,49 @@
  *  . x x x . o o o . x x x . : : : .    o  x  o    . : : : .
  * ----------------------------------------------------------------- */
 
+import AkariCore
 import Dispatch
 import Foundation
-import simd
 
 extension Kraken
 {
-  /// turns any polygon mesh into clean quads following its shape, sharp edges and boundaries, always finishing within a fixed budget
+  /// Turns any polygon mesh into clean quads that follow its shape, sharp edges and boundaries, always finishing within
+  /// a fixed time budget.
   enum Remesh
   {
     typealias V = SIMD3<Float>
 
     struct Options
     {
-      /// how many faces the result should have, roughly
+      /// Roughly how many faces the result should have.
       var faces = 5000
 
-      /// edge length to aim for instead of a face count, when above zero
+      /// The edge length to aim for instead of a face count, when above zero.
       var edge: Float = 0
 
-      /// edges whose faces meet at more than this many degrees become lines of the result, zero turns it off
+      /// Edges whose faces meet at more than this many degrees become lines of the result. Zero turns this off.
       var sharpAngle: Float = 40
 
-      /// how strongly the loops follow the bends of the surface
+      /// How strongly the loops follow the bends of the surface.
       var curvature: Float = 0
 
-      /// mirrors the result across the plane through the origin facing this local axis, 0 x, 1 y, 2 z
+      /// Mirrors the result across the plane through the origin that faces this local axis, where 0 is x, 1 is y and 2
+      /// is z.
       var symmetry: Int?
 
-      /// splits every face once so the result is nothing but quads
+      /// Splits every face once so the result is made of nothing but quads.
       var pureQuads = true
 
-      /// relaxing passes that even out the result on the surface
+      /// The number of relaxing passes that even out the result on the surface.
       var smoothing = 8
 
-      /// seconds after which every stage hurries to the end
+      /// The number of seconds after which every stage hurries to the end.
       var timeLimit: Double = 30
 
-      /// curves the loops should run along, like rings around eyes and mouth
+      /// Leaves out loose parts with less than this share of the whole surface, like the crumbs a sculpt leaves inside.
+      var smallestPart: Float = 0
+
+      /// Curves that the loops should run along, like rings around the eyes and mouth.
       var guides: [[SIMD3<Float>]] = []
 
       init() {}
@@ -87,7 +92,7 @@ extension Kraken
       var counts: [Int32] = []
       var indices: [Int32] = []
 
-      /// verts of every edge that runs along a sharp edge of the input, two at a time
+      /// The verts of every edge that runs along a sharp edge of the input, two at a time.
       var sharp: [Int32] = []
 
       var stats = Stats()
@@ -127,7 +132,7 @@ extension Kraken
       }
     }
 
-    /// wall clock for the time bound, and the per stage timings for the report
+    /// The wall clock for the time bound, and the per stage timings for the report.
     final class Clock: @unchecked Sendable
     {
       let start = DispatchTime.now().uptimeNanoseconds
@@ -146,7 +151,7 @@ extension Kraken
         Double(DispatchTime.now().uptimeNanoseconds - start) * 1e-9
       }
 
-      /// true once the run has used up the given share of its time
+      /// Returns true once the run has used up the given share of its time.
       func over(_ share: Double = 1) -> Bool
       {
         let late = elapsed > limit * share
@@ -162,7 +167,7 @@ extension Kraken
       }
     }
 
-    /// remeshes a polygon mesh given as flat xyz points, face sizes and face corners
+    /// Remeshes a polygon mesh given as flat xyz points, face sizes and face corners.
     static func run(points: [Float],
                     counts: [Int32],
                     indices: [Int32],
@@ -192,7 +197,8 @@ extension Kraken
                                 indices: indices,
                                 options: options) else { return nil }
 
-      // thin parts and holes lose faces, so a short result gets one more try aimed higher when time allows, the closer one wins
+      // Thin parts and holes lose faces, so a result that falls short gets one more try aimed higher when time allows,
+      // and the closer of the two wins.
       let got = first.counts.count
       let want = options.faces
       let spent = first.stats.seconds
@@ -228,8 +234,8 @@ extension Kraken
       var plane: Float = 0
       if let axis = options.symmetry, (0 ... 2).contains(axis)
       {
-        let lo = p.reduce(V(repeating: .infinity)) { simd_min($0, $1) }
-        let hi = p.reduce(V(repeating: -.infinity)) { simd_max($0, $1) }
+        let lo = p.reduce(V(repeating: .infinity)) { Akari.Math.min($0, $1) }
+        let hi = p.reduce(V(repeating: -.infinity)) { Akari.Math.max($0, $1) }
         plane = lo[axis] < 0 && hi[axis] > 0 ? 0 : (lo[axis] + hi[axis]) * 0.5
         cut(&p,
             &tri,
@@ -245,7 +251,7 @@ extension Kraken
       let faces = max(Double(options.faces) * half, 8)
       let edge = options.edge > 0 ? options.edge : Float((Double(area) / faces).squareRoot())
       let scale = options.pureQuads ? edge * 2 : edge
-      dropSpecks(&p, &tri, below: scale * scale)
+      dropSpecks(&p, &tri, below: max(scale * scale, area * min(options.smallestPart, 1)))
       clock.lap("prepare")
 
       refine(&p,
@@ -325,7 +331,7 @@ extension Kraken
       return result.indices.isEmpty ? nil : result
     }
 
-    /// face kinds, irregular verts and open edges of the result for the report
+    /// Counts the face kinds, irregular verts and open edges of the result for the report.
     static func count(_ stats: inout Stats,
                       _ r: Result)
     {
@@ -364,7 +370,7 @@ extension Kraken
       stats.irregular = valence.indices.count(where: { !open.contains(Int32($0)) && valence[$0] != 4 && valence[$0] > 0 })
     }
 
-    /// drops loose parts smaller than a grid cell like wires and bolts, the biggest part always stays
+    /// Drops loose parts smaller than a grid cell, like wires and bolts. The biggest part always stays.
     static func dropSpecks(_ p: inout [V],
                            _ tri: inout [Int32],
                            below limit: Float)
@@ -402,7 +408,7 @@ extension Kraken
         let a = p[Int(tri[3 * t])]
         let b = p[Int(tri[3 * t + 1])]
         let c = p[Int(tri[3 * t + 2])]
-        area[Int(find(tri[3 * t]))] += simd_length(simd_cross(b - a, c - a)) * 0.5
+        area[Int(find(tri[3 * t]))] += Akari.Math.length(Akari.Math.cross(b - a, c - a)) * 0.5
       }
 
       let biggest = area.indices.max { area[$0] < area[$1] } ?? 0
@@ -437,7 +443,7 @@ extension Kraken
       return UInt64(UInt32(bitPattern: lo)) << 32 | UInt64(UInt32(bitPattern: hi))
     }
 
-    /// runs body over slices of 0 ..< count spread across the cores
+    /// Runs body over slices of 0 ..< count spread across the cores.
     static func parallel(_ count: Int,
                          grain: Int = 2048,
                          _ body: (Range<Int>) -> Void)
@@ -462,21 +468,21 @@ extension Kraken
     @inline(__always) static func normalized(_ v: V,
                                              _ fallback: V) -> V
     {
-      let l = simd_length(v)
+      let l = Akari.Math.length(v)
       return l > 1e-20 && l.isFinite ? v / l : fallback
     }
 
-    /// some unit vector at right angles to n
+    /// Returns some unit vector at right angles to n.
     @inline(__always) static func perpendicular(_ n: V) -> V
     {
       let a = abs(n.x) < 0.57 ? V(1, 0, 0) : (abs(n.y) < 0.57 ? V(0, 1, 0) : V(0, 0, 1))
-      return normalized(simd_cross(n, a), V(1, 0, 0))
+      return normalized(Akari.Math.cross(n, a), V(1, 0, 0))
     }
 
     @inline(__always) static func tangent(_ v: V,
                                           _ n: V) -> V
     {
-      v - n * simd_dot(n, v)
+      v - n * Akari.Math.dot(n, v)
     }
 
     static func totalArea(_ p: [V],
@@ -490,12 +496,12 @@ extension Kraken
         let a = p[Int(tri[t])]
         let b = p[Int(tri[t + 1])]
         let c = p[Int(tri[t + 2])]
-        sum += Double(simd_length(simd_cross(b - a, c - a))) * 0.5
+        sum += Double(Akari.Math.length(Akari.Math.cross(b - a, c - a))) * 0.5
       }
       return Float(sum)
     }
 
-    /// closest point to x on the triangle abc, with its barycentric weights
+    /// Returns the closest point to x on the triangle abc, with its barycentric weights.
     @inline(__always) static func closest(_ x: V,
                                           _ a: V,
                                           _ b: V,
@@ -504,13 +510,13 @@ extension Kraken
       let ab = b - a
       let ac = c - a
       let ap = x - a
-      let d1 = simd_dot(ab, ap)
-      let d2 = simd_dot(ac, ap)
+      let d1 = Akari.Math.dot(ab, ap)
+      let d2 = Akari.Math.dot(ac, ap)
       if d1 <= 0, d2 <= 0 { return (a, V(1, 0, 0)) }
 
       let bp = x - b
-      let d3 = simd_dot(ab, bp)
-      let d4 = simd_dot(ac, bp)
+      let d3 = Akari.Math.dot(ab, bp)
+      let d4 = Akari.Math.dot(ac, bp)
       if d3 >= 0, d4 <= d3 { return (b, V(0, 1, 0)) }
 
       let vc = d1 * d4 - d3 * d2
@@ -521,8 +527,8 @@ extension Kraken
       }
 
       let cp = x - c
-      let d5 = simd_dot(ab, cp)
-      let d6 = simd_dot(ac, cp)
+      let d5 = Akari.Math.dot(ab, cp)
+      let d6 = Akari.Math.dot(ac, cp)
       if d6 >= 0, d5 <= d6 { return (c, V(0, 0, 1)) }
 
       let vb = d5 * d2 - d1 * d6
@@ -545,13 +551,13 @@ extension Kraken
       return (a + ab * v + ac * w, V(1 - v - w, v, w))
     }
 
-    /// closest point to x on the segment ab
+    /// Returns the closest point to x on the segment ab.
     @inline(__always) static func closest(_ x: V,
                                           _ a: V,
                                           _ b: V) -> V
     {
       let d = b - a
-      let t = simd_clamp(simd_dot(x - a, d) / max(simd_length_squared(d), 1e-30), 0, 1)
+      let t = Akari.Math.clamp(Akari.Math.dot(x - a, d) / max(Akari.Math.lengthSquared(d), 1e-30), 0, 1)
       return a + d * t
     }
   }

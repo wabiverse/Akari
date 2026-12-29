@@ -38,13 +38,13 @@
  *  . x x x . o o o . x x x . : : : .    o  x  o    . : : : .
  * ----------------------------------------------------------------- */
 
+import AkariCore
 import Dispatch
 import Foundation
-import simd
 
 extension Kraken.Remesh
 {
-  /// one level of the multiresolution graph the orientation and position fields are smoothed on
+  /// One level of the multiresolution graph that the orientation and position fields are smoothed on.
   final class Level
   {
     var count: Int
@@ -54,11 +54,11 @@ extension Kraken.Remesh
     var offset: [Int32] = []
     var nbr: [Int32] = []
 
-    /// the finer verts merged into each vert here, the second is -1 when one was left alone
+    /// The finer verts merged into each vert here. The second one is -1 when a vert was left alone.
     var child0: [Int32] = []
     var child1: [Int32] = []
 
-    /// the coarser vert each vert here was merged into
+    /// The coarser vert that each vert here was merged into.
     var parent: [Int32] = []
 
     var kind: [UInt8]
@@ -66,17 +66,17 @@ extension Kraken.Remesh
     var anchor: [V]
     var flags: [UInt8]
 
-    /// a vert on the finest level under each vert, where walks over the input start
+    /// A vert on the finest level under each vert here, where walks over the input start.
     var root: [Int32]
 
-    /// the cross field direction and the nearest grid point of the position field
+    /// The cross field direction and the nearest grid point of the position field.
     var q: [V] = []
     var o: [V] = []
 
-    /// the direction the surface bends most, and how much to trust it
+    /// The direction the surface bends most, and how much to trust it.
     var bend: [SIMD4<Float>] = []
 
-    /// verts grouped so no two in a group are neighbors, which lets each group be smoothed in parallel
+    /// Verts grouped so that no two in a group are neighbors, which lets each group be smoothed in parallel.
     var colors: [[Int32]] = []
     var spacing: Float = 0
 
@@ -101,7 +101,7 @@ extension Kraken.Remesh
       self.root = root
     }
 
-    /// mean edge length
+    /// Computes the mean edge length.
     func measure()
     {
       var sums = [Double](repeating: 0, count: 64)
@@ -119,7 +119,7 @@ extension Kraken.Remesh
             {
               for e in Int(offset[i]) ..< Int(offset[i + 1])
               {
-                s += Double(simd_length(p[i] - p[Int(nbr[e])]))
+                s += Double(Akari.Math.length(p[i] - p[Int(nbr[e])]))
                 k += 1
               }
             }
@@ -134,7 +134,7 @@ extension Kraken.Remesh
       spacing = k > 0 ? Float(sums.reduce(0, +) / Double(k)) : 0
     }
 
-    /// greedy coloring, the verts that would need more than 63 colors go in a last group smoothed in order
+    /// A greedy coloring. The verts that would need more than 63 colors go in a last group that is smoothed in order.
     func color()
     {
       var c = [UInt8](repeating: 255, count: count)
@@ -158,7 +158,7 @@ extension Kraken.Remesh
     }
   }
 
-  /// builds coarser and coarser levels by merging neighbors with matching normals
+  /// Builds coarser and coarser levels by merging neighbors with matching normals.
   static func hierarchy(_ s: Surface,
                         scale: Float,
                         clock _: Clock) -> [Level]
@@ -203,7 +203,7 @@ extension Kraken.Remesh
     var mate = [Int32](repeating: -1, count: n)
     var proposal = [Int32](repeating: -1, count: n)
 
-    // a few rounds of mutual proposals give a matching without any locks
+    // A few rounds of mutual proposals give a matching without any locks.
     for _ in 0 ..< 10
     {
       mate.withUnsafeMutableBufferPointer
@@ -224,10 +224,10 @@ extension Kraken.Remesh
                 let j = Int(f.nbr[e])
                 guard j != i, mb[j] < 0 else { continue }
 
-                let d = simd_dot(f.n[i], f.n[j])
+                let d = Akari.Math.dot(f.n[i], f.n[j])
                 guard d > 0 else { continue }
 
-                // the same score seen from both ends, with a tiny hash so ties break the same way too
+                // The score is the same seen from both ends, with a tiny hash so that ties also break the same way.
                 let lo = UInt32(min(i, j))
                 let hi = UInt32(max(i, j))
                 var h = lo &* 0x9E37_79B1 ^ hi &* 0x85EB_CA6B
@@ -331,10 +331,11 @@ extension Kraken.Remesh
                         nb[c] = normalized(f.n[a] * wa + f.n[b] * wb, f.n[a])
                         fb[c] = f.flags[a] | f.flags[b]
 
-                        // constraints that disagree at this scale are dropped here, the finer levels still hold them
+                        // Constraints that disagree at this scale are dropped here, and the finer levels still hold
+                        // them.
                         let ka = f.kind[a]
                         let kb2 = f.kind[b]
-                        let apart = simd_length(f.anchor[a] - f.anchor[b]) > near
+                        let apart = Akari.Math.length(f.anchor[a] - f.anchor[b]) > near
                         if ka == 2 && kb2 == 2
                         {
                           kb[c] = apart ? 0 : 2
@@ -347,9 +348,9 @@ extension Kraken.Remesh
                         }
                         else if ka == 1 && kb2 == 1
                         {
-                          let d = simd_dot(f.dir[a], f.dir[b])
+                          let d = Akari.Math.dot(f.dir[a], f.dir[b])
                           anb[c] = (f.anchor[a] + f.anchor[b]) * 0.5
-                          let across = simd_length(tangent(f.anchor[b] - f.anchor[a], normalized(f.dir[a], V(1, 0, 0))))
+                          let across = Akari.Math.length(tangent(f.anchor[b] - f.anchor[a], normalized(f.dir[a], V(1, 0, 0))))
                           if abs(d) > 0.9, across < near
                           {
                             kb[c] = 1
@@ -378,7 +379,7 @@ extension Kraken.Remesh
       }
     }
 
-    // neighbors of the merged verts, without repeats
+    // The neighbors of the merged verts, without repeats.
     var bound = [Int32](repeating: 0, count: m + 1)
     for c in 0 ..< m
     {
@@ -417,7 +418,7 @@ extension Kraken.Remesh
               }
             }
 
-            // sort and drop repeats in place
+            // Sorts and drops repeats in place.
             if k - start > 1
             {
               for i in start + 1 ..< k
@@ -487,18 +488,18 @@ extension Kraken.Remesh
 
   // MARK: orientation field
 
-  /// the representatives of two crosses that line up best
+  /// Returns the representatives of two crosses that line up best.
   @inline(__always) static func compatOrientation(_ q0: V,
                                                   _ n0: V,
                                                   _ q1: V,
                                                   _ n1: V) -> (V, V)
   {
-    let a1 = simd_cross(n0, q0)
-    let b1 = simd_cross(n1, q1)
-    let d00 = simd_dot(q0, q1)
-    let d01 = simd_dot(q0, b1)
-    let d10 = simd_dot(a1, q1)
-    let d11 = simd_dot(a1, b1)
+    let a1 = Akari.Math.cross(n0, q0)
+    let b1 = Akari.Math.cross(n1, q1)
+    let d00 = Akari.Math.dot(q0, q1)
+    let d01 = Akari.Math.dot(q0, b1)
+    let d10 = Akari.Math.dot(a1, q1)
+    let d11 = Akari.Math.dot(a1, b1)
     var best = abs(d00)
     var a = q0
     var b = q1
@@ -528,19 +529,19 @@ extension Kraken.Remesh
     return (a, d < 0 ? -b : b)
   }
 
-  /// the representative of q1's cross closest to q0
+  /// Returns the representative of q1's cross that is closest to q0.
   @inline(__always) static func align(_ q0: V,
                                       _ q1: V,
                                       _ n1: V) -> V
   {
-    let t1 = simd_cross(n1, q1)
-    let a = simd_dot(q0, q1)
-    let b = simd_dot(q0, t1)
+    let t1 = Akari.Math.cross(n1, q1)
+    let a = Akari.Math.dot(q0, q1)
+    let b = Akari.Math.dot(q0, t1)
     if abs(a) >= abs(b) { return a >= 0 ? q1 : -q1 }
     return b >= 0 ? t1 : -t1
   }
 
-  /// principal bend direction per vert from how the normals turn across its edges, smoothed a little
+  /// Computes the principal bend direction per vert from how the normals turn across its edges, smoothed a little.
   static func bends(_ l: Level,
                     scale: Float)
   {
@@ -553,7 +554,7 @@ extension Kraken.Remesh
         {
           let n = l.n[i]
           let x = perpendicular(n)
-          let y = simd_cross(n, x)
+          let y = Akari.Math.cross(n, x)
           var a00: Float = 0
           var a01: Float = 0
           var a11: Float = 0
@@ -566,10 +567,10 @@ extension Kraken.Remesh
             let j = Int(l.nbr[e])
             let d = l.p[j] - l.p[i]
             let dn = l.n[j] - n
-            let ex = simd_dot(d, x)
-            let ey = simd_dot(d, y)
-            let nx = simd_dot(dn, x)
-            let ny = simd_dot(dn, y)
+            let ex = Akari.Math.dot(d, x)
+            let ey = Akari.Math.dot(d, y)
+            let nx = Akari.Math.dot(dn, x)
+            let ny = Akari.Math.dot(dn, y)
             a00 += ex * ex
             a01 += ex * ey
             a11 += ey * ey
@@ -582,7 +583,7 @@ extension Kraken.Remesh
           let det = a00 * a11 - a01 * a01
           guard det > 1e-30 else { continue }
 
-          // the shape operator b times inverse a, made symmetric
+          // The shape operator b times inverse a, made symmetric.
           let i00 = a11 / det
           let i01 = -a01 / det
           let i11 = a00 / det
@@ -596,8 +597,8 @@ extension Kraken.Remesh
           let angle = 0.5 * atan2(2 * sxy, s00 - s11)
           let d = x * cos(angle) + y * sin(angle)
 
-          let strength = simd_clamp((split * scale - 0.04) / 0.25, 0, 1)
-          let anisotropy = simd_clamp(split / max(mean + split, 1e-20) * 2 - 0.3, 0, 1)
+          let strength = Akari.Math.clamp((split * scale - 0.04) / 0.25, 0, 1)
+          let anisotropy = Akari.Math.clamp(split / max(mean + split, 1e-20) * 2 - 0.3, 0, 1)
           let trust = strength * anisotropy
           guard trust.isFinite else { continue }
 
@@ -606,7 +607,7 @@ extension Kraken.Remesh
       }
     }
 
-    // two passes of trust weighted cross averaging calm the noise
+    // Two passes of trust weighted cross averaging calm the noise.
     for _ in 0 ..< 2
     {
       var next = bend
@@ -640,7 +641,7 @@ extension Kraken.Remesh
 
             let degree = Float(l.offset[i + 1] - l.offset[i] + 1)
             let d = normalized(tangent(sum, n), .zero)
-            nb[i] = d == .zero ? .zero : SIMD4(d, simd_length(sum) / degree)
+            nb[i] = d == .zero ? .zero : SIMD4(d, Akari.Math.length(sum) / degree)
           }
         }
       }
@@ -651,7 +652,7 @@ extension Kraken.Remesh
     l.bend = bend
   }
 
-  /// solves the cross field from the coarsest level down to the one the grid is pulled from
+  /// Solves the cross field from the coarsest level down to the one the grid is pulled from.
   static func orient(_ levels: [Level],
                      bottom: Int,
                      scale: Float,
@@ -679,7 +680,7 @@ extension Kraken.Remesh
         }
       }
 
-      // bends are read at the scale of the result, finer levels only see noise, so they inherit them
+      // Bends are read at the scale of the result, since finer levels only see noise, so the finer levels inherit them.
       if curvature > 0
       {
         if l.spacing >= scale * 0.6 || li == top
@@ -769,17 +770,17 @@ extension Kraken.Remesh
 
   // MARK: position field
 
-  /// the point between two surface samples where their tangent planes meet best
+  /// Returns the point between two surface samples where their tangent planes meet best.
   @inline(__always) static func middle(_ p0: V,
                                        _ n0: V,
                                        _ p1: V,
                                        _ n1: V) -> V
   {
-    let n0p0 = simd_dot(n0, p0)
-    let n0p1 = simd_dot(n0, p1)
-    let n1p0 = simd_dot(n1, p0)
-    let n1p1 = simd_dot(n1, p1)
-    let n0n1 = simd_dot(n0, n1)
+    let n0p0 = Akari.Math.dot(n0, p0)
+    let n0p1 = Akari.Math.dot(n0, p1)
+    let n1p0 = Akari.Math.dot(n1, p0)
+    let n1p1 = Akari.Math.dot(n1, p1)
+    let n0n1 = Akari.Math.dot(n0, n1)
     let denom = 1 / (1 - n0n1 * n0n1 + 1e-4)
     let l0 = 2 * (n0p1 - n0p0 - n0n1 * (n1p0 - n1p1)) * denom
     let l1 = 2 * (n1p0 - n1p1 - n0n1 * (n0p1 - n0p0)) * denom
@@ -794,10 +795,11 @@ extension Kraken.Remesh
                                           _ inv: Float) -> V
   {
     let d = p - o
-    return o + q * ((simd_dot(q, d) * inv).rounded() * s) + t * ((simd_dot(t, d) * inv).rounded() * s)
+    return o + q * ((Akari.Math.dot(q, d) * inv).rounded() * s) + t * ((Akari.Math.dot(t, d) * inv).rounded() * s)
   }
 
-  /// the grid points of two verts' lattices that land closest together, with their steps from each vert's own point
+  /// Returns the grid points of two verts' lattices that land closest together, with their steps from each vert's own
+  /// point.
   @inline(__always) static func compatPosition(_ p0: V,
                                                _ n0: V,
                                                _ q0: V,
@@ -809,16 +811,16 @@ extension Kraken.Remesh
                                                _ s: Float,
                                                _ inv: Float) -> (V, V, SIMD2<Int32>, SIMD2<Int32>, Float)
   {
-    let t0 = simd_cross(n0, q0)
-    let t1 = simd_cross(n1, q1)
+    let t0 = Akari.Math.cross(n0, q0)
+    let t1 = Akari.Math.cross(n1, q1)
     let m = middle(p0,
                    n0,
                    p1,
                    n1)
     let d0 = m - o0
     let d1 = m - o1
-    let i0 = SIMD2<Float>((simd_dot(q0, d0) * inv).rounded(.down), (simd_dot(t0, d0) * inv).rounded(.down))
-    let i1 = SIMD2<Float>((simd_dot(q1, d1) * inv).rounded(.down), (simd_dot(t1, d1) * inv).rounded(.down))
+    let i0 = SIMD2<Float>((Akari.Math.dot(q0, d0) * inv).rounded(.down), (Akari.Math.dot(t0, d0) * inv).rounded(.down))
+    let i1 = SIMD2<Float>((Akari.Math.dot(q1, d1) * inv).rounded(.down), (Akari.Math.dot(t1, d1) * inv).rounded(.down))
     let base0 = o0 + q0 * (i0.x * s) + t0 * (i0.y * s)
     let base1 = o1 + q1 * (i1.x * s) + t1 * (i1.y * s)
 
@@ -831,7 +833,7 @@ extension Kraken.Remesh
       for j in 0 ..< 4
       {
         let b = base1 + q1 * (Float(j & 1) * s) + t1 * (Float(j >> 1) * s)
-        let d = simd_length_squared(a - b)
+        let d = Akari.Math.lengthSquared(a - b)
         if d < best
         {
           best = d
@@ -855,8 +857,8 @@ extension Kraken.Remesh
     switch l.kind[i]
     {
       case 1:
-        let u = simd_cross(l.n[i], l.dir[i])
-        return o - u * simd_dot(o - l.anchor[i], u)
+        let u = Akari.Math.cross(l.n[i], l.dir[i])
+        return o - u * Akari.Math.dot(o - l.anchor[i], u)
       case 2:
         return l.anchor[i]
       default:
@@ -864,7 +866,7 @@ extension Kraken.Remesh
     }
   }
 
-  /// solves the position field from the coarsest level down to the one the grid is pulled from
+  /// Solves the position field from the coarsest level down to the one the grid is pulled from.
   static func position(_ levels: [Level],
                        bottom: Int,
                        scale: Float,
@@ -873,7 +875,7 @@ extension Kraken.Remesh
     let top = levels.count - 1
     let inv = 1 / scale
 
-    // carry the finished cross field back up so every level agrees with the one it is pulled from
+    // Carries the finished cross field back up so every level agrees with the one the grid is pulled from.
     if bottom < top
     {
       for li in bottom + 1 ... top
@@ -905,10 +907,10 @@ extension Kraken.Remesh
           let n = l.n[i]
           let q = l.q[i]
           var o = up.o[Int(l.parent[i])]
-          o -= n * simd_dot(n, o - l.p[i])
+          o -= n * Akari.Math.dot(n, o - l.p[i])
           o = roundGrid(o,
                         q,
-                        simd_cross(n, q),
+                        Akari.Math.cross(n, q),
                         l.p[i],
                         scale,
                         inv)
@@ -966,12 +968,12 @@ extension Kraken.Remesh
                                                    inv)
               sum = (a * w + b) / (w + 1)
               w += 1
-              sum -= n * simd_dot(n, sum - p)
+              sum -= n * Akari.Math.dot(n, sum - p)
             }
 
             sum = roundGrid(sum,
                             q,
-                            simd_cross(n, q),
+                            Akari.Math.cross(n, q),
                             p,
                             scale,
                             inv)
@@ -987,7 +989,7 @@ extension Kraken.Remesh
 
 extension Kraken.Remesh.Level
 {
-  /// whether the last color group holds the verts that ran out of colors
+  /// Whether the last color group holds the verts that ran out of colors.
   var colorsOverflow: Bool
   {
     colors.count == 64

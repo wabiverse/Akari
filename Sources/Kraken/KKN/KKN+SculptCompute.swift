@@ -38,21 +38,22 @@
  *  . x x x . o o o . x x x . : : : .    o  x  o    . : : : .
  * ----------------------------------------------------------------- */
 
+import AkariCore
 import Foundation
 import Metal
-import simd
 
 extension Kraken
 {
-  /// lays a dab on the gpu, the processor only finds the bricks and keeps the books, which lets a phone keep up with a stroke
+  /// Lays a dab on the gpu while the processor only finds the bricks and keeps the books, which lets a phone keep up
+  /// with a stroke.
   final class SculptCompute: @unchecked Sendable
   {
-    /// off runs every dab on the processor, for comparing the two
+    /// Turning this off runs every dab on the processor, for comparing the two.
     nonisolated(unsafe) static var enabled = true
 
     static let shared = SculptCompute()
 
-    /// the gpu when it is there and turned on
+    /// The gpu, when it is there and turned on.
     static var available: SculptCompute?
     {
       enabled ? shared : nil
@@ -65,7 +66,7 @@ extension Kraken
     private let lock = NSLock()
     private var buffers: [Int: MTLBuffer] = [:]
 
-    /// one brick of voxels, and the threads a group runs, half a brick so a simd group never spans two
+    /// One brick of voxels, and the threads a group runs, which is half a brick so a simd group never spans two bricks.
     private static let voxels = SculptBrick.count
     private static let group = 256
 
@@ -73,7 +74,7 @@ extension Kraken
     {
       guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else { return nil }
 
-      // the same arithmetic the processor does, no fast math shortcuts
+      // Uses the same arithmetic the processor does, with no fast math shortcuts.
       let options = MTLCompileOptions()
       options.mathMode = .safe
       options.mathFloatingPointFunctions = .precise
@@ -94,7 +95,8 @@ extension Kraken
       self.rebandPipeline = rebandPipeline
     }
 
-    /// the brushes the gpu lays, grab and snake hook read the volume as the stroke found it and stay on the processor
+    /// Returns whether the gpu lays this brush. Grab and snake hook read the volume as the stroke found it, so they
+    /// stay on the processor.
     func handles(_ brush: SculptBrush) -> Bool
     {
       Self.code(brush) != nil
@@ -135,28 +137,28 @@ extension Kraken
       }
     }
 
-    /// what every thread of a dab reads, laid out the same as the shader's
+    /// What every thread of a dab reads, laid out the same as the shader's struct.
     private struct Params
     {
-      /// center and radius
+      /// The center and radius.
       var center: SIMD4<Float>
-      /// normal and strength
+      /// The normal and strength.
       var normal: SIMD4<Float>
-      /// unused and the amount a dab moves the surface
+      /// Unused, and the amount a dab moves the surface.
       var delta: SIMD4<Float>
-      /// the previous dab and how much the brush paints
+      /// The previous dab, and how much the brush paints.
       var previous: SIMD4<Float>
-      /// the plane clay, flatten and scrape work to, and the reach squared
+      /// The plane that clay, flatten and scrape work to, and the reach squared.
       var plane: SIMD4<Float>
-      /// the paint color in bytes
+      /// The paint color in bytes.
       var paint: SIMD4<Float>
-      /// the table's low corner and how many bricks the dab writes
+      /// The table's low corner, and how many bricks the dab writes.
       var lo: SIMD4<Int32>
-      /// the table's size and the brush
+      /// The table's size and the brush.
       var extent: SIMD4<Int32>
-      /// band, voxel and the band repair's limit
+      /// The band, the voxel size and the band repair's limit.
       var misc: SIMD4<Float>
-      /// falloff and whether the brush ignores the mask
+      /// The falloff, and whether the brush ignores the mask.
       var flags: SIMD4<Int32>
     }
 
@@ -170,7 +172,8 @@ extension Kraken
       return made
     }
 
-    /// lays one dab over readied bricks as the processor's kernel and band repair would, false when the gpu couldn't
+    /// Lays one dab over readied bricks as the processor's kernel and band repair would, and returns false when the gpu
+    /// couldn't.
     func run(_ volume: SculptVolume,
              _ dab: SculptDab,
              keys: [SIMD3<Int32>],
@@ -189,14 +192,14 @@ extension Kraken
       let voxel = volume.voxel
       let count = keys.count
 
-      // the table covers the dab's box and every brick it writes, one brick wider, so every read lands in it
+      // The table covers the dab's box and every brick it writes, one brick wider, so every read lands in it.
       let size = Float(SculptBrick.side) * voxel
-      var low = SculptVolume.whole(floor(box.lo / size))
-      var high = SculptVolume.whole(floor(box.hi / size))
+      var low = SculptVolume.whole((box.lo / size).rounded(.down))
+      var high = SculptVolume.whole((box.hi / size).rounded(.down))
       for k in keys
       {
-        low = simd_min(low, k)
-        high = simd_max(high, k)
+        low = Akari.Math.min(low, k)
+        high = Akari.Math.max(high, k)
       }
 
       let lo = low &- 1
@@ -209,7 +212,7 @@ extension Kraken
         return Int(o.x) + Int(extent.x) * (Int(o.y) + Int(extent.y) * Int(o.z))
       }
 
-      // the bricks the dab writes come first, then the dense ones it only reads, found a slab per core
+      // The bricks the dab writes come first, then the dense ones it only reads, found a slab per core.
       var table = [Int32](repeating: -1, count: cells)
       for (n, k) in keys.enumerated()
       {
@@ -364,7 +367,7 @@ extension Kraken
 
       if rebands
       {
-        // the repair reads what the brush wrote, a serial encoder runs it once the brush is done
+        // The repair reads what the brush wrote, so a serial encoder runs it once the brush is done.
         encoder.setComputePipelineState(rebandPipeline)
         encoder.setBuffer(distReb,
                           offset: 0,
@@ -380,7 +383,7 @@ extension Kraken
       commands.waitUntilCompleted()
       guard commands.status == .completed else { return false }
 
-      // the bricks that changed take their new voxels back, each on its own core
+      // The bricks that changed take their new voxels back, each on its own core.
       let edits = moved.contents().bindMemory(to: UInt32.self, capacity: count)
       let repairs = rebanded.contents().bindMemory(to: UInt32.self, capacity: count)
       let finalDistances = (rebands ? distReb : distOut).contents().bindMemory(to: Float.self,
@@ -412,7 +415,7 @@ extension Kraken
         }
       }
 
-      // the books the processor keeps, in the same order, the brush's changes and then the repair's
+      // Keeps the same books the processor keeps, in the same order: the brush's changes and then the repair's.
       for (n, k) in keys.enumerated() where edits[n] != 0
       {
         volume.noteChange(k, UInt8(edits[n] & UInt32(SculptVolume.allFaces)))
@@ -444,7 +447,7 @@ extension Kraken
 
 extension Kraken.SculptCompute
 {
-  /// the brush kernels and band repair, each the processor's own arithmetic voxel for voxel
+  /// The brush kernels and band repair, each using the processor's own arithmetic voxel for voxel.
   static let source = """
     #include <metal_stdlib>
     using namespace metal;
@@ -463,7 +466,7 @@ extension Kraken.SculptCompute
       int4 flags;
     };
 
-    // whole bricks, floor division that holds for negative grid points
+    // Returns the whole brick of a grid point, using floor division that holds for negative grid points.
     static inline int3 brickOf(int3 g)
     {
       return int3(floor(float3(g) / 8.0f));
@@ -481,7 +484,7 @@ extension Kraken.SculptCompute
       return l.x | (l.y << 3) | (l.z << 6);
     }
 
-    // the distance at a grid point as the dab found it
+    // Returns the distance at a grid point as the dab found it.
     static inline float found(constant Params& P, device const int* table, device const float* dist, int3 g)
     {
       int3 k = brickOf(g);
@@ -554,7 +557,7 @@ extension Kraken.SculptCompute
       return uchar4(round(float4(color) * (1.0f - w) + paint * w));
     }
 
-    // one voxel of one dab, the processor's kernel brush for brush
+    // Runs one voxel of one dab, matching the processor's kernel brush for brush.
     static inline void brushVoxel(constant Params& P, device const int* table, device const float* dist, int3 g,
                                   thread float& d, thread uchar4& color, thread uchar& mask)
     {
@@ -729,7 +732,7 @@ extension Kraken.SculptCompute
       if (simd_is_first() && faces != 0) atomic_fetch_or_explicit(&moved[b], faces, memory_order_relaxed);
     }
 
-    // the distance at a grid point once the brush is done, the written bricks come first in the pack
+    // Returns the distance at a grid point once the brush is done. The written bricks come first in the pack.
     static inline float written(constant Params& P, device const int* table, device const float* distIn,
                                 device const float* distOut, int3 g)
     {
@@ -740,7 +743,7 @@ extension Kraken.SculptCompute
       return t < P.lo.w ? distOut[t * 512 + i] : distIn[t * 512 + i];
     }
 
-    // a clamped grid point next to a moved surface takes back its distance, one voxel past its nearest neighbor
+    // A clamped grid point next to a moved surface takes back its distance, one voxel past its nearest neighbor.
     kernel void sculptReband(constant Params& P [[buffer(0)]],
                              device const int* table [[buffer(1)]],
                              device const float* distIn [[buffer(2)]],

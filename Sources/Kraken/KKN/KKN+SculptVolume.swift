@@ -38,12 +38,12 @@
  *  . x x x . o o o . x x x . : : : .    o  x  o    . : : : .
  * ----------------------------------------------------------------- */
 
+import AkariCore
 import Foundation
-import simd
 
 extension Kraken
 {
-  /// one brick of the sculpt volume, distances paint and mask at its 8 by 8 by 8 grid points
+  /// One brick of the sculpt volume, holding distances, paint and mask at its 8 by 8 by 8 grid points.
   final class SculptBrick: @unchecked Sendable
   {
     static let side: Int32 = 8
@@ -53,7 +53,7 @@ extension Kraken
     var color: [SIMD4<UInt8>]
     var mask: [UInt8]
 
-    /// the generation in which a band repair last left this brick unchanged, so the next repair can skip it
+    /// The generation in which a band repair last left this brick unchanged, so the next repair can skip it.
     var settled = 0
 
     init(fill: Float,
@@ -80,7 +80,7 @@ extension Kraken
     }
   }
 
-  /// what a brick was before a stroke touched it, for undo
+  /// What a brick was before a stroke touched it, for undo.
   enum SculptBrickState
   {
     case absent
@@ -88,22 +88,25 @@ extension Kraken
     case dense(SculptBrick)
   }
 
-  /// a sparse narrow band signed distance volume in bricks, negative inside, missing bricks outside unless listed inside
+  /// A sparse narrow band signed distance volume in bricks. Distances are negative inside, and missing bricks are
+  /// outside unless they are listed as inside.
   final class SculptVolume: @unchecked Sendable
   {
-    /// the world size of one voxel
+    /// The world size of one voxel.
     var voxel: Float
 
     var bricks: [SIMD3<Int32>: SculptBrick] = [:]
     var inside: Set<SIMD3<Int32>> = []
 
-    /// the bricks edits really changed and the faces near those changes, so only they and the neighbors they reach are meshed again
+    /// The bricks that edits actually changed, and the faces near those changes, so only those bricks and the neighbors
+    /// they reach are meshed again.
     var changed: [SIMD3<Int32>: UInt8] = [:]
 
-    /// every face of a brick, for changes that reach all of it
+    /// Every face of a brick, for changes that reach all of it.
     static let allFaces: UInt8 = 0x3F
 
-    /// the faces a changed grid point lies within two points of, low x high x low y high y low z high z
+    /// Returns the faces that a changed grid point lies within two points of, in the order low x, high x, low y, high
+    /// y, low z, high z.
     @inline(__always)
     static func faces(_ x: Int32,
                       _ y: Int32,
@@ -120,7 +123,7 @@ extension Kraken
       return out
     }
 
-    /// notes a change to a brick near some of its faces
+    /// Notes a change to a brick near some of its faces.
     @inline(__always)
     func noteChange(_ k: SIMD3<Int32>,
                     _ faces: UInt8)
@@ -128,7 +131,7 @@ extension Kraken
       changed[k, default: 0] |= faces
     }
 
-    /// bumped at the start of every stroke, so a brick settled before some other edit is never trusted
+    /// Bumped at the start of every stroke, so a brick settled before some other edit is never trusted.
     var generation = 1
 
     private static let faces: [SIMD3<Int32>] = [
@@ -140,7 +143,7 @@ extension Kraken
       SIMD3(0, 0, 1),
     ]
 
-    /// a brick changed, so it and the face neighbors that read it need their band repaired again
+    /// A brick changed, so it and the face neighbors that read it need their band repaired again.
     func unsettle(_ k: SIMD3<Int32>)
     {
       bricks[k]?.settled = 0
@@ -150,7 +153,7 @@ extension Kraken
       }
     }
 
-    /// the color new surface takes, rgb paint with gloss in alpha
+    /// The color that new surface takes, as rgb paint with gloss in alpha.
     var base = SIMD4<UInt8>(196, 184, 172, 40)
 
     init(voxel: Float)
@@ -158,25 +161,25 @@ extension Kraken
       self.voxel = voxel
     }
 
-    /// how many voxels from the surface distances are kept, wider while shapes blend together
+    /// How many voxels from the surface distances are kept. It is wider while shapes blend together.
     var bandVoxels: Float = 3
 
-    /// the widest a brush reaches in voxels, so a zoomed out stroke doesn't grind through tens of thousands of bricks
+    /// The widest a brush reaches in voxels, so a zoomed out stroke doesn't grind through tens of thousands of bricks.
     static let brushVoxels: Float = 48
 
-    /// the widest brush radius this volume takes
+    /// The widest brush radius this volume takes.
     var widestBrush: Float
     {
       voxel * Self.brushVoxels
     }
 
-    /// how far from the surface distances are kept, past it they clamp
+    /// How far from the surface distances are kept. Past it, they clamp.
     var band: Float
     {
       voxel * bandVoxels
     }
 
-    /// narrows the band back after building with a wide one, dropping the bricks it no longer needs
+    /// Narrows the band back after building with a wide one, dropping the bricks it no longer needs.
     func narrow(to voxels: Float)
     {
       bandVoxels = voxels
@@ -199,7 +202,7 @@ extension Kraken
 
     // MARK: lookup
 
-    /// rounded grid coordinates converted one lane at a time, the vector conversion is slow
+    /// Converts rounded grid coordinates one lane at a time, because the vector conversion is slow.
     @inline(__always)
     static func whole(_ f: SIMD3<Float>) -> SIMD3<Int32>
     {
@@ -218,7 +221,7 @@ extension Kraken
       g & 7
     }
 
-    /// the distance at a grid point
+    /// Returns the distance at a grid point.
     @inline(__always)
     func distance(_ g: SIMD3<Int32>) -> Float
     {
@@ -232,7 +235,7 @@ extension Kraken
       return inside.contains(k) ? -band : band
     }
 
-    /// the paint at a grid point
+    /// Returns the paint at a grid point.
     @inline(__always)
     func color(_ g: SIMD3<Int32>) -> SIMD4<UInt8>
     {
@@ -241,18 +244,18 @@ extension Kraken
       return brick.color[SculptBrick.index(l.x, l.y, l.z)]
     }
 
-    /// the world position of a grid point
+    /// Returns the world position of a grid point.
     @inline(__always)
     func world(_ g: SIMD3<Int32>) -> SIMD3<Float>
     {
       SIMD3<Float>(g) * voxel
     }
 
-    /// the distance anywhere, blended between the grid points around it
+    /// Returns the distance anywhere, blended between the grid points around it.
     func sample(_ p: SIMD3<Float>) -> Float
     {
       let q = p / voxel
-      let f = floor(q)
+      let f = q.rounded(.down)
       let t = q - f
       let g = Self.whole(f)
 
@@ -274,24 +277,24 @@ extension Kraken
       return y0 + (y1 - y0) * t.z
     }
 
-    /// the surface direction at a point, from the distance gradient
+    /// Returns the surface direction at a point, from the distance gradient.
     func normal(_ p: SIMD3<Float>) -> SIMD3<Float>
     {
       let e = voxel * 0.75
       let n = SIMD3(sample(p + SIMD3(e, 0, 0)) - sample(p - SIMD3(e, 0, 0)),
                     sample(p + SIMD3(0, e, 0)) - sample(p - SIMD3(0, e, 0)),
                     sample(p + SIMD3(0, 0, e)) - sample(p - SIMD3(0, 0, e)))
-      let length = simd_length(n)
+      let length = Akari.Math.length(n)
       return length > 1e-9 ? n / length : SIMD3(0, 1, 0)
     }
 
-    /// the paint nearest a point
+    /// Returns the paint nearest a point.
     func paint(_ p: SIMD3<Float>) -> SIMD4<UInt8>
     {
       color(SIMD3<Int32>((p / voxel).rounded(.toNearestOrAwayFromZero)))
     }
 
-    /// the world box around every brick, nil while empty
+    /// The world box around every brick, or nil while the volume is empty.
     var bounds: (lo: SIMD3<Float>, hi: SIMD3<Float>)?
     {
       var keys = Array(bricks.keys)
@@ -302,8 +305,8 @@ extension Kraken
       var hi = first
       for k in keys
       {
-        lo = simd_min(lo, k)
-        hi = simd_max(hi, k)
+        lo = Akari.Math.min(lo, k)
+        hi = Akari.Math.max(hi, k)
       }
 
       let size = Float(SculptBrick.side) * voxel
@@ -312,13 +315,13 @@ extension Kraken
 
     // MARK: editing
 
-    /// the bricks a world box touches
+    /// Returns the bricks that a world box touches.
     func keys(from lo: SIMD3<Float>,
               to hi: SIMD3<Float>) -> [SIMD3<Int32>]
     {
       let size = Float(SculptBrick.side) * voxel
-      let a = Self.whole(floor(lo / size))
-      let b = Self.whole(floor(hi / size))
+      let a = Self.whole((lo / size).rounded(.down))
+      let b = Self.whole((hi / size).rounded(.down))
       var out: [SIMD3<Int32>] = []
       out.reserveCapacity(Int((b.x - a.x + 1) * (b.y - a.y + 1) * (b.z - a.z + 1)))
 
@@ -336,14 +339,14 @@ extension Kraken
       return out
     }
 
-    /// the state of a brick as undo keeps it
+    /// Returns the state of a brick as undo keeps it.
     func state(_ k: SIMD3<Int32>) -> SculptBrickState
     {
       if let brick = bricks[k] { return .dense(SculptBrick(copy: brick)) }
       return inside.contains(k) ? .inside : .absent
     }
 
-    /// puts a brick back the way undo kept it
+    /// Puts a brick back the way undo kept it.
     func restore(_ k: SIMD3<Int32>,
                  _ state: SculptBrickState)
     {
@@ -361,7 +364,7 @@ extension Kraken
       }
     }
 
-    /// makes a brick dense so a brush can write it, filling it with what it stood for
+    /// Makes a brick dense so a brush can write it, filling it with what it stood for.
     @discardableResult
     func densify(_ k: SIMD3<Int32>) -> SculptBrick
     {
@@ -375,7 +378,7 @@ extension Kraken
       return brick
     }
 
-    /// drops bricks the surface left, keeping solid ones as inside markers
+    /// Drops bricks that the surface left, keeping solid ones as inside markers.
     func compact(_ keys: some Sequence<SIMD3<Int32>>)
     {
       let limit = band * 0.999
@@ -406,19 +409,19 @@ extension Kraken
 
     // MARK: rays
 
-    /// the first surface a ray meets, nil when it misses
+    /// Returns the first surface a ray meets, or nil when it misses.
     func raycast(origin: SIMD3<Float>,
                  direction: SIMD3<Float>,
                  maxDistance: Float = 1e5) -> SIMD3<Float>?
     {
       guard let box = bounds else { return nil }
 
-      // clip the ray to the volume box first
+      // Clips the ray to the volume box first.
       let inv = 1 / direction
       let t0 = (box.lo - origin) * inv
       let t1 = (box.hi - origin) * inv
-      let near = simd_reduce_max(simd_min(t0, t1))
-      let far = min(simd_reduce_min(simd_max(t0, t1)), maxDistance)
+      let near = Akari.Math.largest(Akari.Math.min(t0, t1))
+      let far = min(Akari.Math.smallest(Akari.Math.max(t0, t1)), maxDistance)
       guard far > max(near, 0) else { return nil }
 
       var t = max(near, 0)
@@ -434,7 +437,7 @@ extension Kraken
 
         if d < 0
         {
-          // narrow the crossing down between the last two steps
+          // Narrows the crossing down between the last two steps.
           var a = t
           var b = next
           for _ in 0 ..< 8
@@ -455,14 +458,14 @@ extension Kraken
 
     // MARK: resampling
 
-    /// a copy of this volume at another voxel size, for changing resolution
+    /// Returns a copy of this volume at another voxel size, for changing resolution.
     func resampled(voxel next: Float) -> SculptVolume
     {
       let out = SculptVolume(voxel: next)
       out.base = base
       guard !isEmpty else { return out }
 
-      // only bricks of the new grid over the old band can hold surface, so the bounding box isn't swept
+      // Only bricks of the new grid over the old band can hold surface, so the bounding box isn't swept.
       let size = Float(SculptBrick.side) * voxel
       let pad = SIMD3<Float>(repeating: next * 2)
       var near = Set<SIMD3<Int32>>()
@@ -472,7 +475,7 @@ extension Kraken
         near.formUnion(out.keys(from: lo - pad, to: lo + size + pad))
       }
 
-      // past the old band distances clamp at its width, so a coarser grid tells in from out at that width
+      // Past the old band, distances clamp at its width, so a coarser grid tells inside from outside at that width.
       let limit = min(out.band, band) * 0.999
       let keys = Array(near)
       let side = SculptBrick.side
@@ -520,7 +523,8 @@ extension Kraken
         else if solid[i] { out.inside.insert(k) }
       }
 
-      // bricks of the new grid away from the band are wholly in or out, the solid ones lie over solid bricks
+      // Bricks of the new grid away from the band are wholly inside or outside, and the solid ones lie over solid
+      // bricks.
       var solidKeys = Set<SIMD3<Int32>>()
       for k in inside
       {

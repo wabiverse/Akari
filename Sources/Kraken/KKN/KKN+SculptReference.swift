@@ -38,14 +38,14 @@
  *  . x x x . o o o . x x x . : : : .    o  x  o    . : : : .
  * ----------------------------------------------------------------- */
 
+import AkariCore
 import CoreGraphics
 import Foundation
 import ImageIO
-import simd
 
 extension Kraken
 {
-  /// an image to sculpt and paint from, kept as display rgba bytes top row first
+  /// An image to sculpt and paint from, kept as display rgba bytes with the top row first.
   struct SculptReference: @unchecked Sendable
   {
     let url: URL
@@ -91,7 +91,7 @@ extension Kraken
       Float(width) / Float(max(height, 1))
     }
 
-    /// the color under a point of the image, blended between pixels, nil off its edge
+    /// Returns the color under a point of the image, blended between pixels, or nil off its edge.
     func sample(_ u: Float,
                 _ v: Float) -> SIMD4<Float>?
     {
@@ -120,7 +120,7 @@ extension Kraken
       return top * (1 - fy) + bottom * fy
     }
 
-    /// where a viewport point lands on the image when the image is fitted inside a viewport of `aspect`
+    /// Returns where a viewport point lands on the image when the image is fitted inside a viewport of `aspect`.
     func imagePoint(viewport point: SIMD2<Float>,
                     aspect viewportAspect: Float) -> SIMD2<Float>
     {
@@ -132,7 +132,7 @@ extension Kraken
 
 extension Kraken.Sculpt
 {
-  /// loads an image to sculpt and paint from
+  /// Loads an image to sculpt and paint from.
   func loadReference(_ url: URL)
   {
     guard let image = Kraken.SculptReference(url: url)
@@ -151,7 +151,7 @@ extension Kraken.Sculpt
 
   func chooseReference()
   {
-    Kraken.Dialogs.openImage { [weak self] url in self?.loadReference(url) }
+    Kraken.Lib.Dialogs.openImage { [weak self] url in self?.loadReference(url) }
   }
 
   func clearReference()
@@ -161,7 +161,7 @@ extension Kraken.Sculpt
     revision += 1
   }
 
-  /// projects from the sculpt viewport's own camera, framed as the overlay shows it
+  /// Projects from the sculpt viewport's own camera, framed the way the overlay shows it.
   func projectReferenceFromView()
   {
     guard let viewport else { return }
@@ -169,7 +169,7 @@ extension Kraken.Sculpt
     projectReference(camera: viewport.camera, aspect: Float(size.width / max(size.height, 1)))
   }
 
-  /// paints the reference onto the surface the camera sees, the way a matte painting is projected onto set geometry
+  /// Paints the reference onto the surface the camera sees, the way a matte painting is projected onto set geometry.
   func projectReference(camera: Kraken.SculptCamera,
                         aspect: Float,
                         strength: Float = 1)
@@ -182,7 +182,7 @@ extension Kraken.Sculpt
       return
     }
 
-    // the camera looks at the scene, the paint lands on voxels in the sculpt's own space
+    // The camera looks at the scene, while the paint lands on voxels in the sculpt's own space.
     let volume = volume
     let viewProjection = camera.projection(aspect: aspect) * camera.view * frame
     let seenFrom = frame.inverse * SIMD4(camera.eye, 1)
@@ -191,7 +191,7 @@ extension Kraken.Sculpt
     let keys = Array(volume.bricks.keys)
     let side = Kraken.SculptBrick.side
 
-    // read everything first across every core, the volume doesn't change until the colors go on
+    // Reads everything first across every core, since the volume doesn't change until the colors go on.
     var found = [[(Int, SIMD4<UInt8>)]](repeating: [], count: keys.count)
     found.withUnsafeMutableBufferPointer
     { found in
@@ -218,13 +218,13 @@ extension Kraken.Sculpt
                                                aspect: aspect)
               guard let color = reference.sample(point.x, point.y) else { continue }
 
-              // only what faces the camera and nothing hides takes the paint
-              let toEye = simd_normalize(eye - p)
-              let facing = simd_dot(volume.normal(p), toEye)
+              // Only what faces the camera and isn't hidden by anything takes the paint.
+              let toEye = Akari.Math.unit(eye - p)
+              let facing = Akari.Math.dot(volume.normal(p), toEye)
               guard facing > 0.12 else { continue }
               if volume.raycast(origin: p + toEye * voxel * 2.5,
                                 direction: toEye,
-                                maxDistance: simd_distance(eye, p)) != nil
+                                maxDistance: Akari.Math.distance(eye, p)) != nil
               {
                 continue
               }

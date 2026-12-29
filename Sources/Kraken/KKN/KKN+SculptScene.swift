@@ -43,19 +43,20 @@ import AkariRender
 import CxxStdlib
 import Foundation
 import HydraKit
-import simd
 
 extension Kraken.Layout
 {
-  /// the turn that stands a z up world on its feet for the sculpt viewport, which keeps y up
-  nonisolated static func sculptUpright(_ stage: UsdStage) -> simd_float4x4
+  /// Returns the rotation that stands a z up world upright for the sculpt viewport, which keeps y up.
+  nonisolated static func sculptUpright(_ stage: UsdStage) -> Akari.Math.Float4x4
   {
-    guard !Kraken.SceneEdit.yUp(stage) else { return matrix_identity_float4x4 }
-    return simd_float4x4(columns: (SIMD4(1, 0, 0, 0), SIMD4(0, 0, -1, 0), SIMD4(0, 1, 0, 0), SIMD4(0, 0, 0, 1)))
+    guard !Kraken.SceneEdit.yUp(stage) else { return Akari.Math.Float4x4.identity }
+    return Akari.Math.Float4x4(columns: (SIMD4(1, 0, 0, 0), SIMD4(0, 0, -1, 0), SIMD4(0, 1, 0, 0), SIMD4(0, 0, 0, 1)))
   }
 
-  /// where the prim at path sits in the sculpt viewport's upright world
-  nonisolated static func sculptFrame(_ stage: UsdStage, _ path: String, upright: simd_float4x4) -> simd_float4x4
+  /// Returns where the prim at path sits in the sculpt viewport's upright world.
+  nonisolated static func sculptFrame(_ stage: UsdStage,
+                                      _ path: String,
+                                      upright: Akari.Math.Float4x4) -> Akari.Math.Float4x4
   {
     let prim = stage.GetPrimAtPath(Sdf.Path(path))
     guard prim.isValid else { return upright }
@@ -63,21 +64,24 @@ extension Kraken.Layout
     var cache = Pixar.UsdGeomXformCache(Pixar.UsdTimeCode.Default())
     let world = Kraken.Layout.matrix(Kraken.SceneEdit.rows(cache.GetLocalToWorldTransform(prim)))
     let columns = (0 ..< 4).map { SIMD4<Float>(world[$0]) }
-    return upright * simd_float4x4(columns: (columns[0], columns[1], columns[2], columns[3]))
+    return upright * Akari.Math.Float4x4(columns: (columns[0], columns[1], columns[2], columns[3]))
   }
 
-  /// the layout's view as the sculpt viewport's camera, both orbit a focus point by pitch and yaw
-  func sculptCamera(upright: simd_float4x4) -> Kraken.SculptCamera
+  /// Returns the layout's view as the sculpt viewport's camera. Both orbit a focus point by pitch and yaw.
+  func sculptCamera(upright: Akari.Math.Float4x4) -> Kraken.SculptCamera
   {
     let view = hydra.viewCamera
     var camera = Kraken.SculptCamera()
-    let focus = upright * SIMD4<Float>(Float(view.focus[0]), Float(view.focus[1]), Float(view.focus[2]), 1)
+    let focus = upright * SIMD4<Float>(Float(view.focus[0]),
+                                       Float(view.focus[1]),
+                                       Float(view.focus[2]),
+                                       1)
     camera.target = SIMD3(focus.x, focus.y, focus.z)
     camera.distance = Float(view.distance)
     camera.pitch = -Float(view.rotation[0]) * .pi / 180
     camera.yaw = Float(view.rotation[1]) * .pi / 180
 
-    // the field of view the viewport last drew with, so the two tabs frame the scene the same
+    // Uses the field of view the viewport last drew with, so the two tabs frame the scene the same way.
     if let drawn = engine.viewportCamera, drawn.projection.columns.1.y > 0
     {
       camera.fov = 2 * atan(1 / drawn.projection.columns.1.y)
@@ -87,24 +91,35 @@ extension Kraken.Layout
       camera.fov = Float(2 * atan(0.5 * Double(view.gfCamera.horizontalAperture) / max(Double(view.gfCamera.focalLength), 1e-3)))
     }
 
+    if looksThroughCamera?() == true, let drawn = engine.viewportCamera
+    {
+      camera.stand(where: upright * drawn.view.inverse, near: sculpt.frame.columns.3)
+    }
     return camera
   }
 
-  /// hands the sculpt viewport's camera back to the layout's view
-  func adoptSculptCamera(_ camera: Kraken.SculptCamera, upright: simd_float4x4)
+  /// Hands the sculpt viewport's camera back to the layout's view.
+  func adoptSculptCamera(_ camera: Kraken.SculptCamera,
+                         upright: Akari.Math.Float4x4)
   {
     let focus = upright.inverse * SIMD4<Float>(camera.target, 1)
     hydra.stopFlick()
     hydra.viewCamera.focus = Pixar.GfVec3d(Double(focus.x), Double(focus.y), Double(focus.z))
     hydra.viewCamera.distance = Double(camera.distance)
-    hydra.viewCamera.rotation = Pixar.GfVec3d(-Double(camera.pitch) * 180 / .pi, Double(camera.yaw) * 180 / .pi,
+    hydra.viewCamera.rotation = Pixar.GfVec3d(-Double(camera.pitch) * 180 / .pi,
+                                              Double(camera.yaw) * 180 / .pi,
                                               hydra.viewCamera.rotation[2])
   }
 
-  /// the scene's other meshes as flat shaded triangles in the sculpt viewport's world, only those that fit the budget
-  nonisolated static func sculptScene(_ stage: UsdStage, excluding path: String?, upright: simd_float4x4,
-                                      budget: Int = 4_000_000) -> [Kraken.SculptVertex]
+  /// Returns the scene's other meshes as flat shaded triangles in the sculpt viewport's world, limited to those that
+  /// fit the budget.
+  nonisolated static func sculptScene(_ stage: UsdStage,
+                                      excluding path: String?,
+                                      upright: Akari.Math.Float4x4,
+                                      budget: Int = 4_000_000)
+    -> (vertices: [Kraken.SculptVertex], pieces: [(path: String, vertices: Range<Int>)])
   {
+    var pieces: [(path: String, vertices: Range<Int>)] = []
     let time = Pixar.UsdTimeCode.Default()
     var cache = Pixar.UsdGeomXformCache(time)
     var out: [Kraken.SculptVertex] = []
@@ -119,7 +134,7 @@ extension Kraken.Layout
       let purpose = Pixar.UsdGeomImageable(prim).ComputePurpose().string
       guard purpose != "guide", purpose != "proxy" else { continue }
 
-      // implicit shapes draw as the mesh they would become, so a plain cube shows like any mesh
+      // Implicit shapes draw as the mesh they would become, so a plain cube shows like any mesh.
       var mesh = Kraken.SceneEdit.mesh(stage, at, time.GetValue())
       if !mesh.valid, let shape = Kraken.SceneEdit.implicitMesh(prim, time.GetValue())
       {
@@ -136,26 +151,36 @@ extension Kraken.Layout
 
       let world = Kraken.Layout.matrix(Kraken.SceneEdit.rows(cache.GetLocalToWorldTransform(prim)))
       let columns = (0 ..< 4).map { SIMD4<Float>(world[$0]) }
-      let place = upright * simd_float4x4(columns: (columns[0], columns[1], columns[2], columns[3]))
-      let points = stride(from: 0, to: mesh.points.count - 2, by: 3).map
+      let place = upright * Akari.Math.Float4x4(columns: (columns[0], columns[1], columns[2], columns[3]))
+      let points = stride(from: 0,
+                          to: mesh.points.count - 2,
+                          by: 3).map
       { i -> SIMD3<Float> in
-        let p = place * SIMD4(mesh.points[i], mesh.points[i + 1], mesh.points[i + 2], 1)
+        let p = place * SIMD4(mesh.points[i],
+                              mesh.points[i + 1],
+                              mesh.points[i + 2],
+                              1)
         return SIMD3(p.x, p.y, p.z)
       }
 
-      // the color it shows as one flat color, gloss low like a solid view's
+      // The color it shows, as one flat color with low gloss like a solid view's.
       var shown = SIMD3<Float>(repeating: 0.7)
       let primvar = Pixar.UsdGeomPrimvarsAPI(prim).GetPrimvar(Tf.Token("displayColor"))
       var colors = Pixar.VtVec3fArray()
-      if primvar.GetInterpolation() == .constant, primvar.Get(&colors, time), colors.size() > 0,
+      if primvar.GetInterpolation() == .constant,
+         primvar.Get(&colors, time),
+         colors.size() > 0,
          let c: UnsafePointer<Pixar.GfVec3f> = Overlay.cdata(colors)
       {
         let rgb = UnsafeRawPointer(c).assumingMemoryBound(to: Float.self)
         shown = Kraken.SculptUSD.display(SIMD3(rgb[0], rgb[1], rgb[2]))
       }
 
-      let bytes = SIMD3<UInt32>(simd_clamp(shown * 255, SIMD3(repeating: 0), SIMD3(repeating: 255)).rounded(.toNearestOrAwayFromZero))
+      let bytes = SIMD3<UInt32>(Akari.Math.clamp(shown * 255, SIMD3(repeating: 0), SIMD3(repeating: 255)).rounded(.toNearestOrAwayFromZero))
       let packed = bytes.x | bytes.y << 8 | bytes.z << 16 | 38 << 24
+
+      let first = out.count
+      defer { if out.count > first { pieces.append((at, first ..< out.count)) } }
 
       var start = 0
       for count in mesh.counts.map(Int.init)
@@ -165,27 +190,62 @@ extension Kraken.Layout
 
         for k in 1 ..< count - 1
         {
-          let corners = [mesh.indices[start], mesh.indices[start + k], mesh.indices[start + k + 1]].map(Int.init)
+          let corners = [
+            mesh.indices[start],
+            mesh.indices[start + k],
+            mesh.indices[start + k + 1],
+          ].map(Int.init)
           guard corners.allSatisfy({ $0 >= 0 && $0 < points.count }) else { continue }
 
-          let a = points[corners[0]], b = points[corners[1]], c = points[corners[2]]
-          let cross = simd_cross(b - a, c - a)
-          let length = simd_length(cross)
+          let a = points[corners[0]]
+          let b = points[corners[1]]
+          let c = points[corners[2]]
+          let cross = Akari.Math.cross(b - a, c - a)
+          let length = Akari.Math.length(cross)
           guard length > 0 else { continue }
 
           let n = cross / length
-          for p in [a, b, c]
+          for p in [
+            a,
+            b,
+            c,
+          ]
           {
-            out.append(Kraken.SculptVertex(x: p.x, y: p.y, z: p.z, nx: n.x, ny: n.y, nz: n.z, color: packed, mask: 0))
+            out.append(Kraken.SculptVertex(x: p.x,
+                                           y: p.y,
+                                           z: p.z,
+                                           nx: n.x,
+                                           ny: n.y,
+                                           nz: n.z,
+                                           color: packed,
+                                           mask: 0))
           }
         }
       }
     }
 
-    return out
+    return (out, pieces)
   }
 
-  /// brings the sculpt viewport up to date with the scene's view, the sculpt's placement and the meshes around it
+  /// Closes the open sculpt once its prim is gone, so a deleted mesh doesn't stay in the sculpting tab.
+  func closeDeletedSculpt()
+  {
+    guard let path = sculpt.primPath else { return }
+
+    onStage
+    { [weak self] stage in
+      let prim = stage.GetPrimAtPath(Sdf.Path(path))
+      guard !(prim.isValid && prim.isActive) else { return }
+      DispatchQueue.main.async
+      {
+        guard let self, self.sculpt.primPath == path else { return }
+        self.sculpt.close()
+        if self.tab == .sculpting { self.refreshSculptScene(takesCamera: false) }
+      }
+    }
+  }
+
+  /// Brings the sculpt viewport up to date with the scene's view, the sculpt's placement and the meshes around it.
   func refreshSculptScene(takesCamera: Bool)
   {
     let sculpt = sculpt
@@ -209,12 +269,57 @@ extension Kraken.Layout
         }
       }
 
-      let around = Self.sculptScene(stage, excluding: path, upright: upright)
+      let around = Self.sculptScene(stage,
+                                    excluding: path,
+                                    upright: upright)
       DispatchQueue.main.async
       {
-        sculpt.scene = around
+        sculpt.scene = around.vertices
+        sculpt.scenePieces = around.pieces
         sculpt.sceneRevision += 1
       }
     }
+  }
+}
+
+extension Kraken.Sculpt
+{
+  /// Returns the mesh around the sculpt that a ray from the camera meets first, or nil when the sculpt is in front of
+  /// it.
+  func piece(from origin: SIMD3<Float>,
+             along direction: SIMD3<Float>,
+             sculptAt reach: Float) -> String?
+  {
+    var nearest = reach
+    var found: String?
+    for piece in scenePieces where piece.vertices.upperBound <= scene.count
+    {
+      for i in stride(from: piece.vertices.lowerBound,
+                      to: piece.vertices.upperBound - 2,
+                      by: 3)
+      {
+        let a = scene[i].position
+        let ab = scene[i + 1].position - a
+        let ac = scene[i + 2].position - a
+        let p = Akari.Math.cross(direction, ac)
+        let det = Akari.Math.dot(ab, p)
+        guard abs(det) > 1e-14 else { continue }
+
+        let away = origin - a
+        let u = Akari.Math.dot(away, p) / det
+        guard u >= 0, u <= 1 else { continue }
+
+        let q = Akari.Math.cross(away, ab)
+        let v = Akari.Math.dot(direction, q) / det
+        guard v >= 0, u + v <= 1 else { continue }
+
+        let distance = Akari.Math.dot(ac, q) / det
+        guard distance > 0, distance < nearest else { continue }
+
+        nearest = distance
+        found = piece.path
+      }
+    }
+    return found
   }
 }

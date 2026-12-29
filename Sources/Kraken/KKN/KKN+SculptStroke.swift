@@ -38,18 +38,17 @@
  *  . x x x . o o o . x x x . : : : .    o  x  o    . : : : .
  * ----------------------------------------------------------------- */
 
-
+import AkariCore
 import Foundation
-import simd
 
 extension Kraken
 {
-  /// the brush settings a stroke keeps from the moment it begins
-  struct SculptStrokeSettings: Sendable
+  /// The brush settings that a stroke keeps from the moment it begins.
+  struct SculptStrokeSettings
   {
     var brush: SculptBrush
     var invert: Bool
-    /// the brush size in viewport points
+    /// The brush size in viewport points.
     var radius: Float
     var strength: Float
     var falloff: SculptFalloff
@@ -61,7 +60,7 @@ extension Kraken
     var paintsWhileSculpting: Bool
   }
 
-  /// what the stroke worker hands back, new brick meshes, the brush position and the undo step when a stroke ends
+  /// What the stroke worker hands back: new brick meshes, the brush position, and the undo step when a stroke ends.
   struct SculptStrokeNews: @unchecked Sendable
   {
     var meshes: [SIMD3<Int32>: SculptChunk?] = [:]
@@ -70,7 +69,8 @@ extension Kraken
     var done = false
   }
 
-  /// lays a stroke's dabs and meshes on a queue of its own so the viewport keeps drawing, it alone touches the volume meanwhile
+  /// Lays a stroke's dabs and meshes on a queue of its own so the viewport keeps drawing. Meanwhile, it alone touches
+  /// the volume.
   final class SculptStroker: @unchecked Sendable
   {
     private enum Command
@@ -81,7 +81,7 @@ extension Kraken
       case cancel
     }
 
-    /// a stroke in progress
+    /// A stroke in progress.
     private struct Stroke
     {
       var settings: SculptStrokeSettings
@@ -92,42 +92,48 @@ extension Kraken
       var steady: SIMD3<Float>
       var radius: Float
       var travelled: Float = 0
-      /// where the last dab went, so tube segments join end to end
+      /// Where the last dab went, so tube segments join end to end.
       var dabbed: SIMD3<Float>?
     }
 
     private let queue = DispatchQueue(label: "kraken.sculpt.stroke", qos: .userInteractive)
     private let lock = NSLock()
 
-    // shared with the main thread, under the lock
+    // Shared with the main thread, under the lock.
     private var inbox: [Command] = []
     private var draining = false
     private var outbox: [SculptStrokeNews] = []
 
-    // the queue's own
+    // Owned by the queue.
     private var volume: SculptVolume?
     private var stroke: Stroke?
     private var dirty = Set<SIMD3<Int32>>()
     private var news = SculptStrokeNews()
     private var posted = 0.0
 
-    /// called on the queue whenever news is waiting
+    /// Called on the queue whenever news is waiting.
     var deliver: (@Sendable () -> Void)?
 
     // MARK: main thread
 
-    /// true when nothing is queued or running, so the volume is the main thread's to touch
+    /// True when nothing is queued or running, so the main thread is free to touch the volume.
     var isIdle: Bool
     {
       lock.withLock { !draining && inbox.isEmpty }
     }
 
-    func start(_ volume: SculptVolume, _ settings: SculptStrokeSettings, _ pointer: SculptPointer, at start: SIMD3<Float>)
+    func start(_ volume: SculptVolume,
+               _ settings: SculptStrokeSettings,
+               _ pointer: SculptPointer,
+               at start: SIMD3<Float>)
     {
-      send(.start(volume, settings, pointer, start))
+      send(.start(volume,
+                  settings,
+                  pointer,
+                  start))
     }
 
-    /// queues a pointer move. grab only follows the newest, it reads the volume as the stroke found it
+    /// Queues a pointer move. Grab only follows the newest move, because it reads the volume as the stroke found it.
     func move(_ pointer: SculptPointer)
     {
       lock.lock()
@@ -149,13 +155,13 @@ extension Kraken
       send(.cancel)
     }
 
-    /// waits for every queued command to run, for anything on the main thread about to touch the volume
+    /// Waits for every queued command to run, for anything on the main thread that is about to touch the volume.
     func wait()
     {
       queue.sync {}
     }
 
-    /// the news gathered since the last call
+    /// Returns the news gathered since the last call.
     func collect() -> [SculptStrokeNews]
     {
       lock.withLock
@@ -171,7 +177,13 @@ extension Kraken
     private func send(_ command: Command)
     {
       lock.lock()
-      if case let .start(_, settings, _, _) = command { grabbing = settings.brush == .grab }
+      if case let .start(_,
+                         settings,
+                         _,
+                         _) = command
+      {
+        grabbing = settings.brush == .grab
+      }
       inbox.append(command)
       let wake = !draining
       draining = true
@@ -186,13 +198,14 @@ extension Kraken
       while true
       {
         lock.lock()
-        guard !inbox.isEmpty else
+        guard !inbox.isEmpty
+        else
         {
           lock.unlock()
           post(force: true)
           lock.lock()
 
-          // a command may have arrived while the last news went out
+          // A command may have arrived while the last news went out.
           if inbox.isEmpty
           {
             draining = false
@@ -215,13 +228,25 @@ extension Kraken
     {
       switch command
       {
-        case let .start(volume, settings, pointer, start):
+        case let .start(volume,
+                        settings,
+                        pointer,
+                        start):
           self.volume = volume
-          let r = worldRadius(settings, pointer, at: start, volume)
-          stroke = Stroke(settings: settings, anchor: start, last: start, steady: start, radius: r)
+          let r = worldRadius(settings,
+                              pointer,
+                              at: start,
+                              volume)
+          stroke = Stroke(settings: settings,
+                          anchor: start,
+                          last: start,
+                          steady: start,
+                          radius: r)
           if !settings.brush.drags
           {
-            dab(at: start, previous: start, pointer: pointer)
+            dab(at: start,
+                previous: start,
+                pointer: pointer)
             stroke?.dabbed = start
           }
 
@@ -237,7 +262,11 @@ extension Kraken
           let touched = Array(finished.touched)
           switch finished.settings.brush
           {
-            case .grab, .snake, .draw, .pinch, .crease:
+            case .grab,
+                 .snake,
+                 .draw,
+                 .pinch,
+                 .crease:
               volume.renormalize(touched.filter { volume.bricks[$0] != nil })
             default:
               break
@@ -245,8 +274,11 @@ extension Kraken
 
           volume.compact(touched)
 
-          // bricks the tidy dropped still have meshes to clear
-          for k in touched { dirty.insert(k) }
+          // Bricks that the tidy dropped still have meshes to clear.
+          for k in touched
+          {
+            dirty.insert(k)
+          }
           markDirty(touched)
           news.record = finished.record
 
@@ -254,19 +286,27 @@ extension Kraken
           guard let dropped = stroke, let volume else { break }
           stroke = nil
           news.done = true
-          for (k, state) in dropped.record { volume.restore(k, state) }
-          for k in dropped.record.keys { dirty.insert(k) }
+          for (k, state) in dropped.record
+          {
+            volume.restore(k, state)
+          }
+          for k in dropped.record.keys
+          {
+            dirty.insert(k)
+          }
           markDirty(Array(dropped.record.keys))
       }
     }
 
-    /// meshes what changed and hands it over, at most once a frame unless the queue ran dry
+    /// Meshes what changed and hands it over, at most once a frame unless the queue ran dry.
     private func post(force: Bool)
     {
       let now = ProcessInfo.processInfo.systemUptime
       guard force || now - posted > 1.0 / 60 else { return }
       remesh()
-      guard !news.meshes.isEmpty || news.cursor != nil || news.done else { return }
+      guard !news.meshes.isEmpty
+        || news.cursor != nil
+        || news.done else { return }
 
       posted = now
       let ready = news
@@ -294,7 +334,7 @@ extension Kraken
       }
     }
 
-    /// marks changed bricks and only the neighbors whose meshes read the changed grid points
+    /// Marks changed bricks and only the neighbors whose meshes read the changed grid points.
     private func markNear(_ changes: [SIMD3<Int32>: UInt8])
     {
       guard let volume else { return }
@@ -308,7 +348,9 @@ extension Kraken
         {
           for y in ys
           {
-            for x in xs where x != 0 || y != 0 || z != 0
+            for x in xs where x != 0
+              || y != 0
+              || z != 0
             {
               let n = k &+ SIMD3(x, y, z)
               if volume.bricks[n] != nil { dirty.insert(n) }
@@ -324,24 +366,32 @@ extension Kraken
       let keys = Array(dirty)
       dirty.removeAll()
       let meshes = SculptMesher.mesh(volume, keys)
-      for (k, mesh) in zip(keys, meshes) { news.meshes.updateValue(mesh, forKey: k) }
+      for (k, mesh) in zip(keys, meshes)
+      {
+        news.meshes.updateValue(mesh, forKey: k)
+      }
     }
 
     // MARK: dabs
 
-    private func worldRadius(_ settings: SculptStrokeSettings, _ pointer: SculptPointer, at p: SIMD3<Float>, _ volume: SculptVolume) -> Float
+    private func worldRadius(_ settings: SculptStrokeSettings,
+                             _ pointer: SculptPointer,
+                             at p: SIMD3<Float>,
+                             _ volume: SculptVolume) -> Float
     {
       let scale = settings.pressureSize ? 0.35 + 0.65 * pointer.pressure : 1
       return min(max(settings.radius * scale * pointer.pixelSize(at: p), volume.voxel * 1.5), volume.widestBrush)
     }
 
-    private func dabStrength(_ settings: SculptStrokeSettings, _ pointer: SculptPointer, invert: Bool) -> Float
+    private func dabStrength(_ settings: SculptStrokeSettings,
+                             _ pointer: SculptPointer,
+                             invert: Bool) -> Float
     {
       let scale = settings.pressureStrength ? pointer.pressure : 1
       return settings.strength * scale * (invert ? -1 : 1)
     }
 
-    /// lays the dabs a move asks for
+    /// Lays the dabs that a move asks for.
     private func follow(_ pointer: SculptPointer)
     {
       guard var current = stroke, let volume else { return }
@@ -350,20 +400,28 @@ extension Kraken
       switch settings.brush
       {
         case .grab:
-          let target = pointer.onPlane(through: current.anchor)
-          var dab = SculptDab(brush: .grab, center: target, normal: -pointer.forward, radius: current.radius,
-                              strength: 1, falloff: settings.falloff)
+          let target = pointer.place ?? pointer.onPlane(through: current.anchor)
+          var dab = SculptDab(brush: .grab,
+                              center: target,
+                              normal: -pointer.forward,
+                              radius: current.radius,
+                              strength: 1,
+                              falloff: settings.falloff)
           dab.delta = target - current.anchor
           dab.anchor = current.anchor
           applySymmetric(dab)
           news.cursor = (target, -pointer.forward, current.radius)
 
         case .snake:
-          let target = pointer.onPlane(through: current.last)
+          let target = pointer.place ?? pointer.onPlane(through: current.last)
           let delta = target - current.last
-          guard simd_length(delta) > volume.voxel * 0.3 else { return }
-          var dab = SculptDab(brush: .snake, center: current.last, normal: volume.normal(current.last), radius: current.radius,
-                              strength: dabStrength(settings, pointer, invert: false), falloff: settings.falloff)
+          guard Akari.Math.length(delta) > volume.voxel * 0.3 else { return }
+          var dab = SculptDab(brush: .snake,
+                              center: current.last,
+                              normal: volume.normal(current.last),
+                              radius: current.radius,
+                              strength: dabStrength(settings, pointer, invert: false),
+                              falloff: settings.falloff)
           dab.delta = delta
           applySymmetric(dab)
           current.last = target
@@ -371,36 +429,47 @@ extension Kraken
           news.cursor = (target, dab.normal, current.radius)
 
         default:
-          let hit = settings.brush == .tube ? wireHit(pointer, current) : volume.raycast(origin: pointer.origin, direction: pointer.direction)
+          func surface() -> SIMD3<Float>?
+          {
+            if settings.brush == .tube { return wireHit(pointer, current) }
+
+            return volume.raycast(origin: pointer.origin, direction: pointer.direction)
+          }
+
+          let hit = pointer.place ?? surface()
           let target: SIMD3<Float>
           if let hit { target = hit }
           else if settings.brush == .tube { target = pointer.onPlane(through: current.last) }
           else { return }
 
-          // the stabilizer trails the pointer on a rope so wobbly hands draw clean lines
+          // The stabilizer trails the pointer on a rope, so wobbly hands draw clean lines.
           var steady = target
           if settings.lazy > 0
           {
             let rope = settings.lazy * current.radius * 3
             let offset = target - current.steady
-            let distance = simd_length(offset)
+            let distance = Akari.Math.length(offset)
             steady = distance > rope ? current.steady + offset * ((distance - rope) / distance) : current.steady
           }
 
           current.steady = steady
           let segment = steady - current.last
-          let length = simd_length(segment)
-          guard length > 1e-7 else
+          let length = Akari.Math.length(segment)
+          guard length > 1e-7
+          else
           {
             stroke = current
             return
           }
 
-          let r = worldRadius(settings, pointer, at: steady, volume)
+          let r = worldRadius(settings,
+                              pointer,
+                              at: steady,
+                              volume)
           let spacing = max(settings.brush.spacing * r, volume.voxel * 0.5)
           let direction = segment / length
 
-          // walk the segment by arc length so every dab lands one spacing after the last, however the moves arrive
+          // Walks the segment by arc length so every dab lands one spacing after the last, however the moves arrive.
           var need = spacing - current.travelled
           var along: Float = 0
           var from = current.dabbed ?? current.last
@@ -410,12 +479,15 @@ extension Kraken
           {
             along += need
             let next = current.last + direction * along
-            dab(at: next, previous: from, pointer: pointer, radius: r)
+            dab(at: next,
+                previous: from,
+                pointer: pointer,
+                radius: r)
             from = next
             need = spacing
             laid += 1
 
-            // news goes out between dabs, so a long move shows as it lands
+            // News goes out between dabs, so a long move shows as it lands.
             post(force: false)
           }
 
@@ -425,33 +497,49 @@ extension Kraken
       }
     }
 
-    /// where a wire lands under the pointer, on the surface as the stroke found it, lifted half above it
-    private func wireHit(_ pointer: SculptPointer, _ current: Stroke) -> SIMD3<Float>?
+    /// Returns where a wire lands under the pointer, on the surface as the stroke found it, lifted above it by half the
+    /// brush radius.
+    private func wireHit(_ pointer: SculptPointer,
+                         _ current: Stroke) -> SIMD3<Float>?
     {
       guard let volume, let box = volume.bounds else { return nil }
-      let before = SculptSnapshot(copies: [:], states: current.record, volume: volume)
+      let before = SculptSnapshot(copies: [:],
+                                  states: current.record,
+                                  volume: volume)
       let pad = SIMD3<Float>(repeating: volume.band * 2)
-      guard let found = before.raycast(origin: pointer.origin, direction: pointer.direction, within: (box.lo - pad, box.hi + pad))
+      guard let found = before.raycast(origin: pointer.origin,
+                                       direction: pointer.direction,
+                                       within: (box.lo - pad, box.hi + pad))
       else { return nil }
 
       let e = volume.voxel
       let gradient = SIMD3(before.blended(found + SIMD3(e, 0, 0)) - before.blended(found - SIMD3(e, 0, 0)),
                            before.blended(found + SIMD3(0, e, 0)) - before.blended(found - SIMD3(0, e, 0)),
                            before.blended(found + SIMD3(0, 0, e)) - before.blended(found - SIMD3(0, 0, e)))
-      let length = simd_length(gradient)
-      let r = worldRadius(current.settings, pointer, at: found, volume) * 0.35
+      let length = Akari.Math.length(gradient)
+      let r = worldRadius(current.settings,
+                          pointer,
+                          at: found,
+                          volume) * 0.35
       return length > 1e-9 ? found + gradient / length * r * 0.5 : found
     }
 
-    private func dab(at center: SIMD3<Float>, previous: SIMD3<Float>, pointer: SculptPointer, radius r: Float? = nil)
+    private func dab(at center: SIMD3<Float>,
+                     previous: SIMD3<Float>,
+                     pointer: SculptPointer,
+                     radius r: Float? = nil)
     {
       guard let current = stroke, let volume else { return }
       let settings = current.settings
 
       let r = r ?? current.radius
       let normal = volume.normal(center, scale: r * 0.4)
-      var dab = SculptDab(brush: settings.brush, center: center, normal: normal, radius: r,
-                          strength: dabStrength(settings, pointer, invert: settings.invert), falloff: settings.falloff)
+      var dab = SculptDab(brush: settings.brush,
+                          center: center,
+                          normal: normal,
+                          radius: r,
+                          strength: dabStrength(settings, pointer, invert: settings.invert),
+                          falloff: settings.falloff)
       dab.previous = previous
       dab.color = settings.paint
       dab.paints = settings.brush == .tube ? 1 : (settings.paintsWhileSculpting ? 1 : 0)
@@ -467,7 +555,7 @@ extension Kraken
       news.cursor = (center, normal, r)
     }
 
-    /// runs a dab and its mirror images
+    /// Runs a dab and its mirror images.
     private func applySymmetric(_ dab: SculptDab)
     {
       guard let volume, let mirror = stroke?.settings.mirror else { return }
@@ -480,21 +568,22 @@ extension Kraken
       for one in dabs
       {
         let origin: (() -> SculptSnapshot)? = one.brush == .grab
-          ? { [unowned self] in SculptSnapshot(copies: [:], states: self.stroke?.record ?? [:], volume: volume) }
+          ? { [unowned self] in SculptSnapshot(copies: [:], states: stroke?.record ?? [:], volume: volume) }
           : nil
         volume.changed.removeAll(keepingCapacity: true)
         let keys = volume.apply(one, origin: origin)
         { [unowned self] k, make in
-          if self.stroke?.record[k] == nil { self.stroke?.record[k] = make() }
+          if stroke?.record[k] == nil { stroke?.record[k] = make() }
         }
 
-        // bricks the dab readied but left as they were mesh the same, so only the changed ones are meshed again
+        // Bricks that the dab readied but left unchanged mesh the same, so only the changed ones are meshed again.
         stroke?.touched.formUnion(keys)
         markNear(volume.changed)
       }
     }
 
-    private static func mirrored(_ dab: SculptDab, _ axis: Int) -> SculptDab
+    private static func mirrored(_ dab: SculptDab,
+                                 _ axis: Int) -> SculptDab
     {
       func flip(_ v: SIMD3<Float>) -> SIMD3<Float>
       {

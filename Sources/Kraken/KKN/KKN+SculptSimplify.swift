@@ -38,48 +38,69 @@
  *  . x x x . o o o . x x x . : : : .    o  x  o    . : : : .
  * ----------------------------------------------------------------- */
 
+import AkariCore
 import Foundation
-import simd
 
 extension Kraken
 {
-  /// thins a sculpt's surface for the scene, folding only flat points with matching paint so the surface reads the same
+  /// Thins a sculpt's surface for the scene, folding only flat points with matching paint so the surface reads the
+  /// same.
   enum SculptSimplify
   {
-    struct Surface: Sendable
+    struct Surface
     {
       var points: [SIMD3<Float>]
       var normals: [SIMD3<Float>]
-      /// display paint with gloss in alpha
+      /// Display paint with gloss in alpha.
       var colors: [SIMD4<UInt8>]
-      /// one per point, empty when nothing is masked
+      /// The mask, one per point, or empty when nothing is masked.
       var mask: [Float]
       var indices: [Int32]
     }
 
-    /// the squared distances from a point to the planes it has gathered
+    /// The squared distances from a point to the planes it has gathered.
     private struct Quadric
     {
-      var xx = 0.0, xy = 0.0, xz = 0.0, xw = 0.0
-      var yy = 0.0, yz = 0.0, yw = 0.0
-      var zz = 0.0, zw = 0.0
+      var xx = 0.0
+      var xy = 0.0
+      var xz = 0.0
+      var xw = 0.0
+      var yy = 0.0
+      var yz = 0.0
+      var yw = 0.0
+      var zz = 0.0
+      var zw = 0.0
       var ww = 0.0
 
       init() {}
 
-      init(plane n: SIMD3<Double>, _ d: Double)
+      init(plane n: SIMD3<Double>,
+           _ d: Double)
       {
-        xx = n.x * n.x; xy = n.x * n.y; xz = n.x * n.z; xw = n.x * d
-        yy = n.y * n.y; yz = n.y * n.z; yw = n.y * d
-        zz = n.z * n.z; zw = n.z * d
+        xx = n.x * n.x
+        xy = n.x * n.y
+        xz = n.x * n.z
+        xw = n.x * d
+        yy = n.y * n.y
+        yz = n.y * n.z
+        yw = n.y * d
+        zz = n.z * n.z
+        zw = n.z * d
         ww = d * d
       }
 
-      static func += (a: inout Quadric, b: Quadric)
+      static func += (a: inout Quadric,
+                      b: Quadric)
       {
-        a.xx += b.xx; a.xy += b.xy; a.xz += b.xz; a.xw += b.xw
-        a.yy += b.yy; a.yz += b.yz; a.yw += b.yw
-        a.zz += b.zz; a.zw += b.zw
+        a.xx += b.xx
+        a.xy += b.xy
+        a.xz += b.xz
+        a.xw += b.xw
+        a.yy += b.yy
+        a.yz += b.yz
+        a.yw += b.yw
+        a.zz += b.zz
+        a.zw += b.zw
         a.ww += b.ww
       }
 
@@ -98,15 +119,23 @@ extension Kraken
       }
     }
 
-    /// `tolerance` is how far the surface may stray from its planes and `longest` the longest edge a fold may leave
-    static func simplify(_ surface: Surface, tolerance: Float, longest: Float) -> Surface
+    /// `tolerance` is how far the surface may stray from its planes, and `longest` is the longest edge a fold may
+    /// leave.
+    static func simplify(_ surface: Surface,
+                         tolerance: Float,
+                         longest: Float) -> Surface
     {
-      let points = surface.points, normals = surface.normals, colors = surface.colors, mask = surface.mask
+      let points = surface.points
+      let normals = surface.normals
+      let colors = surface.colors
+      let mask = surface.mask
       let count = points.count
       let masked = mask.count == count
       guard count > 3, normals.count == count, colors.count == count, surface.indices.count >= 3 else { return surface }
 
-      var tris: [SIMD3<Int32>] = stride(from: 0, to: surface.indices.count - 2, by: 3).map
+      var tris: [SIMD3<Int32>] = stride(from: 0,
+                                        to: surface.indices.count - 2,
+                                        by: 3).map
       {
         SIMD3(surface.indices[$0], surface.indices[$0 + 1], surface.indices[$0 + 2])
       }
@@ -116,22 +145,31 @@ extension Kraken
       var quadrics = [Quadric](repeating: Quadric(), count: count)
       for (t, tri) in tris.enumerated()
       {
-        let a = SIMD3<Double>(points[Int(tri.x)]), b = SIMD3<Double>(points[Int(tri.y)]), c = SIMD3<Double>(points[Int(tri.z)])
-        let cross = simd_cross(b - a, c - a)
-        let length = simd_length(cross)
+        let a = SIMD3<Double>(points[Int(tri.x)])
+        let b = SIMD3<Double>(points[Int(tri.y)])
+        let c = SIMD3<Double>(points[Int(tri.z)])
+        let cross = Akari.Math.cross(b - a, c - a)
+        let length = Akari.Math.length(cross)
         if length > 0
         {
           let n = cross / length
-          let q = Quadric(plane: n, -simd_dot(n, a))
-          for i in [tri.x, tri.y, tri.z] { quadrics[Int(i)] += q }
+          let q = Quadric(plane: n, -Akari.Math.dot(n, a))
+          for i in [tri.x, tri.y, tri.z]
+          {
+            quadrics[Int(i)] += q
+          }
         }
 
-        for i in [tri.x, tri.y, tri.z] { around[Int(i)].append(Int32(t)) }
+        for i in [tri.x, tri.y, tri.z]
+        {
+          around[Int(i)].append(Int32(t))
+        }
       }
 
       let limit = Double(tolerance) * Double(tolerance)
 
-      /// the live triangles at a point and the points around it, which match one for one where the surface closes
+      /// Returns the live triangles at a point and the points around it, which match one for one where the surface
+      /// closes.
       func ring(_ u: Int) -> (tris: [Int32], points: [Int32])
       {
         var faces: [Int32] = []
@@ -140,36 +178,55 @@ extension Kraken
         {
           faces.append(t)
           let tri = tris[Int(t)]
-          for i in [tri.x, tri.y, tri.z] where Int(i) != u && !others.contains(i) { others.append(i) }
+          for i in [tri.x, tri.y, tri.z] where Int(i) != u && !others.contains(i)
+          {
+            others.append(i)
+          }
         }
 
         return (faces, others)
       }
 
-      /// whether u can fold into v without folding the surface over, pinching it, or changing its look
-      func folds(_ u: Int, into v: Int, _ ring: (tris: [Int32], points: [Int32]), _ other: [Int32]) -> Bool
+      /// Returns whether u can fold into v without folding the surface over, pinching it, or changing its look.
+      func folds(_ u: Int,
+                 into v: Int,
+                 _ ring: (tris: [Int32], points: [Int32]),
+                 _ other: [Int32]) -> Bool
       {
         guard colors[u] == colors[v], !masked || abs(mask[u] - mask[v]) < 0.004 else { return false }
-        guard simd_dot(normals[u], normals[v]) > 0.9995 else { return false }
+        guard Akari.Math.dot(normals[u], normals[v]) > 0.9995 else { return false }
 
-        // the two points may share only the two corners across their edge, or the surface pinches
+        // The two points may share only the two corners across their edge, or else the surface pinches.
         var shared = 0
-        for w in ring.points where other.contains(w) { shared += 1 }
+        for w in ring.points where other.contains(w)
+        {
+          shared += 1
+        }
         guard shared == 2 else { return false }
 
         let p = points[v]
-        for w in ring.points where simd_distance_squared(p, points[Int(w)]) > longest * longest { return false }
+        for w in ring.points where Akari.Math.distanceSquared(p, points[Int(w)]) > longest * longest
+        {
+          return false
+        }
         for t in ring.tris
         {
           let tri = tris[Int(t)]
-          if tri.x == Int32(v) || tri.y == Int32(v) || tri.z == Int32(v) { continue }
+          if tri.x == Int32(v)
+            || tri.y == Int32(v)
+            || tri.z == Int32(v)
+          {
+            continue
+          }
 
-          let a = points[Int(tri.x)], b = points[Int(tri.y)], c = points[Int(tri.z)]
-          let before = simd_cross(b - a, c - a)
+          let a = points[Int(tri.x)]
+          let b = points[Int(tri.y)]
+          let c = points[Int(tri.z)]
+          let before = Akari.Math.cross(b - a, c - a)
           let moved = [tri.x, tri.y, tri.z].map { Int($0) == u ? p : points[Int($0)] }
-          let after = simd_cross(moved[1] - moved[0], moved[2] - moved[0])
-          let size = simd_length(after)
-          guard size > 1e-12, simd_dot(before, after) > 0, simd_dot(after / size, normals[v]) > 0.999 else { return false }
+          let after = Akari.Math.cross(moved[1] - moved[0], moved[2] - moved[0])
+          let size = Akari.Math.length(after)
+          guard size > 1e-12, Akari.Math.dot(before, after) > 0, Akari.Math.dot(after / size, normals[v]) > 0.999 else { return false }
         }
 
         return true
@@ -182,12 +239,14 @@ extension Kraken
       {
         folded = 0
         var touched = [Bool](repeating: false, count: count)
-        for u in 0 ..< count where alive[u] && restless[u] && !touched[u]
+        for u in 0 ..< count where alive[u]
+          && restless[u]
+          && !touched[u]
         {
           restless[u] = false
           let mine = ring(u)
 
-          // a point on an open edge or where sheets meet stays, its triangles and neighbors don't pair up
+          // A point on an open edge or where sheets meet stays, because its triangles and neighbors don't pair up.
           guard mine.tris.count == mine.points.count, mine.tris.count >= 3 else { continue }
 
           var best = -1
@@ -197,18 +256,23 @@ extension Kraken
             let v = Int(w)
             let cost = quadrics[u].adding(quadrics[v]).error(SIMD3<Double>(points[v]))
             guard cost <= lowest else { continue }
-            guard folds(u, into: v, mine, ring(v).points) else { continue }
+            guard folds(u,
+                        into: v,
+                        mine,
+                        ring(v).points) else { continue }
             best = v
             lowest = cost
           }
 
           guard best >= 0 else { continue }
 
-          // the triangles across the edge go, the rest take v in place of u
+          // The triangles across the edge are removed, and the rest take v in place of u.
           for t in mine.tris
           {
             var tri = tris[Int(t)]
-            if tri.x == Int32(best) || tri.y == Int32(best) || tri.z == Int32(best)
+            if tri.x == Int32(best)
+              || tri.y == Int32(best)
+              || tri.z == Int32(best)
             {
               live[Int(t)] = false
               continue
@@ -236,9 +300,13 @@ extension Kraken
         }
       }
 
-      // the points left, numbered again in order
+      // The points that are left, renumbered in order.
       var remap = [Int32](repeating: -1, count: count)
-      var out = Surface(points: [], normals: [], colors: [], mask: [], indices: [])
+      var out = Surface(points: [],
+                        normals: [],
+                        colors: [],
+                        mask: [],
+                        indices: [])
       for i in 0 ..< count where alive[i]
       {
         remap[i] = Int32(out.points.count)
@@ -251,7 +319,11 @@ extension Kraken
       out.indices.reserveCapacity(tris.count)
       for (t, tri) in tris.enumerated() where live[t]
       {
-        out.indices += [remap[Int(tri.x)], remap[Int(tri.y)], remap[Int(tri.z)]]
+        out.indices += [
+          remap[Int(tri.x)],
+          remap[Int(tri.y)],
+          remap[Int(tri.z)],
+        ]
       }
 
       return out

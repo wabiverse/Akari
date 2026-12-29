@@ -38,24 +38,24 @@
  *  . x x x . o o o . x x x . : : : .    o  x  o    . : : : .
  * ----------------------------------------------------------------- */
 
+import AkariCore
 import Foundation
-import simd
 
 extension Kraken.Remesh
 {
-  /// the polygon mesh pulled out of the fields, with where each vert sits on the input
+  /// The polygon mesh pulled out of the fields, with where each vert sits on the input.
   struct Mesh
   {
     var p: [V] = []
     var n: [V] = []
 
-    /// the cross field direction at each vert, while the grid steps are still being fixed
+    /// The cross field direction at each vert, while the grid steps are still being fixed.
     var q: [V] = []
 
-    /// bit 0 near a sharp edge, bit 1 near an open boundary, bit 2 pinned to a corner
+    /// Bit 0 means near a sharp edge, bit 1 means near an open boundary, and bit 2 means pinned to a corner.
     var flags: [UInt8] = []
 
-    /// a vert of the input near each vert, where walks over the surface start
+    /// A vert of the input near each vert, where walks over the surface start.
     var root: [Int32] = []
     var counts: [Int32] = []
     var indices: [Int32] = []
@@ -85,7 +85,8 @@ extension Kraken.Remesh
     }
   }
 
-  /// pulls the quad dominant mesh out of the position field, merging agreeing verts, linking grid neighbors and tracing faces
+  /// Pulls the quad dominant mesh out of the position field by merging agreeing verts, linking grid neighbors and
+  /// tracing faces.
   static func extract(_ levels: [Level],
                       bottom: Int,
                       scale: Float,
@@ -95,7 +96,7 @@ extension Kraken.Remesh
     let n = l.count
     let inv = 1 / scale
 
-    // sort every edge into a merge, a grid edge, or nothing
+    // Sorts every edge into a merge, a grid edge, or nothing.
     struct Merge
     {
       var error: Float
@@ -196,7 +197,7 @@ extension Kraken.Remesh
             errs.count)
     }
 
-    // merge verts that share a grid point, cheapest first, never letting a cluster drift off its point
+    // Merges verts that share a grid point, cheapest first, never letting a cluster drift off its point.
     var all = merges.flatMap(\.self)
     all.sort { $0.error < $1.error }
     var root = [Int32](0 ..< Int32(n))
@@ -223,7 +224,7 @@ extension Kraken.Remesh
       let sb = sum[Int(b)]
       let ca = V(sa.x, sa.y, sa.z) / sa.w
       let cb = V(sb.x, sb.y, sb.z) / sb.w
-      guard simd_length_squared(ca - cb) < drift else { continue }
+      guard Akari.Math.lengthSquared(ca - cb) < drift else { continue }
 
       let (keep, drop) = sa.w >= sb.w ? (a, b) : (b, a)
       root[Int(drop)] = keep
@@ -261,7 +262,7 @@ extension Kraken.Remesh
 
     mesh.n = normalSum.map { normalized($0, V(0, 0, 1)) }
 
-    // grid edges between the merged verts
+    // The grid edges between the merged verts.
     var keys: [UInt64] = []
     for list in links
     {
@@ -279,7 +280,7 @@ extension Kraken.Remesh
     {
       let a = Int32(truncatingIfNeeded: e >> 32)
       let b = Int32(truncatingIfNeeded: e & 0xFFFF_FFFF)
-      guard simd_length(mesh.p[Int(a)] - mesh.p[Int(b)]) < scale * 1.8 else { continue }
+      guard Akari.Math.length(mesh.p[Int(a)] - mesh.p[Int(b)]) < scale * 1.8 else { continue }
       edges.append(SIMD2(a, b))
     }
 
@@ -301,7 +302,7 @@ extension Kraken.Remesh
             for dx in -1 ... 1
             {
               for j in grid[g &+ SIMD3(Int32(dx), Int32(dy), Int32(dz))] ?? [] where j > i
-                && simd_length(mesh.p[j] - x) < scale * 0.4
+                && Akari.Math.length(mesh.p[j] - x) < scale * 0.4
               {
                 close += 1
               }
@@ -321,14 +322,14 @@ extension Kraken.Remesh
         hist[min(d, 9)] += 1
       }
 
-      // why close clusters did not merge
+      // Records why close clusters did not merge.
       var why = [String: Int]()
       for i in 0 ..< n
       {
         for e in Int(l.offset[i]) ..< Int(l.offset[i + 1])
         {
           let j = Int(l.nbr[e])
-          guard j > i, id[i] != id[j], simd_length(mesh.p[Int(id[i])] - mesh.p[Int(id[j])]) < scale * 0.4 else { continue }
+          guard j > i, id[i] != id[j], Akari.Math.length(mesh.p[Int(id[i])] - mesh.p[Int(id[j])]) < scale * 0.4 else { continue }
           let qj = align(l.q[i], l.q[j], l.n[j])
           let (_, _, si, sj, _) = compatPosition(l.p[i],
                                                  l.n[i],
@@ -341,7 +342,7 @@ extension Kraken.Remesh
                                                  scale,
                                                  inv)
           let d = si &- sj
-          let oo = simd_length(l.o[i] - l.o[j]) / scale
+          let oo = Akari.Math.length(l.o[i] - l.o[j]) / scale
           why["d\(d.x),\(d.y) oo\(Int(oo * 10))", default: 0] += 1
         }
       }
@@ -360,7 +361,7 @@ extension Kraken.Remesh
     return mesh
   }
 
-  /// walks the faces of the edge graph, each one on the left of its edges when seen from outside
+  /// Walks the faces of the edge graph, with each face on the left of its edges when seen from outside.
   static func trace(_ mesh: inout Mesh,
                     _ edges: [SIMD2<Int32>],
                     scale: Float,
@@ -369,7 +370,7 @@ extension Kraken.Remesh
     let nv = mesh.p.count
     var edges = edges
 
-    // where two edges leave a vert in almost the same direction the longer one is spurious
+    // Where two edges leave a vert in almost the same direction, the longer one is spurious.
     for _ in 0 ..< 2
     {
       let (offset, nbr) = Surface.csr(nv, edges.map(\.x), edges.map(\.y))
@@ -383,12 +384,12 @@ extension Kraken.Remesh
         let ring = nbr[lo ..< hi].map
         { w -> (V, Float, Int32) in
           let d = tangent(mesh.p[Int(w)] - mesh.p[v], mesh.n[v])
-          return (normalized(d, .zero), simd_length(d), w)
+          return (normalized(d, .zero), Akari.Math.length(d), w)
         }
 
         for a in 0 ..< ring.count
         {
-          for b in a + 1 ..< ring.count where simd_dot(ring[a].0, ring[b].0) > 0.82
+          for b in a + 1 ..< ring.count where Akari.Math.dot(ring[a].0, ring[b].0) > 0.82
           {
             let longer = ring[a].1 > ring[b].1 ? ring[a].2 : ring[b].2
             drop.insert(key(Int32(v), longer))
@@ -403,7 +404,7 @@ extension Kraken.Remesh
     let (offset, list) = Surface.csr(nv, edges.map(\.x), edges.map(\.y))
     var nbr = list
 
-    // order every vert's neighbors counterclockwise around its normal
+    // Orders every vert's neighbors counterclockwise around its normal.
     for v in 0 ..< nv
     {
       let lo = Int(offset[v])
@@ -412,11 +413,11 @@ extension Kraken.Remesh
 
       let nn = mesh.n[v]
       let x = perpendicular(nn)
-      let y = simd_cross(nn, x)
+      let y = Akari.Math.cross(nn, x)
       let ring = nbr[lo ..< hi].map
       { w -> (Float, Int32) in
         let d = mesh.p[Int(w)] - mesh.p[v]
-        return (atan2(simd_dot(d, y), simd_dot(d, x)), w)
+        return (atan2(Akari.Math.dot(d, y), Akari.Math.dot(d, x)), w)
       }
       .sorted { $0.0 < $1.0 }
       for (k, r) in ring.enumerated()
@@ -425,7 +426,7 @@ extension Kraken.Remesh
       }
     }
 
-    /// the next half edge keeps the face on the left
+    /// The next half edge keeps the face on the left.
     func next(from a: Int32,
               to b: Int32) -> Int
     {
@@ -461,7 +462,7 @@ extension Kraken.Remesh
 
       if loop.count > 8
       {
-        // a long loop is a hole in the grid, filled unless it runs along an open boundary
+        // A long loop is a hole in the grid, and it is filled unless it runs along an open boundary.
         let open = loop.count(where: { mesh.flags[Int($0)] & 2 != 0 })
         guard loop.count <= holes, closed || open * 2 < loop.count
         else
@@ -471,7 +472,7 @@ extension Kraken.Remesh
         }
       }
 
-      // a loop that turns the wrong way round its normals is the outside of a hole, not a face
+      // A loop that turns the wrong way around its normals is the outside of a hole, not a face.
       var normal = V.zero
       let c = loop.reduce(V.zero) { $0 + mesh.p[Int($1)] } / Float(loop.count)
       var expect = V.zero
@@ -479,12 +480,13 @@ extension Kraken.Remesh
       {
         let a = mesh.p[Int(loop[k])] - c
         let b = mesh.p[Int(loop[(k + 1) % loop.count])] - c
-        normal += simd_cross(a, b)
+        normal += Akari.Math.cross(a, b)
         expect += mesh.n[Int(loop[k])]
       }
 
-      // on a closed surface every loop bounds a face or hole, the normal test only matters for small loops and open meshes
-      guard simd_dot(normal, expect) > 0 || (closed && loop.count > 4)
+      // On a closed surface every loop bounds a face or a hole, so the normal test only matters for small loops and
+      // open meshes.
+      guard Akari.Math.dot(normal, expect) > 0 || (closed && loop.count > 4)
       else
       {
         debug["flip\(min(loop.count, 9))", default: 0] += 1
@@ -523,7 +525,7 @@ extension Kraken.Remesh
         continue
       }
 
-      // drop spurs, a b a becomes a
+      // Drops spurs, so a b a becomes a.
       var changed = true
       while changed, loop.count >= 3
       {
@@ -547,7 +549,7 @@ extension Kraken.Remesh
         }
       }
 
-      // a loop through the same vert twice is two loops touching there
+      // A loop that passes through the same vert twice is two loops touching there.
       var pending = [loop]
       var guardCount = 0
       while let current = pending.popLast(), guardCount < 64
@@ -577,7 +579,7 @@ extension Kraken.Remesh
       var hist = [String: Int]()
       for f in faces where f.count == 3
       {
-        let l = (0 ..< 3).map { simd_length(mesh.p[Int(f[$0])] - mesh.p[Int(f[($0 + 1) % 3])]) / scale }.sorted()
+        let l = (0 ..< 3).map { Akari.Math.length(mesh.p[Int(f[$0])] - mesh.p[Int(f[($0 + 1) % 3])]) / scale }.sorted()
         hist["\(Int(l[0] * 10)),\(Int(l[1] * 10)),\(Int(l[2] * 10))", default: 0] += 1
       }
       print("  tri edge lengths x10", hist.sorted { $0.value > $1.value }.prefix(10))
@@ -586,7 +588,7 @@ extension Kraken.Remesh
     mesh.set(faces)
   }
 
-  /// joins pairs of neighboring triangles into quads where the quad comes out well shaped
+  /// Joins pairs of neighboring triangles into quads where the quad comes out well shaped.
   static func pairTriangles(_ mesh: inout Mesh)
   {
     var faces = mesh.faces()
@@ -613,7 +615,7 @@ extension Kraken.Remesh
       let t0 = faces[fs[0]]
       let t1 = faces[fs[1]]
 
-      // find the shared edge as it runs in t0
+      // Finds the shared edge as it runs in t0.
       var quad: [Int32] = []
       for k in 0 ..< 3
       {
@@ -642,14 +644,14 @@ extension Kraken.Remesh
       {
         let u = normalized(q[(k + 1) % 4] - q[k], .zero)
         let w = normalized(q[(k + 3) % 4] - q[k], .zero)
-        let cosine = simd_dot(u, w)
+        let cosine = Akari.Math.dot(u, w)
         if cosine < -0.85 { ok = false }
         worst = max(worst, abs(cosine))
       }
 
-      let n0 = simd_cross(q[1] - q[0], q[2] - q[0])
-      let n1 = simd_cross(q[2] - q[0], q[3] - q[0])
-      guard ok, simd_dot(normalized(n0, .zero), normalized(n1, .zero)) > 0.3 else { continue }
+      let n0 = Akari.Math.cross(q[1] - q[0], q[2] - q[0])
+      let n1 = Akari.Math.cross(q[2] - q[0], q[3] - q[0])
+      guard ok, Akari.Math.dot(normalized(n0, .zero), normalized(n1, .zero)) > 0.3 else { continue }
 
       pairs.append(Pair(score: worst,
                         a: fs[0],
@@ -670,7 +672,7 @@ extension Kraken.Remesh
     mesh.set(faces.enumerated().filter { !gone[$0.offset] }.map(\.element))
   }
 
-  /// cuts every face into quads around its center, through the middle of each edge
+  /// Cuts every face into quads around its center, through the middle of each edge.
   static func split(_ mesh: Mesh) -> Mesh
   {
     var out = Mesh()
@@ -719,7 +721,8 @@ extension Kraken.Remesh
     return out
   }
 
-  /// cuts a big polygon along its shortest inside diagonals into pieces of at most six sides so quads come out as small stars
+  /// Cuts a big polygon along its shortest inside diagonals into pieces of at most six sides, so the quads come out as
+  /// small stars.
   static func cut(_ face: [Int32],
                   _ p: [V]) -> [[Int32]]
   {
@@ -737,21 +740,21 @@ extension Kraken.Remesh
         continue
       }
 
-      // flatten onto the best fit plane
+      // Flattens the polygon onto the best fit plane.
       let m = poly.count
       let c = poly.reduce(V.zero) { $0 + p[Int($1)] } / Float(m)
       var normal = V.zero
       for k in 0 ..< m
       {
-        normal += simd_cross(p[Int(poly[k])] - c, p[Int(poly[(k + 1) % m])] - c)
+        normal += Akari.Math.cross(p[Int(poly[k])] - c, p[Int(poly[(k + 1) % m])] - c)
       }
       normal = normalized(normal, V(0, 0, 1))
       let x = perpendicular(normal)
-      let y = simd_cross(normal, x)
+      let y = Akari.Math.cross(normal, x)
       let flat = poly.map
       { v -> SIMD2<Float> in
         let d = p[Int(v)] - c
-        return SIMD2(simd_dot(d, x), simd_dot(d, y))
+        return SIMD2(Akari.Math.dot(d, x), Akari.Math.dot(d, y))
       }
 
       func crosses(_ a: SIMD2<Float>,
@@ -780,7 +783,7 @@ extension Kraken.Remesh
         return odd
       }
 
-      // both pieces keep at least four corners, so no new triangles appear
+      // Both pieces keep at least four corners, so no new triangles appear.
       var best: (Int, Int)? = nil
       var shortest = Float.infinity
       for i in 0 ..< m
@@ -789,7 +792,7 @@ extension Kraken.Remesh
                         to: m,
                         by: 1) where m - (j - i) >= 3
         {
-          let d = simd_length_squared(flat[i] - flat[j])
+          let d = Akari.Math.lengthSquared(flat[i] - flat[j])
           guard d < shortest, inside((flat[i] + flat[j]) * 0.5) else { continue }
 
           let blocked = (0 ..< m).contains

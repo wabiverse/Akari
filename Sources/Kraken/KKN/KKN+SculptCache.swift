@@ -40,32 +40,32 @@
 
 import AkariCore
 import Foundation
-import simd
 
 extension Kraken
 {
-  /// a sculpt's surface as usd keeps it, everything the volume can be rebuilt from
+  /// A sculpt's surface as usd keeps it, which is everything the volume can be rebuilt from.
   struct SculptSurface
   {
     var points: [SIMD3<Float>] = []
     var normals: [SIMD3<Float>] = []
     var triangles: [Int32] = []
-    /// display paint in rgb with gloss in alpha, one per point
+    /// Display paint in rgb with gloss in alpha, one per point.
     var colors: [SIMD4<UInt8>] = []
-    /// the mask one per point, empty when nothing is masked
+    /// The mask, one per point, or empty when nothing is masked.
     var mask: [UInt8] = []
   }
 
-  /// the volumes behind sculpts cached by surface hash, rebuilt from the usd surface when missing and expired by age, count and size
+  /// The volumes behind sculpts, cached by surface hash. They are rebuilt from the usd surface when missing, and
+  /// expired by age, count and size.
   enum SculptCache
   {
-    /// how many volumes, bytes and days the folder keeps, set from the preferences
+    /// How many volumes, bytes and days the folder keeps, set from the preferences.
     nonisolated(unsafe) static var limits = Akari.CacheLimits.sculpts
 
-    /// the entry each sculpt wrote last that no save or open has claimed, the one its next write replaces
+    /// The last entry each sculpt wrote that no save or open has claimed, which is the one its next write replaces.
     private nonisolated(unsafe) static var pending: [String: String] = [:]
 
-    /// the entries a save or an open claimed this run, never taken as some sculpt's stale write
+    /// The entries that a save or an open claimed this run, which are never taken as some sculpt's stale write.
     private nonisolated(unsafe) static var claimed: Set<String> = []
     private static let lock = NSLock()
 
@@ -74,7 +74,7 @@ extension Kraken
       Akari.CacheFolder.named("Sculpts")
     }
 
-    /// a stable hash of the arrays a surface is written as, the same on every run and machine
+    /// Returns a stable hash of the arrays a surface is written as, the same on every run and machine.
     static func key(points: [Float],
                     indices: [Int32],
                     colors: [Float],
@@ -124,7 +124,8 @@ extension Kraken
       folder.appendingPathComponent("\(key).akvol")
     }
 
-    /// keeps a volume under its key, saved or opened writes are claimed and stay, others replace the sculpt's previous one
+    /// Keeps a volume under its key. Writes from a save or an open are claimed and stay, while others replace the
+    /// sculpt's previous write.
     static func store(_ data: Data,
                       key: String,
                       owner: String,
@@ -151,7 +152,7 @@ extension Kraken
       prune()
     }
 
-    /// claims every sculpt's latest write, for a save that now points at them
+    /// Claims every sculpt's latest write, for a save that now points at them.
     static func claimPending()
     {
       lock.lock()
@@ -160,13 +161,13 @@ extension Kraken
       lock.unlock()
     }
 
-    /// the volume kept under a key, nil when it was never kept or has been cleared
+    /// Returns the volume kept under a key, or nil when it was never kept or has been cleared.
     static func load(_ key: String) -> Kraken.SculptVolume?
     {
       let file = url(key)
       guard let data = try? Data(contentsOf: file) else { return nil }
 
-      // an opened volume counts as used, so it is claimed for this run and its month starts over
+      // An opened volume counts as used, so it is claimed for this run and its month starts over.
       lock.lock()
       claimed.insert(key)
       lock.unlock()
@@ -174,7 +175,8 @@ extension Kraken
       return Kraken.SculptVolume.decode(data)
     }
 
-    /// drops what has not been used within the age, then the least recently used past the count or the size
+    /// Drops what hasn't been used within the age limit, then the least recently used entries past the count or the
+    /// size.
     static func prune()
     {
       Akari.CacheFolder.prune(folder, limits: limits) { $0.pathExtension == "akvol" }
@@ -186,7 +188,7 @@ extension Kraken
 
 extension Kraken.SculptVolume
 {
-  /// the nearest point of a triangle to p, with the weights of b and c there
+  /// Returns the nearest point of a triangle to p, with the weights of b and c there.
   @inline(__always)
   static func closest(_ p: SIMD3<Float>,
                       _ a: SIMD3<Float>,
@@ -196,13 +198,13 @@ extension Kraken.SculptVolume
     let ab = b - a
     let ac = c - a
     let ap = p - a
-    let d1 = simd_dot(ab, ap)
-    let d2 = simd_dot(ac, ap)
+    let d1 = Akari.Math.dot(ab, ap)
+    let d2 = Akari.Math.dot(ac, ap)
     if d1 <= 0, d2 <= 0 { return (a, 0, 0) }
 
     let bp = p - b
-    let d3 = simd_dot(ab, bp)
-    let d4 = simd_dot(ac, bp)
+    let d3 = Akari.Math.dot(ab, bp)
+    let d4 = Akari.Math.dot(ac, bp)
     if d3 >= 0, d4 <= d3 { return (b, 1, 0) }
 
     let vc = d1 * d4 - d3 * d2
@@ -213,8 +215,8 @@ extension Kraken.SculptVolume
     }
 
     let cp = p - c
-    let d5 = simd_dot(ab, cp)
-    let d6 = simd_dot(ac, cp)
+    let d5 = Akari.Math.dot(ab, cp)
+    let d6 = Akari.Math.dot(ac, cp)
     if d6 >= 0, d5 <= d6 { return (c, 0, 1) }
 
     let vb = d5 * d2 - d1 * d6
@@ -238,7 +240,7 @@ extension Kraken.SculptVolume
     return (a + ab * v + ac * w, v, w)
   }
 
-  /// what a run of triangles found for the grid points of one brick
+  /// What a run of triangles found for the grid points of one brick.
   private struct Found
   {
     var distance = [Float](repeating: .infinity, count: Kraken.SculptBrick.count)
@@ -246,7 +248,8 @@ extension Kraken.SculptVolume
     var color = [SIMD4<UInt8>](repeating: .zero, count: Kraken.SculptBrick.count)
     var mask = [UInt8](repeating: 0, count: Kraken.SculptBrick.count)
 
-    /// writes one grid point in place, a copy taken out of the dictionary would copy all four arrays on every write
+    /// Writes one grid point in place, because a copy taken out of the dictionary would copy all four arrays on every
+    /// write.
     mutating func set(_ i: Int,
                       distance d: Float,
                       signed: Float,
@@ -259,7 +262,7 @@ extension Kraken.SculptVolume
       mask[i] = m
     }
 
-    /// keeps whichever of the two found each point nearer
+    /// Keeps whichever of the two found each point nearer.
     mutating func take(_ other: Found)
     {
       for i in 0 ..< Kraken.SculptBrick.count where other.distance[i] < distance[i]
@@ -272,7 +275,47 @@ extension Kraken.SculptVolume
     }
   }
 
-  /// a volume rebuilt from a sculpt's surface, true distances and the paint, gloss and mask within the band
+  /// Returns every point's normal from the faces around it, each weighted by the angle at which it meets the point.
+  static func cornerNormals(_ points: [SIMD3<Float>],
+                            _ tris: [Int32]) -> [SIMD3<Float>]
+  {
+    var normals = [SIMD3<Float>](repeating: .zero, count: points.count)
+    for t in stride(from: 0,
+                    to: tris.count - 2,
+                    by: 3)
+    {
+      let ia = Int(tris[t])
+      let ib = Int(tris[t + 1])
+      let ic = Int(tris[t + 2])
+      let a = points[ia]
+      let b = points[ib]
+      let c = points[ic]
+      let cross = Akari.Math.cross(b - a, c - a)
+      let size = Akari.Math.length(cross)
+      guard size > 1e-12 else { continue }
+
+      let n = cross / size
+      normals[ia] += n * angle(b - a, c - a)
+      normals[ib] += n * angle(c - b, a - b)
+      normals[ic] += n * angle(a - c, b - c)
+    }
+    for i in normals.indices where Akari.Math.lengthSquared(normals[i]) > 1e-20
+    {
+      normals[i] = Akari.Math.unit(normals[i])
+    }
+    return normals
+  }
+
+  @inline(__always)
+  private static func angle(_ one: SIMD3<Float>,
+                            _ two: SIMD3<Float>) -> Float
+  {
+    let lengths = Akari.Math.length(one) * Akari.Math.length(two)
+    return lengths > 0 ? acos(Akari.Math.clamp(Akari.Math.dot(one, two) / lengths, -1, 1)) : 0
+  }
+
+  /// Returns a volume rebuilt from a sculpt's surface, with true distances and the paint, gloss and mask within the
+  /// band.
   static func fromMesh(_ surface: Kraken.SculptSurface,
                        voxel: Float,
                        base: SIMD4<UInt8>) -> Kraken.SculptVolume
@@ -285,11 +328,17 @@ extension Kraken.SculptVolume
     guard count > 0, voxel > 0 else { return volume }
 
     let reach = volume.band
-    let hasNormals = surface.normals.count == points.count
+    // A mesh brought in without normals gets each point's faces averaged by the angle at which they meet it, since one
+    // face's normal gets inside and outside wrong off a hard edge and leaves loose specks of clay beside it.
+    let normals = surface.normals.count == points.count ? surface.normals : Self.cornerNormals(points, tris)
+    let hasNormals = normals.count == points.count
     let hasColors = surface.colors.count == points.count
     let hasMask = surface.mask.count == points.count
 
-    // runs of neighboring triangles, the mesher writes them brick by brick so a run stays in one place
+    // An open sheet has no inside, so it becomes clay two voxels thick that ends at its rim.
+    let rims = Kraken.SculptRims(surface)
+
+    // Runs of neighboring triangles. The mesher writes them brick by brick, so a run stays in one place.
     var runs: [Range<Int>] = []
     var start = 0
     var lo = SIMD3<Float>(repeating: .infinity)
@@ -299,14 +348,14 @@ extension Kraken.SculptVolume
       let a = points[Int(tris[t * 3])]
       let b = points[Int(tris[t * 3 + 1])]
       let c = points[Int(tris[t * 3 + 2])]
-      let nlo = simd_min(lo, simd_min(a, simd_min(b, c)))
-      let nhi = simd_max(hi, simd_max(a, simd_max(b, c)))
-      if t > start, simd_reduce_max(nhi - nlo) > voxel * 16 || t - start >= 2048
+      let nlo = Akari.Math.min(lo, Akari.Math.min(a, Akari.Math.min(b, c)))
+      let nhi = Akari.Math.max(hi, Akari.Math.max(a, Akari.Math.max(b, c)))
+      if t > start, Akari.Math.largest(nhi - nlo) > voxel * 16 || t - start >= 2048
       {
         runs.append(start ..< t)
         start = t
-        lo = simd_min(a, simd_min(b, c))
-        hi = simd_max(a, simd_max(b, c))
+        lo = Akari.Math.min(a, Akari.Math.min(b, c))
+        hi = Akari.Math.max(a, Akari.Math.max(b, c))
       }
       else
       {
@@ -329,8 +378,8 @@ extension Kraken.SculptVolume
         for k in 0 ..< 3
         {
           let p = points[Int(tris[t * 3 + k])]
-          rlo = simd_min(rlo, p)
-          rhi = simd_max(rhi, p)
+          rlo = Akari.Math.min(rlo, p)
+          rhi = Akari.Math.max(rhi, p)
         }
       }
 
@@ -348,8 +397,8 @@ extension Kraken.SculptVolume
         let a = points[Int(tris[t * 3])]
         let b = points[Int(tris[t * 3 + 1])]
         let c = points[Int(tris[t * 3 + 2])]
-        let tlo = simd_max(Kraken.SculptVolume.whole(((simd_min(a, simd_min(b, c)) - reach) / voxel).rounded(.down)), glo)
-        let thi = simd_min(Kraken.SculptVolume.whole(((simd_max(a, simd_max(b, c)) + reach) / voxel).rounded(.up)), ghi)
+        let tlo = Akari.Math.max(Kraken.SculptVolume.whole(((Akari.Math.min(a, Akari.Math.min(b, c)) - reach) / voxel).rounded(.down)), glo)
+        let thi = Akari.Math.min(Kraken.SculptVolume.whole(((Akari.Math.max(a, Akari.Math.max(b, c)) + reach) / voxel).rounded(.up)), ghi)
         guard tlo.x <= thi.x, tlo.y <= thi.y, tlo.z <= thi.z else { continue }
 
         for z in tlo.z ... thi.z
@@ -364,7 +413,7 @@ extension Kraken.SculptVolume
                                   a,
                                   b,
                                   c)
-              let d2 = simd_length_squared(p - found.point)
+              let d2 = Akari.Math.lengthSquared(p - found.point)
               guard d2 <= reach2 else { continue }
 
               let l = g &- glo
@@ -378,7 +427,7 @@ extension Kraken.SculptVolume
         }
       }
 
-      // what the run found, sorted into the bricks it falls in
+      // What the run found, sorted into the bricks it falls in.
       var runFound: [SIMD3<Int32>: Found] = [:]
       for i in 0 ..< cells where which[i] >= 0
       {
@@ -397,11 +446,16 @@ extension Kraken.SculptVolume
         let u = 1 - v - w
         let q = points[ia] * u + points[ib] * v + points[ic] * w
 
-        // the side a point is on follows the surface's own normal where it lands, which holds at edges and corners
-        var n = hasNormals ? surface.normals[ia] * u + surface.normals[ib] * v + surface.normals[ic] * w : .zero
-        if simd_length_squared(n) < 1e-12 { n = simd_cross(points[ib] - points[ia], points[ic] - points[ia]) }
+        // The side a point is on follows the surface's own normal where it lands, which holds at edges and corners.
+        var n = hasNormals ? normals[ia] * u + normals[ib] * v + normals[ic] * w : .zero
+        if Akari.Math.lengthSquared(n) < 1e-12 { n = Akari.Math.cross(points[ib] - points[ia], points[ic] - points[ia]) }
         let distance = best[i].squareRoot()
-        let signed = simd_dot(p - q, n) < 0 ? -distance : distance
+        let sheet = rims?.distance(t,
+                                   weights: SIMD3(u, v, w),
+                                   away: p - q,
+                                   normal: Akari.Math.normalize(n),
+                                   half: voxel)
+        let signed = sheet ?? (Akari.Math.dot(p - q, n) < 0 ? -distance : distance)
 
         let k = key(g)
         let at = local(g)
@@ -410,7 +464,7 @@ extension Kraken.SculptVolume
         if hasColors
         {
           let blend = SIMD4<Float>(surface.colors[ia]) * u + SIMD4<Float>(surface.colors[ib]) * v + SIMD4<Float>(surface.colors[ic]) * w
-          color = SIMD4<UInt8>(simd_clamp(blend, SIMD4(repeating: 0), SIMD4(repeating: 255)).rounded(.toNearestOrAwayFromZero))
+          color = SIMD4<UInt8>(Akari.Math.clamp(blend, SIMD4(repeating: 0), SIMD4(repeating: 255)).rounded(.toNearestOrAwayFromZero))
         }
 
         var mask: UInt8 = 0
@@ -460,7 +514,8 @@ extension Kraken.SculptVolume
     return volume
   }
 
-  /// which side of the surface each grid point is on, read exactly off a mesher made surface so thin wires come back the same
+  /// Returns which side of the surface each grid point is on, read exactly off a surface the mesher made, so thin wires
+  /// come back the same.
   private static func sides(_ surface: Kraken.SculptSurface,
                             voxel: Float,
                             _ merged: inout [SIMD3<Int32>: Found])
@@ -484,7 +539,8 @@ extension Kraken.SculptVolume
       let cb = Kraken.SculptVolume.whole((points[ib] / voxel).rounded(.down))
       let cc = Kraken.SculptVolume.whole((points[ic] / voxel).rounded(.down))
 
-      // the axis all three cells share is the edge's, and across the other two they sit just below its corner
+      // The axis that all three cells share is the edge's axis, and across the other two axes they sit just below its
+      // corner.
       var axis = -1
       for k in 0 ..< 3 where ca[k] == cb[k] && cb[k] == cc[k]
       {
@@ -505,7 +561,7 @@ extension Kraken.SculptVolume
       guard fits else { continue }
 
       var n = hasNormals ? surface.normals[ia] + surface.normals[ib] + surface.normals[ic] : .zero
-      if simd_length_squared(n) < 1e-12 { n = simd_cross(points[ib] - points[ia], points[ic] - points[ia]) }
+      if Akari.Math.lengthSquared(n) < 1e-12 { n = Akari.Math.cross(points[ib] - points[ia], points[ic] - points[ia]) }
       guard abs(n[axis]) > 1e-9 else { continue }
 
       var step = SIMD3<Int32>.zero
@@ -520,7 +576,7 @@ extension Kraken.SculptVolume
       matched += 1
     }
 
-    // a surface that did not come from this grid matches only by chance
+    // A surface that didn't come from this grid only matches by chance.
     guard matched * 10 >= count * 9 else { return }
 
     func reached(_ g: SIMD3<Int32>) -> Bool
@@ -574,7 +630,8 @@ extension Kraken.SculptVolume
     }
   }
 
-  /// marks bricks no surface reached inside or out by flooding from outside, and fills unreached points from their neighbors
+  /// Marks bricks that no surface reached as inside or outside by flooding from outside, and fills unreached points
+  /// from their neighbors.
   static func settle(_ volume: Kraken.SculptVolume,
                      known given: [SIMD3<Int32>: [Bool]],
                      seeded: Bool = false)
@@ -582,7 +639,8 @@ extension Kraken.SculptVolume
     let keys = Array(given.keys)
     guard var lo = keys.first, var hi = keys.first else { return }
 
-    // unsided points in each brick take a side from their neighbors first, every brick independently so they run at once
+    // Unsided points in each brick take a side from their neighbors first, with every brick handled independently so
+    // they run at once.
     let side = Kraken.SculptBrick.side
     let fill = volume.band
     let around: [SIMD3<Int32>] = [
@@ -651,8 +709,8 @@ extension Kraken.SculptVolume
     let dense = Set(keys)
     for k in keys
     {
-      lo = simd_min(lo, k)
-      hi = simd_max(hi, k)
+      lo = Akari.Math.min(lo, k)
+      hi = Akari.Math.max(hi, k)
     }
 
     lo &-= 1
@@ -677,7 +735,8 @@ extension Kraken.SculptVolume
 
     if seeded
     {
-      // each empty brick takes the side of the nearest surface, spreading from dense bricks' faces so an open edge can't turn a form inside out
+      // Each empty brick takes the side of the nearest surface, spreading from dense bricks' faces so an open edge
+      // can't turn a form inside out.
       var votes: [SIMD3<Int32>: Int] = [:]
       for k in keys
       {
@@ -758,7 +817,7 @@ extension Kraken.SculptVolume
       }
     }
 
-    // whatever is still unknown follows the neighbor bricks, each brick on its own core again
+    // Anything still unknown follows the neighboring bricks, again with each brick on its own core.
     let insides = volume.inside
     let settled = start
     Kraken.concurrently(keys.count)

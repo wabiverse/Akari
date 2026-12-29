@@ -38,14 +38,14 @@
  *  . x x x . o o o . x x x . : : : .    o  x  o    . : : : .
  * ----------------------------------------------------------------- */
 
+import AkariCore
 import Foundation
 import Metal
 import QuartzCore
-import simd
 
 extension Kraken
 {
-  /// the sculpt viewport's shaders, built from source when the renderer starts
+  /// The sculpt viewport's shaders, built from source when the renderer starts.
   enum SculptShaders
   {
     static let source = """
@@ -127,7 +127,7 @@ extension Kraken
         return pow(max(c, 0.0), 2.2);
       }
 
-      // the eigenvector along an edge, from a smoothed structure tensor
+      // The eigenvector along an edge, from a smoothed structure tensor.
       float2 flowDirection(float3 t, thread float &anisotropy)
       {
         float root = sqrt(max((t.y - t.x) * (t.y - t.x) + 4.0 * t.z * t.z, 0.0));
@@ -139,16 +139,20 @@ extension Kraken
 
       float3 backdrop(float2 uv, constant Uniforms &u)
       {
+        // Without the backdrop the background is one plain color.
+        if (u.top.a < 0.5) return u.top.rgb;
+
+        float brushwork = u.bottom.a;
         float wash = fbm(uv * float2(3.0, 2.2) + 7.0);
-        float t = saturate(1.0 - uv.y * 0.85 - (uv.x - 0.5) * 0.35 + (wash - 0.5) * 0.45);
+        float t = saturate(1.0 - uv.y * 0.85 - (uv.x - 0.5) * 0.35 + (wash - 0.5) * 0.45 * brushwork);
         float3 c = mix(u.bottom.rgb, u.top.rgb, smoothstep(0.1, 0.95, t));
 
-        // broad diagonal knife and brush passes, stretched along the stroke so the ground reads as paint
-        float2 q = float2(uv.x * 0.8 + uv.y * 0.6, uv.y * 0.8 - uv.x * 0.6);
+        // Broad diagonal knife and brush passes, stretched along the stroke so the ground reads as paint.
+        float2 q = float2(uv.x * 0.8 + uv.y * 0.6, uv.y * 0.8 - uv.x * 0.6) / u.tone.z;
         float sweep = fbm(float2(q.x * 2.5, q.y * 22.0) + 3.0);
         float scumble = fbm(float2(q.x * 7.0, q.y * 60.0) + 11.0);
-        c *= 0.82 + 0.3 * sweep + 0.12 * (scumble - 0.5);
-        return c * (0.92 + 0.16 * fbm(uv * 9.0));
+        c *= mix(1.0, 0.82 + 0.3 * sweep + 0.12 * (scumble - 0.5), brushwork);
+        return c * mix(1.0, 0.92 + 0.16 * fbm(uv * 9.0), brushwork);
       }
 
       // MARK: g buffer
@@ -167,7 +171,7 @@ extension Kraken
         float4 normal [[color(1)]];
       };
 
-      // the sculpt draws in its own space, the scene around it brings its triangles in through `model`
+      // The sculpt draws in its own space, and the scene around it brings its triangles in through `model`.
       vertex GOut gVertex(const device Vertex *vertices [[buffer(0)]], constant Uniforms &u [[buffer(1)]],
                           constant float4x4 &model [[buffer(2)]], uint vid [[vertex_id]])
       {
@@ -182,7 +186,7 @@ extension Kraken
 
       fragment GTargets gFragment(GOut in [[stage_in]], bool front [[front_facing]])
       {
-        // the scene's meshes may wind either way, so a face seen from behind turns its normal to the eye
+        // The scene's meshes may wind either way, so a face seen from behind turns its normal toward the eye.
         GTargets t;
         t.albedo = in.color;
         t.normal = float4(normalize(front ? in.normal : -in.normal), in.mask);
@@ -212,7 +216,8 @@ extension Kraken
         return (u.view * float4(n, 0.0)).xyz;
       }
 
-      // the painting's marks read back where the surface faced the projecting camera, adding detail finer than a voxel where the paint still matches
+      // The painting's marks are read back where the surface faced the projecting camera, adding detail finer than a
+      // voxel where the paint still matches.
       float3 paintDetail(float3 paint, float3 p, float3 n, texture2d<float> reference, depth2d<float> seen, constant Uniforms &u)
       {
         float3 toEye = normalize(u.projectionEye.xyz - p);
@@ -225,19 +230,20 @@ extension Kraken
         float2 view = float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
         if (any(view < 0.0) || any(view > 1.0)) return paint;
 
-        // nothing in front of it from the projecting camera, tested a few voxels toward that camera
+        // Check that nothing is in front of it as seen from the projecting camera, testing a few voxels toward that
+        // camera.
         float4 lifted = u.projection * float4(p + toEye * u.detail.x * 3.0, 1.0);
         constexpr sampler nearest(filter::nearest, address::clamp_to_edge);
         if (lifted.z / lifted.w > seen.sample(nearest, view)) return paint;
 
-        // fitted into the projecting view the same way the paint was
+        // Fit it into the projecting view the same way the paint was.
         float imageAspect = u.reference.y, viewAspect = u.detail.w;
         float2 at = view;
         if (imageAspect < viewAspect) at.x = (at.x - 0.5) * (viewAspect / imageAspect) + 0.5;
         else at.y = (at.y - 0.5) * (imageAspect / viewAspect) + 0.5;
         if (any(at < 0.0) || any(at > 1.0)) return paint;
 
-        // how many picture pixels one voxel covers, the level the voxel paint already holds
+        // How many picture pixels one voxel covers, which is the level the voxel paint already holds.
         float footprint = u.detail.x * u.detail.y / clip.w * 0.5 * u.detail.z;
         float lod = log2(max(footprint * 1.5, 1.0));
         constexpr sampler fine(filter::linear, mip_filter::linear, address::clamp_to_edge);
@@ -269,7 +275,7 @@ extension Kraken
         float3 p = w.xyz / w.w;
         float3 V = normalize(u.eye.xyz - p);
 
-        // how sharply the surface bends here, from the normals around the pixel
+        // How sharply the surface bends here, from the normals around the pixel.
         int2 size = int2(normals.get_width(), normals.get_height());
         int2 ip = int2(px);
         float3 nx0 = viewNormal(normals, ip - int2(1, 0), size, u), nx1 = viewNormal(normals, ip + int2(1, 0), size, u);
@@ -290,7 +296,7 @@ extension Kraken
         lambert *= lambert;
         if (mode == 2)
         {
-          // a painter's chiaroscuro, values pushed apart and grouped into a few masses
+          // A painter's chiaroscuro, with values pushed apart and grouped into a few masses.
           lambert = smoothstep(0.08, 0.9, lambert);
           if (u.canvas.z > 1.0)
           {
@@ -305,7 +311,7 @@ extension Kraken
         float3 color = base * (key * lambert + shadowTint * u.look.x * sky);
         if (mode == 2)
         {
-          // the turn from light to shadow warms a little, the way flesh does in paint
+          // The turn from light to shadow warms a little, the way flesh does in paint.
           float turn = 1.0 - abs(lambert - 0.35) * 2.5;
           color += base * float3(0.18, 0.06, 0.04) * saturate(turn) * warmth;
         }
@@ -321,7 +327,8 @@ extension Kraken
         color *= 1.0 - cavity * saturate(-curvature * 3.0) * 0.7;
         color += (mode == 0 ? 0.12 : 0.05) * cavity * saturate(curvature * 3.0);
 
-        // paint projected from a picture already carries its light, so the lighting can step back toward the paint itself
+        // Paint projected from a picture already carries its own light, so the lighting can step back toward the paint
+        // itself.
         if (mode != 0) color = mix(base * (0.85 + 0.15 * lambert), color, u.tone.x);
 
         if (u.canvas.w > 0.5) color = mix(color, color * float3(0.25, 0.3, 0.45), nm.w * 0.75);
@@ -333,7 +340,7 @@ extension Kraken
         return dot(lit.read(uint2(clamp(p, int2(0), size - 1))).rgb, float3(0.3, 0.59, 0.11));
       }
 
-      // the sobel gradient's outer product at each pixel, read back by the tensor pass below
+      // The outer product of the sobel gradient at each pixel, read back by the tensor pass below.
       fragment float4 gradientFragment(FOut in [[stage_in]], texture2d<float> lit [[texture(0)]])
       {
         int2 size = int2(lit.get_width(), lit.get_height());
@@ -347,7 +354,7 @@ extension Kraken
         return float4(gx * gx, gy * gy, gx * gy, 1.0);
       }
 
-      // the structure tensor, gradients gathered over a widened neighborhood
+      // The structure tensor, with gradients gathered over a widened neighborhood.
       fragment float4 tensorFragment(FOut in [[stage_in]], texture2d<float> gradient [[texture(0)]])
       {
         int2 size = int2(gradient.get_width(), gradient.get_height());
@@ -369,7 +376,7 @@ extension Kraken
         return float4(sum / total, 1.0);
       }
 
-      // anisotropic kuwahara with polynomial sector weights, the oil paint abstraction
+      // Anisotropic kuwahara with polynomial sector weights, which gives the oil paint abstraction.
       fragment float4 kuwaharaFragment(FOut in [[stage_in]],
                                        texture2d<half> lit [[texture(0)]],
                                        texture2d<float> tensor [[texture(1)]],
@@ -397,12 +404,14 @@ extension Kraken
         half zeta = half(2.0 / radius);
         half eta = half((2.0 / radius + cos(zeroCross)) / (sz * sz));
 
-        // the kernel runs in half precision, reads every other pixel each way and judges sectors by luminance spread, the strokes over it hide the difference
+        // The kernel runs in half precision, reads every other pixel in each direction and judges sectors by their
+        // luminance spread. The strokes drawn over it hide the difference.
         half4 m[8];
         half s[8];
         for (int k = 0; k < 8; ++k) { m[k] = 0.0; s[k] = 0.0; }
 
-        // each sample's twin across the center uses the same weights turned half way round, so half the kernel serves both
+        // Each sample's twin across the center uses the same weights turned half way round, so half the kernel serves
+        // both.
         for (int y = 0; y <= my; y += 2)
         {
           for (int x = (y == 0 ? 0 : -(mx / 2) * 2); x <= mx; x += 2)
@@ -501,7 +510,7 @@ extension Kraken
 
         float2 ndc = clip.xy / clip.w;
 
-        // a vertex stands for about a voxel of surface and lays a stroke only while strokes stay under six deep
+        // A vertex stands for about a voxel of surface, and lays a stroke only while the strokes stay under six deep.
         float3 up = float3(u.view[0].y, u.view[1].y, u.view[2].y);
         float4 above = u.viewProjection * float4(p + up * u.tone.y, 1.0);
         float2 step = (above.xy / above.w - ndc) * u.viewport.xy * 0.5;
@@ -537,14 +546,14 @@ extension Kraken
       {
         float2 q = in.local;
 
-        // a loaded brush leaves a clean edge, the bristles show inside the mark and not as a blurred rim
+        // A loaded brush leaves a clean edge, so the bristles show inside the mark and not as a blurred rim.
         float body = smoothstep(1.0, 0.86, length(float2(q.x * 0.8, q.y)));
         float taper = smoothstep(1.0, 0.7, abs(q.x)) * (0.9 + 0.1 * q.x);
         if (body * taper <= 0.0) discard_fragment();
         float bristle = noise(float2(q.y * 9.0 + in.seed * 40.0, q.x * 1.2));
         float a = saturate(body * taper * (0.85 + 0.15 * bristle)) * 0.95;
 
-        // impasto, the bristle ridges catch light on one side and the loaded end of the stroke stands proud
+        // Impasto: the bristle ridges catch light on one side, and the loaded end of the stroke stands proud.
         float ridge = noise(float2(q.y * 9.0 + in.seed * 40.0 + 0.15, q.x * 1.2)) - bristle;
         float load = smoothstep(-0.2, 0.9, q.x) * 0.08;
         float3 c = in.color * (1.0 + ridge * 0.3 + load * 0.5);
@@ -573,7 +582,7 @@ extension Kraken
         d = dot(d, d) > 1e-8 ? normalize(d) : float2(1.0, 0.0);
         float2 perp = float2(-d.y, d.x);
 
-        // the world width across at this depth, in pixels
+        // The world width across at this depth, in pixels.
         float pixels = v.width * u.viewProjection[1][1] / max(a.w, 1e-5) * u.viewport.y * 0.5;
         float2 offset = perp * v.side * max(pixels * 0.5, 0.75) / (u.viewport.xy * 0.5);
 
@@ -633,7 +642,7 @@ extension Kraken
         c = c / (1.0 + c * 0.12);
         float3 shown = pow(saturate(c), 1.0 / 2.2);
 
-        // the reference laid over the sculpt, fitted the same way paint is projected from it
+        // The reference laid over the sculpt, fitted the same way paint is projected from it.
         if (u.reference.x > 0.0)
         {
           float viewportAspect = u.viewport.x / u.viewport.y;
@@ -679,12 +688,12 @@ extension Kraken
       """
   }
 
-  /// shader inputs shared by every pass, laid out like the shaders' uniforms
+  /// Shader inputs shared by every pass, laid out like the shaders' uniforms.
   struct SculptUniforms
   {
-    var viewProjection = matrix_identity_float4x4
-    var view = matrix_identity_float4x4
-    var inverseViewProjection = matrix_identity_float4x4
+    var viewProjection = Akari.Math.Float4x4.identity
+    var view = Akari.Math.Float4x4.identity
+    var inverseViewProjection = Akari.Math.Float4x4.identity
     var eye = SIMD4<Float>.zero
     var light = SIMD4<Float>.zero
     var look = SIMD4<Float>.zero
@@ -698,12 +707,12 @@ extension Kraken
     var cursorNormal = SIMD4<Float>.zero
     var reference = SIMD4<Float>.zero
     var tone = SIMD4<Float>.zero
-    var projection = matrix_identity_float4x4
+    var projection = Akari.Math.Float4x4.identity
     var projectionEye = SIMD4<Float>.zero
     var detail = SIMD4<Float>.zero
   }
 
-  /// a pencil ribbon corner, expanded across the screen by the shader
+  /// A corner of a pencil ribbon, expanded across the screen by the shader.
   struct SculptPencilVertex
   {
     var x: Float
@@ -718,7 +727,7 @@ extension Kraken
     var color: UInt32
   }
 
-  /// every brick's mesh in two shared buffers, each brick in a slot it can grow into
+  /// Every brick's mesh in two shared buffers, with each brick in a slot it can grow into.
   final class SculptMeshArena
   {
     struct Slot
@@ -772,7 +781,7 @@ extension Kraken
       return next
     }
 
-    /// clears a slot to empty triangles and hidden vertices so neither draws
+    /// Clears a slot to empty triangles and hidden vertices, so neither one draws.
     private func blank(_ slot: Slot)
     {
       let v = vertices.contents().bindMemory(to: SculptVertex.self, capacity: vertexCount)
@@ -817,7 +826,7 @@ extension Kraken
 
         let vc = chunk.vertices.count + chunk.vertices.count / 4 + 16
 
-        // slots hold whole triangles so every slot starts on a triangle boundary
+        // Slots hold whole triangles, so every slot starts on a triangle boundary.
         let ic = (chunk.indices.count + chunk.indices.count / 4 + 48 + 2) / 3 * 3
         vertices = grow(vertices,
                         used: vertexCount * 32,
@@ -854,7 +863,7 @@ extension Kraken
     }
   }
 
-  /// draws the sculpt with metal, clay, studio or painterly
+  /// Draws the sculpt with metal, in clay, studio or painterly looks.
   @MainActor
   final class SculptRenderer
   {
@@ -910,18 +919,20 @@ extension Kraken
     private var pencilCount = 0
     private var pencilRevision = -1
 
-    /// whether this renderer's arena holds the sculpt yet, each new view starts a new renderer that needs the whole mesh
+    /// Whether this renderer's arena holds the sculpt yet. Each new view starts a new renderer that needs the whole
+    /// mesh.
     private var primed = false
     private var lastFrame: MTLCommandBuffer?
 
-    /// counts mesh uploads, the projecting camera's depth is only drawn again when the mesh or that camera moves
+    /// Counts mesh uploads. The projecting camera's depth is only drawn again when the mesh or that camera moves.
     private var meshGeneration = 0
     private var seenKey: Int?
 
-    /// the finished picture before the brush ring, kept so moving the ring alone doesn't paint everything again
+    /// The finished picture before the brush ring, kept so that moving the ring alone doesn't paint everything again.
     private var finished: MTLTexture?
 
-    /// whether the gpu is still on the last frame, the view skips a frame rather than wait so the window stays responsive
+    /// Whether the gpu is still on the last frame. The view skips a frame rather than wait, so the window stays
+    /// responsive.
     var isBusy: Bool
     {
       guard let lastFrame else { return false }
@@ -1067,7 +1078,7 @@ extension Kraken
       }
     }
 
-    /// keeps the reference image on the gpu, remade when a new one is loaded
+    /// Keeps the reference image on the gpu, and remakes it when a new one is loaded.
     private func uploadReference(_ sculpt: Sculpt)
     {
       guard sculpt.referenceRevision != referenceRevision else { return }
@@ -1092,7 +1103,7 @@ extension Kraken
                         bytesPerRow: reference.width * 4)
       }
 
-      // the coarser levels stand for what the voxel paint already holds
+      // The coarser levels stand for what the voxel paint already holds.
       if let commands = queue.makeCommandBuffer(), let blit = commands.makeBlitCommandEncoder()
       {
         blit.generateMipmaps(for: texture)
@@ -1103,7 +1114,7 @@ extension Kraken
       referenceTexture = texture
     }
 
-    /// the scene's meshes around the sculpt, sent again only when they change
+    /// The scene's meshes around the sculpt, sent again only when they change.
     private var sceneBuffer: MTLBuffer?
     private var sceneCount = 0
     private var sceneRevision = -1
@@ -1126,14 +1137,14 @@ extension Kraken
 
     func upload(_ sculpt: Sculpt)
     {
-      // packing the arena tight writes every brick again, so it waits for the stroke to end rather than stall one
+      // Packing the arena tight writes every brick again, so it waits for the stroke to end rather than stall it.
       let compacts = arena.needsCompacting && !sculpt.isStroking
       guard !primed
         || sculpt.meshReset
         || !sculpt.uploads.isEmpty
         || compacts else { return }
 
-      // the last frame may still be reading the buffers being written
+      // The last frame may still be reading the buffers being written.
       lastFrame?.waitUntilCompleted()
       meshGeneration &+= 1
 
@@ -1168,7 +1179,7 @@ extension Kraken
       var corners: [SculptPencilVertex] = []
       for line in sculpt.pencil + (drawing.map { [$0] } ?? []) where line.points.count > 1
       {
-        let c = simd_clamp(line.color, .zero, SIMD3(repeating: 1)) * 255
+        let c = Akari.Math.clamp(line.color, .zero, SIMD3(repeating: 1)) * 255
         let packed = UInt32(c.x) | UInt32(c.y) << 8 | UInt32(c.z) << 16 | UInt32(min(max(line.opacity, 0), 1) * 255) << 24
         var along: Float = 0
 
@@ -1178,7 +1189,7 @@ extension Kraken
           let b = line.points[i + 1]
           let wa = line.widths[i]
           let wb = line.widths[min(i + 1, line.widths.count - 1)]
-          let length = simd_distance(a, b)
+          let length = Akari.Math.distance(a, b)
           func corner(_ p: SIMD3<Float>,
                       _ q: SIMD3<Float>,
                       _ side: Float,
@@ -1186,7 +1197,7 @@ extension Kraken
                       _ at: Float,
                       flip: Bool) -> SculptPencilVertex
           {
-            // the other end is ahead for the start and behind for the end, the shader keeps the side consistent
+            // The other end is ahead for the start and behind for the end, so the shader keeps the side consistent.
             SculptPencilVertex(x: p.x,
                                y: p.y,
                                z: p.z,
@@ -1247,14 +1258,14 @@ extension Kraken
       _ = corners.withUnsafeBytes { memcpy(pencilBuffer!.contents(), $0.baseAddress!, length) }
     }
 
-    /// fills the uniforms from the camera and the sculpt's look
+    /// Fills the uniforms from the camera and the sculpt's look.
     func uniforms(_ sculpt: Sculpt,
                   camera: SculptCamera,
                   width: Int,
                   height: Int,
                   scale: Float) -> SculptUniforms
     {
-      // the camera looks at the scene, everything the sculpt draws and lights stays in its own space
+      // The camera looks at the scene, while everything the sculpt draws and lights stays in its own space.
       let aspect = Float(width) / Float(max(height, 1))
       let frame = sculpt.frame
       let back = frame.inverse
@@ -1270,10 +1281,11 @@ extension Kraken
                     eye.z,
                     1)
 
-      // the light turns with the camera so the form always reads, like a painter's studio lamp
+      // The light turns with the camera so the form always reads, like a painter's studio lamp.
       let light = sculpt.lightDirection
-      let turned = back * SIMD4(simd_act(simd_quatf(angle: camera.yaw, axis: SIMD3(0, 1, 0)), light), 0)
-      u.light = SIMD4(simd_normalize(SIMD3(turned.x, turned.y, turned.z)), Float(sculpt.warmth))
+      let turned = back * SIMD4(Akari.Math.QuaternionFloat(angle: camera.yaw,
+                                                           axis: SIMD3(0, 1, 0)).act(light), 0)
+      u.light = SIMD4(Akari.Math.unit(SIMD3(turned.x, turned.y, turned.z)), Float(sculpt.warmth))
 
       let mode: Float = switch sculpt.shading
       {
@@ -1295,15 +1307,17 @@ extension Kraken
                        Float(sculpt.bands),
                        sculpt.showsMask ? 1 : 0)
       u.clay = SIMD4(SIMD3<Float>(sculpt.clayColor), 1)
-      u.top = SIMD4(SculptUSD.linear(SIMD3<Float>(sculpt.backgroundTop)), 1)
-      u.bottom = SIMD4(SculptUSD.linear(SIMD3<Float>(sculpt.backgroundBottom)), 1)
+      // The top color also says whether the backdrop shows, and the bottom one how strong its brushwork is.
+      u.top = SIMD4(SculptUSD.linear(SIMD3<Float>(sculpt.showsBackdrop ? sculpt.backgroundTop : sculpt.backgroundColor)),
+                    sculpt.showsBackdrop ? 1 : 0)
+      u.bottom = SIMD4(SculptUSD.linear(SIMD3<Float>(sculpt.backgroundBottom)), Float(sculpt.backdropBrushwork))
       u.viewport = SIMD4(Float(width),
                          Float(height),
                          1 / Float(width),
                          1 / Float(height))
       u.tone = SIMD4(Float(sculpt.lighting),
                      sculpt.volume.voxel,
-                     0,
+                     max(Float(sculpt.backdropScale), 0.05),
                      0)
 
       if let cursor = sculpt.cursor
@@ -1377,7 +1391,7 @@ extension Kraken
 
       if paints
       {
-        // surface into the g buffer
+        // Draw the surface into the g buffer.
         let g = MTLRenderPassDescriptor()
         g.colorAttachments[0].texture = albedo
         g.colorAttachments[0].loadAction = .clear
@@ -1393,7 +1407,7 @@ extension Kraken
 
         if let encoder = commands.makeRenderCommandEncoder(descriptor: g)
         {
-          var model = matrix_identity_float4x4
+          var model = Akari.Math.Float4x4.identity
           encoder.setRenderPipelineState(gPipeline)
           encoder.setDepthStencilState(depthWrite)
           encoder.setCullMode(.back)
@@ -1405,7 +1419,7 @@ extension Kraken
                                  length: length,
                                  index: 1)
           encoder.setVertexBytes(&model,
-                                 length: MemoryLayout<simd_float4x4>.stride,
+                                 length: MemoryLayout<Akari.Math.Float4x4>.stride,
                                  index: 2)
           if arena.indexCount > 0
           {
@@ -1416,7 +1430,7 @@ extension Kraken
                                           indexBufferOffset: 0)
           }
 
-          // the rest of the scene, from the upright world into the sculpt's space, seen from either side
+          // Draw the rest of the scene, taken from the upright world into the sculpt's space and seen from either side.
           if sceneCount > 0, let sceneBuffer
           {
             model = sculpt.frame.inverse
@@ -1425,7 +1439,7 @@ extension Kraken
                                     offset: 0,
                                     index: 0)
             encoder.setVertexBytes(&model,
-                                   length: MemoryLayout<simd_float4x4>.stride,
+                                   length: MemoryLayout<Akari.Math.Float4x4>.stride,
                                    index: 2)
             encoder.drawPrimitives(type: .triangle,
                                    vertexStart: 0,
@@ -1435,7 +1449,7 @@ extension Kraken
           encoder.endEncoding()
         }
 
-        // the surface as the projecting camera saw it, so picture detail only lands where the paint could reach
+        // Draw the surface as the projecting camera saw it, so picture detail only lands where the paint could reach.
         var seenTexture = unseen
         var key = Hasher()
         key.combine(meshGeneration)
@@ -1453,7 +1467,7 @@ extension Kraken
           {
             var from = u
             from.viewProjection = u.projection
-            var model = matrix_identity_float4x4
+            var model = Akari.Math.Float4x4.identity
             encoder.setRenderPipelineState(seenPipeline)
             encoder.setDepthStencilState(depthWrite)
             encoder.setCullMode(.back)
@@ -1465,7 +1479,7 @@ extension Kraken
                                    length: length,
                                    index: 1)
             encoder.setVertexBytes(&model,
-                                   length: MemoryLayout<simd_float4x4>.stride,
+                                   length: MemoryLayout<Akari.Math.Float4x4>.stride,
                                    index: 2)
             encoder.drawIndexedPrimitives(type: .triangle,
                                           indexCount: arena.indexCount,
@@ -1517,7 +1531,7 @@ extension Kraken
                      uniforms: &u)
           image = painted
 
-          // brush strokes over the abstraction, laid by every surface vertex the density keeps
+          // Lay brush strokes over the abstraction, one from every surface vertex the density keeps.
           overlay(commands, image, depth)
           { encoder in
             encoder.setRenderPipelineState(splatPipeline)
@@ -1617,7 +1631,7 @@ extension Kraken
       encoder.endEncoding()
     }
 
-    /// a blended pass over an image, tested against the surface depth
+    /// A blended pass over an image, tested against the surface depth.
     private func overlay(_ commands: MTLCommandBuffer,
                          _ target: MTLTexture,
                          _ depth: MTLTexture,

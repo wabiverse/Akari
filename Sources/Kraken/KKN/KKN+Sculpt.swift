@@ -38,15 +38,15 @@
  *  . x x x . o o o . x x x . : : : .    o  x  o    . : : : .
  * ----------------------------------------------------------------- */
 
+import AkariCore
 import Foundation
-import simd
 import protocol SwiftCrossUI.ObservableObject
 import class SwiftCrossUI.Published
 
 extension Kraken
 {
-  /// how the sculpt viewport shades the surface
-  enum SculptShading: String, CaseIterable, Sendable
+  /// How the sculpt viewport shades the surface.
+  enum SculptShading: String, CaseIterable
   {
     case clay = "Clay"
     case studio = "Studio"
@@ -63,25 +63,33 @@ extension Kraken
     }
   }
 
-  /// where pencil and tube strokes land
-  enum SculptPlacement: String, CaseIterable, Sendable
+  /// Where pencil and tube strokes land.
+  enum SculptPlacement: String, CaseIterable
   {
     case surface = "Surface"
     case view = "View Plane"
   }
 
-  /// how fine the sculpt's voxels are
-  enum SculptDetail: String, CaseIterable, Sendable
+  /// The part of the surface that a fill paints.
+  enum SculptFill: String, CaseIterable
+  {
+    case everywhere = "Everywhere"
+    case hollows = "Hollows"
+    case edges = "Edges"
+  }
+
+  /// How fine the sculpt's voxels are.
+  enum SculptDetail: String, CaseIterable
   {
     case low = "Low"
     case medium = "Medium"
     case high = "High"
     case ultra = "Ultra"
 
-    /// the level a sculpt starts at, the resolution digital clay usually opens with
+    /// The level a sculpt starts at, which is the resolution digital clay usually opens with.
     static let standard = SculptDetail.medium
 
-    /// voxels across the widest side of what is sculpted
+    /// The number of voxels across the widest side of what is sculpted.
     var across: Float
     {
       switch self
@@ -93,7 +101,7 @@ extension Kraken
       }
     }
 
-    /// the voxel size for a sculpt whose unit is half its widest side
+    /// The voxel size for a sculpt whose unit is half its widest side.
     var voxel: Float
     {
       2 / across
@@ -105,36 +113,38 @@ extension Kraken
     }
   }
 
-  /// a pointer sample from the viewport with the camera it was seen through
-  struct SculptPointer: Sendable
+  /// A pointer sample from the viewport, with the camera it was seen through.
+  struct SculptPointer
   {
     var origin: SIMD3<Float>
     var direction: SIMD3<Float>
     var eye: SIMD3<Float>
     var forward: SIMD3<Float>
-    /// world size of a pixel one unit in front of the eye, or anywhere for an orthographic view
+    /// The world size of a pixel one unit in front of the eye, or anywhere for an orthographic view.
     var pixelScale: Float
     var perspective: Bool
     var pressure: Float = 1
     var invert = false
     var smooth = false
+    /// Where the pointer is in space, for one that isn't tied to the surface under it.
+    var place: SIMD3<Float>?
 
     func pixelSize(at p: SIMD3<Float>) -> Float
     {
-      perspective ? max(simd_dot(p - eye, forward), 1e-4) * pixelScale : pixelScale
+      perspective ? max(Akari.Math.dot(p - eye, forward), 1e-4) * pixelScale : pixelScale
     }
 
-    /// where the ray meets the plane through `point` facing the camera
+    /// Returns where the ray meets the plane through `point` that faces the camera.
     func onPlane(through point: SIMD3<Float>) -> SIMD3<Float>
     {
-      let denominator = simd_dot(direction, forward)
+      let denominator = Akari.Math.dot(direction, forward)
       guard abs(denominator) > 1e-6 else { return point }
-      return origin + direction * (simd_dot(point - origin, forward) / denominator)
+      return origin + direction * (Akari.Math.dot(point - origin, forward) / denominator)
     }
   }
 
-  /// one grease pencil stroke in the sculpt's space
-  struct SculptPencilStroke: Sendable
+  /// One grease pencil stroke in the sculpt's space.
+  struct SculptPencilStroke
   {
     var points: [SIMD3<Float>] = []
     var widths: [Float] = []
@@ -142,7 +152,7 @@ extension Kraken
     var opacity: Float = 1
   }
 
-  /// one undoable sculpt change
+  /// One undoable sculpt change.
   enum SculptStep
   {
     case volume([SIMD3<Int32>: SculptBrickState])
@@ -150,112 +160,186 @@ extension Kraken
     case whole(SculptVolume, [SculptPencilStroke])
   }
 
-  /// the sculpting session, its tools and settings, the volume and its mesh, strokes and undo
+  /// The sculpting session, with its tools and settings, the volume and its mesh, strokes and undo.
   @MainActor
   final class Sculpt: ObservableObject
   {
-    @Published var brush: SculptBrush = .clay
+    /// What every sculpting setting starts at, and what its menu resets it to.
+    enum Defaults
+    {
+      static let brush = SculptBrush.clay
+      static let radius = 48.0
+      static let falloff = SculptFalloff.smooth
+      static let mirror = [
+        true,
+        false,
+        false,
+      ]
+      static let invert = false
+      static let lazy = 0.0
+      static let pressureSize = true
+      static let pressureStrength = true
+      static let paintsWhileSculpting = false
+      static let fingersSculpt = true
+
+      static let paint = SIMD3<Double>(0.93, 0.89, 0.86)
+      static let gloss = 0.15
+
+      static let shading = SculptShading.studio
+      static let lightAngle = 35.0
+      static let lightHeight = 38.0
+      static let rim = 0.55
+      static let ambient = 0.22
+      static let warmth = 0.45
+      static let cavity = 0.6
+      static let lighting = 1.0
+      static let clayColor = SIMD3<Double>(0.74, 0.62, 0.55)
+      static let backgroundColor = SIMD3<Double>(0.24, 0.24, 0.24)
+      static let showsBackdrop = false
+      static let backdropBrushwork = 1.0
+      static let backdropScale = 1.0
+      static let backgroundTop = SIMD3<Double>(0.05, 0.06, 0.08)
+      static let backgroundBottom = SIMD3<Double>(0.26, 0.31, 0.37)
+
+      static let strokeSize = 7.0
+      static let strokeLength = 2.6
+      static let strokeDensity = 0.75
+      static let abstraction = 3.5
+      static let canvasGrain = 0.35
+      static let lostEdges = 0.5
+      static let bands = 5.0
+
+      static let pencilColor = SIMD3<Double>(0.62, 0.04, 0.09)
+      static let pencilWidth = 6.0
+      static let pencilOpacity = 1.0
+      static let placement = SculptPlacement.surface
+      static let fill = SculptFill.everywhere
+
+      static let shape = SculptShape.sphere
+      static let combine = SculptCombine.add
+      static let detail = SculptDetail.standard
+      static let showsMask = true
+      static let showsReference = true
+      static let referenceOpacity = 0.35
+      static let writesSplats = true
+    }
+
+    @Published var brush = Defaults.brush
     {
       didSet { strength = strengths[brush] ?? brush.defaultStrength }
     }
 
-    /// the brush radius in screen points
-    @Published var radius = 48.0
-    @Published var strength = SculptBrush.clay.defaultStrength
+    /// The brush radius in screen points.
+    @Published var radius = Defaults.radius
+    @Published var strength = Defaults.brush.defaultStrength
     {
       didSet { strengths[brush] = strength }
     }
 
-    @Published var falloff: SculptFalloff = .smooth
-    @Published var mirror = [true, false, false]
-    @Published var invert = false
-    @Published var lazy = 0.0
-    @Published var pressureSize = true
-    @Published var pressureStrength = true
-    @Published var paintsWhileSculpting = false
-    /// fingers sculpt until a pencil is seen, then they only steer the view
-    @Published var fingersSculpt = true
+    @Published var falloff = Defaults.falloff
+    @Published var mirror = Defaults.mirror
+    @Published var invert = Defaults.invert
+    @Published var lazy = Defaults.lazy
+    @Published var pressureSize = Defaults.pressureSize
+    @Published var pressureStrength = Defaults.pressureStrength
+    @Published var paintsWhileSculpting = Defaults.paintsWhileSculpting
+    /// Fingers sculpt until a pencil is seen, and after that they only steer the view.
+    @Published var fingersSculpt = Defaults.fingersSculpt
 
-    @Published var paint = SIMD3<Double>(0.93, 0.89, 0.86)
-    @Published var gloss = 0.15
+    @Published var paint = Defaults.paint
+    @Published var gloss = Defaults.gloss
 
-    @Published var shading: SculptShading = .studio
-    @Published var lightAngle = 35.0
-    @Published var lightHeight = 38.0
-    @Published var rim = 0.55
-    @Published var ambient = 0.22
-    @Published var warmth = 0.45
-    @Published var cavity = 0.6
-    /// how much the lights shade the paint, low for paint projected from a picture that already holds its light
-    @Published var lighting = 1.0
-    @Published var clayColor = SIMD3<Double>(0.74, 0.62, 0.55)
-    @Published var backgroundTop = SIMD3<Double>(0.05, 0.06, 0.08)
-    @Published var backgroundBottom = SIMD3<Double>(0.26, 0.31, 0.37)
+    @Published var shading = Defaults.shading
+    @Published var lightAngle = Defaults.lightAngle
+    @Published var lightHeight = Defaults.lightHeight
+    @Published var rim = Defaults.rim
+    @Published var ambient = Defaults.ambient
+    @Published var warmth = Defaults.warmth
+    @Published var cavity = Defaults.cavity
+    /// How much the lights shade the paint. It is low for paint projected from a picture that already holds its own
+    /// lighting.
+    @Published var lighting = Defaults.lighting
+    @Published var clayColor = Defaults.clayColor
+    /// The plain color behind the sculpt while the backdrop is off.
+    @Published var backgroundColor = Defaults.backgroundColor
+    /// Whether the painted backdrop shows behind the sculpt.
+    @Published var showsBackdrop = Defaults.showsBackdrop
+    /// How strongly the backdrop's brush strokes show over its two colors.
+    @Published var backdropBrushwork = Defaults.backdropBrushwork
+    /// How big the backdrop's brush strokes are, where 1 is their usual size.
+    @Published var backdropScale = Defaults.backdropScale
+    @Published var backgroundTop = Defaults.backgroundTop
+    @Published var backgroundBottom = Defaults.backgroundBottom
 
-    /// the painterly look, stroke size in points
-    @Published var strokeSize = 7.0
-    @Published var strokeLength = 2.6
-    @Published var strokeDensity = 0.75
-    @Published var abstraction = 3.5
-    @Published var canvasGrain = 0.35
-    @Published var lostEdges = 0.5
-    @Published var bands = 5.0
+    /// The stroke size of the painterly look, in points.
+    @Published var strokeSize = Defaults.strokeSize
+    @Published var strokeLength = Defaults.strokeLength
+    @Published var strokeDensity = Defaults.strokeDensity
+    @Published var abstraction = Defaults.abstraction
+    @Published var canvasGrain = Defaults.canvasGrain
+    @Published var lostEdges = Defaults.lostEdges
+    @Published var bands = Defaults.bands
 
-    @Published var pencilColor = SIMD3<Double>(0.62, 0.04, 0.09)
-    @Published var pencilWidth = 6.0
-    @Published var pencilOpacity = 1.0
-    @Published var placement: SculptPlacement = .surface
+    @Published var pencilColor = Defaults.pencilColor
+    @Published var pencilWidth = Defaults.pencilWidth
+    @Published var pencilOpacity = Defaults.pencilOpacity
+    @Published var placement = Defaults.placement
+    @Published var fill = Defaults.fill
 
-    @Published var shape: SculptShape = .sphere
-    @Published var combine: SculptCombine = .add
-    @Published var detail: SculptDetail = .standard
-    /// the voxel size the next remesh makes, in the sculpt's own units
-    @Published var remeshVoxel = Double(SculptDetail.standard.voxel)
-    /// true while a remesh resamples the volume, strokes and whole edits wait for it
+    @Published var shape = Defaults.shape
+    @Published var combine = Defaults.combine
+    @Published var detail = Defaults.detail
+    /// The voxel size that the next remesh makes, in the sculpt's own units.
+    @Published var remeshVoxel = Double(Defaults.detail.voxel)
+    /// True while a remesh resamples the volume. Strokes and whole edits wait for it.
     @Published var isRemeshing = false
-    /// triangles in the sculpt surface itself, far more than the thinned copy the scene gets
+    /// The number of triangles in the sculpt surface itself, which is far more than the thinned copy the scene gets.
     @Published var surfaceFaces = 0
-    @Published var showsMask = true
+    @Published var showsMask = Defaults.showsMask
 
-    /// the image the sculpt follows, shown over the viewport and projected as paint
+    /// The image the sculpt follows, shown over the viewport and projected as paint.
     @Published var reference: SculptReference?
-    @Published var showsReference = true
-    @Published var referenceOpacity = 0.35
+    @Published var showsReference = Defaults.showsReference
+    @Published var referenceOpacity = Defaults.referenceOpacity
     var referenceRevision = 0
-    @Published var writesSplats = true
-    /// the row of brushes along the bottom of the viewport
+    @Published var writesSplats = Defaults.writesSplats
+    /// Whether the row of brushes along the bottom of the viewport shows.
     @Published var showsShelf = true
     @Published var status = ""
     {
       didSet { layout?.status = status }
     }
 
-    /// bumped when the viewport should frame the whole sculpt again
+    /// Bumped when the viewport should frame the whole sculpt again.
     var frameRequest = 0
 
-    /// a view the viewport takes on its next frame instead of framing everything
+    /// A view that the viewport takes on its next frame instead of framing everything.
     var requestedCamera: SculptCamera?
-    /// the height in the scene viewport's own pixels the requested view was seen at, so a shorter viewport widens it to match
+    /// The height, in the scene viewport's own pixels, that the requested view was seen at, so a shorter viewport
+    /// widens it to match.
     var requestedHeight: Float?
 
-    /// where the viewport last looked, kept here since the tab builds a new view every time it shows
+    /// Where the viewport last looked, kept here since the tab builds a new view every time it shows.
     var viewCamera: SculptCamera?
 
-    /// the camera the reference was last projected from, the viewport reads detail finer than the voxel paint back from the picture
+    /// The camera the reference was last projected from. The viewport reads detail finer than the voxel paint back from
+    /// the picture.
     var projection: (camera: SculptCamera, aspect: Float)?
 
-    /// the sculpt's root prim, nil until the first write gives it one
+    /// The sculpt's root prim, which is nil until the first write gives it one.
     @Published var primPath: String?
-    /// the prim being opened, so an open that finishes after the selection moved on is dropped
+    /// The prim being opened, so an open that finishes after the selection has moved on is dropped.
     var opening: String?
-    /// how big the sculpt's space is, so a detail level spans the same share of a small mesh and a large one
+    /// How big the sculpt's space is, so a detail level spans the same share of a small mesh and a large one.
     var unit: Float = 1
-    /// the turn that stands a z up scene upright for the viewport, which keeps y up
-    var upright = matrix_identity_float4x4
-    /// where the sculpt's own space sits in the viewport's upright world
-    var frame = matrix_identity_float4x4
-    /// the scene's other meshes around the sculpt, flat shaded triangles in the upright world
+    /// The rotation that stands a z up scene upright for the viewport, which keeps y up.
+    var upright = Akari.Math.Float4x4.identity
+    /// Where the sculpt's own space sits in the viewport's upright world.
+    var frame = Akari.Math.Float4x4.identity
+    /// The scene's other meshes around the sculpt, as flat shaded triangles in the upright world.
     var scene: [SculptVertex] = []
+    /// The mesh that each run of the scene's vertices came from, to find the one under the pointer.
+    var scenePieces: [(path: String, vertices: Range<Int>)] = []
     var sceneRevision = 0
 
     var strengths: [SculptBrush: Double] = [:]
@@ -263,24 +347,24 @@ extension Kraken
     var chunks: [SIMD3<Int32>: SculptChunk] = [:]
     var dirty: Set<SIMD3<Int32>> = []
 
-    /// meshes the renderer has yet to take, nil for bricks whose surface went away
+    /// Meshes that the renderer has yet to take, with nil for bricks whose surface went away.
     var uploads: [SIMD3<Int32>: SculptChunk?] = [:]
-    /// set when every mesh changed at once, the renderer starts over
+    /// Set when every mesh changed at once, so the renderer starts over.
     var meshReset = true
 
     var pencil: [SculptPencilStroke] = []
     var pencilRevision = 0
 
-    /// bumped on every change the viewport shows
+    /// Bumped on every change that the viewport shows.
     var revision = 0
 
-    /// where the brush ring sits on the surface and how wide it is
+    /// Where the brush ring sits on the surface, and how wide it is.
     typealias Ring = (center: SIMD3<Float>, normal: SIMD3<Float>, radius: Float)
 
-    /// the brush under the pointer, for the ring the viewport draws
+    /// The brush under the pointer, for the ring that the viewport draws.
     var cursor: Ring?
 
-    /// the newest pointer of a stroke the worker is laying, the ring follows it ahead of the worker
+    /// The newest pointer of a stroke that the worker is laying. The ring follows it ahead of the worker.
     private var aim: SculptPointer?
 
     weak var layout: Layout?
@@ -288,16 +372,18 @@ extension Kraken
 
     private var undoStack: [SculptStep] = []
     private var redoStack: [SculptStep] = []
-    /// a pencil stroke in progress, drawn on the main thread
+    /// A pencil stroke in progress, drawn on the main thread.
     private var stroke: Stroke?
     private var pending: [SculptPointer] = []
 
-    /// lays volume strokes on a queue of its own, while one runs the volume is its alone
+    /// Lays volume strokes on a queue of its own. While one runs, the volume belongs to it alone.
     let stroker = SculptStroker()
     private var volumeStroke = false
     private var writeTimer: Timer?
+    /// Writes go to the scene through here one at a time, so an older one never lands on top of a newer one.
+    let writer = DispatchQueue(label: "kraken.sculpt.write", qos: .userInitiated)
 
-    /// a stroke in progress
+    /// A stroke in progress.
     private struct Stroke
     {
       var brush: SculptBrush
@@ -309,7 +395,7 @@ extension Kraken
       var steady: SIMD3<Float>
       var radius: Float
       var travelled: Float = 0
-      /// where the last dab went, so tube segments join end to end
+      /// Where the last dab went, so tube segments join end to end.
       var dabbed: SIMD3<Float>?
       var pencil: SculptPencilStroke?
       var began = Date()
@@ -330,18 +416,21 @@ extension Kraken
       stroke != nil || volumeStroke
     }
 
-    /// waits for the stroke worker and takes in what it made, before the main thread touches the volume
+    /// Waits for the stroke worker and takes in what it made, before the main thread touches the volume.
     func settle()
     {
-      guard !stroker.isIdle else { return absorb() }
-      stroker.wait()
+      if !stroker.isIdle { stroker.wait() }
       absorb()
+
+      // a whole edit clears the surface until the next frame, and whoever settles is about to read it
+      remesh()
     }
 
-    /// the face count as meshes arrive, published only once a stroke ends so panels don't rebuild mid stroke
+    /// The face count as meshes arrive. It is published only once a stroke ends, so panels don't rebuild in the middle
+    /// of a stroke.
     private var faceTally = 0
 
-    /// the meshes, brush ring and undo step the stroke worker handed over
+    /// Takes in the meshes, brush ring and undo step that the stroke worker handed over.
     func absorb()
     {
       var settled = !volumeStroke
@@ -372,27 +461,37 @@ extension Kraken
       !undoStack.isEmpty
     }
 
-    /// the paint color brushes lay down, gloss in alpha
+    /// The paint color that brushes lay down, with gloss in alpha.
     var paintBytes: SIMD4<UInt8>
     {
-      let c = simd_clamp(paint, .zero, SIMD3(repeating: 1)) * 255
-      return SIMD4(UInt8(c.x.rounded()), UInt8(c.y.rounded()), UInt8(c.z.rounded()), UInt8((min(max(gloss, 0), 1) * 255).rounded()))
+      let c = Akari.Math.clamp(paint, .zero, SIMD3(repeating: 1)) * 255
+      return SIMD4(UInt8(c.x.rounded()),
+                   UInt8(c.y.rounded()),
+                   UInt8(c.z.rounded()),
+                   UInt8((min(max(gloss, 0), 1) * 255).rounded()))
     }
 
     // MARK: setup
 
-    /// meshes every brick on whichever queue made the volume, so the sculpt shows as it opens
+    /// Meshes every brick on whichever queue made the volume, so the sculpt shows as it opens.
     nonisolated static func meshAll(_ volume: SculptVolume) -> [SIMD3<Int32>: SculptChunk]
     {
       let keys = Array(volume.bricks.keys)
       var out: [SIMD3<Int32>: SculptChunk] = [:]
       out.reserveCapacity(keys.count)
-      for (k, mesh) in zip(keys, SculptMesher.mesh(volume, keys)) { if let mesh { out[k] = mesh } }
+      for (k, mesh) in zip(keys, SculptMesher.mesh(volume, keys))
+      {
+        if let mesh { out[k] = mesh }
+      }
       return out
     }
 
-    func adopt(_ next: SculptVolume, pencil strokes: [SculptPencilStroke], path: String, unit: Float = 1,
-               frame: simd_float4x4 = matrix_identity_float4x4, meshed: [SIMD3<Int32>: SculptChunk]? = nil)
+    func adopt(_ next: SculptVolume,
+               pencil strokes: [SculptPencilStroke],
+               path: String,
+               unit: Float = 1,
+               frame: Akari.Math.Float4x4 = Akari.Math.Float4x4.identity,
+               meshed: [SIMD3<Int32>: SculptChunk]? = nil)
     {
       settle()
       volume = next
@@ -415,6 +514,22 @@ extension Kraken
       revision += 1
     }
 
+    /// Lets go of the sculpt without writing it, for when its prim was deleted or its scene was closed.
+    func close()
+    {
+      settle()
+      writeTimer?.invalidate()
+      writeTimer = nil
+      opening = nil
+      primPath = nil
+      volume = SculptVolume(voxel: SculptDetail.standard.voxel)
+      pencil = []
+      pencilRevision += 1
+      undoStack.removeAll()
+      redoStack.removeAll()
+      remeshAll()
+    }
+
     func remeshAll()
     {
       chunks.removeAll()
@@ -428,14 +543,15 @@ extension Kraken
 
     // MARK: strokes
 
-    /// the brush a stroke uses, smoothing while shift is held
+    /// Returns the brush that a stroke uses, which smooths while shift is held.
     private func activeBrush(_ pointer: SculptPointer) -> SculptBrush
     {
       pointer.smooth && brush != .pencil ? .smooth : brush
     }
 
-    /// where a pencil or tube point lands, on the surface or on the plane facing the camera
-    private func place(_ pointer: SculptPointer, near: SIMD3<Float>?) -> SIMD3<Float>?
+    /// Returns where a pencil or tube point lands, either on the surface or on the plane facing the camera.
+    private func place(_ pointer: SculptPointer,
+                       near: SIMD3<Float>?) -> SIMD3<Float>?
     {
       if let hit = volume.raycast(origin: pointer.origin, direction: pointer.direction)
       {
@@ -446,10 +562,10 @@ extension Kraken
       return pointer.onPlane(through: near ?? .zero)
     }
 
-    /// starts a stroke, false when the pointer missed and the viewport should turn instead
+    /// Starts a stroke. Returns false when the pointer missed and the viewport should rotate instead.
     func begin(_ pointer: SculptPointer) -> Bool
     {
-      // an empty viewport turns the view until a mesh is added or selected, and a remesh holds strokes off
+      // An empty viewport rotates the view until a mesh is added or selected, and a remesh holds strokes off.
       guard primPath != nil, !isRemeshing else { return false }
 
       let brush = activeBrush(pointer)
@@ -458,37 +574,56 @@ extension Kraken
       if brush == .pencil
       {
         if invert { return erasePencil(pointer) }
-        guard let p = place(pointer, near: placement == .view ? cursor?.center ?? .zero : nil) else { return false }
+        guard let p = place(pointer,
+                            near: placement == .view ? cursor?.center ?? .zero : nil) else { return false }
 
         var line = SculptPencilStroke(color: SIMD3<Float>(pencilColor), opacity: Float(pencilOpacity))
         line.points.append(p)
         line.widths.append(pencilWidthAt(pointer, p))
-        stroke = Stroke(brush: brush, invert: false, anchor: p, last: p, steady: p, radius: 0, pencil: line)
+        stroke = Stroke(brush: brush,
+                        invert: false,
+                        anchor: p,
+                        last: p,
+                        steady: p,
+                        radius: 0,
+                        pencil: line)
         pencilRevision += 1
         revision += 1
         return true
       }
 
-      // the last stroke may still be finishing, and edits since may have changed any brick, so none counts as settled
+      // The last stroke may still be finishing, and edits since then may have changed any brick, so none of them counts
+      // as settled.
       settle()
       volume.generation &+= 1
 
-      let hit = volume.raycast(origin: pointer.origin, direction: pointer.direction)
-      guard let start = hit ?? (brush == .tube && placement == .view ? pointer.onPlane(through: cursor?.center ?? .zero) : nil)
+      let hit = pointer.place ?? volume.raycast(origin: pointer.origin, direction: pointer.direction)
+      guard let start = hit ?? (brush == .tube
+        && placement == .view ? pointer.onPlane(through: cursor?.center ?? .zero) : nil)
       else { return false }
 
-      let settings = SculptStrokeSettings(brush: brush, invert: invert, radius: Float(radius), strength: Float(strength),
-                                          falloff: falloff, mirror: mirror, lazy: Float(lazy), pressureSize: pressureSize,
-                                          pressureStrength: pressureStrength, paint: paintBytes,
+      let settings = SculptStrokeSettings(brush: brush,
+                                          invert: invert,
+                                          radius: Float(radius),
+                                          strength: Float(strength),
+                                          falloff: falloff,
+                                          mirror: mirror,
+                                          lazy: Float(lazy),
+                                          pressureSize: pressureSize,
+                                          pressureStrength: pressureStrength,
+                                          paint: paintBytes,
                                           paintsWhileSculpting: paintsWhileSculpting)
       redoStack.removeAll()
       volumeStroke = true
       aim = pointer
-      stroker.start(volume, settings, pointer, at: start)
+      stroker.start(volume,
+                    settings,
+                    pointer,
+                    at: start)
       return true
     }
 
-    /// queues a pointer move, the next frame works through them
+    /// Queues a pointer move. The next frame works through the queued moves.
     func move(_ pointer: SculptPointer)
     {
       if volumeStroke
@@ -497,7 +632,8 @@ extension Kraken
         if let ring = cursor { cursor = ringUnderPointer(ring) }
         return stroker.move(pointer)
       }
-      guard stroke != nil else
+      guard stroke != nil
+      else
       {
         hover(pointer)
         return
@@ -506,43 +642,44 @@ extension Kraken
       pending.append(pointer)
     }
 
-    /// shows the brush ring where the pointer rests
+    /// Shows the brush ring where the pointer rests.
     func hover(_ pointer: SculptPointer)
     {
-      // a stroke still finishing has the volume, the ring waits for it
+      // A stroke that is still finishing owns the volume, so the ring waits for it.
       guard stroker.isIdle else { return }
-      guard let hit = volume.raycast(origin: pointer.origin, direction: pointer.direction) else
+      guard let hit = volume.raycast(origin: pointer.origin, direction: pointer.direction)
+      else
       {
         cursor = nil
         return
       }
 
-      // the ring moves through the view's own uniforms, no wider than the volume lets a brush reach
+      // The ring moves through the view's own uniforms, and is no wider than the volume lets a brush reach.
       let r = min(Float(radius) * pointer.pixelSize(at: hit), volume.widestBrush)
       cursor = (hit, volume.normal(hit), r)
     }
 
-    /// the ring slid across its last surface to the pointer, so it keeps up between the worker's reports
+    /// Returns the ring slid across its last surface to the pointer, so it keeps up between the worker's reports.
     private func ringUnderPointer(_ ring: Ring) -> Ring
     {
       guard let aim else { return ring }
 
-      let facing = simd_dot(aim.direction, ring.normal)
+      let facing = Akari.Math.dot(aim.direction, ring.normal)
       guard abs(facing) > 0.05 else { return ring }
 
-      // a grazing ray meets the plane far off the surface, the ring then waits where it was
-      let p = aim.origin + aim.direction * (simd_dot(ring.center - aim.origin, ring.normal) / facing)
-      guard simd_dot(p - aim.origin, aim.direction) > 0, simd_distance(p, ring.center) < ring.radius * 4 else { return ring }
+      // A grazing ray meets the plane far off the surface, so in that case the ring waits where it was.
+      let p = aim.origin + aim.direction * (Akari.Math.dot(ring.center - aim.origin, ring.normal) / facing)
+      guard Akari.Math.dot(p - aim.origin, aim.direction) > 0, Akari.Math.distance(p, ring.center) < ring.radius * 4 else { return ring }
       return (p, ring.normal, ring.radius)
     }
 
-    /// finishes the stroke as one undo step
+    /// Finishes the stroke as one undo step.
     func end()
     {
       aim = nil
       if volumeStroke
       {
-        // the worker finishes the moves still queued, tidies up and hands back the undo step
+        // The worker finishes the moves still queued, tidies up and hands back the undo step.
         volumeStroke = false
         stroker.finish()
         return
@@ -562,10 +699,9 @@ extension Kraken
         scheduleWrite()
         return
       }
-
     }
 
-    /// drops the stroke in progress as if it never happened, for a second finger landing late
+    /// Drops the stroke in progress as if it never happened, for a second finger landing late.
     func cancel()
     {
       aim = nil
@@ -583,19 +719,20 @@ extension Kraken
       revision += 1
     }
 
-    /// the pencil stroke being drawn, shown before it is kept
+    /// The pencil stroke being drawn, shown before it is kept.
     var drawingPencil: SculptPencilStroke?
     {
       stroke?.pencil
     }
 
-    private func pencilWidthAt(_ pointer: SculptPointer, _ p: SIMD3<Float>) -> Float
+    private func pencilWidthAt(_ pointer: SculptPointer,
+                               _ p: SIMD3<Float>) -> Float
     {
       let scale = pressureSize ? 0.25 + 0.75 * pointer.pressure : 1
       return Float(pencilWidth) * scale * pointer.pixelSize(at: p)
     }
 
-    /// removes the pencil strokes under the pointer
+    /// Removes the pencil strokes under the pointer.
     private func erasePencil(_ pointer: SculptPointer) -> Bool
     {
       let reach = Float(radius) * pointer.pixelSize(at: cursor?.center ?? pointer.origin + pointer.direction * 3)
@@ -604,8 +741,8 @@ extension Kraken
         !line.points.contains
         { p in
           let v = p - pointer.origin
-          let along = simd_dot(v, pointer.direction)
-          return simd_length(v - pointer.direction * along) < reach
+          let along = Akari.Math.dot(v, pointer.direction)
+          return Akari.Math.length(v - pointer.direction * along) < reach
         }
       }
 
@@ -620,28 +757,33 @@ extension Kraken
 
     // MARK: frames
 
-    /// works through queued moves and remeshes what changed, once per frame
+    /// Works through queued moves and remeshes what changed, once per frame.
     func step()
     {
       absorb()
 
-      // pencil points are cheap, every queued one goes in
+      // Pencil points are cheap, so every queued one goes in.
       if !pending.isEmpty
       {
         let moves = pending
         pending.removeAll()
-        for pointer in moves { followPencil(pointer) }
+        for pointer in moves
+        {
+          followPencil(pointer)
+        }
       }
 
-      // edits made on the main thread remesh here, a running stroke remeshes on its own queue
+      // Edits made on the main thread remesh here, while a running stroke remeshes on its own queue.
       if stroker.isIdle { remesh() }
     }
 
-    /// adds a pencil point where the pointer lands
+    /// Adds a pencil point where the pointer lands.
     private func followPencil(_ pointer: SculptPointer)
     {
       guard var current = stroke else { return }
-      guard let p = place(pointer, near: current.last), simd_distance(p, current.last) > volume.voxel * 0.5 else { return }
+      guard let p = place(pointer,
+                          near: current.last),
+        Akari.Math.distance(p, current.last) > volume.voxel * 0.5 else { return }
       current.pencil?.points.append(p)
       current.pencil?.widths.append(pencilWidthAt(pointer, p))
       current.last = p
@@ -651,7 +793,7 @@ extension Kraken
 
     // MARK: meshing
 
-    /// marks bricks to remesh, with the neighbors whose meshes read them
+    /// Marks bricks to remesh, along with the neighbors whose meshes read them.
     func markDirty(_ keys: [SIMD3<Int32>])
     {
       for k in keys
@@ -690,10 +832,11 @@ extension Kraken
       revision += 1
     }
 
-    /// the mesh the scene holds for the sculpt, its own until the first stroke and the thinned sculpt after each write
+    /// The mesh the scene holds for the sculpt, which is its own mesh until the first stroke and the thinned sculpt
+    /// after each write.
     @Published var counts = (vertices: 0, faces: 0)
 
-    /// counts for the status bar
+    /// Counts for the status bar.
     var statistics: (bricks: Int, triangles: Int)
     {
       (volume.bricks.count, chunks.values.reduce(0) { $0 + $1.indices.count / 3 })
@@ -701,7 +844,7 @@ extension Kraken
 
     // MARK: undo
 
-    /// keeps a step for undo, for changes made outside this file
+    /// Keeps a step for undo, for changes made outside this file.
     func pushStep(_ step: SculptStep)
     {
       push(step)
@@ -717,7 +860,8 @@ extension Kraken
     func undo()
     {
       settle()
-      guard !isStroking, !isRemeshing, let step = undoStack.popLast() else
+      guard !isStroking, !isRemeshing, let step = undoStack.popLast()
+      else
       {
         status = "Nothing to undo"
         return
@@ -730,7 +874,8 @@ extension Kraken
     func redo()
     {
       settle()
-      guard !isStroking, !isRemeshing, let step = redoStack.popLast() else
+      guard !isStroking, !isRemeshing, let step = redoStack.popLast()
+      else
       {
         status = "Nothing to redo"
         return
@@ -740,7 +885,7 @@ extension Kraken
       scheduleWrite()
     }
 
-    /// puts a step back and gives the step that would put it forward again
+    /// Puts a step back and returns the step that would redo it.
     private func revert(_ step: SculptStep) -> SculptStep
     {
       switch step
@@ -774,7 +919,7 @@ extension Kraken
       }
     }
 
-    /// runs a change to the whole volume as one undo step
+    /// Runs a change to the whole volume as one undo step.
     private func wholeEdit(_ body: () -> Void)
     {
       guard !isRemeshing else { return }
@@ -790,7 +935,7 @@ extension Kraken
 
     // MARK: operations
 
-    /// puts the chosen shape where the brush last was, facing the surface
+    /// Puts the chosen shape where the brush last was, facing the surface.
     func insertShape()
     {
       guard primPath != nil else { return }
@@ -800,16 +945,19 @@ extension Kraken
       let normal = cursor?.normal ?? SIMD3(0, 1, 0)
       let size = max(cursor?.radius ?? 0.15, volume.voxel * 4)
       let up = SIMD3<Float>(0, 1, 0)
-      let facing = simd_normalize(normal)
-      let turn = simd_dot(facing, up) < -0.999 ? simd_quatf(angle: .pi, axis: SIMD3(1, 0, 0)) : simd_quatf(from: up, to: facing)
-      var world = simd_float4x4(turn)
+      let facing = Akari.Math.unit(normal)
+      let turn = Akari.Math.dot(facing, up) < -0.999 ? Akari.Math.QuaternionFloat(angle: .pi,
+                                                                                  axis: SIMD3(1, 0, 0)) : Akari.Math.QuaternionFloat(from: up,
+                                                                                                                                     to: facing)
+      var world = Akari.Math.Float4x4(turn)
       world.columns.3 = SIMD4(center + (combine == .add ? normal * size * 0.4 : .zero), 1)
 
       var record: [SIMD3<Int32>: SculptBrickState] = [:]
       let dims: SIMD3<Float> = switch shape
       {
         case .box: SIMD3(size, size * 0.5, size)
-        case .cylinder, .capsule: SIMD3(size * 0.5, size, size * 0.5)
+        case .cylinder,
+             .capsule: SIMD3(size * 0.5, size, size * 0.5)
         case .torus: SIMD3(size, size * 0.25, size)
         case .sphere: SIMD3(repeating: size)
       }
@@ -819,7 +967,7 @@ extension Kraken
       {
         placements += placements.map
         { m in
-          var flip = matrix_identity_float4x4
+          var flip = Akari.Math.Float4x4.identity
           flip[axis][axis] = -1
           return flip * m * flip
         }
@@ -828,7 +976,12 @@ extension Kraken
       var touched: [SIMD3<Int32>] = []
       for m in placements
       {
-        touched += volume.insert(shape, size: dims, world: m, combine: combine, color: paintBytes, paints: paintsWhileSculpting)
+        touched += volume.insert(shape,
+                                 size: dims,
+                                 world: m,
+                                 combine: combine,
+                                 color: paintBytes,
+                                 paints: paintsWhileSculpting)
         { k, make in
           if record[k] == nil { record[k] = make() }
         }
@@ -843,64 +996,64 @@ extension Kraken
 
     // MARK: remesh
 
-    /// the finest and coarsest voxel a remesh makes, as a share of the sculpt's unit. a phone holds fewer bricks
-    static let finest: Float = FormFactor.current == .touch ? 0.0025 : 0.0015
+    /// The finest and coarsest voxel a remesh makes, as a share of the sculpt's unit. A phone holds fewer bricks.
+    static let finest: Float = Lib.FormFactor.current == .touch ? 0.0025 : 0.0015
     static let coarsest: Float = 0.05
 
-    /// how far one step of more or less detail moves the voxel size
+    /// How far one step of more or less detail moves the voxel size.
     static let detailStep: Float = 1.5
 
-    /// the voxel sizes a remesh can make, in the sculpt's own units
+    /// The voxel sizes a remesh can make, in the sculpt's own units.
     var voxelRange: ClosedRange<Double>
     {
       Double(Self.finest * unit) ... Double(Self.coarsest * unit)
     }
 
-    /// the detail level the sculpt is at, or custom between them
+    /// The detail level the sculpt is at, or custom when it is between levels.
     var detailName: String
     {
       let share = volume.voxel / unit
       return SculptDetail.allCases.first { abs($0.voxel / share - 1) < 0.02 }?.rawValue ?? "Custom"
     }
 
-    /// a voxel size written short enough for a header
+    /// Returns a voxel size written short enough for a header.
     static func format(voxel: Double) -> String
     {
       String(format: "%.3g", voxel)
     }
 
-    /// keeps the detail readouts on the volume's voxel after it changed under them
+    /// Keeps the detail readouts on the volume's voxel after it changed under them.
     private func followVoxel()
     {
       detail = SculptDetail.nearest(volume.voxel / unit)
       remeshVoxel = Double(volume.voxel)
     }
 
-    /// remeshes at one of the detail levels
+    /// Remeshes at one of the detail levels.
     func setDetail(_ next: SculptDetail)
     {
       remesh(voxel: next.voxel * unit)
     }
 
-    /// remeshes with smaller voxels, more surface everywhere
+    /// Remeshes with smaller voxels, for more surface everywhere.
     func addDetail()
     {
       remesh(voxel: volume.voxel / Self.detailStep)
     }
 
-    /// remeshes with bigger voxels, a lighter surface
+    /// Remeshes with bigger voxels, for a lighter surface.
     func reduceDetail()
     {
       remesh(voxel: volume.voxel * Self.detailStep)
     }
 
-    /// remeshes at the voxel size set in the remesh panel
+    /// Remeshes at the voxel size set in the remesh panel.
     func remeshAtPanelSize()
     {
       remesh(voxel: Float(remeshVoxel))
     }
 
-    /// resamples the sculpt at another voxel size as one undo step, off the main thread while strokes wait
+    /// Resamples the sculpt at another voxel size as one undo step, off the main thread while strokes wait.
     func remesh(voxel wanted: Float)
     {
       guard primPath != nil, !isRemeshing else { return }
@@ -909,7 +1062,8 @@ extension Kraken
 
       let next = min(max(wanted, Self.finest * unit), Self.coarsest * unit)
       remeshVoxel = Double(next)
-      guard abs(next / volume.voxel - 1) > 0.001 else
+      guard abs(next / volume.voxel - 1) > 0.001
+      else
       {
         status = wanted < next ? "Already at the finest detail" : wanted > next ? "Already at the coarsest detail"
           : "Already at voxel size \(Self.format(voxel: Double(next)))"
@@ -930,7 +1084,7 @@ extension Kraken
             guard let self else { return }
             self.isRemeshing = false
 
-            // another mesh was picked meanwhile, the old one keeps its volume
+            // Another mesh was picked in the meantime, so the old one keeps its volume.
             guard self.volume === old else { return }
             self.push(.whole(old, self.pencil))
             self.volume = out
@@ -943,7 +1097,7 @@ extension Kraken
       }
     }
 
-    /// smooths the whole surface a little
+    /// Smooths the whole surface a little.
     func smoothAll()
     {
       wholeEdit
@@ -983,26 +1137,45 @@ extension Kraken
       }
     }
 
-    /// paints the whole surface the current color
-    func fillPaint()
+    /// Paints the whole surface the current color, or only its hollows or edges, as strongly as `amount`.
+    func fillPaint(_ amount: Float = 1)
     {
       let color = paintBytes
+      let fill = fill
       wholeEdit
       {
-        volume.edit(Array(volume.bricks.keys))
+        let keys = Array(volume.bricks.keys)
+        let source = volume.snapshot(keys)
+        let reach = volume.voxel * 2.5
+        volume.edit(keys)
         { v in
-          let free = 1 - Float(v.mask) / 255
+          var free = (1 - Float(v.mask) / 255) * amount
+          if fill != .everywhere
+          {
+            // What is around a hollow is nearer the clay than it is, and what is around an edge is farther.
+            var around: Float = 0
+            for axis in 0 ..< 3
+            {
+              var step = SIMD3<Float>.zero
+              step[axis] = reach
+              around += source.blended(v.p + step) + source.blended(v.p - step)
+            }
+            let bend = (around / 6 - v.d) / source.voxel
+            free *= min(max((fill == .hollows ? -bend : bend) * 3 - 0.15, 0), 1)
+          }
+          guard free > 0 else { return }
+
           let kept = SIMD4<Float>(v.color) * (1 - free)
           let laid = SIMD4<Float>(color) * free
           v.color = SIMD4<UInt8>((kept + laid).rounded(.toNearestOrAwayFromZero))
         }
 
-        volume.base = color
+        if fill == .everywhere, amount >= 1 { volume.base = color }
         remeshAll()
       }
     }
 
-    /// swaps the pencil strokes, as one undo step
+    /// Swaps the pencil strokes, as one undo step.
     func replacePencil(_ strokes: [SculptPencilStroke])
     {
       undoStack.append(.pencil(pencil))
@@ -1022,7 +1195,7 @@ extension Kraken
       scheduleWrite()
     }
 
-    /// replaces the sculpt with a volume made elsewhere, as one undo step
+    /// Replaces the sculpt with a volume made elsewhere, as one undo step.
     func replace(with next: SculptVolume)
     {
       wholeEdit
@@ -1036,7 +1209,7 @@ extension Kraken
 
     // MARK: writing
 
-    /// writes the sculpt into the scene shortly after the last change
+    /// Writes the sculpt into the scene shortly after the last change.
     func scheduleWrite()
     {
       writeTimer?.invalidate()
@@ -1049,24 +1222,31 @@ extension Kraken
       writeTimer = timer
     }
 
-    /// writes a change still waiting, for saving and leaving the tab. `now` does the work before returning
+    /// Writes a change that is still waiting, for saving and leaving the tab. `now` does the work before returning, along
+    /// with any write that is still under way.
     func flush(now: Bool = false)
     {
-      guard writeTimer != nil else { return }
+      guard writeTimer != nil
+      else
+      {
+        if now { writer.sync {} }
+        return
+      }
+
       writeTimer?.invalidate()
       write(now: now)
     }
 
-    /// writes straight away, from the panel's button
-    func writeNow()
+    /// Writes immediately, from the panel's button or a script. `now` does the work before returning.
+    func writeNow(now: Bool = false)
     {
       writeTimer?.invalidate()
-      write()
+      write(now: now)
     }
 
     private func write(now: Bool = false)
     {
-      // the write reads the volume and its meshes, a stroke still finishing goes in first
+      // The write reads the volume and its meshes, so a stroke that is still finishing goes in first.
       settle()
       writeTimer = nil
       guard let layout, primPath != nil else { return }
@@ -1077,14 +1257,16 @@ extension Kraken
 
 extension Kraken.SculptVolume
 {
-  /// the surface direction averaged over the patch a brush covers, steadier than a gradient that would read past the band
-  func normal(_ p: SIMD3<Float>, scale: Float) -> SIMD3<Float>
+  /// Returns the surface direction averaged over the patch a brush covers, which is steadier than a gradient that would
+  /// read past the band.
+  func normal(_ p: SIMD3<Float>,
+              scale: Float) -> SIMD3<Float>
   {
     let center = normal(p)
     guard scale > voxel * 2 else { return center }
 
-    let a = simd_normalize(abs(center.x) < 0.9 ? simd_cross(center, SIMD3(1, 0, 0)) : simd_cross(center, SIMD3(0, 1, 0)))
-    let b = simd_cross(center, a)
+    let a = Akari.Math.unit(abs(center.x) < 0.9 ? Akari.Math.cross(center, SIMD3(1, 0, 0)) : Akari.Math.cross(center, SIMD3(0, 1, 0)))
+    let b = Akari.Math.cross(center, a)
     var sum = center
     for ring in 1 ... 3
     {
@@ -1100,7 +1282,7 @@ extension Kraken.SculptVolume
       }
     }
 
-    let length = simd_length(sum)
+    let length = Akari.Math.length(sum)
     return length > 1e-9 ? sum / length : center
   }
 }

@@ -38,22 +38,24 @@
  *  . x x x . o o o . x x x . : : : .    o  x  o    . : : : .
  * ----------------------------------------------------------------- */
 
+import AkariCore
 import Foundation
-import simd
 
 extension Kraken
 {
-  /// the painterly strokes laid over a sculpt as gaussian splats, light baked in so any splat renderer shows the painting
-  struct SculptSplats: Sendable
+  /// The painterly strokes laid over a sculpt as gaussian splats, with the light baked in so any splat renderer shows
+  /// the painting.
+  struct SculptSplats
   {
     var positions: [SIMD3<Float>] = []
-    var orientations: [simd_quatf] = []
+    /// The turn of each stroke as a quaternion, with its real part last.
+    var orientations: [SIMD4<Float>] = []
     var scales: [SIMD3<Float>] = []
     var opacities: [Float] = []
     var colors: [SIMD3<Float>] = []
 
-    /// the light and brush the strokes are painted with
-    struct Look: Sendable
+    /// The light and brush that the strokes are painted with.
+    struct Look
     {
       var light: SIMD3<Float>
       var warmth: Float
@@ -65,7 +67,7 @@ extension Kraken
       var bands: Float
     }
 
-    /// a cheap repeatable random number from a point
+    /// Returns a cheap, repeatable random number from a point.
     @inline(__always)
     static func hash(_ p: SIMD3<Int32>) -> Float
     {
@@ -76,22 +78,29 @@ extension Kraken
       return Float(h & 0xFFFF) / 65535
     }
 
-    /// lights a color the way the painterly viewport does, value grouped into bands with a warm key and a cool fill
-    static func shade(_ albedo: SIMD3<Float>, _ normal: SIMD3<Float>, look: Look, view: SIMD3<Float> = SIMD3(0, 0, 1)) -> SIMD3<Float>
+    /// Lights a color the way the painterly viewport does, with value grouped into bands, a warm key and a cool fill.
+    static func shade(_ albedo: SIMD3<Float>,
+                      _ normal: SIMD3<Float>,
+                      look: Look,
+                      view: SIMD3<Float> = SIMD3(0, 0, 1)) -> SIMD3<Float>
     {
       let key = SIMD3<Float>(1, 0.93, 0.84) * (1 + look.warmth * 0.25)
       let fill = SIMD3<Float>(0.55, 0.65, 0.85)
-      var lambert = max(simd_dot(normal, look.light) * 0.5 + 0.5, 0)
+      var lambert = max(Akari.Math.dot(normal, look.light) * 0.5 + 0.5, 0)
       lambert = lambert * lambert
       if look.bands > 1 { lambert = (lambert * look.bands).rounded(.down) / look.bands + 0.5 / look.bands }
 
-      let rim = pow(1 - max(simd_dot(normal, view), 0), 3) * look.rim
+      let rim = pow(1 - max(Akari.Math.dot(normal, view), 0), 3) * look.rim
       let sky = max(normal.y * 0.5 + 0.5, 0)
       return albedo * (key * lambert + fill * look.ambient * sky) + fill * rim * 0.35
     }
 
-    /// strokes over a surface, spaced by the stroke size and turned to follow the form
-    static func make(points: [SIMD3<Float>], normals: [SIMD3<Float>], colors: [SIMD4<UInt8>], voxel: Float, look: Look) -> SculptSplats
+    /// Returns strokes over a surface, spaced by the stroke size and turned to follow the form.
+    static func make(points: [SIMD3<Float>],
+                     normals: [SIMD3<Float>],
+                     colors: [SIMD4<UInt8>],
+                     voxel: Float,
+                     look: Look) -> SculptSplats
     {
       var out = SculptSplats()
       let size = max(look.size, voxel)
@@ -101,29 +110,31 @@ extension Kraken
 
       for (i, p) in points.enumerated()
       {
-        let key = SIMD3<Int32>(floor(p / cell))
+        let key = SIMD3<Int32>((p / cell).rounded(.down))
         guard taken.insert(key).inserted else { continue }
 
-        let n = simd_length(normals[i]) > 1e-6 ? simd_normalize(normals[i]) : up
+        let n = Akari.Math.length(normals[i]) > 1e-6 ? Akari.Math.unit(normals[i]) : up
         let jitter = (hash(key) - 0.5) * 1.2
 
-        // strokes run around the form, across the up direction, with a little wander
-        var tangent = simd_cross(n, up)
-        if simd_length_squared(tangent) < 1e-4 { tangent = simd_cross(n, SIMD3(1, 0, 0)) }
-        tangent = simd_normalize(tangent)
-        tangent = simd_act(simd_quatf(angle: jitter, axis: n), tangent)
-        let bitangent = simd_cross(n, tangent)
-        let frame = simd_float3x3(columns: (tangent, bitangent, n))
+        // Strokes run around the form, across the up direction, with a little wander.
+        var tangent = Akari.Math.cross(n, up)
+        if Akari.Math.lengthSquared(tangent) < 1e-4 { tangent = Akari.Math.cross(n, SIMD3(1, 0, 0)) }
+        tangent = Akari.Math.unit(tangent)
+        tangent = Akari.Math.QuaternionFloat(angle: jitter, axis: n).act(tangent)
+        let bitangent = Akari.Math.cross(n, tangent)
+        let frame = Akari.Math.Float3x3(columns: (tangent, bitangent, n))
 
         let byte = colors[i]
         let albedo = SculptUSD.linear(SIMD3(Float(byte.x) / 255, Float(byte.y) / 255, Float(byte.z) / 255))
         let variation = 0.92 + 0.16 * hash(key &+ 7)
 
         out.positions.append(p + n * voxel * 0.3)
-        out.orientations.append(simd_quatf(frame))
+        out.orientations.append(Akari.Math.QuaternionFloat(frame).vector)
         out.scales.append(SIMD3(size * look.length, size, size * 0.12) * (0.8 + 0.4 * hash(key &+ 3)))
         out.opacities.append(0.9)
-        out.colors.append(simd_clamp(shade(albedo, n, look: look) * variation, .zero, SIMD3(repeating: 1)))
+        out.colors.append(Akari.Math.clamp(shade(albedo,
+                                                 n,
+                                                 look: look) * variation, .zero, SIMD3(repeating: 1)))
       }
 
       return out
@@ -133,18 +144,24 @@ extension Kraken
 
 extension Kraken.Sculpt
 {
-  /// the light direction from the angle and height sliders, in the sculpt's y up space
+  /// The light direction from the angle and height sliders, in the sculpt's y up space.
   var lightDirection: SIMD3<Float>
   {
-    let a = Float(lightAngle) * .pi / 180, h = Float(lightHeight) * .pi / 180
-    return simd_normalize(SIMD3(sin(a) * cos(h), sin(h), cos(a) * cos(h)))
+    let a = Float(lightAngle) * .pi / 180
+    let h = Float(lightHeight) * .pi / 180
+    return Akari.Math.unit(SIMD3(sin(a) * cos(h), sin(h), cos(a) * cos(h)))
   }
 
-  /// the look the written splats are baked with
+  /// The look that the written splats are baked with.
   var splatLook: Kraken.SculptSplats.Look
   {
-    Kraken.SculptSplats.Look(light: lightDirection, warmth: Float(warmth), ambient: Float(ambient), rim: Float(rim),
-                             size: volume.voxel * Float(strokeSize) * 0.35, length: Float(strokeLength),
-                             density: Float(strokeDensity), bands: Float(bands))
+    Kraken.SculptSplats.Look(light: lightDirection,
+                             warmth: Float(warmth),
+                             ambient: Float(ambient),
+                             rim: Float(rim),
+                             size: volume.voxel * Float(strokeSize) * 0.35,
+                             length: Float(strokeLength),
+                             density: Float(strokeDensity),
+                             bands: Float(bands))
   }
 }

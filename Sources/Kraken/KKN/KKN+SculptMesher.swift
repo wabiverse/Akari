@@ -38,12 +38,12 @@
  *  . x x x . o o o . x x x . : : : .    o  x  o    . : : : .
  * ----------------------------------------------------------------- */
 
+import AkariCore
 import Foundation
-import simd
 
 extension Kraken
 {
-  /// a mesh vertex as the sculpt viewport draws it, 32 bytes
+  /// A mesh vertex as the sculpt viewport draws it, 32 bytes in size.
   struct SculptVertex
   {
     var x: Float
@@ -68,7 +68,7 @@ extension Kraken
     static let empty = SculptVertex(x: 0, y: 0, z: 0, nx: 0, ny: 0, nz: 0, color: 0, mask: 0)
   }
 
-  /// the surface of one brick
+  /// The surface of one brick.
   struct SculptChunk
   {
     var vertices: [SculptVertex] = []
@@ -80,16 +80,17 @@ extension Kraken
     }
   }
 
-  /// turns bricks of the sculpt volume into triangles with surface nets
+  /// Turns bricks of the sculpt volume into triangles with surface nets.
   enum SculptMesher
   {
-    /// the samples a brick meshes from, two grid points past each side
+    /// The samples a brick meshes from, two grid points past each side.
     static let apron: Int32 = 2
     static let span: Int32 = SculptBrick.side + apron * 2
-    /// cells with a vertex, from one before the brick to its last
+    /// The cells with a vertex, from one before the brick to its last.
     static let cells: Int32 = SculptBrick.side + 1
 
-    /// whether the sign of the distances changes anywhere in a brick or across its faces into the layer beside it
+    /// Returns whether the sign of the distances changes anywhere in a brick or across its faces into the layer beside
+    /// it.
     private static func crosses(_ around: [SculptBrick?],
                                 _ solid: [Bool],
                                 band: Float,
@@ -100,7 +101,7 @@ extension Kraken
 
       return own.distance.withUnsafeBufferPointer
       { d in
-        /// a point within the settling distance of zero counts as outside, the same as the mesher sees it
+        /// A point within the settling distance of zero counts as outside, the same way the mesher sees it.
         @inline(__always) func inside(_ v: Float) -> Bool
         {
           v <= -still
@@ -112,7 +113,7 @@ extension Kraken
           return true
         }
 
-        // the layer of each face neighbor touching this brick, or what an absent neighbor stands for
+        // The layer of each face neighbor touching this brick, or what an absent neighbor stands for.
         for (n, axis, layer) in [
           (12, 0, side - 1),
           (14, 0, Int32(0)),
@@ -151,7 +152,7 @@ extension Kraken
       }
     }
 
-    /// meshes one brick, nil when it holds no surface
+    /// Meshes one brick, or returns nil when it holds no surface.
     static func mesh(_ volume: SculptVolume,
                      _ key: SIMD3<Int32>) -> SculptChunk?
     {
@@ -163,7 +164,7 @@ extension Kraken
       let count = Int(span * span * span)
       let band = volume.band
 
-      // the brick and its neighbors around it, looked up once
+      // The brick and the neighbors around it, looked up once.
       var around = [SculptBrick?](repeating: nil, count: 27)
       var solid = [Bool](repeating: false, count: 27)
       for z: Int32 in -1 ... 1
@@ -180,7 +181,8 @@ extension Kraken
         }
       }
 
-      // a brick has no surface without a sign change on its edges, cheaper to tell from its own points than to mesh and find nothing
+      // A brick has no surface without a sign change on its edges, and that is cheaper to tell from its own points than
+      // to mesh it and find nothing.
       guard crosses(around,
                     solid,
                     band: band,
@@ -190,10 +192,11 @@ extension Kraken
       var paints = [SIMD4<UInt8>](repeating: volume.base, count: count)
       var masks = [UInt8](repeating: 0, count: count)
 
-      // a point within a hundredth of a voxel of the surface counts as outside, so surfaces along grid planes settle flat instead of folding
+      // A point within a hundredth of a voxel of the surface counts as outside, so surfaces along grid planes settle
+      // flat instead of folding.
       let still = volume.voxel * 0.01
 
-      /// each neighbor copies only the part the samples reach, read through plain pointers
+      /// Each neighbor copies only the part that the samples reach, read through plain pointers.
       @inline(__always) func reach(_ o: Int32) -> ClosedRange<Int32>
       {
         o < 0 ? side - apron ... side - 1 : o == 0 ? 0 ... side - 1 : 0 ... apron - 1
@@ -262,7 +265,7 @@ extension Kraken
       let color = paints
       let mask = masks
 
-      // the signs of each row of samples as bits so rows without a crossing are skipped at once
+      // The signs of each row of samples as bits, so rows without a crossing are skipped at once.
       var signs = [UInt16](repeating: 0, count: Int(span * span))
       for (i, value) in d.enumerated() where value < 0
       {
@@ -293,7 +296,7 @@ extension Kraken
               d[at(x, y, z + 1)] - d[at(x, y, z - 1)])
       }
 
-      // a vertex in every cell the surface passes through, cells from minus one to the brick's last
+      // A vertex goes in every cell the surface passes through, with cells from minus one to the brick's last.
       let cells = Self.cells
       var vertexOf = [Int32](repeating: -1, count: Int(cells * cells * cells))
       var chunk = SculptChunk()
@@ -326,7 +329,7 @@ extension Kraken
       let voxel = volume.voxel
       let base = key &* side
 
-      // cells from minus one to the brick's last, as bits from one to nine
+      // The cells from minus one to the brick's last, as bits one to nine.
       let cellBits: UInt16 = ((1 << UInt16(side + 1)) - 1) << UInt16(apron - 1)
 
       for z: Int32 in -1 ..< side
@@ -367,7 +370,8 @@ extension Kraken
 
             let cell = SIMD3(x, y, z)
 
-            // the average of the crossings stair steps on flat and tilted faces, so the vertex slides onto the blended surface
+            // The average of the crossings stair steps on flat and tilted faces, so the vertex slides onto the blended
+            // surface.
             var f = sum / crossings
             for _ in 0 ..< 2
             {
@@ -382,12 +386,12 @@ extension Kraken
               let gy = (c10 - c00) * w0.z + (c11 - c01) * f.z
               let gz = (c01 * w0.y + c11 * f.y) - (c00 * w0.y + c10 * f.y)
               let g = SIMD3(gx, gy, gz)
-              let length = simd_length_squared(g)
+              let length = Akari.Math.lengthSquared(g)
               guard length > 1e-12 else { break }
-              f = simd_clamp(f - g * (level / length), .zero, SIMD3(repeating: 1))
+              f = Akari.Math.clamp(f - g * (level / length), .zero, SIMD3(repeating: 1))
             }
 
-            // the normal and paint blend across the cell like the distances do
+            // The normal and paint blend across the cell the way the distances do.
             var normal = SIMD3<Float>.zero
             var paint = SIMD4<Float>.zero
             var masked: Float = 0
@@ -400,7 +404,7 @@ extension Kraken
               masked += Float(mask[at(p.x, p.y, p.z)]) * w
             }
 
-            let length = simd_length(normal)
+            let length = Akari.Math.length(normal)
             normal = length > 1e-9 ? normal / length : SIMD3(0, 1, 0)
             let world = (SIMD3<Float>(base &+ cell) + f) * voxel
             let rgba = SIMD4<UInt8>(paint.rounded(.toNearestOrAwayFromZero))
@@ -425,7 +429,8 @@ extension Kraken
         return vertexOf[Int((c.x + 1) + ((c.y + 1) + (c.z + 1) * cells) * cells)]
       }
 
-      // the brick owns the edges leaving its grid points forward, and the ones reaching in from a side with no dense brick
+      // The brick owns the edges leaving its grid points forward, and the ones reaching in from a side with no dense
+      // brick.
       let units: [SIMD3<Int32>] = [
         SIMD3(1, 0, 0),
         SIMD3(0, 1, 0),
@@ -448,7 +453,7 @@ extension Kraken
         {
           for y: Int32 in (axis == 1 ? start : 0) ..< side
           {
-            // the edges along this row whose ends differ in sign, as bits
+            // The edges along this row whose ends differ in sign, as bits.
             let r = row(y, z)
             let next = axis == 0 ? r >> 1 : axis == 1 ? row(y + 1, z) : row(y, z + 1)
             let from = (axis == 0 ? start : 0) + apron
@@ -471,28 +476,29 @@ extension Kraken
               let v3 = vertex(p &- v)
               guard v0 >= 0, v1 >= 0, v2 >= 0, v3 >= 0 else { continue }
 
-              // winds the quad to face out of the solid side, decided by the whole quad since a corner can face the other way
+              // Winds the quad to face out of the solid side, decided by the whole quad since a single corner can face
+              // the other way.
               let outward = SIMD3<Float>(e) * (a < 0 ? 1 : -1)
               let p0 = chunk.vertices[Int(v0)].position
               let p1 = chunk.vertices[Int(v1)].position
               let p2 = chunk.vertices[Int(v2)].position
               let p3 = chunk.vertices[Int(v3)].position
-              let area = simd_cross(p0, p1) + simd_cross(p1, p2) + simd_cross(p2, p3) + simd_cross(p3, p0)
-              let facing = simd_dot(area, outward) > 0
+              let area = Akari.Math.cross(p0, p1) + Akari.Math.cross(p1, p2) + Akari.Math.cross(p2, p3) + Akari.Math.cross(p3, p0)
+              let facing = Akari.Math.dot(area, outward) > 0
               let (a0, a1, a2, a3) = facing ? (v0, v1, v2, v3) : (v0, v3, v2, v1)
               let (q0, q1, q2, q3) = facing ? (p0, p1, p2, p3) : (p0, p3, p2, p1)
 
-              /// splits along the diagonal that keeps both halves facing out, the shorter one when both do
+              /// Splits along the diagonal that keeps both halves facing out, or the shorter one when both do.
               func out(_ x: SIMD3<Float>,
                        _ y: SIMD3<Float>,
                        _ z: SIMD3<Float>) -> Bool
               {
-                simd_dot(simd_cross(y - x, z - x), outward) > 0
+                Akari.Math.dot(Akari.Math.cross(y - x, z - x), outward) > 0
               }
 
               let first = out(q0, q1, q2) && out(q0, q2, q3)
               let second = out(q0, q1, q3) && out(q1, q2, q3)
-              let shorter = first == second ? simd_distance_squared(q0, q2) <= simd_distance_squared(q1, q3) : first
+              let shorter = first == second ? Akari.Math.distanceSquared(q0, q2) <= Akari.Math.distanceSquared(q1, q3) : first
               let (t0, t1, t2) = shorter ? (a0, a1, a2) : (a0, a1, a3)
               let (t3, t4, t5) = shorter ? (a0, a2, a3) : (a1, a2, a3)
               chunk.indices.append(UInt32(t0))
@@ -509,7 +515,7 @@ extension Kraken
       return chunk.isEmpty ? nil : chunk
     }
 
-    /// meshes many bricks across every core
+    /// Meshes many bricks across every core.
     static func mesh(_ volume: SculptVolume,
                      _ keys: [SIMD3<Int32>]) -> [SculptChunk?]
     {
@@ -522,7 +528,7 @@ extension Kraken
       return out
     }
 
-    /// one welded mesh of the whole volume for usd, vertices shared where bricks meet
+    /// Returns one welded mesh of the whole volume for usd, with vertices shared where bricks meet.
     static func welded(_ chunks: some Sequence<SculptChunk>,
                        voxel: Float)
       -> (points: [SIMD3<Float>], normals: [SIMD3<Float>], colors: [SIMD4<UInt8>], indices: [Int32])
@@ -539,7 +545,7 @@ extension Kraken
         var remap = [Int32](repeating: 0, count: chunk.vertices.count)
         for (i, v) in chunk.vertices.enumerated()
         {
-          // the same cell gives the same position in both bricks, so a fine grid finds the twin
+          // The same cell gives the same position in both bricks, so a fine grid finds the twin.
           let key = SIMD3<Int32>((v.position * scale).rounded(.toNearestOrAwayFromZero))
           if let found = seen[key]
           {

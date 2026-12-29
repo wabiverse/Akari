@@ -41,17 +41,36 @@
 import Foundation
 import HdAkari
 import HydraKit
-import simd
 
 extension Kraken.Layout
 {
-  /// rebuilds each selected mesh as clean quads following its shape and sharp edges, off the main thread, one undo step
-  func remesh(faces: Int, symmetry: Int? = nil)
+  /// Rebuilds each selected mesh as clean quads that follow its shape and sharp edges, off the main thread, as one undo
+  /// step.
+  func remesh(faces: Int,
+              symmetry: Int? = nil)
   {
-    let paths = selection
-    guard !paths.isEmpty else { return }
+    var options = Kraken.Remesh.Options()
+    options.faces = faces
+    options.symmetry = symmetry
+    remesh(options: options)
+  }
+
+  /// Rebuilds the meshes at `paths`, or the selection when nil, with every remesh option, and reports what each became.
+  func remesh(options: Kraken.Remesh.Options,
+              paths asked: [String]? = nil,
+              then done: (@MainActor @Sendable ([(path: String, stats: Kraken.Remesh.Stats)]) -> Void)? = nil)
+  {
+    let paths = asked ?? selection
+    guard !paths.isEmpty
+    else
+    {
+      done?([])
+      return
+    }
 
     status = "Remeshing"
+    // strokes that still wait to be written belong to the surface that is remeshed
+    sculpt.flush(now: true)
     let time = hydra.currentTimeCode
     onStage
     { [self] stage in
@@ -59,25 +78,29 @@ extension Kraken.Layout
       for path in paths where Kraken.SceneEdit.isMesh(stage, path)
       {
         let mesh = Kraken.SceneEdit.mesh(stage, path, time)
-        if mesh.valid && !mesh.counts.isEmpty { inputs.append((path, mesh.points, mesh.counts, mesh.indices)) }
+        if mesh.valid, !mesh.counts.isEmpty { inputs.append((path, mesh.points, mesh.counts, mesh.indices)) }
       }
 
-      guard !inputs.isEmpty else
+      guard !inputs.isEmpty
+      else
       {
-        DispatchQueue.main.async { [weak self] in self?.status = "Remesh needs a selected mesh" }
+        DispatchQueue.main.async
+        { [weak self] in
+          self?.status = "Remesh needs a selected mesh"
+          done?([])
+        }
         return
       }
 
       let meshes = inputs
       DispatchQueue.global(qos: .userInitiated).async
       { [self] in
-        var options = Kraken.Remesh.Options()
-        options.faces = faces
-        options.symmetry = symmetry
         let built = meshes.map
         { input in
-          (path: input.path, result: Kraken.Remesh.run(points: input.points, counts: input.counts, indices: input.indices,
-                                                        options: options))
+          (path: input.path, result: Kraken.Remesh.run(points: input.points,
+                                                       counts: input.counts,
+                                                       indices: input.indices,
+                                                       options: options))
         }
 
         let results = built.compactMap { b in b.result.map { (path: b.path, result: $0) } }
@@ -85,9 +108,11 @@ extension Kraken.Layout
 
         DispatchQueue.main.async
         { [self] in
-          guard !results.isEmpty else
+          guard !results.isEmpty
+          else
           {
             status = "Remesh found nothing to rebuild"
+            done?([])
             return
           }
 
@@ -99,8 +124,14 @@ extension Kraken.Layout
               let points = result.points.flatMap { [$0.x, $0.y, $0.z] }
               let sharpness = [Float](repeating: 10, count: result.sharp.count / 2)
               Kraken.Modifiers.clearSession(stage, path)
-              Kraken.SceneEdit.setMesh(stage, path, points, result.counts, result.indices, creases: result.sharp,
-                                       creaseSharpness: sharpness, sharp: result.sharp)
+              Kraken.SceneEdit.setMesh(stage,
+                                       path,
+                                       points,
+                                       result.counts,
+                                       result.indices,
+                                       creases: result.sharp,
+                                       creaseSharpness: sharpness,
+                                       sharp: result.sharp)
               Kraken.Modifiers.sync(stage, path, time)
             }
 
@@ -110,14 +141,19 @@ extension Kraken.Layout
                 + String(format: "%.1f s", r.result.stats.seconds)
             }
             .joined(separator: ", ")
-            for r in results { print("remesh \(r.path): \(r.result.stats)") }
+            for r in results
+            {
+              print("remesh \(r.path): \(r.result.stats)")
+            }
 
             DispatchQueue.main.async
             { [weak self] in
               guard let self else { return }
 
-              self.status = "Remeshed " + summary + (failed > 0 ? ", \(failed) failed" : "")
-              self.inspector.reload()
+              status = "Remeshed " + summary + (failed > 0 ? ", \(failed) failed" : "")
+              inspector.reload()
+              reopenSculpt(changed: results.map(\.path))
+              done?(results.map { ($0.path, $0.result.stats) })
             }
           }
         }

@@ -38,9 +38,9 @@
  *  . x x x . o o o . x x x . : : : .    o  x  o    . : : : .
  * ----------------------------------------------------------------- */
 
+import AkariCore
 import Foundation
 import MetalKit
-import simd
 import SwiftCrossUI
 #if os(macOS)
   import AppKit
@@ -50,7 +50,7 @@ import SwiftCrossUI
 
 extension Kraken
 {
-  /// the sculpt viewport's turntable camera, turning about the world up
+  /// The sculpt viewport's turntable camera, which turns about the world's up axis.
   struct SculptCamera: Equatable
   {
     var target = SIMD3<Float>(0, 0, 0)
@@ -71,55 +71,94 @@ extension Kraken
 
     var forward: SIMD3<Float>
     {
-      simd_normalize(-offset)
+      Akari.Math.unit(-offset)
     }
 
-    var view: simd_float4x4
+    var view: Akari.Math.Float4x4
     {
       let f = forward
-      let s = simd_normalize(simd_cross(f, SIMD3(0, 1, 0)))
-      let u = simd_cross(s, f)
+      let s = Akari.Math.unit(Akari.Math.cross(f, SIMD3(0, 1, 0)))
+      let u = Akari.Math.cross(s, f)
       let e = eye
-      return simd_float4x4(columns: (SIMD4(s.x, u.x, -f.x, 0), SIMD4(s.y, u.y, -f.y, 0), SIMD4(s.z, u.z, -f.z, 0),
-                                     SIMD4(-simd_dot(s, e), -simd_dot(u, e), simd_dot(f, e), 1)))
+      return Akari.Math.Float4x4(columns: (SIMD4(s.x,
+                                                 u.x,
+                                                 -f.x,
+                                                 0), SIMD4(s.y,
+                                                           u.y,
+                                                           -f.y,
+                                                           0), SIMD4(s.z,
+                                                                     u.z,
+                                                                     -f.z,
+                                                                     0),
+                                           SIMD4(-Akari.Math.dot(s, e),
+                                                 -Akari.Math.dot(u, e),
+                                                 Akari.Math.dot(f, e),
+                                                 1)))
     }
 
-    func projection(aspect: Float) -> simd_float4x4
+    func projection(aspect: Float) -> Akari.Math.Float4x4
     {
-      // far enough to take in the scene around the sculpt
-      let near = max(distance * 0.01, 1e-4), far = distance * 2000 + 100
-      let y = 1 / tan(fov * 0.5), x = y / max(aspect, 1e-4)
+      // Far enough away to take in the scene around the sculpt.
+      let near = max(distance * 0.01, 1e-4)
+      let far = distance * 2000 + 100
+      let y = 1 / tan(fov * 0.5)
+      let x = y / max(aspect, 1e-4)
       let z = far / (near - far)
-      return simd_float4x4(columns: (SIMD4(x, 0, 0, 0), SIMD4(0, y, 0, 0), SIMD4(0, 0, z, -1), SIMD4(0, 0, z * near, 0)))
+      return Akari.Math.Float4x4(columns: (SIMD4(x,
+                                                 0,
+                                                 0,
+                                                 0), SIMD4(0,
+                                                           y,
+                                                           0,
+                                                           0), SIMD4(0,
+                                                                     0,
+                                                                     z,
+                                                                     -1), SIMD4(0,
+                                                                                0,
+                                                                                z * near,
+                                                                                0)))
     }
 
-    /// world size of a screen point one unit in front of the eye
+    /// The world size of a screen point one unit in front of the eye.
     func pixelScale(height: Float) -> Float
     {
       2 * tan(fov * 0.5) / max(height, 1)
     }
 
-    func ray(_ point: CGPoint, in size: CGSize) -> (origin: SIMD3<Float>, direction: SIMD3<Float>)
+    func ray(_ point: CGPoint,
+             in size: CGSize) -> (origin: SIMD3<Float>, direction: SIMD3<Float>)
     {
       let aspect = Float(size.width / max(size.height, 1))
       let inverse = (projection(aspect: aspect) * view).inverse
-      let x = Float(point.x / max(size.width, 1)) * 2 - 1, y = 1 - Float(point.y / max(size.height, 1)) * 2
-      let near = inverse * SIMD4(x, y, 0, 1), far = inverse * SIMD4(x, y, 1, 1)
-      let a = SIMD3(near.x, near.y, near.z) / near.w, b = SIMD3(far.x, far.y, far.z) / far.w
-      return (eye, simd_normalize(b - a))
+      let x = Float(point.x / max(size.width, 1)) * 2 - 1
+      let y = 1 - Float(point.y / max(size.height, 1)) * 2
+      let near = inverse * SIMD4(x,
+                                 y,
+                                 0,
+                                 1)
+      let far = inverse * SIMD4(x,
+                                y,
+                                1,
+                                1)
+      let a = SIMD3(near.x, near.y, near.z) / near.w
+      let b = SIMD3(far.x, far.y, far.z) / far.w
+      return (eye, Akari.Math.unit(b - a))
     }
 
-    mutating func orbit(dx: Float, dy: Float)
+    mutating func orbit(dx: Float,
+                        dy: Float)
     {
       yaw -= dx * 0.008
       pitch = min(max(pitch + dy * 0.008, -1.55), 1.55)
     }
 
-    mutating func pan(dx: Float, dy: Float, height: Float)
+    mutating func pan(dx: Float,
+                      dy: Float,
+                      height: Float)
     {
       let scale = pixelScale(height: height) * distance
-      let s = simd_normalize(simd_cross(forward, SIMD3(0, 1, 0)))
-      let u = simd_cross(s, forward)
+      let s = Akari.Math.unit(Akari.Math.cross(forward, SIMD3(0, 1, 0)))
+      let u = Akari.Math.cross(s, forward)
       target += (-s * dx + u * dy) * scale
     }
 
@@ -128,21 +167,49 @@ extension Kraken
       distance = min(max(distance * factor, 0.05), 200)
     }
 
-    /// fits a box in view
-    mutating func frame(_ lo: SIMD3<Float>, _ hi: SIMD3<Float>)
+    /// Stands where a scene camera does and looks the same way, orbiting at the depth of `subject`.
+    mutating func stand(where camera: Akari.Math.Float4x4,
+                        near subject: SIMD4<Float>)
+    {
+      let eye = SIMD3(camera.columns.3.x, camera.columns.3.y, camera.columns.3.z)
+      let back = Akari.Math.unit(SIMD3(camera.columns.2.x, camera.columns.2.y, camera.columns.2.z))
+      let depth = Akari.Math.dot(eye - SIMD3(subject.x, subject.y, subject.z), back)
+
+      pitch = asin(min(max(back.y, -1), 1))
+      yaw = atan2(back.x, back.z)
+      distance = max(depth, 0.1)
+      target = eye - back * distance
+    }
+
+    /// Fits a box in view.
+    mutating func frame(_ lo: SIMD3<Float>,
+                        _ hi: SIMD3<Float>)
     {
       target = (lo + hi) * 0.5
-      distance = max(simd_length(hi - lo) * 0.5 / tan(fov * 0.5) * 1.1, 0.1)
+      distance = max(Akari.Math.length(hi - lo) * 0.5 / tan(fov * 0.5) * 1.1, 0.1)
     }
   }
 
-  /// the sculpt viewport, a metal view that draws the sculpt and turns pointers into strokes and camera moves
+  /// The sculpt viewport, a metal view that draws the sculpt and turns pointer input into strokes and camera moves.
   final class SculptView: MTKView, MTKViewDelegate
   {
     var sculpt: Sculpt
     var camera = SculptCamera()
     {
       didSet { sculpt.viewCamera = camera }
+    }
+
+    /// Where a point of the scene shows, from the view's top left, or nil when it is behind the camera.
+    func project(_ point: SIMD3<Double>) -> CGPoint?
+    {
+      guard window != nil, bounds.height > 0 else { return nil }
+
+      let aspect = Float(bounds.width / bounds.height)
+      let clip = camera.projection(aspect: aspect) * camera.view * sculpt.upright * SIMD4(SIMD3<Float>(point), 1)
+      guard clip.w > 0 else { return nil }
+
+      return CGPoint(x: Double(clip.x / clip.w + 1) / 2 * bounds.width,
+                     y: Double(1 - clip.y / clip.w) / 2 * bounds.height)
     }
 
     private var renderer: SculptRenderer?
@@ -152,10 +219,14 @@ extension Kraken
     private var last = CGPoint.zero
     private var hasCursor = false
     private var framed = 0
+    /// The other mesh the button went down on, and where.
+    private var pressed: (path: String, point: CGPoint)?
 
     enum Navigation
     {
-      case orbit, pan, zoom
+      case orbit
+      case pan
+      case zoom
     }
 
     init(sculpt: Sculpt)
@@ -174,7 +245,9 @@ extension Kraken
         layer?.isOpaque = true
       #else
         isMultipleTouchEnabled = true
-        addInteraction(pencilInteraction)
+        #if os(iOS)
+          addInteraction(pencilInteraction)
+        #endif
         addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:))))
       #endif
 
@@ -192,12 +265,20 @@ extension Kraken
 
     // MARK: drawing
 
-    func mtkView(_: MTKView, drawableSizeWillChange _: CGSize) {}
+    /// Whether the gpu is still on the last frame, so a new one would be skipped.
+    var isBusy: Bool
+    {
+      renderer?.isBusy ?? false
+    }
+
+    func mtkView(_: MTKView,
+                 drawableSizeWillChange _: CGSize) {}
 
     func draw(in _: MTKView)
     {
-      // the tab moved on while this view stayed in place, so the scene's viewport takes over again
-      guard sculpt.layout?.tab == .sculpting else
+      // The tab moved on while this view stayed in place, so the scene's viewport takes over again.
+      guard sculpt.layout?.tab == .sculpting
+      else
       {
         if scene?.isPaused == true { pauseScene(false) }
         return
@@ -207,10 +288,11 @@ extension Kraken
       sculpt.step()
       guard let renderer else { return }
 
-      // a view asked for wins over framing everything, however the two arrive
+      // A requested view wins over framing everything, in whatever order the two arrive.
       if var requested = sculpt.requestedCamera
       {
-        // widens the view until a pixel covers as much as it did in the taller layout viewport, comparing heights in points
+        // Widens the view until a pixel covers as much as it did in the taller layout viewport, comparing heights in
+        // points.
         if let height = sculpt.requestedHeight, height > 1, bounds.height > 1
         {
           let seen = height / Self.pixelScale(of: scene)
@@ -230,9 +312,13 @@ extension Kraken
 
       let size = drawableSize
       let scale = Float(size.height / max(bounds.height, 1))
-      var u = renderer.uniforms(sculpt, camera: camera, width: Int(size.width), height: Int(size.height), scale: scale)
+      var u = renderer.uniforms(sculpt,
+                                camera: camera,
+                                width: Int(size.width),
+                                height: Int(size.height),
+                                scale: scale)
 
-      // the brush ring rides on top of the finished picture, so moving it alone only redraws the last pass
+      // The brush ring rides on top of the finished picture, so moving it alone only redraws the last pass.
       var ring = Hasher()
       ring.combine(hasCursor)
       withUnsafeBytes(of: u.cursor) { ring.combine(bytes: $0) }
@@ -247,24 +333,35 @@ extension Kraken
       let scene = h.finalize()
       let state = scene &+ ring.finalize()
 
-      // a frame still on the gpu is left to finish instead of waited on, so the window keeps taking clicks
-      guard state != drawn || sculpt.isStroking, !renderer.isBusy, let drawable = currentDrawable else { return }
+      // A frame still on the gpu is left to finish instead of being waited on, so the window keeps taking clicks.
+      guard state != drawn
+        || sculpt.isStroking,
+        !renderer.isBusy,
+        let drawable = currentDrawable else { return }
       drawn = state
       let repaint = scene != painted
       painted = scene
-      renderer.draw(sculpt, camera: camera, drawable: drawable, scale: scale, showsCursor: hasCursor, repaint: repaint)
+      renderer.draw(sculpt,
+                    camera: camera,
+                    drawable: drawable,
+                    scale: scale,
+                    showsCursor: hasCursor,
+                    repaint: repaint)
     }
 
-    /// the scene's viewport under this one, paused while sculpting so the gpu is all the sculpt's
+    /// The scene's viewport under this one, paused while sculpting so the gpu belongs entirely to the sculpt.
     private weak var scene: MTKView?
 
-    /// pixels a point in a view's drawable, read from the view itself since each picks its own
+    /// The number of pixels per point in a view's drawable, read from the view itself since each view picks its own.
     private static func pixelScale(of view: MTKView?) -> Float
     {
-      guard let view, view.bounds.height > 1, view.drawableSize.height > 1 else
+      guard let view, view.bounds.height > 1, view.drawableSize.height > 1
+      else
       {
         #if os(macOS)
           return Float(view?.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1)
+        #elseif os(visionOS)
+          return Float((view?.traitCollection ?? .current).displayScale)
         #else
           return Float(view?.window?.screen.scale ?? UIScreen.main.scale)
         #endif
@@ -273,7 +370,7 @@ extension Kraken
       return Float(view.drawableSize.height / view.bounds.height)
     }
 
-    /// lets the scene's viewport draw again, for leaving the sculpting tab
+    /// Lets the scene's viewport draw again, for leaving the sculpting tab.
     func resumeScene()
     {
       pauseScene(false)
@@ -289,7 +386,8 @@ extension Kraken
       scene?.isPaused = paused
     }
 
-    private static func find(_ view: PlatformView, _ match: (PlatformView) -> Bool) -> PlatformView?
+    private static func find(_ view: PlatformView,
+                             _ match: (PlatformView) -> Bool) -> PlatformView?
     {
       if match(view) { return view }
       for child in view.subviews
@@ -319,24 +417,25 @@ extension Kraken
       sculpt.viewport = nil
     }
 
-    /// the sculpt's bounds where it sits in the scene
+    /// The sculpt's bounds where it sits in the scene.
     private var worldBounds: (lo: SIMD3<Float>, hi: SIMD3<Float>)?
     {
       guard let box = sculpt.volume.bounds else { return nil }
 
-      var lo = SIMD3<Float>(repeating: .infinity), hi = SIMD3<Float>(repeating: -.infinity)
+      var lo = SIMD3<Float>(repeating: .infinity)
+      var hi = SIMD3<Float>(repeating: -.infinity)
       for corner in 0 ..< 8
       {
         let p = SIMD3(corner & 1 == 0 ? box.lo.x : box.hi.x, corner & 2 == 0 ? box.lo.y : box.hi.y, corner & 4 == 0 ? box.lo.z : box.hi.z)
         let placed = sculpt.frame * SIMD4(p, 1)
-        lo = simd_min(lo, SIMD3(placed.x, placed.y, placed.z))
-        hi = simd_max(hi, SIMD3(placed.x, placed.y, placed.z))
+        lo = Akari.Math.min(lo, SIMD3(placed.x, placed.y, placed.z))
+        hi = Akari.Math.max(hi, SIMD3(placed.x, placed.y, placed.z))
       }
 
       return (lo, hi)
     }
 
-    /// frames the whole sculpt
+    /// Frames the whole sculpt.
     func frameAll()
     {
       sculpt.settle()
@@ -344,8 +443,11 @@ extension Kraken
       camera.frame(box.lo, box.hi)
     }
 
-    /// a pointer in the sculpt's own space, the camera looks at the scene and the brushes work on the sculpt
-    private func pointer(_ point: CGPoint, pressure: Float = 1, invert: Bool = false, smooth: Bool = false) -> SculptPointer
+    /// A pointer position in the sculpt's own space. The camera looks at the scene, and the brushes work on the sculpt.
+    private func pointer(_ point: CGPoint,
+                         pressure: Float = 1,
+                         invert: Bool = false,
+                         smooth: Bool = false) -> SculptPointer
     {
       let ray = camera.ray(point, in: bounds.size)
       let back = sculpt.frame.inverse
@@ -358,47 +460,74 @@ extension Kraken
       func turn(_ d: SIMD3<Float>) -> SIMD3<Float>
       {
         let q = back * SIMD4(d, 0)
-        return simd_normalize(SIMD3(q.x, q.y, q.z))
+        return Akari.Math.unit(SIMD3(q.x, q.y, q.z))
       }
 
-      return SculptPointer(origin: place(ray.origin), direction: turn(ray.direction), eye: place(camera.eye), forward: turn(camera.forward),
-                           pixelScale: camera.pixelScale(height: Float(bounds.height)), perspective: true,
-                           pressure: max(pressure, 0.05), invert: invert, smooth: smooth)
+      return SculptPointer(origin: place(ray.origin),
+                           direction: turn(ray.direction),
+                           eye: place(camera.eye),
+                           forward: turn(camera.forward),
+                           pixelScale: camera.pixelScale(height: Float(bounds.height)),
+                           perspective: true,
+                           pressure: max(pressure, 0.05),
+                           invert: invert,
+                           smooth: smooth)
     }
 
-    private func navigate(_ mode: Navigation, by delta: CGPoint)
+    /// The mesh around the sculpt under a point, or nil when the sculpt itself is in front there.
+    private func piece(at point: CGPoint) -> String?
+    {
+      let ray = camera.ray(point, in: bounds.size)
+      let own = pointer(point)
+      var reach = Float.infinity
+      if let hit = sculpt.volume.raycast(origin: own.origin, direction: own.direction)
+      {
+        let placed = sculpt.frame * SIMD4(hit, 1)
+        reach = Akari.Math.distance(SIMD3(placed.x, placed.y, placed.z), ray.origin)
+      }
+      return sculpt.piece(from: ray.origin,
+                          along: ray.direction,
+                          sculptAt: reach)
+    }
+
+    private func navigate(_ mode: Navigation,
+                          by delta: CGPoint)
     {
       switch mode
       {
         case .orbit: camera.orbit(dx: Float(delta.x), dy: Float(delta.y))
-        case .pan: camera.pan(dx: Float(delta.x), dy: Float(delta.y), height: Float(bounds.height))
+        case .pan: camera.pan(dx: Float(delta.x),
+                              dy: Float(delta.y),
+                              height: Float(bounds.height))
         case .zoom: camera.zoom(exp(Float(delta.y) * 0.01))
       }
     }
 
-    /// the brushes, shapes and views as a menu at a point, what a right click or a long press opens
+    /// The brushes, shapes and views as a menu at a point, which is what a right click or a long press opens.
     private var brushEntries: [MenuEntry]
     {
       let sculpt = sculpt
       var entries = SculptBrush.groups.flatMap
       { group in
-        group.map { brush in MenuEntry(title: brush.rawValue, checked: sculpt.brush == brush) { sculpt.brush = brush } }
+        group.map { brush in MenuEntry(title: brush.rawValue,
+                                       checked: sculpt.brush == brush) { sculpt.brush = brush } }
           + [MenuEntry.separator]
       }
 
       entries.append(MenuEntry.submenu("Add Shape", SculptShape.allCases.map
-      { shape in
-        MenuEntry(title: shape.rawValue)
-        {
-          sculpt.shape = shape
-          sculpt.insertShape()
-        }
-      }))
+        { shape in
+          MenuEntry(title: shape.rawValue)
+          {
+            sculpt.shape = shape
+            sculpt.insertShape()
+          }
+        }))
       entries.append(MenuEntry(title: "Frame All") { [weak self] in self?.frameAll() })
       return entries
     }
 
     #if os(macOS)
+
       // MARK: mouse and trackpad
 
       override var acceptsFirstResponder: Bool
@@ -417,8 +546,17 @@ extension Kraken
       override func updateTrackingAreas()
       {
         super.updateTrackingAreas()
-        for area in trackingAreas { removeTrackingArea(area) }
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+        for area in trackingAreas
+        {
+          removeTrackingArea(area)
+        }
+        addTrackingArea(NSTrackingArea(rect: bounds,
+                                       options: [
+                                         .mouseMoved,
+                                         .mouseEnteredAndExited,
+                                         .activeInKeyWindow,
+                                         .inVisibleRect,
+                                       ],
                                        owner: self))
       }
 
@@ -428,7 +566,7 @@ extension Kraken
         return CGPoint(x: p.x, y: bounds.height - p.y)
       }
 
-      /// a tablet pen's pressure, a mouse or trackpad presses fully
+      /// A tablet pen's pressure. A mouse or trackpad always presses fully.
       private func pressure(_ event: NSEvent) -> Float
       {
         event.subtype == .tabletPoint ? Float(event.pressure) : 1
@@ -442,13 +580,27 @@ extension Kraken
         let flags = event.modifierFlags
         let invert = flags.contains(.option) || flags.contains(.control)
 
-        if !flags.contains(.command), sculpt.begin(pointer(p, pressure: pressure(event), invert: invert, smooth: flags.contains(.shift)))
+        // A click on another mesh opens that one to sculpt, and a drag from it turns the view.
+        pressed = nil
+        if flags.isDisjoint(with: [.command, .shift, .option, .control]), !sculpt.isStroking, let piece = piece(at: p)
+        {
+          pressed = (piece, p)
+          navigating = .orbit
+          return
+        }
+
+        if !flags.contains(.command),
+           sculpt.begin(pointer(p,
+                                pressure: pressure(event),
+                                invert: invert,
+                                smooth: flags.contains(.shift)))
         {
           hasCursor = true
           return
         }
 
-        navigating = flags.contains(.shift) || flags.contains(.option) ? .pan : flags.contains(.command) ? .zoom : .orbit
+        navigating = flags.contains(.shift)
+          || flags.contains(.option) ? .pan : flags.contains(.command) ? .zoom : .orbit
       }
 
       override func mouseDragged(with event: NSEvent)
@@ -463,20 +615,28 @@ extension Kraken
         }
 
         let flags = event.modifierFlags
-        sculpt.move(pointer(p, pressure: pressure(event), invert: flags.contains(.option) || flags.contains(.control),
+        sculpt.move(pointer(p,
+                            pressure: pressure(event),
+                            invert: flags.contains(.option) || flags.contains(.control),
                             smooth: flags.contains(.shift)))
       }
 
-      override func mouseUp(with _: NSEvent)
+      override func mouseUp(with event: NSEvent)
       {
         if navigating == nil { sculpt.end() }
         navigating = nil
+
+        let p = location(event)
+        if let pressed, hypot(p.x - pressed.point.x, p.y - pressed.point.y) < 4 { sculpt.layout?.select([pressed.path]) }
+        pressed = nil
       }
 
       override func mouseMoved(with event: NSEvent)
       {
         hasCursor = true
         sculpt.hover(pointer(location(event)))
+        // Sculpting shows a fine cross at the brush's center inside the brush circle.
+        Cursors.show(Cursors.edit, over: self)
       }
 
       override func mouseExited(with _: NSEvent)
@@ -503,7 +663,9 @@ extension Kraken
 
       override func rightMouseDown(with event: NSEvent)
       {
-        Kraken.MenuEntry.menu(brushEntries).popUp(positioning: nil, at: convert(event.locationInWindow, from: nil), in: self)
+        Kraken.MenuPanel.show(Kraken.MenuEntry.menu(brushEntries),
+                              at: convert(event.locationInWindow, from: nil),
+                              in: self)
       }
 
       override func scrollWheel(with event: NSEvent)
@@ -511,7 +673,7 @@ extension Kraken
         let flags = event.modifierFlags
         if event.hasPreciseScrollingDeltas
         {
-          // two fingers on a trackpad turn the view, with shift they slide it and with command they zoom
+          // Two fingers on a trackpad turn the view. With shift they slide it, and with command they zoom.
           let delta = CGPoint(x: -event.scrollingDeltaX, y: -event.scrollingDeltaY)
           if flags.contains(.command) || flags.contains(.control) { camera.zoom(exp(Float(delta.y) * 0.01)) }
           else { navigate(flags.contains(.shift) ? .pan : .orbit, by: CGPoint(x: -delta.x, y: -delta.y)) }
@@ -534,7 +696,8 @@ extension Kraken
 
       override func keyDown(with event: NSEvent)
       {
-        guard let characters = event.charactersIgnoringModifiers?.lowercased(), let key = characters.first else
+        guard let characters = event.charactersIgnoringModifiers?.lowercased(), let key = characters.first
+        else
         {
           super.keyDown(with: event)
           return
@@ -552,7 +715,7 @@ extension Kraken
           return
         }
 
-        // more or less surface, the remesh shortcut sculptors reach for
+        // More or less surface, the remesh shortcut that sculptors reach for.
         if flags.contains(.control), key == "r"
         {
           flags.contains(.shift) ? sculpt.reduceDetail() : sculpt.addDetail()
@@ -563,6 +726,7 @@ extension Kraken
         super.keyDown(with: event)
       }
     #else
+
       // MARK: touch and pencil
 
       private var touches: [UITouch] = []
@@ -570,12 +734,16 @@ extension Kraken
       private var strokeBegan = Date.distantPast
       private var tapStarted: (count: Int, time: Date, moved: Bool)?
       private var pinch: (center: CGPoint, distance: CGFloat)?
-      private let pencilInteraction = UIPencilInteraction()
+      #if os(iOS)
+        private let pencilInteraction = UIPencilInteraction()
+      #endif
 
       override func didMoveToWindow()
       {
         super.didMoveToWindow()
-        pencilInteraction.delegate = self
+        #if os(iOS)
+          pencilInteraction.delegate = self
+        #endif
         if window != nil { DispatchQueue.main.async { [weak self] in self?.pauseScene(true) } } else { pauseScene(false) }
       }
 
@@ -588,17 +756,19 @@ extension Kraken
       private func twoFingers() -> (center: CGPoint, distance: CGFloat)?
       {
         guard touches.count >= 2 else { return nil }
-        let a = touches[0].location(in: self), b = touches[1].location(in: self)
+        let a = touches[0].location(in: self)
+        let b = touches[1].location(in: self)
         return (CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2), hypot(a.x - b.x, a.y - b.y))
       }
 
-      override func touchesBegan(_ began: Set<UITouch>, with _: UIEvent?)
+      override func touchesBegan(_ began: Set<UITouch>,
+                                 with _: UIEvent?)
       {
         for touch in began
         {
           touches.append(touch)
 
-          // a pencil always sculpts, and once one shows up fingers only steer
+          // A pencil always sculpts, and once a pencil shows up, fingers only steer.
           if touch.type == .pencil
           {
             sculpt.fingersSculpt = false
@@ -621,11 +791,15 @@ extension Kraken
         }
 
         let fingers = touches.filter { $0.type != .pencil }
-        if tapStarted == nil || fingers.count > tapStarted!.count { tapStarted = (fingers.count, tapStarted?.time ?? Date(), false) }
+        if tapStarted == nil
+          || fingers.count > tapStarted!.count
+        {
+          tapStarted = (fingers.count, tapStarted?.time ?? Date(), false)
+        }
 
         if fingers.count >= 2
         {
-          // a second finger landing just after the first turns its stroke into a pinch
+          // A second finger landing just after the first turns the first finger's stroke into a pinch.
           if let stroke = strokeTouch, stroke.type != .pencil
           {
             if Date().timeIntervalSince(strokeBegan) < 0.3 { sculpt.cancel() } else { sculpt.end() }
@@ -652,7 +826,8 @@ extension Kraken
         }
       }
 
-      override func touchesMoved(_ moved: Set<UITouch>, with event: UIEvent?)
+      override func touchesMoved(_ moved: Set<UITouch>,
+                                 with event: UIEvent?)
       {
         if let stroke = strokeTouch, moved.contains(stroke)
         {
@@ -664,14 +839,19 @@ extension Kraken
 
         if var started = tapStarted, !started.moved
         {
-          started.moved = moved.contains { hypot($0.location(in: self).x - $0.previousLocation(in: self).x,
-                                                 $0.location(in: self).y - $0.previousLocation(in: self).y) > 6 }
+          started.moved = moved.contains
+          {
+            hypot($0.location(in: self).x - $0.previousLocation(in: self).x,
+                  $0.location(in: self).y - $0.previousLocation(in: self).y) > 6
+          }
           tapStarted = started
         }
 
         if let before = pinch, let now = twoFingers()
         {
-          camera.pan(dx: Float(now.center.x - before.center.x), dy: Float(now.center.y - before.center.y), height: Float(bounds.height))
+          camera.pan(dx: Float(now.center.x - before.center.x),
+                     dy: Float(now.center.y - before.center.y),
+                     height: Float(bounds.height))
           if now.distance > 1, before.distance > 1 { camera.zoom(Float(before.distance / now.distance)) }
           pinch = now
           return
@@ -685,17 +865,20 @@ extension Kraken
         }
       }
 
-      override func touchesEnded(_ ended: Set<UITouch>, with _: UIEvent?)
+      override func touchesEnded(_ ended: Set<UITouch>,
+                                 with _: UIEvent?)
       {
         finish(ended, cancelled: false)
       }
 
-      override func touchesCancelled(_ cancelled: Set<UITouch>, with _: UIEvent?)
+      override func touchesCancelled(_ cancelled: Set<UITouch>,
+                                     with _: UIEvent?)
       {
         finish(cancelled, cancelled: true)
       }
 
-      private func finish(_ lifted: Set<UITouch>, cancelled: Bool)
+      private func finish(_ lifted: Set<UITouch>,
+                          cancelled: Bool)
       {
         if let stroke = strokeTouch, lifted.contains(stroke)
         {
@@ -707,7 +890,7 @@ extension Kraken
         touches.removeAll { lifted.contains($0) }
         if touches.count < 2 { pinch = nil }
 
-        // two fingers tapped undo and three redo
+        // A two finger tap undoes and a three finger tap redoes.
         if touches.isEmpty
         {
           if let tap = tapStarted, !tap.moved, Date().timeIntervalSince(tap.time) < 0.3
@@ -730,7 +913,8 @@ extension Kraken
       {
         switch recognizer.state
         {
-          case .began, .changed:
+          case .began,
+               .changed:
             hasCursor = true
             sculpt.hover(pointer(recognizer.location(in: self)))
           default:
@@ -739,21 +923,32 @@ extension Kraken
       }
     #endif
 
-    /// the meshes that can be added to sculpt, under the pointer. the new mesh is selected, so it is sculpted next
+    /// The meshes that can be added to sculpt, placed under the pointer. The new mesh is selected, so it is sculpted
+    /// next.
     func showAdd()
     {
       guard let entries = sculpt.layout?.viewport?.entries(.sculptAdd), !entries.isEmpty else { return }
 
       #if os(macOS)
-        let p = window.map { convert($0.mouseLocationOutsideOfEventStream, from: nil) } ?? CGPoint(x: bounds.midX, y: bounds.midY)
-        MenuPanel.show(MenuEntry.menu(entries), at: p, in: self)
+        let p = window.map
+        {
+          convert($0.mouseLocationOutsideOfEventStream,
+                  from: nil)
+        } ?? CGPoint(x: bounds.midX,
+                     y: bounds.midY)
+        MenuPanel.show(MenuEntry.menu(entries),
+                       at: p,
+                       in: self)
       #else
-        MenuEntry.present(entries, from: self, at: CGPoint(x: bounds.midX, y: bounds.midY))
+        MenuEntry.present(entries,
+                          from: self,
+                          at: CGPoint(x: bounds.midX, y: bounds.midY))
       #endif
     }
 
-    /// the keys sculpting answers to, true when one was used
-    func handleKey(_ key: Character, shift: Bool) -> Bool
+    /// The keys sculpting answers to. Returns true when one was used.
+    func handleKey(_ key: Character,
+                   shift: Bool) -> Bool
     {
       if let brush = SculptBrush.allCases.first(where: { $0.key == key }), !shift
       {
@@ -773,9 +968,12 @@ extension Kraken
         case "1": sculpt.shading = .clay
         case "2": sculpt.shading = .studio
         case "3": sculpt.shading = .painterly
-        case "f", ".": frameAll()
-        case "=", "+": camera.zoom(0.85)
-        case "-", "_": camera.zoom(1 / 0.85)
+        case "f",
+             ".": frameAll()
+        case "=",
+             "+": camera.zoom(0.85)
+        case "-",
+             "_": camera.zoom(1 / 0.85)
         case "a": shift ? showAdd() : sculpt.insertShape()
         case "l": sculpt.lazy = sculpt.lazy > 0 ? 0 : 0.5
         default: return false
@@ -785,7 +983,7 @@ extension Kraken
     }
   }
 
-  /// hosts the sculpt viewport in the workspace
+  /// Hosts the sculpt viewport in the workspace.
   struct SculptCanvas: View
   {
     let sculpt: Sculpt
@@ -801,10 +999,10 @@ extension Kraken
 
 extension Kraken.SculptView: Kraken.Dismantling {}
 
-#if !os(macOS)
+#if os(iOS)
   extension Kraken.SculptView: UIPencilInteractionDelegate
   {
-    /// a double tap on the pencil flips the brush between adding and taking away
+    /// A double tap on the pencil flips the brush between adding and taking away.
     func pencilInteractionDidTap(_: UIPencilInteraction)
     {
       sculpt.invert.toggle()
