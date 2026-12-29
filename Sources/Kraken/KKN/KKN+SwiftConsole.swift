@@ -46,20 +46,18 @@ import protocol SwiftCrossUI.ObservableObject
 import class SwiftCrossUI.Published
 #if os(macOS)
   import AppKit
-  import UniformTypeIdentifiers
 #endif
 
 extension Kraken
 {
-  /// runs a live swift session over the open scene with the swift repl and the kraken script module imported
-  ///
-  /// it talks to kraken through the same script server, module and environment that run script uses, so the
-  /// scene and every script call work one cell at a time. each cell runs as a whole, so braces on their own
-  /// line and leading dots work as they do in a file. a failed call or a trap leaves the session running
+  /// Runs a live swift session over the open scene, using the swift repl with the kraken script module imported. It
+  /// talks to kraken through the same script server, module and environment that run script uses, so the scene and
+  /// every script call work one cell at a time. Each cell runs as a whole, so braces on their own line and leading dots
+  /// work the way they do in a file. A failed call or a trap leaves the session running.
   @MainActor
   final class SwiftConsole: ObservableObject
   {
-    /// the kind of history text, which picks its color
+    /// The kind of history text, which picks its color.
     enum Ink: Equatable
     {
       case input
@@ -71,7 +69,7 @@ extension Kraken
       case accent
       case note
       case dim
-      /// a row of the wordmark, which takes its color from the sunset
+      /// A row of the wordmark, which takes its color from the sunset.
       case banner(Int)
     }
 
@@ -79,7 +77,7 @@ extension Kraken
     {
       var text: String
       var ink: Ink
-      /// the icon of the prim the cell makes, which is drawn beside it
+      /// The icon of the prim the cell makes, which is drawn beside it.
       var icon: PrimIcon?
     }
 
@@ -93,10 +91,10 @@ extension Kraken
       case failed(String)
     }
 
-    /// tells whether this platform can run the toolchain, since ios cannot start processes
+    /// Tells whether this platform can run the toolchain, since iOS cannot start processes.
     nonisolated static var isAvailable: Bool
     {
-      #if os(iOS)
+      #if os(iOS) || os(visionOS)
         false
       #else
         true
@@ -106,45 +104,45 @@ extension Kraken
     @Published private(set) var phase = Phase.idle
     @Published private(set) var swiftVersion = ""
 
-    /// the history as it was printed, so a view made later can show all of it
+    /// The history as it was printed, so a view made later can show all of it.
     private(set) var entries: [Entry] = []
-    /// called with each entry added, or with nil when the whole history changed
+    /// Called with each entry added, or with nil when the whole history changed.
     var onEntry: (Entry?) -> Void = { _ in }
-    /// called with the diagnostics of the input, with lines counted from its first line
+    /// Called with the diagnostics of the input, with lines counted from its first line.
     var onDiagnostics: ([SwiftLanguageServer.Diagnostic]) -> Void = { _ in }
-    /// runs the typed input. the view that holds the input sets it so the run button in the header can reach it
+    /// Runs the typed input. The view that holds the input sets it, so the run button in the header can reach it.
     var runInput: () -> Void = {}
 
     let language = SwiftLanguageServer()
-    /// the cells that were typed, oldest first, which are kept between launches
+    /// The cells that were typed, oldest first, which are kept between launches.
     private(set) var history: [String] = []
-    /// the cells that ran without an error. the language server sees them as the code before the input
+    /// The cells that ran without an error. The language server sees them as the code before the input.
     private(set) var accepted: [String] = []
     private var waiting: [String] = []
     private var current: (id: Int, failed: Bool, source: String)?
     private var cells = 0
     private var partial = ""
-    /// the utf16 length of the history, which is used to trim it
+    /// The utf16 length of the history, which is used to trim it.
     private var length = 0
     private var inputLine = 0
     private var session = 0
     private var layout: Layout?
-    /// set once this launch has printed the banner, which marks where the saved transcript ends
+    /// Set once this launch has printed the banner, which marks where the saved transcript ends.
     private var bannerShown = false
     private var saveScheduled = false
 
-    #if !os(iOS)
+    #if !os(iOS) && !os(visionOS)
       private var child: ScriptHost.Child?
     #endif
 
     private static let historyKey = "Kraken.SwiftConsole.history"
     private static let historyLimit = 500
     private static let historyBytes = 400_000
-    /// the most the saved history takes on disk. the oldest transcript lines go first, then the oldest cells
+    /// The most space the saved history takes on disk. The oldest transcript lines go first, then the oldest cells.
     private static let savedBytes = 1_000_000
-    /// the text the repl prints when a cell ends, followed by the cell number
+    /// The text the repl prints when a cell ends, followed by the cell number.
     private static let marker = "\u{1E}kraken "
-    /// the marker spelled as an escape, since lldb refuses a raw control character in source
+    /// The marker spelled as an escape, since lldb refuses a raw control character in source.
     private static let markerSource = "\\u{1E}kraken "
 
     init()
@@ -164,7 +162,7 @@ extension Kraken
       #endif
     }
 
-    /// builds the module and starts the session. later calls leave a running session alone
+    /// Builds the module and starts the session. Later calls leave a running session alone.
     func start(layout: Layout)
     {
       guard phase == .idle || phase.failure != nil else { return }
@@ -217,7 +215,7 @@ extension Kraken
     func stop()
     {
       session += 1
-      #if !os(iOS)
+      #if !os(iOS) && !os(visionOS)
         child?.process.terminate()
         child = nil
       #endif
@@ -235,9 +233,8 @@ extension Kraken
       scheduleSave()
     }
 
-    /// runs a cell, or queues it until the running cell finishes
-    ///
-    /// a cell that starts with a colon goes to lldb as a command, and :help lists them
+    /// Runs a cell, or queues it until the running cell finishes. A cell that starts with a colon goes to lldb as a
+    /// command, and :help lists them.
     func submit(_ cell: String)
     {
       let source = cell.trimmingCharacters(in: .newlines)
@@ -268,11 +265,11 @@ extension Kraken
       if phase == .ready { runNext() }
     }
 
-    /// stops the running cell like ctrl c does. the session and its names stay
+    /// Stops the running cell the way ctrl c does. The session and its names stay.
     func interrupt()
     {
       #if os(macOS) || os(Linux)
-        // lldb ignores the signal, so it goes to the program that runs the cells and lldb stops there
+        // The lldb debugger ignores the signal, so it goes to the program that runs the cells, and lldb stops there.
         guard let child,
               phase == .running,
               let target = Self.descendant(of: child.process.processIdentifier,
@@ -282,29 +279,34 @@ extension Kraken
       #endif
     }
 
-    /// the session so far as a script, with every cell that ran in order
+    /// The session so far as a script, with every cell that ran, in order.
     var script: String
     {
       "import Kraken\n\n" + accepted.joined(separator: "\n\n") + "\n"
     }
 
     #if os(macOS)
-      /// saves the session as a script that run script can run again
+      /// Saves the session as a script that run script can run again.
       func saveScript()
       {
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [UTType(filenameExtension: "swift")].compactMap(\.self)
-        panel.nameFieldStringValue = "Console.swift"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let request = FileRequest("Save Script",
+                                  action: "Save As",
+                                  goal: .save("Console.swift"),
+                                  filter: .scripts,
+                                  ending: "swift")
+        FileBrowser.askOne(request)
+        { [weak self] url in
+          guard let self else { return }
 
-        do { try Data(script.utf8).write(to: url) }
-        catch { show("couldn't save \(url.lastPathComponent): \(error)", .error) }
+          do { try Data(script.utf8).write(to: url) }
+          catch { show("couldn't save \(url.lastPathComponent): \(error)", .error) }
+        }
       }
     #endif
 
     // MARK: the language server
 
-    /// hands the language server the session followed by the input, and remembers the line the input starts on
+    /// Hands the language server the session followed by the input, and remembers the line the input starts on.
     func edited(_ input: String)
     {
       let before = (["import Kraken"] + accepted).joined(separator: "\n") + "\n"
@@ -312,7 +314,7 @@ extension Kraken
       language.update(before + input)
     }
 
-    /// asks for completions at a place in the input, with lines counted from its first line
+    /// Asks for completions at a place in the input, with lines counted from its first line.
     func completions(line: Int,
                      column: Int) async -> [SwiftLanguageServer.Completion]
     {
@@ -325,7 +327,8 @@ extension Kraken
       await language.signature(line: inputLine + line, column: column)
     }
 
-    /// keeps the diagnostics the repl cares about. the repl allows a name to be declared again and prints a bare value instead of warning
+    /// Keeps the diagnostics the repl cares about. The repl allows a name to be declared again, and prints a bare value
+    /// instead of warning.
     private func inputDiagnostics(_ all: [SwiftLanguageServer.Diagnostic])
     {
       let ignored = [
@@ -348,7 +351,8 @@ extension Kraken
 
     // MARK: the repl
 
-    /// the console wordmark, one row per line. heavy lines outline the letters and the light crosses are the grid behind them
+    /// The console wordmark, one row per line. Heavy lines outline the letters, and the light crosses are the grid
+    /// behind them.
     private static let wordmark = [
       "┼┏━┓┼┼┼┏━┓┼┏━━━━━┓┼┼┼┼┼┏━━━┓┼┼┼┏━┓┼┼┼┏━┓┼┏━━━━━━━┓┼┏━┓┼┼┼┏━┓┼",
       "┼┃ ┃┼┏━╋━┛┼┃ ┏━━━╋━┓┼┏━╋━━━╋━┓┼┃ ┃┼┏━╋━┛┼┃ ┏━━━━━┛┼┃ ┗━┓┼┃ ┃┼",
@@ -358,7 +362,7 @@ extension Kraken
       "┼┗━┛┼┼┼┗━┛┼┗━┛┼┼┼┗━┛┼┗━┛┼┼┼┗━┛┼┗━┛┼┼┼┗━┛┼┗━━━━━━━┛┼┗━┛┼┼┼┗━┛┼",
     ]
 
-    /// the openusd release as major.minor, without the swift-usd evolution on the end
+    /// The openusd release as major.minor, without the swift-usd evolution on the end.
     private static var openUSD: String
     {
       Pixar.version.split(separator: ".").prefix(2).joined(separator: ".")
@@ -382,7 +386,7 @@ extension Kraken
                         layout: Layout,
                         token: Int)
     {
-      #if !os(iOS)
+      #if !os(iOS) && !os(visionOS)
         guard let command = ScriptHost.command("swift")
         else
         {
@@ -439,7 +443,7 @@ extension Kraken
         }
 
         phase = .starting
-        // this makes script types print as what they are instead of the closures inside them
+        // This makes script types print as what they are instead of the closures inside them.
         write(":type summary add --summary-string \"${var.type} ${var.path}\" -x \"^Kraken\\.(Prim|Mesh|Light|Material)$\"\n")
         write(":type summary add --summary-string \"${var.label}\" Kraken.Node\n")
         write("import Kraken\nSwift.print(\"\(Self.markerSource)0\")\n")
@@ -455,19 +459,20 @@ extension Kraken
       current = (cells, false, source)
       phase = .running
 
-      // a top level if block keeps the cell together without hiding its names, and the print after it tells us the cell finished
+      // A top level if block keeps the cell together without hiding its names, and the print after it tells us the cell
+      // finished.
       let body = source.hasPrefix(":") ? source : "#if true\n\(source)\n#endif"
       write("\(body)\nSwift.print(\"\(Self.markerSource)\(cells)\")\n")
     }
 
     private func write(_ text: String)
     {
-      #if !os(iOS)
+      #if !os(iOS) && !os(visionOS)
         try? child?.input.write(contentsOf: Data(text.utf8))
       #endif
     }
 
-    /// reads the program output, takes the markers out and turns its colors into inks
+    /// Reads the program output, takes the markers out and turns its colors into inks.
     private func heard(_ text: String)
     {
       partial += text.replacingOccurrences(of: "\r", with: "")
@@ -490,7 +495,7 @@ extension Kraken
 
     private func output(_ line: String)
     {
-      // a trap prints twice, once plain and once through the system log with a time in front
+      // A trap prints twice, once plain and once through the system log with a time in front.
       if line.range(of: #"^\d{4}-\d\d-\d\d .*repl_swift\["#, options: .regularExpression) != nil { return }
       if let fatal = line.range(of: "Fatal error: ")
       {
@@ -506,7 +511,7 @@ extension Kraken
       }
     }
 
-    /// removes the quotes lldb puts around the label of a script type
+    /// Removes the quotes that lldb puts around the label of a script type.
     private static func unquoted(_ line: String) -> String
     {
       let body = line.hasSuffix("\n") ? String(line.dropLast()) : line
@@ -520,13 +525,14 @@ extension Kraken
       return body[..<equals.lowerBound] + " = " + inner + "\n"
     }
 
-    /// reads the messages lldb prints itself, like compile errors and the notes around a trap
+    /// Reads the messages that lldb prints itself, like compile errors and the notes around a trap.
     private func heardErrors(_ text: String)
     {
       for line in text.components(separatedBy: "\n")
       {
         let trimmed = line.trimmingCharacters(in: .whitespaces)
-        // lldb underlines the error with carets and tildes, the console shows the input itself instead
+        // The lldb debugger underlines the error with carets and tildes, while the console shows the input itself
+        // instead.
         let underline = trimmed.allSatisfy { "^~ ".contains($0) }
         let greeting = trimmed.hasPrefix("Enter LLDB commands")
         if trimmed.isEmpty
@@ -562,7 +568,7 @@ extension Kraken
         return
       }
 
-      // errors come on their own pipe, so this waits a moment for the last of them before it calls the cell clean
+      // Errors come on their own pipe, so this waits a moment for the last of them before it calls the cell clean.
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.08)
       { [weak self] in
         guard let self, let cell = current, cell.id == id else { return }
@@ -579,7 +585,7 @@ extension Kraken
     private func show(_ text: String,
                       _ ink: Ink)
     {
-      // printed output keeps its own line breaks, so a print without a newline joins the next one
+      // Printed output keeps its own line breaks, so a print without a newline joins the next one.
       let printed = ink == .output || ink == .result
       let ended = text.hasSuffix("\n") || printed
       add(Entry(text: ended ? text : text + "\n",
@@ -591,7 +597,7 @@ extension Kraken
       entries.append(entry)
       length += entry.text.utf16.count
 
-      // a runaway loop of prints drops the oldest third instead of growing without end
+      // A runaway loop of prints drops the oldest third instead of growing without end.
       if length > Self.historyBytes
       {
         entries.removeFirst(entries.count / 3)
@@ -607,14 +613,14 @@ extension Kraken
 
     // MARK: saved history
 
-    /// the cells and the transcript as they are written to the caches folder
+    /// The cells and the transcript as they are written to the caches folder.
     private struct Saved: Codable
     {
       var cells: [String]
       var lines: [Line]
     }
 
-    /// one transcript entry on disk, with its ink and icon by name and index
+    /// One transcript entry on disk, with its ink and icon stored by name and index.
     private struct Line: Codable
     {
       var text: String
@@ -631,7 +637,7 @@ extension Kraken
         .appendingPathComponent("history.json")
     }
 
-    /// writes the history a second after the last change, so a burst of prints saves once
+    /// Writes the history a second after the last change, so a burst of prints saves once.
     private func scheduleSave()
     {
       guard !saveScheduled else { return }
@@ -643,7 +649,7 @@ extension Kraken
       }
     }
 
-    /// writes the history on a background queue, or right here when the app is quitting
+    /// Writes the history on a background queue, or right here when the app is quitting.
     private func save(waiting: Bool)
     {
       saveScheduled = false
@@ -661,13 +667,13 @@ extension Kraken
       if waiting { Self.writer.sync(execute: write) }
       else { Self.writer.async(execute: write) }
 
-      // the cells used to live in the user defaults
+      // The cells used to live in the user defaults.
       UserDefaults.standard.removeObject(forKey: Self.historyKey)
     }
 
     private static let writer = DispatchQueue(label: "foundation.wabi.usd.swift-console-history")
 
-    /// encodes the history, dropping the oldest lines until it fits in the disk budget
+    /// Encodes the history, dropping the oldest lines until it fits in the disk budget.
     private func savedData() -> Data?
     {
       var lines: [Line] = entries.compactMap
@@ -691,7 +697,7 @@ extension Kraken
       }
     }
 
-    /// reads the saved history, or the cells the user defaults held before it moved
+    /// Reads the saved history, or the cells that the user defaults held before it moved.
     private static func loadSaved() -> (cells: [String], entries: [Entry])
     {
       guard
@@ -714,7 +720,7 @@ extension Kraken
       return (saved.cells, entries)
     }
 
-    /// the name an ink is saved under. the banner is left out since every launch prints its own
+    /// Returns the name an ink is saved under. The banner is left out, since every launch prints its own.
     private static func inkName(_ ink: Ink) -> String?
     {
       switch ink
@@ -749,13 +755,13 @@ extension Kraken
       }
     }
 
-    /// tells whether a line is a value the repl printed for a name or a result
+    /// Tells whether a line is a value that the repl printed for a name or a result.
     private static func isResult(_ line: String) -> Bool
     {
       line.range(of: #"^(\$R\d+|[A-Za-z_][A-Za-z_0-9]*): [^=]+ = "#, options: .regularExpression) != nil
     }
 
-    /// cuts the line where its terminal colors change and turns each color into an ink
+    /// Cuts the line where its terminal colors change and turns each color into an ink.
     private static func colored(_ line: String) -> [(String, Ink)]
     {
       var runs: [(String, Ink)] = []
@@ -797,7 +803,7 @@ extension Kraken
     }
 
     #if os(macOS) || os(Linux)
-      /// finds the first process under pid with the given name, which is the program lldb runs the cells in
+      /// Finds the first process under pid with the given name, which is the program that lldb runs the cells in.
       private static func descendant(of pid: pid_t,
                                      named name: String) -> pid_t?
       {
@@ -813,7 +819,7 @@ extension Kraken
             if let found = descendant(of: child, named: name) { return found }
           }
         #else
-          // linux lists children under each task of /proc
+          // Linux lists children under each task of /proc.
           let tasks = (try? FileManager.default.contentsOfDirectory(atPath: "/proc/\(pid)/task")) ?? []
           for task in tasks
           {
@@ -835,7 +841,7 @@ extension Kraken
 
 extension Kraken.SwiftConsole.Phase
 {
-  /// the reason the session stopped, or nil while it runs
+  /// The reason the session stopped, or nil while it runs.
   var failure: String?
   {
     if case let .failed(reason) = self { reason } else { nil }

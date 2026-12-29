@@ -43,12 +43,11 @@ import CryptoKit
 import Foundation
 #if os(macOS)
   import AppKit
-  import UniformTypeIdentifiers
 #endif
 
 extension Kraken
 {
-  /// compiles kraken scripts with the toolchain on this mac and runs them
+  /// Compiles kraken scripts with the toolchain on this mac and runs them.
   enum ScriptHost
   {
     struct Failure: Error, CustomStringConvertible
@@ -56,7 +55,7 @@ extension Kraken
       var description: String
     }
 
-    /// the kraken module sources shipped with the app
+    /// Returns the kraken module sources shipped with the app.
     nonisolated static func moduleSources() -> [URL]
     {
       guard let folder = Bundle.akariResource("ScriptKit", in: "Akari_Kraken") else { return [] }
@@ -66,14 +65,14 @@ extension Kraken
       return files.filter { $0.pathExtension == "swift" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
     }
 
-    /// runs a tool and gives back its output and exit status
+    /// Runs a tool and returns its output and exit status.
     nonisolated static func shell(_ tool: String,
                                   _ arguments: [String],
                                   environment: [String: String]? = nil)
       -> (output: String, status: Int32)
     {
-      // ios can't start processes, but every other platform scripts run on can
-      #if !os(iOS)
+      // iOS and visionOS can't start processes, but every other platform that scripts run on can.
+      #if !os(iOS) && !os(visionOS)
         let process = Process()
         process.executableURL = URL(fileURLWithPath: tool)
         process.arguments = arguments
@@ -90,7 +89,8 @@ extension Kraken
       #endif
     }
 
-    /// runs a tool of the swift toolchain, swiftc, swift or sourcekit-lsp, and gives back its output and exit status
+    /// Runs a tool of the swift toolchain, such as swiftc, swift or sourcekit-lsp, and returns its output and exit
+    /// status.
     nonisolated static func tool(_ name: String,
                                  _ arguments: [String]) -> (output: String, status: Int32)
     {
@@ -101,10 +101,9 @@ extension Kraken
     nonisolated static let missingToolchain =
       "no Swift toolchain found, install one from swift.org or with xcode-select --install, or point KRAKEN_SWIFT_TOOLCHAIN at its usr/bin"
 
-    /// returns how to start a tool of the swift toolchain on this machine, or nil when there is none
-    ///
-    /// a mac asks xcrun, which follows xcode-select, DEVELOPER_DIR and TOOLCHAINS. other platforms look in
-    /// KRAKEN_SWIFT_TOOLCHAIN, then swiftly, then PATH, then the folders the swift.org installers use
+    /// Returns how to start a tool of the swift toolchain on this machine, or nil when there is none. A mac asks xcrun,
+    /// which follows xcode-select, DEVELOPER_DIR and TOOLCHAINS. Other platforms look in KRAKEN_SWIFT_TOOLCHAIN, then
+    /// swiftly, then PATH, then the folders the swift.org installers use.
     nonisolated static func command(_ name: String) -> (path: String, arguments: [String])?
     {
       let env = ProcessInfo.processInfo.environment
@@ -122,7 +121,7 @@ extension Kraken
       #endif
     }
 
-    /// returns the path of a tool in a folder when it exists and can run, adding exe on windows
+    /// Returns the path of a tool in a folder when it exists and can run, adding exe on windows.
     private nonisolated static func executable(_ name: String,
                                                in folder: URL) -> String?
     {
@@ -134,11 +133,11 @@ extension Kraken
       return FileManager.default.isExecutableFile(atPath: file) ? file : nil
     }
 
-    /// returns the folders a toolchain may live in, with the ones the user chose first
+    /// Returns the folders a toolchain may live in, with the ones the user chose first.
     private nonisolated static func toolchainFolders() -> [URL]
     {
       let env = ProcessInfo.processInfo.environment
-      
+
       #if os(macOS) || os(Linux) || os(Windows) || os(Android)
         let home = FileManager.default.homeDirectoryForCurrentUser
       #else
@@ -160,7 +159,7 @@ extension Kraken
       folders += path.split(separator: separator).map { URL(fileURLWithPath: String($0)) }
 
       #if os(Windows)
-        // the installers keep one folder per version, and the newest one wins
+        // The installers keep one folder per version, and the newest one wins.
         let roots = [
           env["LOCALAPPDATA"].map { "\($0)\\Programs\\Swift\\Toolchains" },
           env["ProgramFiles"].map { "\($0)\\Swift\\Toolchains" },
@@ -186,18 +185,17 @@ extension Kraken
       return folders
     }
 
-    #if !os(iOS)
-      /// a tool that keeps running, which takes text through its input and reports its output as it comes
+    #if !os(iOS) && !os(visionOS)
+      /// A tool that keeps running, which takes text through its input and reports its output as it arrives.
       struct Child: @unchecked Sendable
       {
         let process: Process
         let input: FileHandle
       }
 
-      /// starts a tool that keeps running after the call, like the swift repl, sourcekit-lsp or a compiled script
-      ///
-      /// output and errors arrive in chunks on a background queue. errors go to the output handler unless an
-      /// errors handler is given, and the exit handler runs once with the status when the tool ends
+      /// Starts a tool that keeps running after the call, like the swift repl, sourcekit-lsp or a compiled script.
+      /// Output and errors arrive in chunks on a background queue. Errors go to the output handler unless an errors
+      /// handler is given, and the exit handler runs once with the status when the tool ends.
       nonisolated static func launch(_ tool: String,
                                      _ arguments: [String],
                                      environment: [String: String]? = nil,
@@ -244,15 +242,15 @@ extension Kraken
       }
     #endif
 
-    /// the compiler and sdk scripts build against
+    /// The compiler and sdk that scripts build against.
     struct Toolchain
     {
-      /// everything swiftc --version prints
+      /// Everything that swiftc --version prints.
       var banner: String
       var sdkPath: String
       var sdkVersion: String
 
-      /// the swift version number read from the banner
+      /// The swift version number read from the banner.
       var swift: String
       {
         let words = banner.split(whereSeparator: \.isWhitespace)
@@ -261,13 +259,13 @@ extension Kraken
       }
     }
 
-    /// reads which compiler and sdk the toolchain has, since a module built with another one won't import
+    /// Reads which compiler and sdk the toolchain has, since a module built with a different one won't import.
     nonisolated static func toolchain() throws -> Toolchain
     {
       let version = tool("swiftc", ["--version"])
       guard version.status == 0 else { throw Failure(description: version.status == -1 ? version.output : "\(missingToolchain)\n\(version.output)") }
 
-      // only a mac has an sdk to name, linux needs none and windows finds its own through SDKROOT
+      // Only a mac has an sdk to name. Linux needs none, and windows finds its own through SDKROOT.
       #if os(macOS)
         let path = shell("/usr/bin/xcrun", ["--show-sdk-path"]).output
         let sdk = shell("/usr/bin/xcrun", ["--show-sdk-version"]).output
@@ -290,7 +288,7 @@ extension Kraken
       return hasher.finalize().prefix(8).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// builds the kraken module once per source and compiler version
+    /// Builds the kraken module once per source and compiler version.
     nonisolated static func prepareModule() throws -> URL
     {
       let sources = moduleSources()
@@ -335,7 +333,7 @@ extension Kraken
       return folder
     }
 
-    /// the file name this platform gives the kraken module library
+    /// The file name that this platform gives the kraken module library.
     nonisolated static var libraryName: String
     {
       #if os(macOS)
@@ -347,10 +345,10 @@ extension Kraken
       #endif
     }
 
-    /// the flags an editor or swiftc needs to import kraken
+    /// Returns the flags an editor or swiftc needs to import kraken.
     nonisolated static func sdkFlags(_ module: URL) -> [String]
     {
-      // windows has no rpath, so it finds the dll beside the script or on PATH
+      // Windows has no rpath, so it finds the dll beside the script or on PATH.
       #if os(Windows)
         [
           "-I",
@@ -374,7 +372,7 @@ extension Kraken
       #endif
     }
 
-    /// returns the environment a script starts with, which holds the socket back to kraken and how the script runs
+    /// Returns the environment a script starts with, which holds the socket back to kraken and how the script runs.
     nonisolated static func environment(socket: String,
                                         script: URL? = nil,
                                         follow: Bool = false,
@@ -390,32 +388,126 @@ extension Kraken
       return environment
     }
 
-    /// compiles a script against the module, cached by its source
+    /// Imports the kraken module into every script, so a script needs no import line of its own, and one that has it
+    /// still builds.
+    nonisolated static let implicitImport = [
+      "-Xfrontend",
+      "-import-module",
+      "-Xfrontend",
+      "Kraken",
+    ]
+
+    /// The swift files that make up a script. A script named main.swift brings the files beside it along, as a swift
+    /// package would, and any other is whole on its own.
+    nonisolated static func sources(of script: URL) -> [URL]
+    {
+      guard script.lastPathComponent == "main.swift" else { return [script] }
+
+      let folder = script.deletingLastPathComponent()
+      let files = try? FileManager.default.contentsOfDirectory(at: folder,
+                                                               includingPropertiesForKeys: nil)
+      let others = (files ?? []).filter { $0.pathExtension == "swift" && $0.lastPathComponent != "main.swift" }
+      return [script] + others.sorted { $0.path < $1.path }
+    }
+
+    /// What a script is called, which for a main.swift is the name of its folder.
+    nonisolated static func title(of script: URL) -> String
+    {
+      let named = script.lastPathComponent == "main.swift" ? script.deletingLastPathComponent() : script
+      return named.deletingPathExtension().lastPathComponent
+    }
+
+    /// Compiles a script against the module, cached by its sources.
     nonisolated static func compile(_ script: URL,
                                     module: URL) throws -> URL
     {
-      guard let source = try? Data(contentsOf: script) else { throw Failure(description: "couldn't read \(script.path)") }
+      let files = sources(of: script)
+      let texts = try files.map
+      { file in
+        guard let text = try? Data(contentsOf: file) else { throw Failure(description: "couldn't read \(file.path)") }
+        return text
+      }
       let folder = module.appendingPathComponent("built", isDirectory: true)
       try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-      let name = script.deletingPathExtension().lastPathComponent.filter { $0.isLetter || $0.isNumber }
-      let key = hash([
-        source,
-        Data(script.path.utf8),
-      ])
+
+      let name = title(of: script).filter { $0.isLetter || $0.isNumber }
+      let key = hash(texts + files.map { Data($0.path.utf8) })
       let binary = folder.appendingPathComponent("\(name.isEmpty ? "script" : name)-\(key)")
       if FileManager.default.isExecutableFile(atPath: binary.path) { return binary }
-      let text = String(decoding: source, as: UTF8.self)
-      let library = text.contains("@main") ? ["-parse-as-library"] : []
-      let built = tool("swiftc", library + [
-        script.path,
+
+      // a script of several files makes enough to be worth the longer build of fast code
+      let isWhole = files.count > 1
+      let speed = isWhole ? [
+        "-O",
+        "-whole-module-optimization",
+      ] : []
+      let isLibrary = !isWhole && String(decoding: texts[0], as: UTF8.self).contains("@main")
+      let library = isLibrary ? ["-parse-as-library"] : []
+
+      let built = tool("swiftc", library + speed + files.map(\.path) + [
         "-o",
         binary.path,
-      ] + sdkFlags(module))
+      ] + implicitImport + sdkFlags(module))
       guard built.status == 0 else { throw Failure(description: built.output) }
       return binary
     }
 
-    /// runs the scripts in order then calls done with the first failing exit status
+    /// The scripts running now, so playing a stage doesn't start its own script a second time.
+    @MainActor
+    private(set) static var running: Set<URL> = []
+
+    /// Returns whether `script` is running now, however its path was written, whether relative to the working folder or
+    /// through a link.
+    @MainActor
+    static func isRunning(_ script: URL) -> Bool
+    {
+      running.contains(runningKey(script))
+    }
+
+    /// What to do once a running script has ended.
+    @MainActor
+    private static var ends: [URL: [@MainActor () -> Void]] = [:]
+
+    /// Calls `then` once, when the run of `script` that is going on now has ended.
+    @MainActor
+    static func whenEnded(_ script: URL,
+                          then: @escaping @MainActor () -> Void)
+    {
+      ends[runningKey(script), default: []].append(then)
+    }
+
+    /// Returns one url for a script file however its path was written, so the same file is never mistaken for two.
+    nonisolated static func runningKey(_ script: URL) -> URL
+    {
+      script.absoluteURL.standardizedFileURL.resolvingSymlinksInPath()
+    }
+
+    #if !os(iOS) && !os(visionOS)
+      /// The compiled scripts running now, so that stop can end them.
+      private nonisolated(unsafe) static var children: [Process] = []
+      /// The scripts that stop ended, so their exit doesn't read as a failure.
+      private nonisolated(unsafe) static var stopped: Set<Int32> = []
+      private static let childrenLock = NSLock()
+    #endif
+
+    /// Ends every script running now, along with the rest of its batch, even one that loops forever.
+    nonisolated static func stopScripts()
+    {
+      #if !os(iOS) && !os(visionOS)
+        let running = childrenLock.withLock
+        {
+          let running = children.filter(\.isRunning)
+          stopped.formUnion(running.map(\.processIdentifier))
+          return running
+        }
+        for process in running
+        {
+          process.terminate()
+        }
+      #endif
+    }
+
+    /// Runs the scripts in order, then calls done with the first failing exit status.
     @MainActor
     static func run(_ scripts: [URL],
                     layout: Layout,
@@ -424,6 +516,18 @@ extension Kraken
                     pace: Double? = nil,
                     done: @escaping @MainActor (Int32) -> Void = { _ in })
     {
+      let started = Set(scripts.map(runningKey))
+      running.formUnion(started)
+      let done: @MainActor (Int32) -> Void =
+      { code in
+        running.subtract(started)
+        done(code)
+        for script in started
+        {
+          ends.removeValue(forKey: script)?.forEach { $0() }
+        }
+      }
+
       let server = ScriptServer.start(layout)
       let socket = server.socketPath
       let status: @Sendable (String) -> Void = { text in DispatchQueue.main.async { layout.status = text } }
@@ -440,7 +544,7 @@ extension Kraken
             let binary = try compile(script, module: module)
             status("Running \(script.lastPathComponent)…")
             Console.info("running \(Console.paint(script.lastPathComponent, .bold)) \(Console.paint(script.deletingLastPathComponent().path, .dim))")
-            #if !os(iOS)
+            #if !os(iOS) && !os(visionOS)
               let child = try launch(binary.path,
                                      arguments,
                                      environment: environment(socket: socket,
@@ -449,7 +553,7 @@ extension Kraken
                                                               pace: pace),
                                      directory: script.deletingLastPathComponent())
               { data in
-                FileHandle.standardOutput.write(data)
+                try? FileHandle.standardOutput.write(contentsOf: data)
                 if let last = String(decoding: data,
                                      as: UTF8.self).split(separator: "\n").last
                 {
@@ -457,7 +561,20 @@ extension Kraken
                 }
               }
 
+              childrenLock.withLock { children.append(child.process) }
               child.process.waitUntilExit()
+              let ended = childrenLock.withLock
+              {
+                children.removeAll { $0 === child.process }
+                return stopped.remove(child.process.processIdentifier) != nil
+              }
+
+              if ended
+              {
+                status("Stopped \(script.lastPathComponent)")
+                break
+              }
+
               if child.process.terminationStatus != 0
               {
                 code = child.process.terminationStatus
@@ -481,7 +598,7 @@ extension Kraken
       }
     }
 
-    /// runs the launch scripts and quits after when asked
+    /// Runs the launch scripts and quits afterward when asked.
     @MainActor
     static func runLaunchScripts(_ options: KrakenArgs.Scripts,
                                  layout: Layout)
@@ -494,21 +611,79 @@ extension Kraken
           pace: options.pace)
       { code in
         guard options.quit else { return }
-        exit(code == 0 ? 0 : options.failureCode ?? code)
+
+        quit(code == 0 ? 0 : options.failureCode ?? code)
       }
     }
 
+    /// Ends kraken with a code, first telling everything that stops on quit, so no frame or game step runs into the
+    /// teardown.
+    @MainActor
+    static func quit(_ code: Int32) -> Never
+    {
+      #if os(macOS)
+        NotificationCenter.default.post(name: NSApplication.willTerminateNotification,
+                                        object: NSApplication.shared)
+      #endif
+
+      exit(code)
+    }
+
     #if os(macOS)
-      /// file run script
+      /// Runs a script chosen with File > Run Script.
       @MainActor
       static func choose(layout: Layout)
       {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [UTType(filenameExtension: "swift")].compactMap(\.self)
-        panel.allowsMultipleSelection = false
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        run([url], layout: layout)
+        let request = FileRequest("Run Script",
+                                  action: "Run",
+                                  filter: .scripts)
+        FileBrowser.askOne(request)
+        { url in
+          openStage(of: url, layout: layout) { run([url], layout: layout) }
+        }
       }
     #endif
+
+    /// Returns the stage that a script sits beside under its own name, which is the stage it plays, the way the script
+    /// editor pairs them.
+    nonisolated static func stage(of script: URL) -> URL?
+    {
+      [
+        "usda",
+        "usd",
+        "usdc",
+        "usdz",
+      ]
+      .map { script.deletingPathExtension().appendingPathExtension($0) }
+      .first { FileManager.default.fileExists(atPath: $0.path) }
+    }
+
+    /// Returns the script beside a stage under its own name, which is the script that plays it.
+    nonisolated static func script(of stage: URL) -> URL?
+    {
+      let script = stage.deletingPathExtension().appendingPathExtension("swift")
+      return FileManager.default.fileExists(atPath: script.path) ? script : nil
+    }
+
+    /// Opens the script's own stage in place of another one, then carries on. It never carries on when the swap is
+    /// cancelled.
+    @MainActor
+    static func openStage(of script: URL,
+                          layout: Layout,
+                          then done: @escaping @MainActor () -> Void)
+    {
+      guard
+        let stage = stage(of: script),
+        stage.standardizedFileURL != layout.sceneURL?.standardizedFileURL
+      else
+      {
+        done()
+        return
+      }
+
+      layout.replaceStage(with: stage,
+                          asking: true,
+                          then: done)
+    }
   }
 }

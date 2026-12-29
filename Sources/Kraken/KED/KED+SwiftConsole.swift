@@ -43,28 +43,30 @@ import SwiftCrossUI
 
 extension Kraken
 {
-  /// the swift console editor in the area under the viewport, a header like the timeline's over the native console text
+  /// The swift console editor in the area under the viewport, with a header like the timeline's over the native console
+  /// text.
   @MainActor
   struct SwiftConsoleView: View
   {
     @State private var console: SwiftConsole
     @State private var timeline: Timeline
     let layout: Layout
-    /// height below the header. 0 when collapsed to just the header
-    let bodyHeight: Double
-    let editorChanged: (Timeline.Editor) -> Void
+    /// The height below the header, or 0 when it is collapsed to just the header.
+    let bodyHeight: Double?
+    /// The area it shows in, for its editor button.
+    let slot: AreaSlot
 
     init(console: SwiftConsole,
          timeline: Timeline,
          layout: Layout,
-         bodyHeight: Double,
-         editorChanged: @escaping (Timeline.Editor) -> Void)
+         bodyHeight: Double?,
+         slot: AreaSlot = .bottom)
     {
       _console = State(wrappedValue: console)
       _timeline = State(wrappedValue: timeline)
       self.layout = layout
       self.bodyHeight = bodyHeight
-      self.editorChanged = editorChanged
+      self.slot = slot
     }
 
     var body: some View
@@ -73,29 +75,30 @@ extension Kraken
       {
         HStack(spacing: 6)
         {
-          EditorToggle(timeline: timeline,
-                       changed: editorChanged)
+          AreaKindButton(layout: layout, slot: slot)
           status
           Spacer()
           HStack(spacing: 1)
           {
             TransportButton(console.phase == .running ? "stop.fill" : "play.fill",
+                            name: console.phase == .running ? "Stop" : "Run",
                             active: console.phase == .running)
             {
               if console.phase == .running { console.interrupt() } else { console.runInput() }
             }
             #if os(macOS)
-              TransportButton("square.and.arrow.down") { console.saveScript() }
+              TransportButton("square.and.arrow.down", name: "Save Script") { console.saveScript() }
             #endif
-            TransportButton("trash") { console.clear() }
-            TransportButton("arrow.clockwise") { console.restart() }
+            TransportButton("trash", name: "Clear") { console.clear() }
+            TransportButton("arrow.clockwise", name: "Restart") { console.restart() }
           }
         }
         .padding(.horizontal, 6)
-        .frame(height: Double(TimelineView.headerHeight))
+        .headerRow(height: Double(TimelineView.headerHeight))
+        // The background stays put behind the row, so only the buttons fade at the edges.
         .background(Properties.region)
 
-        if bodyHeight > 0
+        if (bodyHeight ?? 1) > 0
         {
           surface
             .frame(height: bodyHeight)
@@ -103,7 +106,7 @@ extension Kraken
       }
     }
 
-    /// a dot and the swift version once the session runs, or what it is doing on the way there
+    /// A dot and the swift version once the session runs, or what it is doing on the way there.
     private var status: some View
     {
       HStack(spacing: 5)
@@ -144,16 +147,16 @@ extension Kraken
       switch console.phase
       {
         case .idle:
-          Color(white: 0.5)
+          Color(srgbWhite: 0.5)
         case .building,
              .starting:
-          Color(red: 1, green: 0.86, blue: 0.45)
+          Color(srgbRed: 1, green: 0.86, blue: 0.45)
         case .ready:
-          Color(red: 0.55, green: 0.95, blue: 0.58)
+          Color(srgbRed: 0.55, green: 0.95, blue: 0.58)
         case .running:
-          Color(red: 0.43, green: 0.82, blue: 1)
+          Color(srgbRed: 0.43, green: 0.82, blue: 1)
         case .failed:
-          Color(red: 1, green: 0.36, blue: 0.5)
+          Color(srgbRed: 1, green: 0.36, blue: 0.5)
       }
     }
 
@@ -169,8 +172,8 @@ extension Kraken
                      _ = phase
                      view.needsDisplay = true
                    },
-                   // the frame around it proposes the live height, a captured one goes stale when the area resizes
-                   size: { [bodyHeight] in ViewSize($0.width ?? 400, $0.height ?? bodyHeight) })
+                   // The frame around it proposes the live height. A captured height goes stale when the area resizes.
+                   size: { [bodyHeight] in ViewSize($0.width ?? 400, $0.height ?? bodyHeight ?? 200) })
       #else
         Text("The Swift console runs on a Mac, where Kraken can start the Swift toolchain")
           .font(Properties.font)

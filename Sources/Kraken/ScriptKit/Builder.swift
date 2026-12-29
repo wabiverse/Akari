@@ -40,15 +40,15 @@
 
 import Foundation
 
-/// a prim to build with its children and what to do once made
+/// A prim to build, with its children and what to do once it is made.
 public struct Node: CustomStringConvertible
 {
-  /// describes what the node builds, which the console prints for a node
+  /// Describes what the node builds, which the console prints for a node.
   let label: String
   let make: (Prim?) -> Prim?
   var children: [Node] = []
   var after: [(Prim) -> Void] = []
-  /// what runs once every other step is done, whatever order they were added in
+  /// What runs once every other step is done, whatever order they were added in.
   var last: [(Prim) -> Void] = []
 
   init(_ what: String,
@@ -67,7 +67,7 @@ public struct Node: CustomStringConvertible
     label
   }
 
-  /// builds this and its children
+  /// Builds this node and its children.
   @discardableResult
   func build(in parent: Prim?) -> Prim?
   {
@@ -86,7 +86,7 @@ public struct Node: CustomStringConvertible
     return prim
   }
 
-  /// runs body once built
+  /// Runs body once the node is built.
   public func then(_ body: @escaping (Prim) -> Void) -> Node
   {
     var next = self
@@ -94,7 +94,7 @@ public struct Node: CustomStringConvertible
     return next
   }
 
-  /// binds a material by name
+  /// Binds a material by name.
   public func material(_ name: String) -> Node
   {
     then
@@ -104,7 +104,7 @@ public struct Node: CustomStringConvertible
     }
   }
 
-  /// edits the mesh once built
+  /// Edits the mesh once it is built.
   public func edit(_ body: @escaping (EditMesh) -> Void) -> Node
   {
     then
@@ -114,7 +114,7 @@ public struct Node: CustomStringConvertible
     }
   }
 
-  /// subdivides the mesh as it renders, catmull clark by default, holding edges sharper than `angle` degrees hard
+  /// Subdivides the mesh as it renders, with catmull clark by default, holding edges sharper than `angle` degrees hard.
   public func subdivision(_ scheme: Subdivision = .catmullClark,
                           creasing angle: Double? = nil) -> Node
   {
@@ -154,7 +154,7 @@ public struct Node: CustomStringConvertible
   }
 }
 
-/// how a material looks
+/// How a material looks.
 public struct Look
 {
   let apply: (Material) -> Void
@@ -176,7 +176,7 @@ public struct Look
     Look { $0.dielectric(color, roughness: roughness) }
   }
 
-  /// glows color times strength
+  /// Glows with the color times the strength.
   public static func emissive(_ color: Vec3,
                               strength: Double,
                               opacity: Double = 1) -> Look
@@ -226,32 +226,38 @@ public enum SceneBuilder
 
 public extension Scene
 {
-  /// builds the nodes in order
+  /// Builds the nodes in order. With no parent, the tree goes inside the selected group, the same as `add`. The group
+  /// is found once at the start, so the nodes at the top of the tree stay side by side even though each prim that is
+  /// built becomes the selection.
   @discardableResult
   func build(in parent: Prim? = nil,
              @SceneBuilder _ content: () -> [Node]) -> [Prim]
   {
-    content().compactMap { $0.build(in: parent) }
+    let target = parent ?? addTarget
+    return content().compactMap { $0.build(in: target) }
   }
 }
 
-/// a group
+/// A group.
 public func Xform(_ name: String,
                   @SceneBuilder _ children: () -> [Node] = { [] }) -> Node
 {
   Node("Xform \"\(name)\"",
-       make: { scene.add(.empty, name, in: $0) },
+       make: { scene.add(.empty, name, in: $0, followsSelection: false) },
        children: children())
 }
 
-/// a group with no transform
+/// A group with no transform.
 public func Scope(_ name: String,
                   @SceneBuilder _ children: () -> [Node] = { [] }) -> Node
 {
-  // an empty turned into a scope
+  // An empty turned into a scope.
   Node("Scope \"\(name)\"",
        make: { parent in
-         let prim = scene.add(.empty, name, in: parent)
+         let prim = scene.add(.empty,
+                              name,
+                              in: parent,
+                              followsSelection: false)
          Connection.shared.call("retype", [
            "path": prim.path,
            "type": "Scope",
@@ -261,23 +267,24 @@ public func Scope(_ name: String,
        children: children())
 }
 
-/// any shift+a primitive
+/// Any primitive from the shift+a menu.
 public func Primitive(_ kind: Kind,
                       _ name: String,
                       at location: Vec3? = nil,
                       _ options: AddOptions = AddOptions()) -> Node
 {
-  Node("\(title(kind)) \"\(name)\"", make: { scene.add(kind, name, in: $0, at: location, options) })
+  Node("\(title(kind)) \"\(name)\"",
+       make: { scene.add(kind, name, in: $0, at: location, options, followsSelection: false) })
 }
 
-/// returns the builder name of a kind, so a uv sphere is called Sphere
+/// Returns the builder name of a kind, so a uv sphere is called Sphere.
 private func title(_ kind: Kind) -> String
 {
   let name = "\(kind)"
   return kind == .uvSphere ? "Sphere" : name.prefix(1).uppercased() + name.dropFirst()
 }
 
-/// a cylinder between two heights
+/// A cylinder between two heights.
 public func Cylinder(_ name: String,
                      radius: Double,
                      z: ClosedRange<Double>,
@@ -292,7 +299,7 @@ public func Cylinder(_ name: String,
                        vertices: vertices))
 }
 
-/// a cone between two heights
+/// A cone between two heights.
 public func Cone(_ name: String,
                  radius: Double,
                  z: ClosedRange<Double>,
@@ -341,7 +348,7 @@ public func Plane(_ name: String,
             AddOptions(size: size))
 }
 
-/// a torus with a tube this thick
+/// A torus with a tube this thick.
 public func Torus(_ name: String,
                   radius: Double,
                   thickness: Double,
@@ -367,16 +374,33 @@ private func lamp(_ kind: Kind,
     let light = scene.add(kind,
                           name,
                           in: parent,
-                          at: location)
+                          at: location,
+                          followsSelection: false)
     for (input, value) in inputs
     {
-      if let value { light["inputs:" + input] = value }
+      guard let value else { continue }
+
+      // Sizes are given in meters, and the light keeps them in the stage's own units.
+      if case let .number(meters) = value,
+         [
+           "radius",
+           "length",
+           "width",
+           "height",
+         ].contains(input)
+      {
+        light["inputs:" + input] = .number(meters / max(scene.metersPerUnit, 1e-9))
+      }
+      else
+      {
+        light["inputs:" + input] = value
+      }
     }
     return light
   })
 }
 
-/// a tube of light along x
+/// A tube of light along x.
 public func CylinderLight(_ name: String,
                           at location: Vec3? = nil,
                           radius: Double? = nil,
@@ -442,7 +466,7 @@ public func AreaLight(_ name: String,
        ])
 }
 
-/// a material from a look
+/// A material made from a look.
 public func Surface(_ name: String,
                     _ look: Look) -> Node
 {
@@ -453,7 +477,7 @@ public func Surface(_ name: String,
   })
 }
 
-/// builds inside an existing child
+/// Builds inside an existing child.
 public func Within(_ name: String,
                    @SceneBuilder _ children: () -> [Node]) -> Node
 {
@@ -466,7 +490,7 @@ public func Within(_ name: String,
        children: children())
 }
 
-/// builds inside a variant
+/// Builds inside a variant.
 public func Variant(_ set: String,
                     _ variant: String,
                     @SceneBuilder _ children: () -> [Node]) -> Node
@@ -485,7 +509,7 @@ public func Variant(_ set: String,
   })
 }
 
-/// picks a variant
+/// Picks a variant.
 public func SelectVariant(_ set: String,
                           _ variant: String) -> Node
 {

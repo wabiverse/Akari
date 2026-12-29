@@ -52,7 +52,7 @@ extension Kraken
   {
     static let shared = MessageBus()
 
-    enum Topic: String, Sendable, CaseIterable
+    enum Topic: String, CaseIterable
     {
       /// a command the user picked from a menu or ran with a key
       case command
@@ -85,17 +85,20 @@ extension Kraken
       case render
     }
 
-    enum Level: Int, Sendable, Comparable
+    enum Level: Int, Comparable
     {
-      case info, warning, error
+      case info
+      case warning
+      case error
 
-      static func < (a: Level, b: Level) -> Bool
+      static func < (a: Level,
+                     b: Level) -> Bool
       {
         a.rawValue < b.rawValue
       }
     }
 
-    struct Report: Sendable, Identifiable
+    struct Report: Identifiable
     {
       let id: Int
       let time: Date
@@ -111,7 +114,8 @@ extension Kraken
       fileprivate let id: Int
       fileprivate weak var bus: MessageBus?
 
-      fileprivate init(id: Int, bus: MessageBus)
+      fileprivate init(id: Int,
+                       bus: MessageBus)
       {
         self.id = id
         self.bus = bus
@@ -150,7 +154,9 @@ extension Kraken
     }
 
     /// posts a report on a topic. when it repeats the last report, the last one just counts up instead
-    func post(_ topic: Topic, _ text: String, level: Level = .info)
+    func post(_ topic: Topic,
+              _ text: String,
+              level: Level = .info)
     {
       guard !text.isEmpty else { return }
 
@@ -164,7 +170,11 @@ extension Kraken
         }
 
         nextID += 1
-        let report = Report(id: nextID, time: Date(), topic: topic, level: level, text: text)
+        let report = Report(id: nextID,
+                            time: Date(),
+                            topic: topic,
+                            level: level,
+                            text: text)
         kept.append(report)
 
         if kept.count > Self.capacity { kept.removeFirst(kept.count - Self.capacity) }
@@ -183,7 +193,8 @@ extension Kraken
 
     /// calls the handler for every report on the given topics, or on all topics when there are none.
     /// it stops when the returned subscription is released
-    func subscribe(_ topics: Set<Topic>? = nil, _ handler: @escaping @MainActor (Report) -> Void) -> Subscription
+    func subscribe(_ topics: Set<Topic>? = nil,
+                   _ handler: @escaping @MainActor (Report) -> Void) -> Subscription
     {
       let id = lock.withLock
       {
@@ -211,14 +222,25 @@ extension Kraken
     {
       let listening = lock.withLock { subscribers.values.filter { $0.topics?.contains(report.topic) ?? true } }
 
-      for subscriber in listening { subscriber.handler(report) }
+      for subscriber in listening
+      {
+        subscriber.handler(report)
+      }
     }
 
     /// guesses how serious a status message is, so failures show up as errors in the log and the status bar
     static func level(of status: String) -> Level
     {
       let text = status.lowercased()
-      let errors = ["couldn't", "could not", "can't", "cannot", "failed", "error", "unable"]
+      let errors = [
+        "couldn't",
+        "could not",
+        "can't",
+        "cannot",
+        "failed",
+        "error",
+        "unable",
+      ]
 
       if errors.contains(where: text.hasPrefix) || text.contains(" failed") { return .error }
       if text.hasPrefix("nothing to") || text.hasPrefix("no ") { return .warning }

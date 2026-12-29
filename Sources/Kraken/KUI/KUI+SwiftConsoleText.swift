@@ -44,10 +44,13 @@
 
   extension Kraken
   {
-    /// the history, input and hint line of the swift console, native since SwiftCrossUI has no text view with keys or a caret
+    /// The history, input and hint line of the swift console. It is native, since SwiftCrossUI has no text view with
+    /// keys or a caret.
     final class SwiftConsoleSurface: NSView, Dismantling
     {
       private let console: SwiftConsole
+      /// Every console that is open, so each area showing the console gets its output.
+      static let open = NSHashTable<SwiftConsoleSurface>.weakObjects()
       private let history = NSTextView()
       private let historyScroll = NSScrollView()
       private let input = SwiftConsoleInput()
@@ -55,24 +58,24 @@
       private let hint = NSTextField(labelWithString: "")
       private let list = SwiftCompletionList()
 
-      /// the diagnostics on screen, which wait until typing pauses
+      /// The diagnostics on screen, which wait until typing pauses.
       private var diagnostics: [SwiftLanguageServer.Diagnostic] = []
-      /// what the language server last reported, shown once typing has paused
+      /// What the language server last reported, shown once typing has paused.
       private var reported: [SwiftLanguageServer.Diagnostic] = []
       private var settling: Task<Void, Never>?
       private var lastEdit = ContinuousClock.now
-      /// how long typing has to pause before errors show, so half typed code isn't flagged
+      /// How long typing has to pause before errors show, so half typed code isn't flagged.
       private static let settle = Duration.seconds(2)
-      /// where up and down are in the history, nil while editing a fresh cell
+      /// Where up and down are in the history, or nil while editing a fresh cell.
       private var browsing: Int?
-      /// the cell that was being typed before walking into the history
+      /// The cell that was being typed before walking into the history.
       private var draft = ""
       private var asking: Task<Void, Never>?
       private var signature: (label: String, active: Range<Int>?)?
 
-      /// how far the history text sits in from the edges
+      /// How far the history text sits in from the edges.
       private static let inset = 6.0
-      /// where the input and the hint start, the same left edge as the history text
+      /// Where the input and the hint start, at the same left edge as the history text.
       private static let prompt = inset + margin
       private static let hintHeight = 18.0
       private static let lineHeight = 15.0
@@ -97,8 +100,8 @@
         history.isEditable = false
         history.textContainerInset = NSSize(width: Self.inset, height: Self.inset)
         historyScroll.documentView = history
-        // the area sizes this view through auto layout, which moves these along with it. the history stretches and
-        // the input and hint stay pinned to the bottom, the flipped low y margin being the top
+        // The area sizes this view through auto layout, which moves these along with it. The history stretches, and the
+        // input and hint stay pinned to the bottom, since the flipped low y margin is the top.
         historyScroll.autoresizingMask = [
           .width,
           .height,
@@ -135,16 +138,21 @@
         list.picked = { [weak self] in self?.accept($0) }
         addSubview(list)
 
+        Self.open.add(self)
         console.onEntry =
-        { [weak self] entry in
-          guard let self else { return }
-
-          if let entry { append(entry) } else { rebuild() }
+        { [weak console] entry in
+          for surface in Self.open.allObjects where surface.console === console
+          {
+            if let entry { surface.append(entry) } else { surface.rebuild() }
+          }
         }
         console.onDiagnostics =
-        { [weak self] in
-          self?.reported = $0
-          self?.reveal()
+        { [weak console] diagnostics in
+          for surface in Self.open.allObjects where surface.console === console
+          {
+            surface.reported = diagnostics
+            surface.reveal()
+          }
         }
         console.runInput = { [weak self] in self?.submit() }
         rebuild()
@@ -161,6 +169,13 @@
       {
         asking?.cancel()
         settling?.cancel()
+        Self.open.remove(self)
+        if let other = Self.open.allObjects.first(where: { $0.console === console })
+        {
+          console.runInput = { [weak other] in other?.submit() }
+          return
+        }
+
         console.onEntry = { _ in }
         console.onDiagnostics = { _ in }
         console.runInput = {}
@@ -197,7 +212,7 @@
 
       // MARK: layout and drawing
 
-      /// the area resizes this view by its frame alone, which never asks for a layout on its own
+      /// The area resizes this view by its frame alone, which never asks for a layout on its own.
       override func setFrameSize(_ size: NSSize)
       {
         let following = isAtBottom
@@ -216,8 +231,8 @@
         let inputHeight = lines * Self.lineHeight + 8
         let inputTop = bounds.height - Self.hintHeight - inputHeight
 
-        // the field behind the input and its divider are drawn here, so they follow the input as it grows or shrinks,
-        // and the history keeps its last line in sight above it
+        // The field behind the input and its divider are drawn here, so they follow the input as it grows or shrinks,
+        // and the history keeps its last line in sight above it.
         let moved = inputScroll.frame.minY != inputTop
         let following = moved && isAtBottom
         if moved { needsDisplay = true }
@@ -272,10 +287,10 @@
         .foregroundColor: Synthwave.text,
       ]
 
-      /// every line of the history starts here, and the prim icons hang in the margin before it
+      /// Every line of the history starts here, and the prim icons hang in the margin before it.
       private static let margin = gutter.width + (" " as NSString).size(withAttributes: base).width
 
-      /// every line and its wrapped lines start at the margin
+      /// Every line and its wrapped lines start at the margin.
       private static let paragraph: NSParagraphStyle =
       {
         let style = NSMutableParagraphStyle()
@@ -285,7 +300,7 @@
         return style
       }()
 
-      /// a line that starts with its prim icon, which fills the margin so the code lines up with the rest
+      /// A line that starts with its prim icon, which fills the margin so the code lines up with the rest.
       private static let iconLine: NSParagraphStyle =
       {
         let style = paragraph.mutableCopy() as! NSMutableParagraphStyle
@@ -293,7 +308,7 @@
         return style
       }()
 
-      /// the wordmark rows sit flush so the block letters read solid, and it never wraps
+      /// The wordmark rows sit flush so the block letters read solid, and the wordmark never wraps.
       private static let wordmark: NSParagraphStyle =
       {
         let style = NSMutableParagraphStyle()
@@ -330,7 +345,7 @@
         return visible.maxY >= history.frame.height - 24
       }
 
-      /// the attributed text of one entry, with the icon of the prim an input line makes in the margin
+      /// The attributed text of one entry, with the icon of the prim that an input line makes in the margin.
       private func text(of entry: SwiftConsole.Entry) -> NSAttributedString
       {
         let line = NSMutableAttributedString()
@@ -363,7 +378,7 @@
         return line
       }
 
-      /// a row of the wordmark with its letters lit and the grid behind them dim
+      /// A row of the wordmark, with its letters lit and the grid behind them dim.
       private func wordmark(_ row: String,
                             _ attributes: [NSAttributedString.Key: Any]) -> NSAttributedString
       {
@@ -378,7 +393,7 @@
         return text
       }
 
-      /// the light cross the wordmark draws its grid with
+      /// The light cross the wordmark draws its grid with.
       private static let grid = ("┼" as NSString).character(at: 0)
 
       private func color(of ink: SwiftConsole.Ink) -> PlatformColor
@@ -406,7 +421,7 @@
         }
       }
 
-      /// the icon of the prim a cell makes and a space, exactly as wide as the margin
+      /// The icon of the prim a cell makes, followed by a space, exactly as wide as the margin.
       private func gutter(_ icon: PrimIcon,
                           _ attributes: [NSAttributedString.Key: Any]) -> NSAttributedString
       {
@@ -422,7 +437,7 @@
         return text
       }
 
-      /// colors a printed value like $R0: Int = 5, the name dim, the type cyan and the value plain
+      /// Colors a printed value like $R0: Int = 5, with the name dim, the type cyan and the value plain.
       private func result(_ text: String,
                           _ attributes: [NSAttributedString.Key: Any]) -> NSAttributedString
       {
@@ -449,7 +464,7 @@
 
       // MARK: the input
 
-      /// runs the input as a cell
+      /// Runs the input as a cell.
       func submit()
       {
         let source = input.string
@@ -464,7 +479,7 @@
         history.scrollToEndOfDocument(nil)
       }
 
-      /// handles the editing commands the console gives a meaning, and leaves the rest to the text view
+      /// Handles the editing commands the console gives a meaning to, and leaves the rest to the text view.
       func perform(_ command: Selector) -> Bool
       {
         switch command
@@ -526,7 +541,13 @@
         }
       }
 
-      /// handles the keys that are not editing commands, and returns false for the rest
+      /// Whether code is running, for the status bar.
+      var running: Bool
+      {
+        console.phase == .running
+      }
+
+      /// Handles the keys that are not editing commands, and returns false for the rest.
       func key(_ event: NSEvent) -> Bool
       {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
@@ -550,7 +571,7 @@
         return false
       }
 
-      /// takes a closing bracket typed on an empty indented line one step back out, to line up with what it closes
+      /// Moves a closing bracket typed on an empty indented line one step back out, to line up with what it closes.
       func outdent()
       {
         let caret = input.selectedRange()
@@ -560,7 +581,7 @@
         input.insertText("", replacementRange: NSRange(location: caret.location - 2, length: 2))
       }
 
-      /// breaks the line and keeps its indent, one step deeper after an opening bracket
+      /// Breaks the line and keeps its indent, going one step deeper after an opening bracket.
       private func newline()
       {
         let line = lineBeforeCaret
@@ -582,7 +603,7 @@
         input.insertText("\n" + indent, replacementRange: caret)
       }
 
-      /// walks the history with up and down while the caret is on the first or last line
+      /// Walks the history with up and down while the caret is on the first or last line.
       private func walk(_ step: Int) -> Bool
       {
         let text = input.string as NSString
@@ -614,7 +635,7 @@
         return true
       }
 
-      /// tells whether every bracket outside strings and comments is closed, so return can run the cell
+      /// Tells whether every bracket outside strings and comments is closed, so return can run the cell.
       private func isBalanced(_ source: String) -> Bool
       {
         let text = source as NSString
@@ -647,10 +668,10 @@
         return depth <= 0
       }
 
-      /// called by the input after every edit
+      /// Called by the input after every edit.
       func changed()
       {
-        // errors step aside while typing and come back once it pauses
+        // Errors step aside while typing and come back once it pauses.
         lastEdit = .now
         diagnostics.removeAll()
         reveal()
@@ -661,7 +682,7 @@
         askForSignature()
       }
 
-      /// shows the reported diagnostics once typing has paused long enough
+      /// Shows the reported diagnostics once typing has paused long enough.
       private func reveal()
       {
         settling?.cancel()
@@ -677,7 +698,7 @@
         }
       }
 
-      /// colors the input and underlines what the language server reported
+      /// Colors the input and underlines what the language server reported.
       private func highlight()
       {
         guard let storage = input.textStorage, !input.hasMarkedText() else { return }
@@ -701,7 +722,7 @@
         showHint()
       }
 
-      /// the text range of utf16 columns on a line of the input
+      /// The text range of utf16 columns on a line of the input.
       private func range(line: Int,
                          columns: Range<Int>) -> NSRange?
       {
@@ -722,7 +743,7 @@
         return upper > lower ? NSRange(location: lower, length: upper - lower) : nil
       }
 
-      /// the line and utf16 column of the caret in the input
+      /// The line and utf16 column of the caret in the input.
       private var caret: (line: Int, column: Int)
       {
         let before = lineStartAndCount
@@ -753,7 +774,7 @@
                                                                   length: input.selectedRange().location - start))
       }
 
-      /// the identifier that ends at the caret
+      /// The identifier that ends at the caret.
       private var currentWord: String
       {
         String(lineBeforeCaret.reversed().prefix { $0.isLetter || $0.isNumber || $0 == "_" }.reversed())
@@ -761,7 +782,7 @@
 
       // MARK: the hint line
 
-      /// shows the diagnostic on the caret line, else the signature being typed, else the keys
+      /// Shows the diagnostic on the caret line, or the signature being typed.
       private func showHint()
       {
         if let diagnostic = diagnostics.first(where: { $0.line == caret.line }) ?? diagnostics.first
@@ -790,13 +811,7 @@
           return
         }
 
-        let keys = console.phase == .running
-          ? "running · esc or ⌃C stops it"
-          : "⏎ run · ⇧⏎ new line · ⇥ complete · ↑↓ history · ⌘K clear"
-        hint.attributedStringValue = NSAttributedString(string: keys, attributes: [
-          .font: Synthwave.font,
-          .foregroundColor: Synthwave.comment,
-        ])
+        hint.stringValue = ""
       }
 
       private func askForSignature()
@@ -817,7 +832,7 @@
 
       // MARK: completions
 
-      /// asks the language server what fits at the caret and opens the list
+      /// Asks the language server what fits at the caret and opens the list.
       private func complete()
       {
         let place = caret
@@ -834,7 +849,7 @@
         }
       }
 
-      /// keeps an open list up to date while typing, and opens one after a dot or a few letters
+      /// Keeps an open list up to date while typing, and opens one after a dot or a few letters.
       private func refreshList()
       {
         let before = lineBeforeCaret
@@ -884,7 +899,7 @@
         list.isHidden = true
       }
 
-      /// sets the list just above the caret
+      /// Places the list just above the caret.
       private func placeList()
       {
         guard !list.isHidden,
@@ -903,7 +918,7 @@
                             height: min(size.height, point.y - 8))
       }
 
-      /// puts a completion in place of the word at the caret and selects its first placeholder
+      /// Puts a completion in place of the word at the caret and selects its first placeholder.
       private func accept(_ completion: SwiftLanguageServer.Completion?)
       {
         guard let completion else { return }
@@ -930,7 +945,7 @@
         }
       }
 
-      /// turns a snippet like f(${1:Int}) into plain text and the range of its first placeholder
+      /// Turns a snippet like f(${1:Int}) into plain text and the range of its first placeholder.
       static func expand(_ snippet: String) -> (String, NSRange?)
       {
         let pattern = try? NSRegularExpression(pattern: #"\$\{(\d+):([^}]*)\}|\$(\d+)"#)
@@ -954,12 +969,12 @@
       }
     }
 
-    /// the text view the console types into, which hands the keys the console uses to its surface
+    /// The text view the console types into, which hands the keys the console uses to its surface.
     final class SwiftConsoleInput: NSTextView
     {
       weak var surface: SwiftConsoleSurface?
 
-      /// the number of lines the text lays out to, wrapped lines included
+      /// The number of lines the text lays out to, including wrapped lines.
       var lineCount: Double
       {
         guard let manager = layoutManager,
@@ -998,17 +1013,42 @@
       }
     }
 
-    /// the completion list over the input, with a badge for each kind and the icon of a prim word
-    final class SwiftCompletionList: NSView
+    /// The completion list over the input, with a badge for each kind and the icon of a prim word.
+    final class SwiftCompletionList: NSView, DrawsWords
     {
       private var items: [SwiftLanguageServer.Completion] = []
       private var index = 0
       private var top = 0
       var picked: (SwiftLanguageServer.Completion) -> Void = { _ in }
 
+      /// How many rows show at once, and how wide they are.
+      private var rows = 8
+      private var width = 460.0
+
       private static let rowHeight = 20.0
-      private static let rows = 8
-      private static let width = 460.0
+
+      /// The completions in sight, which is how a script finds them.
+      var words: [(text: String, frame: CGRect)]
+      {
+        items.dropFirst(top).prefix(rows).enumerated().map
+        { row, item in
+          (item.label, CGRect(x: 3,
+                              y: 3 + Double(row) * Self.rowHeight,
+                              width: bounds.width - 6,
+                              height: Self.rowHeight))
+        }
+      }
+
+      /// Keeps the list within the room there is, down to a single row.
+      func fit(width: Double,
+               height: Double)
+      {
+        // the summary of the selected row takes a row of its own
+        let fitting = Int((height - 6) / Self.rowHeight) - 1
+        self.width = min(max(width, 120), 460)
+        rows = min(max(fitting, 1), 8)
+        scrollToIndex()
+      }
 
       override var isFlipped: Bool
       {
@@ -1022,9 +1062,9 @@
 
       override var fittingSize: NSSize
       {
-        let shown = min(items.count, Self.rows)
+        let shown = min(items.count, rows)
         let summary = selected.map { $0.summary.isEmpty ? 0 : Self.rowHeight } ?? 0
-        return NSSize(width: Self.width,
+        return NSSize(width: width,
                       height: Double(shown) * Self.rowHeight + summary + 6)
       }
 
@@ -1050,7 +1090,7 @@
       private func scrollToIndex()
       {
         if index < top { top = index }
-        if index >= top + Self.rows { top = index - Self.rows + 1 }
+        if index >= top + rows { top = index - rows + 1 }
       }
 
       override func mouseDown(with event: NSEvent)
@@ -1074,7 +1114,7 @@
         shape.lineWidth = 1
         shape.stroke()
 
-        let shown = min(items.count - top, Self.rows)
+        let shown = min(items.count - top, rows)
         for row in 0 ..< max(shown, 0)
         {
           let item = items[top + row]
@@ -1127,7 +1167,7 @@
         }
       }
 
-      /// a prim icon for words that make prims, else a letter for the kind of completion
+      /// A prim icon for words that make prims, or else a letter for the kind of completion.
       private func drawBadge(_ item: SwiftLanguageServer.Completion,
                              in rect: NSRect)
       {
@@ -1153,7 +1193,7 @@
         text.draw(at: NSPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2))
       }
 
-      /// the letter and color for an lsp completion kind
+      /// The letter and color for an lsp completion kind.
       private static func badge(_ kind: Int) -> (String, PlatformColor)
       {
         switch kind

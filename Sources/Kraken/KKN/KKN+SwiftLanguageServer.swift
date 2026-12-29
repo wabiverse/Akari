@@ -42,24 +42,23 @@ import Foundation
 
 extension Kraken
 {
-  /// talks to sourcekit-lsp for the swift console, which gives completions, signatures and diagnostics as you type
-  ///
-  /// the server sees one main.swift made of every cell that ran so far followed by the input. it compiles
-  /// against the same kraken module the console imports, so names from earlier cells resolve
+  /// Talks to sourcekit-lsp for the swift console, which gives completions, signatures and diagnostics as you type. The
+  /// server sees one main.swift made of every cell that has run so far, followed by the input. It compiles against the
+  /// same kraken module that the console imports, so names from earlier cells resolve.
   @MainActor
   final class SwiftLanguageServer
   {
     struct Completion
     {
       var label: String
-      /// the type of the value, or what a call returns
+      /// The type of the value, or what a call returns.
       var detail: String
-      /// the first line of its documentation
+      /// The first line of its documentation.
       var summary: String
       var insertText: String
-      /// the utf16 columns the completion replaces on the line that was asked about
+      /// The utf16 columns that the completion replaces on the line that was asked about.
       var replaces: Range<Int>?
-      /// the lsp completion kind, where 3 is a function, 6 a variable and 22 a struct
+      /// The lsp completion kind, where 3 is a function, 6 is a variable and 22 is a struct.
       var kind: Int
     }
 
@@ -71,10 +70,10 @@ extension Kraken
       var isError: Bool
     }
 
-    /// called with the diagnostics of each version of the document
+    /// Called with the diagnostics of each version of the document.
     var onDiagnostics: ([Diagnostic]) -> Void = { _ in }
 
-    #if !os(iOS)
+    #if !os(iOS) && !os(visionOS)
       private var child: ScriptHost.Child?
     #endif
     private var next = 0
@@ -84,48 +83,73 @@ extension Kraken
     private var opened = false
     private var waiting: (() -> Void)?
     private var file: URL?
-    /// the document as the server last saw it
-    private var text = ""
-    /// what the server started with, kept to start it again when it dies
-    private var module: URL?
+    /// The document as the server last saw it.
+    private(set) var text = ""
+    /// What the server started with, kept to start it again when it dies.
+    private var flags: [String]?
     private var toolchain: ScriptHost.Toolchain?
-    /// how many times it has been started again since it last stayed up, so a server that dies at once gives up
+    /// The folder under the caches that the server works in.
+    private var name = "Console"
+    /// Whether it completes the first argument of a call, which brings the server down in code that imports the module.
+    private var completesFirstArguments = false
+    /// How many times it has been restarted since it last stayed up, so a server that dies immediately gives up.
     private var restarts = 0
 
     var isRunning: Bool
     {
-      #if os(iOS)
+      #if os(iOS) || os(visionOS)
         false
       #else
         child?.process.isRunning == true
       #endif
     }
 
-    /// starts the server in a folder of its own, with a compile command that imports the module
+    /// Starts the server in a folder of its own, with a compile command that imports the module the way scripts get it.
+    /// Every editor that keeps a server names its own folder, so their documents never meet.
     func start(module: URL,
-               toolchain: ScriptHost.Toolchain)
+               toolchain: ScriptHost.Toolchain,
+               folder name: String = "Console")
     {
-      #if !os(iOS)
+      start(flags: ScriptHost.implicitImport + [
+        "-I",
+        module.path,
+      ],
+      toolchain: toolchain,
+      folder: name)
+    }
+
+    /// Starts the server for code that is whole on its own and compiles without the module.
+    func startAlone(toolchain: ScriptHost.Toolchain,
+                    folder name: String)
+    {
+      completesFirstArguments = true
+      start(flags: ["-parse-as-library"],
+            toolchain: toolchain,
+            folder: name)
+    }
+
+    private func start(flags: [String],
+                       toolchain: ScriptHost.Toolchain,
+                       folder name: String)
+    {
+      #if !os(iOS) && !os(visionOS)
         guard child == nil, let command = ScriptHost.command("sourcekit-lsp") else { return }
 
-        self.module = module
+        self.flags = flags
         self.toolchain = toolchain
+        self.name = name
 
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        let folder = caches.appendingPathComponent("Kraken/Console", isDirectory: true)
+        let folder = caches.appendingPathComponent("Kraken/\(name)", isDirectory: true)
         let main = folder.appendingPathComponent("main.swift")
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try? Data("import Kraken\n".utf8).write(to: main)
+        try? Data().write(to: main)
 
         let sdk = toolchain.sdkPath.isEmpty ? [] : [
           "-sdk",
           toolchain.sdkPath,
         ]
-        let arguments = ["swiftc"] + sdk + [
-          "-I",
-          module.path,
-          main.path,
-        ]
+        let arguments = ["swiftc"] + sdk + flags + [main.path]
         let commands: [[String: Any]] = [[
           "directory": folder.path,
           "file": main.path,
@@ -143,7 +167,7 @@ extension Kraken
                                         command.arguments,
                                         directory: folder,
                                         output: { [weak self] chunk in
-                                          // the main queue keeps the messages in the order they came
+                                          // The main queue keeps the messages in the order they came.
                                           for message in frames.add(chunk)
                                           {
                                             DispatchQueue.main.async { MainActor.assumeIsolated { self?.receive(message) } }
@@ -156,7 +180,7 @@ extension Kraken
         }
         catch
         {
-          Console.warn("the swift console runs without completions, sourcekit-lsp didn't start: \(error)")
+          Console.warn("Swift is edited without completions, sourcekit-lsp didn't start: \(error)")
           return
         }
 
@@ -189,15 +213,15 @@ extension Kraken
 
     func stop()
     {
-      module = nil
-      #if !os(iOS)
+      flags = nil
+      #if !os(iOS) && !os(visionOS)
         child?.process.terminate()
         child = nil
       #endif
       settle()
     }
 
-    /// answers every question still waiting with nothing, so no completion or signature waits on a gone server
+    /// Answers every question still waiting with nothing, so no completion or signature waits on a server that is gone.
     private func settle()
     {
       let waiting = replies.values
@@ -211,28 +235,29 @@ extension Kraken
       }
     }
 
-    /// starts the server again with the document it had, unless it was stopped or keeps dying
+    /// Starts the server again with the document it had, unless it was stopped or keeps dying.
     private func died()
     {
-      #if !os(iOS)
+      #if !os(iOS) && !os(visionOS)
         guard child?.process.isRunning == false else { return }
 
         child = nil
       #endif
       settle()
-      guard let module, let toolchain, restarts < 3
+      guard let flags, let toolchain, restarts < 3
       else
       {
-        if module != nil { Console.warn("sourcekit-lsp keeps stopping, the swift console goes on without completions") }
+        if flags != nil { Console.warn("sourcekit-lsp keeps stopping, Swift is edited without completions from here") }
         return
       }
 
       restarts += 1
       let document = text
-      start(module: module,
-            toolchain: toolchain)
+      start(flags: flags,
+            toolchain: toolchain,
+            folder: name)
       update(document)
-      // a server that stays up a while has earned its restarts back
+      // A server that stays up for a while has earned its restarts back.
       Task
       { [weak self] in
         try? await Task.sleep(for: .seconds(30))
@@ -240,7 +265,7 @@ extension Kraken
       }
     }
 
-    /// hands the server the whole document, and it answers with diagnostics a moment later
+    /// Hands the server the whole document, and it answers with diagnostics a moment later.
     func update(_ text: String)
     {
       self.text = text
@@ -274,15 +299,16 @@ extension Kraken
       }
     }
 
-    /// asks what could be typed at a place in the document
+    /// Asks what could be typed at a place in the document.
     func completions(line: Int,
                      column: Int) async -> [Completion]
     {
       guard let file,
             opened,
-            !Self.inFirstArgument(text,
-                                  line: line,
-                                  column: column) else { return [] }
+            completesFirstArguments
+            || !Self.inFirstArgument(text,
+                                     line: line,
+                                     column: column) else { return [] }
 
       return await withCheckedContinuation
       { done in
@@ -297,7 +323,7 @@ extension Kraken
           let list = (result as? [String: Any])?["items"] ?? result
           let items = (list as? [[String: Any]]) ?? []
 
-          // the server ranks by sortText rather than by order, which puts what fits the expected type first
+          // The server ranks by sortText rather than by order, which puts what fits the expected type first.
           let rank: ([String: Any]) -> String = { $0["sortText"] as? String ?? $0["label"] as? String ?? "" }
           let ranked = items.enumerated().sorted
           { a, b in
@@ -309,7 +335,7 @@ extension Kraken
       }
     }
 
-    /// asks for the signature of the call around a place and the argument being typed, or nil outside a call
+    /// Asks for the signature of the call around a place and the argument being typed, or returns nil outside a call.
     func signature(line: Int,
                    column: Int) async -> (label: String, active: Range<Int>?)?
     {
@@ -346,10 +372,9 @@ extension Kraken
       }
     }
 
-    /// tells whether a place is in the first argument of a call, before its first comma
-    ///
-    /// sourcekit-lsp 6.4 traps on a completion there, right after f( or partway into its first label, and that takes
-    /// the server down. the signature hint still shows the labels there
+    /// Tells whether a place is in the first argument of a call, before its first comma. Version 6.4 of sourcekit-lsp
+    /// traps on a completion there, right after f( or partway into its first label, and that takes the server down. The
+    /// signature hint still shows the labels there.
     static func inFirstArgument(_ text: String,
                                 line: Int,
                                 column: Int) -> Bool
@@ -364,7 +389,7 @@ extension Kraken
       }
       offset = min(offset + column, units.count)
 
-      // walks back to the bracket the place sits in, skipping whole bracketed pairs on the way
+      // Walks back to the bracket that the place sits in, skipping whole bracketed pairs on the way.
       var depth = 0
       var k = offset - 1
       while k >= 0, offset - k < 4000
@@ -420,7 +445,7 @@ extension Kraken
 
       if let method = message["method"] as? String
       {
-        // the server asks its client things too, and an empty answer keeps it from waiting
+        // The server asks its client questions too, and an empty answer keeps it from waiting.
         if let id = message["id"]
         {
           send([
@@ -484,7 +509,7 @@ extension Kraken
 
     private func send(_ message: [String: Any])
     {
-      #if !os(iOS)
+      #if !os(iOS) && !os(visionOS)
         guard let child, let body = try? JSONSerialization.data(withJSONObject: message) else { return }
 
         var frame = Data("Content-Length: \(body.count)\r\n\r\n".utf8)
@@ -493,7 +518,7 @@ extension Kraken
       #endif
     }
 
-    /// cuts the server output into messages, each a content length header followed by a json body
+    /// Cuts the server output into messages, each a content length header followed by a json body.
     private final class Frames: @unchecked Sendable
     {
       private var buffer = Data()

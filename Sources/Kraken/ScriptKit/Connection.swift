@@ -40,7 +40,7 @@
 
 @_exported import Foundation
 
-/// what a failed call says
+/// What a failed call says.
 public struct KrakenError: Error, CustomStringConvertible
 {
   public var operation: String
@@ -52,34 +52,53 @@ public struct KrakenError: Error, CustomStringConvertible
   }
 }
 
-/// the running kraken
+/// The running Kraken.
 public enum Kraken
 {
-  /// the scripts own args
+  /// The script's own arguments.
   public static var arguments: [String]
   {
     Array(CommandLine.arguments.dropFirst())
   }
 
-  /// this script file
+  /// This script file. It is empty in the console, which runs no script file.
   public static var scriptPath: String
   {
-    ProcessInfo.processInfo.environment["KRAKEN_SCRIPT"] ?? CommandLine.arguments[0]
+    let environment = ProcessInfo.processInfo.environment
+    if let script = environment["KRAKEN_SCRIPT"] { return script }
+    return environment["KRAKEN_INTERACTIVE"] == "1" ? "" : CommandLine.arguments[0]
   }
 
-  /// kraken version
+  /// The Kraken version.
   public static var version: String
   {
-    (Connection.shared.call("hello") as? [String: Any])?["version"] as? String ?? ""
+    hello("version")
   }
 
-  /// shows text in the status bar
+  /// The folder of the asset library that ships with this Kraken.
+  public static var assetLibrary: String
+  {
+    hello("library")
+  }
+
+  /// The program file of this Kraken, which starts another one for a final render.
+  static var executable: String
+  {
+    hello("executable")
+  }
+
+  private static func hello(_ key: String) -> String
+  {
+    (Connection.shared.call("hello") as? [String: Any])?[key] as? String ?? ""
+  }
+
+  /// Shows text in the status bar.
   public static func status(_ text: String)
   {
     Connection.shared.call("status", ["text": text])
   }
 
-  /// ctrl z and ctrl shift z
+  /// Undoes the last edit, like ctrl z. Redo is like ctrl shift z.
   public static func undo()
   {
     Connection.shared.call("undo")
@@ -90,14 +109,14 @@ public enum Kraken
     Connection.shared.call("redo")
   }
 
-  /// seconds to wait after each edit to watch it build
+  /// The number of seconds to wait after each edit, to watch it build.
   public static var pace: Double
   {
     get { Connection.shared.pace }
     set { Connection.shared.pace = max(newValue, 0) }
   }
 
-  /// sends a raw request
+  /// Sends a raw request.
   @discardableResult
   public static func call(_ operation: String,
                           _ arguments: [String: Any] = [:]) throws -> Any
@@ -106,7 +125,7 @@ public enum Kraken
   }
 }
 
-/// talks to kraken over its socket
+/// Talks to Kraken over its socket.
 final class Connection
 {
   nonisolated(unsafe) static let shared = Connection()
@@ -115,7 +134,7 @@ final class Connection
   private var pending = Data()
   private var next = 0
   var pace = Double(ProcessInfo.processInfo.environment["KRAKEN_PACE"] ?? "") ?? 0
-  /// reads that never wait
+  /// The reads that never wait.
   private static let reads: Set = [
     "hello",
     "prims",
@@ -123,17 +142,28 @@ final class Connection
     "attr.get",
     "materials",
     "variants",
+    "animation",
     "mesh",
+    "mesh.data",
     "cursor",
     "stage",
     "stats",
     "passes",
+    "game.state",
+    "game.frame",
+    "game.entity",
   ]
-  /// tells whether this runs in the swift console, which keeps going after a failed call
+  /// Tells whether this runs in the swift console, which keeps going after a failed call.
   private static let interactive = ProcessInfo.processInfo.environment["KRAKEN_INTERACTIVE"] == "1"
 
   private init()
   {
+    // Kraken reads the output through a pipe, and a long script should show each line as it prints it.
+    setvbuf(stdout,
+            nil,
+            _IOLBF,
+            0)
+
     guard let path = ProcessInfo.processInfo.environment["KRAKEN_SOCKET"]
     else
     {
@@ -168,7 +198,7 @@ final class Connection
     if ProcessInfo.processInfo.environment["KRAKEN_FOLLOW"] == "1" { _ = try? request("follow", ["on": true]) }
   }
 
-  /// ends a script. in the console it traps instead, so lldb stops the cell and the session goes on
+  /// Ends a script. In the console it traps instead, so lldb stops the cell and the session goes on.
   static func die(_ message: String) -> Never
   {
     if interactive { fatalError(message) }
@@ -176,7 +206,7 @@ final class Connection
     exit(1)
   }
 
-  /// ends a script, while the console only reports the message and goes on
+  /// Ends a script, while the console only reports the message and goes on.
   private static func fail(_ message: String)
   {
     if interactive { report(message) } else { die(message) }
@@ -185,15 +215,15 @@ final class Connection
   private static func report(_ message: String)
   {
     let env = ProcessInfo.processInfo.environment
-    // NO_COLOR always wins, otherwise a terminal or the console asking for color gets it
+    // NO_COLOR always wins. Otherwise, a terminal or the console asking for color gets it.
     let asked = env["AKARI_COLOR"] == "1"
     let terminal = isatty(STDERR_FILENO) != 0
     let colors = env["NO_COLOR"] == nil && (asked || terminal)
     let label = colors ? "\u{1B}[1;35mkraken\u{1B}[0m \u{1B}[1;31merror:\u{1B}[0m" : "[kraken] error:"
-    FileHandle.standardError.write(Data("\(label) \(message)\n".utf8))
+    try? FileHandle.standardError.write(contentsOf: Data("\(label) \(message)\n".utf8))
   }
 
-  /// sends a request that ends the script if it fails. in the console it returns null instead
+  /// Sends a request that ends the script if it fails. In the console it returns null instead.
   @discardableResult
   func call(_ operation: String,
             _ arguments: [String: Any] = [:]) -> Any
@@ -239,9 +269,11 @@ final class Connection
     }
 
     var chunk = [UInt8](repeating: 0, count: 65536)
+    // Only the bytes that just arrived are searched, so a large reply is read in one pass.
+    var searched = 0
     while true
     {
-      if let newline = pending.firstIndex(of: 0x0A)
+      if let newline = pending.dropFirst(searched).firstIndex(of: 0x0A)
       {
         let line = pending[pending.startIndex ..< newline]
         pending = Data(pending[pending.index(after: newline)...])
@@ -261,6 +293,7 @@ final class Connection
 
       let count = read(socket, &chunk, chunk.count)
       if count <= 0 { throw KrakenError(operation: operation, message: "Kraken hung up") }
+      searched = pending.count
       pending.append(chunk, count: count)
     }
   }

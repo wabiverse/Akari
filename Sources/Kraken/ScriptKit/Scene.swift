@@ -40,7 +40,7 @@
 
 import Foundation
 
-/// what shift a adds
+/// The kinds of prim that shift a adds.
 public enum Kind: String, CaseIterable, Sendable
 {
   case plane
@@ -57,10 +57,22 @@ public enum Kind: String, CaseIterable, Sendable
   case spotLight = "spot"
   case areaLight = "area"
   case cylinderLight = "tube"
+  case domeLight = "dome"
   case camera, empty
+  /// A single bone, and a person in a t pose that is rigged and ready to pose.
+  case armature
+  case human
 }
 
-/// add options in meters
+/// What a title over the camera's frame shows.
+public enum TitleKind: String, CaseIterable, Sendable
+{
+  case text
+  case image
+  case color
+}
+
+/// Add options, in meters.
 public struct AddOptions: Sendable
 {
   public var radius: Double?
@@ -124,7 +136,7 @@ public struct AddOptions: Sendable
   }
 }
 
-/// numpad views, orthographic switches between perspective and orthographic like numpad 5
+/// The numpad views. `orthographic` switches between perspective and orthographic, like numpad 5.
 public enum View: String, Sendable
 {
   case front
@@ -147,7 +159,7 @@ public enum Shading: String, Sendable
   case rendered
 }
 
-/// render features the view turns on and off
+/// Render features the view turns on and off.
 public enum Feature: String, CaseIterable, Sendable
 {
   case imageBasedLighting = "ibl"
@@ -159,7 +171,7 @@ public enum Feature: String, CaseIterable, Sendable
   case dynamicResolution = "dynamic", motionBlur = "motionblur"
 }
 
-/// the fps counter
+/// The fps counter.
 public struct Stats: Sendable
 {
   public var fps: Double
@@ -167,14 +179,14 @@ public struct Stats: Sendable
   public var gpuMilliseconds: Double
 }
 
-/// a pass and the gpu time it took per frame
+/// A pass and the gpu time it took per frame.
 public struct PassTime: Sendable
 {
   public var name: String
   public var milliseconds: Double
 }
 
-/// the open scene
+/// The open scene.
 public var scene: Scene
 {
   Scene.current
@@ -186,7 +198,7 @@ public final class Scene
 
   private init() {}
 
-  /// file new
+  /// Makes a new file, like File > New.
   @discardableResult
   public static func new(up: Axis = .z,
                          keepStarter: Bool = false) -> Scene
@@ -198,7 +210,7 @@ public final class Scene
     return current
   }
 
-  /// file open
+  /// Opens a file, like File > Open.
   @discardableResult
   public static func open(_ path: String) -> Scene
   {
@@ -210,13 +222,38 @@ public final class Scene
   {
     let expanded = (path as NSString).expandingTildeInPath
     if expanded.hasPrefix("/") { return expanded }
-    return URL(fileURLWithPath: Kraken.scriptPath).deletingLastPathComponent().appendingPathComponent(expanded).path
+
+    // A script file reads and writes beside itself. The console has no script file, so its paths start from the open
+    // scene's folder, or from the Documents folder while the scene is untitled.
+    let folder = if let script = ProcessInfo.processInfo.environment["KRAKEN_SCRIPT"]
+    {
+      URL(fileURLWithPath: script).deletingLastPathComponent()
+    }
+    else if let file = current.file
+    {
+      URL(fileURLWithPath: file).deletingLastPathComponent()
+    }
+    else
+    {
+      FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+        ?? FileManager.default.homeDirectoryForCurrentUser
+    }
+
+    return folder.appendingPathComponent(expanded).standardizedFileURL.path
   }
 
-  /// file save
+  /// Saves the file, like File > Save.
   public func save(to path: String? = nil)
   {
     Connection.shared.call("save", path.map { ["path": Scene.resolve($0)] } ?? [:])
+  }
+
+  /// Reads the scene's files again after another program changed them, like the refresh button in the top bar. A file
+  /// with unsaved edits is left alone, and the count of those is returned.
+  @discardableResult
+  public func reload() -> Int
+  {
+    (Connection.shared.call("reload") as? [String: Any])?["kept"] as? Int ?? 0
   }
 
   private var info: [String: Any]
@@ -224,7 +261,7 @@ public final class Scene
     Connection.shared.call("stage") as? [String: Any] ?? [:]
   }
 
-  /// the file or nil
+  /// The file, or nil.
   public var file: String?
   {
     let path = info["path"] as? String ?? ""
@@ -237,40 +274,64 @@ public final class Scene
     set { Connection.shared.call("stage", ["upAxis": newValue.rawValue.uppercased()]) }
   }
 
-  /// what references get
+  /// How many meters one stage unit is, which is the stage's metersPerUnit. Setting it can be undone, and it is saved
+  /// with the scene.
+  public var metersPerUnit: Double
+  {
+    get { info["metersPerUnit"] as? Double ?? 1 }
+    set { Connection.shared.call("stage", ["metersPerUnit": newValue]) }
+  }
+
+  /// How many kilograms one unit of mass on the stage is, which is the stage's kilogramsPerUnit. Setting it can be
+  /// undone, and it is saved with the scene.
+  public var kilogramsPerUnit: Double
+  {
+    get { info["kilogramsPerUnit"] as? Double ?? 1 }
+    set { Connection.shared.call("stage", ["kilogramsPerUnit": newValue]) }
+  }
+
+  /// How many time codes go by in a second, which sets how fast every key on the stage plays. Set it before keying, as
+  /// the keys stay on their time codes. Setting it can be undone, and it is saved with the scene.
+  public var timeCodesPerSecond: Double
+  {
+    get { info["timeCodesPerSecond"] as? Double ?? 24 }
+    set { Connection.shared.call("stage", ["timeCodesPerSecond": newValue]) }
+  }
+
+  /// The default prim, which is what references get.
   public var defaultPrim: Prim?
   {
     get { (info["defaultPrim"] as? String).flatMap { $0.isEmpty ? nil : self[$0] } }
     set { Connection.shared.call("stage", ["defaultPrim": newValue?.path ?? "/"]) }
   }
 
-  /// the file doc
+  /// The file's documentation.
   public var documentation: String = ""
   {
     didSet { Connection.shared.call("stage", ["doc": documentation]) }
   }
 
-  /// the view follows what gets built
+  /// Whether the view follows what gets built.
   public var follow: Bool = false
   {
     didSet { Connection.shared.call("follow", ["on": follow]) }
   }
 
-  /// the 3d cursor
+  /// The 3D cursor.
   public var cursor: Vec3
   {
     get { (["v": Connection.shared.call("cursor")] as [String: Any]).vector("v") }
     set { Connection.shared.call("cursor", ["location": json(newValue)]) }
   }
 
-  /// the prim at a path
+  /// The prim at a path.
   public subscript(_ path: String) -> Prim?
   {
     guard let info = (try? Kraken.call("get", ["path": path])) as? [String: Any] else { return nil }
     return Prim.make(path: path, type: info["type"] as? String ?? "")
   }
 
-  /// every prim
+  /// Every prim.
   public var prims: [Prim]
   {
     (Connection.shared.call("prims") as? [[String: Any]] ?? []).map
@@ -284,23 +345,27 @@ public final class Scene
     (Connection.shared.call("materials") as? [String] ?? []).map { Material(path: $0, type: "Material") }
   }
 
-  /// a material by name
+  /// A material, found by name.
   public func material(named name: String) -> Material?
   {
     materials.first { $0.name == name }
   }
 
-  /// shift a
+  /// Adds a primitive, like the shift a menu. With no parent, it goes inside the selected group as shift a does, unless
+  /// `followsSelection` is false, and then it goes under the default prim. It lands on the 3D cursor unless a location
+  /// is given.
   @discardableResult
   public func add(_ kind: Kind,
                   _ name: String? = nil,
                   in parent: Prim? = nil,
                   at location: Vec3? = nil,
-                  _ options: AddOptions = AddOptions()) -> Prim
+                  _ options: AddOptions = AddOptions(),
+                  followsSelection: Bool = true) -> Prim
   {
     var args: [String: Any] = [
       "kind": kind.rawValue,
       "options": options.json,
+      "followsSelection": followsSelection,
     ]
     if let name { args["name"] = name }
     if let parent { args["parent"] = parent.path }
@@ -309,7 +374,32 @@ public final class Scene
     return Prim.make(path: made["path"] as? String ?? "", type: made["type"] as? String ?? "")
   }
 
-  /// a cylinder between two heights
+  /// Lays words, a picture or a flat color over the camera's finished frame, in the viewport and in renders. Its look and
+  /// place are the prim's akari:title attributes, which can be keyed.
+  @discardableResult
+  public func addTitle(_ kind: TitleKind,
+                       _ name: String? = nil,
+                       text: String? = nil,
+                       image: String? = nil) -> Prim
+  {
+    var args: [String: Any] = ["kind": kind.rawValue]
+    if let name { args["name"] = name }
+    if let text { args["text"] = text }
+    if let image { args["image"] = image }
+    let path = Connection.shared.call("title.add", args) as? String ?? ""
+    return Prim.make(path: path, type: "Scope")
+  }
+
+  /// The group that `add` puts a prim in when no parent is given, the same group that Add > in the viewport uses. It is
+  /// the selected prim when that is the only one selected and it is an xform, a scope or a prim without a type, and
+  /// nil otherwise.
+  public var addTarget: Prim?
+  {
+    let path = Connection.shared.call("addtarget") as? String ?? ""
+    return path.isEmpty ? nil : self[path]
+  }
+
+  /// A cylinder between two heights.
   @discardableResult
   public func cylinder(_ name: String,
                        radius: Double,
@@ -327,7 +417,7 @@ public final class Scene
                    vertices: vertices)) as! Mesh
   }
 
-  /// a new material
+  /// A new material.
   @discardableResult
   public func material(_ name: String,
                        in scope: Prim? = nil) -> Material
@@ -337,16 +427,31 @@ public final class Scene
     return Material(path: Connection.shared.call("material.new", args) as? String ?? "", type: "Material")
   }
 
-  /// x
+  /// Removes prims, like pressing x.
   public func remove(_ prims: Prim...)
   {
     Connection.shared.call("remove", ["paths": prims.map(\.path)])
   }
 
-  /// selects prims
+  /// Selects prims.
   public func select(_ prims: Prim...)
   {
     Connection.shared.call("select", ["paths": prims.map(\.path)])
+  }
+
+  /// Selects prims and every prim under them, and returns the paths that are now selected.
+  @discardableResult
+  public func selectHierarchy(_ prims: Prim...) -> [String]
+  {
+    Connection.shared.call("select.hierarchy", ["paths": prims.map(\.path)]) as? [String] ?? []
+  }
+
+  /// Joins meshes into the last one given, which keeps its name and transform, and returns it.
+  @discardableResult
+  public func join(_ prims: Prim...) -> Prim?
+  {
+    Connection.shared.call("join", ["paths": prims.map(\.path)])
+    return prims.last.flatMap { scene[$0.path] }
   }
 
   public func view(_ view: View)
@@ -354,15 +459,20 @@ public final class Scene
     Connection.shared.call("view", ["view": view.rawValue])
   }
 
-  /// where the view camera is and where it looks
+  /// Where the view camera is and where it looks.
   public struct ViewCamera
   {
     public var eye: Vec3
     public var forward: Vec3
     public var focus: Vec3
+    /// The stage camera the viewport looks through, or nil in the viewport's own view.
+    public var through: String?
   }
 
-  /// aims the view camera
+  /// Aims the view camera. While the viewport looks through a stage camera, a focus alone moves that camera by the same
+  /// amount, keeping its rotation, and its focus is where it stands. The move is for the view only: the stage keeps the
+  /// camera where it is, and the move goes away when you leave the camera. A distance, pitch or yaw aims the viewport's
+  /// own view.
   @discardableResult
   public func camera(focus: Vec3? = nil,
                      distance: Double? = nil,
@@ -375,24 +485,26 @@ public final class Scene
     if let pitch { args["pitch"] = pitch }
     if let yaw { args["yaw"] = yaw }
     let placed = Connection.shared.call("camera", args) as? [String: Any] ?? [:]
+    let through = placed["through"] as? String ?? ""
     return ViewCamera(eye: placed.vector("eye"),
                       forward: placed.vector("forward"),
-                      focus: placed.vector("focus"))
+                      focus: placed.vector("focus"),
+                      through: through.isEmpty ? nil : through)
   }
 
-  /// the view sun from 1 at noon down to minus 1 at night
+  /// Sets the view's sun, from 1 at noon down to minus 1 at night.
   public func sun(height: Double)
   {
     Connection.shared.call("sun", ["height": height])
   }
 
-  /// shows or hides the sky behind the scene
+  /// Shows or hides the sky behind the scene.
   public func sky(_ on: Bool)
   {
     Connection.shared.call("sky", ["on": on])
   }
 
-  /// turns a view render feature on or off
+  /// Turns a view render feature on or off.
   public func feature(_ feature: Feature,
                       _ on: Bool = true)
   {
@@ -402,7 +514,7 @@ public final class Scene
     ])
   }
 
-  /// viewport fps and frame time
+  /// The viewport's fps and frame time.
   public var stats: Stats
   {
     let stats = Connection.shared.call("stats") as? [String: Any] ?? [:]
@@ -411,7 +523,8 @@ public final class Scene
                  gpuMilliseconds: stats["gpu"] as? Double ?? 0)
   }
 
-  /// returns the gpu time of each pass over the last second, longest first. the first read turns timing on and waits for frames
+  /// Returns the gpu time of each pass over the last second, longest first. The first read turns timing on and waits
+  /// for frames.
   public var passTimes: [PassTime]
   {
     for attempt in 0 ..< 4
@@ -430,13 +543,13 @@ public final class Scene
     return []
   }
 
-  /// turns pass timing off now instead of waiting for it to time out
+  /// Turns pass timing off now, instead of waiting for it to time out.
   public func stopPassTiming()
   {
     Connection.shared.call("passes", ["enabled": false])
   }
 
-  /// builds things only the viewport shows that never get saved
+  /// Builds things that only the viewport shows and that never get saved.
   public func session(_ body: () -> Void)
   {
     Connection.shared.call("session", ["on": true])
@@ -444,7 +557,7 @@ public final class Scene
     Connection.shared.call("session", ["on": false])
   }
 
-  /// view depth of field on a prim or a distance
+  /// Sets the view's depth of field on a prim or a distance.
   public func depthOfField(focus prim: Prim? = nil,
                            distance: Double? = nil,
                            fStop: Double = 2.8,
@@ -460,7 +573,7 @@ public final class Scene
     Connection.shared.call("dof", args)
   }
 
-  /// turns view depth of field off
+  /// Turns the view's depth of field off.
   public func depthOfFieldOff()
   {
     Connection.shared.call("dof", ["on": false])
@@ -472,7 +585,7 @@ public final class Scene
   }
 }
 
-/// an attribute value
+/// An attribute value.
 public enum Value: Sendable, ExpressibleByFloatLiteral, ExpressibleByIntegerLiteral, ExpressibleByBooleanLiteral,
   ExpressibleByArrayLiteral, ExpressibleByStringLiteral, CustomStringConvertible
 {
@@ -551,7 +664,7 @@ public enum Value: Sendable, ExpressibleByFloatLiteral, ExpressibleByIntegerLite
   }
 }
 
-/// a prim found by path
+/// A prim, found by path.
 public class Prim: Hashable, CustomStringConvertible
 {
   public internal(set) var path: String
@@ -571,6 +684,7 @@ public class Prim: Hashable, CustomStringConvertible
     {
       case "Mesh": Mesh(path: path, type: type)
       case "Material": Material(path: path, type: type)
+      case "Camera": Camera(path: path, type: type)
       case _ where type.hasSuffix("Light"): Light(path: path, type: type)
       default: Prim(path: path, type: type)
     }
@@ -597,7 +711,7 @@ public class Prim: Hashable, CustomStringConvertible
     Connection.shared.call("get", ["path": path]) as? [String: Any] ?? [:]
   }
 
-  /// renames and fixes what points at it
+  /// The name. Setting it renames the prim and fixes what points at it.
   public var name: String
   {
     get { String(path.split(separator: "/").last ?? "") }
@@ -610,7 +724,7 @@ public class Prim: Hashable, CustomStringConvertible
     }
   }
 
-  /// ctrl p keeping it in place
+  /// The parent. Setting it works like ctrl p, keeping the prim in place.
   public var parent: Prim?
   {
     get
@@ -633,14 +747,14 @@ public class Prim: Hashable, CustomStringConvertible
     (info["children"] as? [String] ?? []).compactMap { scene[$0] }
   }
 
-  /// meters
+  /// The location, in meters.
   public var location: Vec3
   {
     get { info.vector("location") }
     set { transform(location: newValue) }
   }
 
-  /// degrees
+  /// The rotation, in degrees.
   public var rotation: Vec3
   {
     get { info.vector("rotation") }
@@ -653,7 +767,7 @@ public class Prim: Hashable, CustomStringConvertible
     set { transform(scale: newValue) }
   }
 
-  /// sets transform parts at once
+  /// Sets several transform parts at once.
   @discardableResult
   public func transform(location: Vec3? = nil,
                         rotation: Vec3? = nil,
@@ -667,7 +781,7 @@ public class Prim: Hashable, CustomStringConvertible
     return self
   }
 
-  /// the bound material
+  /// The bound material.
   public var material: Material?
   {
     get
@@ -685,7 +799,7 @@ public class Prim: Hashable, CustomStringConvertible
     }
   }
 
-  /// an attribute by name
+  /// An attribute, by name.
   public subscript(_ attribute: String) -> Value
   {
     get
@@ -717,13 +831,25 @@ public class Prim: Hashable, CustomStringConvertible
     }
   }
 
-  /// sets an attribute
+  /// Sets an attribute.
   @discardableResult
   public func set(_ attribute: String,
                   _ value: Value) -> Self
   {
     self[attribute] = value
     return self
+  }
+
+  /// Where a joint of the character this prim belongs to is in the world on the current frame, posed by the clip it
+  /// plays, in meters. `name` is the joint's path or its last name, and nil means the first joint, which is the root.
+  /// Returns nil when there is no such joint.
+  public func joint(_ name: String? = nil) -> Vec3?
+  {
+    var arguments: [String: Any] = ["path": path]
+    if let name { arguments["name"] = name }
+    guard let found = (try? Kraken.call("joint", arguments)) as? [String: Any], found["world"] != nil else { return nil }
+
+    return found.vector("world")
   }
 
   public func select()
@@ -736,7 +862,19 @@ public class Prim: Hashable, CustomStringConvertible
     Connection.shared.call("remove", ["paths": [path]])
   }
 
-  /// a variant set
+  /// Changes the prim's schema type, such as "Scope", keeping its children and properties. A type that can't move drops
+  /// the transform.
+  @discardableResult
+  public func retype(_ type: String) -> Prim?
+  {
+    Connection.shared.call("retype", [
+      "path": path,
+      "type": type,
+    ])
+    return scene[path]
+  }
+
+  /// A variant set.
   public func variantSet(_ name: String) -> VariantSet
   {
     VariantSet(prim: self, name: name)
@@ -751,7 +889,7 @@ public class Prim: Hashable, CustomStringConvertible
   }
 }
 
-/// a variant set and its variants
+/// A variant set and its variants.
 public struct VariantSet
 {
   public let prim: Prim
@@ -781,7 +919,7 @@ public struct VariantSet
     }
   }
 
-  /// adds variants
+  /// Adds variants.
   @discardableResult
   public func add(_ variants: String...) -> VariantSet
   {
@@ -796,7 +934,7 @@ public struct VariantSet
     return self
   }
 
-  /// edits inside a variant
+  /// Edits inside a variant.
   public func edit(_ variant: String,
                    _ body: () -> Void)
   {
@@ -811,7 +949,7 @@ public struct VariantSet
   }
 }
 
-/// how a mesh subdivides as it renders, the usd subdivision schemes
+/// How a mesh subdivides as it renders, using the usd subdivision schemes.
 public enum Subdivision: String, Sendable
 {
   case none
@@ -822,14 +960,14 @@ public enum Subdivision: String, Sendable
 
 public final class Mesh: Prim
 {
-  /// subdivides the mesh as it renders, catmull clark unless told otherwise
+  /// Subdivides the mesh as it renders, with catmull clark unless told otherwise.
   @discardableResult
   public func subdivision(_ scheme: Subdivision = .catmullClark) -> Self
   {
     set("subdivisionScheme", .token(scheme.rawValue))
   }
 
-  /// tab in run body tab out
+  /// Tabs into edit mode, runs body, then tabs back out.
   @discardableResult
   public func edit(_ body: (EditMesh) -> Void) -> Self
   {
@@ -840,7 +978,7 @@ public final class Mesh: Prim
   }
 }
 
-/// a light
+/// A light.
 public final class Light: Prim
 {
   private func input(_ name: String) -> Double
@@ -866,38 +1004,50 @@ public final class Light: Prim
     set { self["inputs:color"] = .vector(newValue) }
   }
 
-  /// sphere disk and cylinder lights
+  /// A size input in meters, which the stage keeps in its own units.
+  private func size(_ name: String) -> Double
+  {
+    input(name) * scene.metersPerUnit
+  }
+
+  private func setSize(_ name: String,
+                       _ meters: Double)
+  {
+    self["inputs:" + name] = .number(meters / max(scene.metersPerUnit, 1e-9))
+  }
+
+  /// The radius of sphere, disk and cylinder lights, in meters.
   public var radius: Double
   {
-    get { input("radius") }
-    set { self["inputs:radius"] = .number(newValue) }
+    get { size("radius") }
+    set { setSize("radius", newValue) }
   }
 
-  /// cylinder light length
+  /// The length of a cylinder light, in meters.
   public var length: Double
   {
-    get { input("length") }
-    set { self["inputs:length"] = .number(newValue) }
+    get { size("length") }
+    set { setSize("length", newValue) }
   }
 
-  /// rect light size
+  /// The size of a rect light, in meters.
   public var width: Double
   {
-    get { input("width") }
-    set { self["inputs:width"] = .number(newValue) }
+    get { size("width") }
+    set { setSize("width", newValue) }
   }
 
   public var height: Double
   {
-    get { input("height") }
-    set { self["inputs:height"] = .number(newValue) }
+    get { size("height") }
+    set { setSize("height", newValue) }
   }
 }
 
-/// a material
+/// A material.
 public final class Material: Prim
 {
-  /// sets a shader input
+  /// Sets a shader input.
   @discardableResult
   public func input(_ name: String,
                     _ value: Value) -> Self
@@ -910,7 +1060,7 @@ public final class Material: Prim
     return self
   }
 
-  /// metal
+  /// Makes the material a metal.
   @discardableResult
   public func metal(_ color: Vec3,
                     roughness: Double) -> Self
@@ -919,7 +1069,7 @@ public final class Material: Prim
       .input("specularRoughness", .number(roughness))
   }
 
-  /// paint or plastic
+  /// Makes the material a dielectric, like paint or plastic.
   @discardableResult
   public func dielectric(_ color: Vec3,
                          roughness: Double) -> Self
@@ -928,7 +1078,7 @@ public final class Material: Prim
       .input("specularEdgeColor", [1, 1, 1]).input("specularRoughness", .number(roughness))
   }
 
-  /// glow
+  /// Makes the material glow.
   @discardableResult
   public func emission(_ color: Vec3,
                        strength: Double) -> Self
@@ -936,7 +1086,7 @@ public final class Material: Prim
     input("glowColor", .vector(color)).input("glowGain", .number(strength))
   }
 
-  /// 1 solid 0 gone
+  /// Sets the opacity, where 1 is solid and 0 is gone.
   @discardableResult
   public func opacity(_ presence: Double) -> Self
   {
