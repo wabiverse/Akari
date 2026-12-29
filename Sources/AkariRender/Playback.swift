@@ -48,18 +48,22 @@ import HydraKit
 
 public extension Akari
 {
-  /// the timeline plays at the scene's frame rate between its start and end, with the stage's soundtrack in time
+  /// The timeline plays at the scene's frame rate between its start and end, with the stage's soundtrack in time.
   final class Playback: @unchecked Sendable
   {
     public weak var hydra: Hydra.RenderEngine?
     public weak var akari: Akari.RenderEngine?
+
+    /// Called on the frame queue before a frame that shows another time than the one before it.
+    public var onTime: (@Sendable (UsdStage, Double) -> Void)?
+    private var shownTime = Double.nan
 
     private let lock = NSLock()
     private var direction = 0.0
     private var _range: ClosedRange<Double>
     private var _frameRate: Double
     private var _timeCodesPerSecond: Double
-    private var _muted = false
+    private var _speed = 1.0
     private var pendingSeek: Double?
     private var epoch = 0
 
@@ -74,7 +78,7 @@ public extension Akari
       self.akari = akari
       let info = Pixar.HdAkariInspectStage(hydra.stage)
       let timeCodesPerSecond = info.timeCodesPerSecond > 0 ? info.timeCodesPerSecond : 24
-      _range = info.startTimeCode ... max(info.endTimeCode, info.startTimeCode)
+      _range = Self.range(info, authored: hydra.stage.HasAuthoredTimeCodeRange())
       _frameRate = info.framesPerSecond > 0 ? info.framesPerSecond : timeCodesPerSecond
       _timeCodesPerSecond = timeCodesPerSecond
       let path = String(info.soundtrack)
@@ -85,7 +89,7 @@ public extension Akari
                                                    timeCodesPerSecond: timeCodesPerSecond)
     }
 
-    /// takes the range, rate and soundtrack of the stage the viewport shows now, on the frame queue.
+    /// Takes the range, rate and soundtrack of the stage the viewport shows now, on the frame queue.
     public func adoptStage()
     {
       guard let hydra else { return }
@@ -102,16 +106,30 @@ public extension Akari
       lock.withLock
       {
         direction = 0
-        _range = info.startTimeCode ... max(info.endTimeCode, info.startTimeCode)
+        _range = Self.range(info, authored: hydra.stage.HasAuthoredTimeCodeRange())
         _frameRate = info.framesPerSecond > 0 ? info.framesPerSecond : timeCodesPerSecond
         _timeCodesPerSecond = timeCodesPerSecond
         epoch += 1
       }
 
-      hydra.currentTimeCode = info.startTimeCode
+      hydra.currentTimeCode = range.lowerBound
 
-      // the probes bake ahead for the new stage's sun just as they do for the stage a launch opens
+      // The probes bake ahead for the new stage's sun, just as they do for the stage a launch opens.
       planSunBakes(hydra.stage)
+    }
+
+    /// The range a stage plays, which is the output's default range when the stage authors none, as the timeline shows.
+    private static func range(_ info: Pixar.HdAkariStageInfo,
+                              authored: Bool) -> ClosedRange<Double>
+    {
+      guard authored
+      else
+      {
+        let output = OutputSettings()
+        return Double(output.frameStart) ... Double(output.frameEnd)
+      }
+
+      return info.startTimeCode ... max(info.endTimeCode, info.startTimeCode)
     }
 
     public var isPlaying: Bool
@@ -129,14 +147,14 @@ public extension Akari
       soundtrack != nil
     }
 
-    /// the frames played, start and end inclusive.
+    /// The frames played, with the start and end inclusive.
     public var range: ClosedRange<Double>
     {
       get { lock.withLock { _range } }
       set { lock.withLock { _range = newValue } }
     }
 
-    /// frames each second is cut into, more of them play the same animation smoother.
+    /// The frames each second is cut into. More of them play the same animation more smoothly.
     public var frameRate: Double
     {
       get { lock.withLock { _frameRate } }
@@ -150,29 +168,61 @@ public extension Akari
       }
     }
 
-    /// the stage's time codes in a second, how fast its animation runs.
-    public var timeCodesPerSecond: Double
+    /// How fast the animation plays against the stage's own rate, such as 0.5 for half speed. The soundtrack follows
+    /// it.
+    public var speed: Double
     {
-      lock.withLock { _timeCodesPerSecond }
-    }
-
-    public var isMuted: Bool
-    {
-      get { lock.withLock { _muted } }
+      get { lock.withLock { _speed } }
       set
       {
         lock.withLock
         {
-          _muted = newValue
+          _speed = max(newValue, 0.01)
           epoch += 1
         }
       }
     }
 
-    /// the current frame, a seek not yet applied included.
+    /// The stage's time codes per second, which is how fast its animation runs.
+    public var timeCodesPerSecond: Double
+    {
+      get { lock.withLock { _timeCodesPerSecond } }
+      set
+      {
+        lock.withLock
+        {
+          _timeCodesPerSecond = newValue
+          epoch += 1
+        }
+      }
+    }
+
+    /// How loud every soundtrack plays, from 0 to 1.
+    public static var volume: Double
+    {
+      get { levelLock.withLock { level } }
+      set { levelLock.withLock { level = min(max(newValue, 0), 1) } }
+    }
+
+    private static let levelLock = NSLock()
+    private nonisolated(unsafe) static var level = 1.0
+
+    /// The current frame, including a seek that has not been applied yet.
     public var frame: Double
     {
       lock.withLock { pendingSeek } ?? hydra?.currentTimeCode ?? 0
+    }
+
+    /// The frame the viewport shows, which a seek only reaches once a frame is drawn there.
+    public var shownFrame: Double
+    {
+      hydra?.currentTimeCode ?? 0
+    }
+
+    /// Whether a seek is waiting for the next frame to be drawn.
+    public var isSeeking: Bool
+    {
+      lock.withLock { pendingSeek != nil }
     }
 
     public func play(reverse: Bool = false)
@@ -189,7 +239,7 @@ public extension Akari
       lock.withLock { direction = 0 }
     }
 
-    /// plays, or pauses when already playing that way.
+    /// Plays, or pauses when it is already playing that way.
     public func toggle(reverse: Bool = false)
     {
       lock.withLock
@@ -219,7 +269,7 @@ public extension Akari
       seek(to: frame.rounded(.down) + Double(frames))
     }
 
-    /// the first frame each of the stage's authored light probes shows.
+    /// The first frame each of the stage's authored light probes shows.
     public static func probeBakeTimes(_ stage: UsdStage) -> [Double]
     {
       var times = [Double](repeating: 0, count: 16)
@@ -227,7 +277,7 @@ public extension Akari
       return Array(times.prefix(count))
     }
 
-    /// gives the light probes every sun direction in the stage so they can bake them before playback.
+    /// Gives the light probes every sun direction in the stage, so they can bake them before playback.
     public func planSunBakes(_ stage: UsdStage)
     {
       let capacity = Akari.LightProbes.maxSunBakes
@@ -246,7 +296,7 @@ public extension Akari
       akari?.labfx.lightProbes.plannedSunDirections = suns.isEmpty ? skySuns(stage, capacity: capacity) : suns
     }
 
-    /// where the default sky's sun and moon stand along its keyed heights and azimuths
+    /// Returns where the default sky's sun and moon stand along its keyed heights and azimuths.
     private func skySuns(_ stage: UsdStage,
                          capacity: Int) -> [SIMD3<Float>]
     {
@@ -278,7 +328,7 @@ public extension Akari
       return suns
     }
 
-    /// bakes the light probes at `times` as the stage loads, then comes back, so playback never waits on a bake.
+    /// Bakes the light probes at `times` as the stage loads, then comes back, so playback never waits on a bake.
     public func prebakeProbes(at times: [Double]) async
     {
       guard !times.isEmpty, let akari, let hydra else { return }
@@ -290,7 +340,7 @@ public extension Akari
         seek(to: time)
         let deadline = ProcessInfo.processInfo.systemUptime + 120
 
-        // a few frames drawn there first, so the probes it shows have been seen.
+        // A few frames are drawn there first, so the probes it shows have been seen.
         while hydra.currentTimeCode != time, ProcessInfo.processInfo.systemUptime < deadline
         {
           try? await Task.sleep(for: .milliseconds(20))
@@ -310,14 +360,27 @@ public extension Akari
       seek(to: home)
     }
 
-    /// moves time along, on the frame queue before each frame.
+    /// Moves time along, on the frame queue before each frame.
     func advance()
     {
       guard let hydra else { return }
-      let (direction, range, frameRate, rate, muted, seek, epoch) = lock.withLock
+
+      defer
+      {
+        if hydra.currentTimeCode != shownTime
+        {
+          shownTime = hydra.currentTimeCode
+          onTime?(hydra.stage, shownTime)
+        }
+      }
+
+      soundtrack?.setVolume(Self.volume)
+      let (direction, range, frameRate, rate, seek, epoch) = lock.withLock
       {
         defer { pendingSeek = nil }
-        return (self.direction, _range, _frameRate, _timeCodesPerSecond, _muted, pendingSeek, self.epoch)
+        // A slower speed runs the time codes slower, and the frame rate still cuts each wall-clock second into that
+        // many frames.
+        return (self.direction, _range, _frameRate, _timeCodesPerSecond * _speed, pendingSeek, self.epoch)
       }
 
       if let seek { hydra.currentTimeCode = seek }
@@ -331,7 +394,8 @@ public extension Akari
         return
       }
 
-      // time codes run at the stage's own rate and the frame rate only decides how many frames show along the way, like a render
+      // Time codes run at the stage's own rate, and the frame rate only decides how many frames show along the way,
+      // like a render.
       let step = rate / frameRate
       let end = range.upperBound + step
 
@@ -348,8 +412,7 @@ public extension Akari
                 now: now,
                 epoch: epoch,
                 forward: direction > 0,
-                rate: rate,
-                muted: muted)
+                rate: rate)
       }
 
       guard let anchor else { return }
@@ -362,8 +425,7 @@ public extension Akari
                 now: now,
                 epoch: epoch,
                 forward: true,
-                rate: rate,
-                muted: muted)
+                rate: rate)
       }
       else if t < range.lowerBound
       {
@@ -372,8 +434,7 @@ public extension Akari
                 now: now,
                 epoch: epoch,
                 forward: false,
-                rate: rate,
-                muted: muted)
+                rate: rate)
       }
 
       let frame = range.lowerBound + ((t - range.lowerBound) / step + 1e-6).rounded(.down) * step
@@ -385,11 +446,10 @@ public extension Akari
                          now: Double,
                          epoch: Int,
                          forward: Bool,
-                         rate: Double,
-                         muted: Bool)
+                         rate: Double)
     {
       anchor = (timeCode, now, epoch)
-      if forward, !muted, let soundtrack
+      if forward, let soundtrack
       {
         soundtrack.play(at: timeCode, frameRate: rate)
         audible = true
@@ -411,7 +471,7 @@ public extension Akari
 
 #if canImport(AVFoundation)
 
-  /// the stage's soundtrack, decoded whole up front so a seek lands on the exact sample.
+  /// The stage's soundtrack, decoded whole up front so a seek lands on the exact sample.
   private final class Soundtrack: @unchecked Sendable
   {
     private let queue = DispatchQueue(label: "akari.soundtrack")
@@ -423,8 +483,17 @@ public extension Akari
 
     private var pcm: AVAudioPCMBuffer?
     private var engine: AVAudioEngine?
-    private let player = AVAudioPlayerNode()
-    private let varispeed = AVAudioUnitVarispeed()
+    private var player = AVAudioPlayerNode()
+    private var varispeed = AVAudioUnitVarispeed()
+    /// Where it was started and when, so that it can go on from there on another output.
+    private var started: (timeCode: Double, frameRate: Double, at: Date)?
+    private var watcher: (any NSObjectProtocol)?
+    #if os(macOS)
+      private var outputWatch: Akari.SoundOutput.Watch?
+    #endif
+    /// The volume as it was last set, on the frame queue, and as it plays, on the soundtrack's own.
+    private var asked = 1.0
+    private var volume: Float = 1
 
     init?(url: URL,
           startTimeCode: Double,
@@ -439,6 +508,39 @@ public extension Akari
       self.gain = Float(gain)
       self.timeCodesPerSecond = timeCodesPerSecond
       queue.async { self.decode() }
+      #if os(macOS)
+        outputWatch = Akari.SoundOutput.Watch(on: queue)
+        { [weak self] in
+          self?.followOutput()
+        }
+      #endif
+    }
+
+    deinit
+    {
+      if let watcher { NotificationCenter.default.removeObserver(watcher) }
+    }
+
+    /// Moves the sound to the output the system uses now, going on from where it was. The old engine keeps the last
+    /// output's channels, so a new one is made for this one.
+    private func followOutput()
+    {
+      #if os(macOS)
+        if let engine, engine.isRunning, engine.outputNode.auAudioUnit.deviceID == Akari.SoundOutput.current { return }
+      #endif
+
+      let playing = started
+      if let watcher { NotificationCenter.default.removeObserver(watcher) }
+      watcher = nil
+      engine?.stop()
+      engine = nil
+      player = AVAudioPlayerNode()
+      varispeed = AVAudioUnitVarispeed()
+
+      guard let playing else { return }
+
+      let passed = Date().timeIntervalSince(playing.at) * playing.frameRate
+      play(at: playing.timeCode + passed, frameRate: playing.frameRate)
     }
 
     private func decode()
@@ -457,11 +559,13 @@ public extension Akari
     {
       queue.async
       { [self] in
+        started = (timeCode, frameRate, Date())
         guard let pcm, start(pcm.format) else { return }
+
         player.stop()
         let speed = frameRate / timeCodesPerSecond
         varispeed.rate = Float(speed)
-        player.volume = gain
+        player.volume = gain * volume
 
         let position = (timeCode - startTimeCode) / timeCodesPerSecond + mediaOffset
         let first = AVAudioFramePosition(max(position, 0) * pcm.format.sampleRate)
@@ -483,7 +587,24 @@ public extension Akari
 
     func stop()
     {
-      queue.async { [self] in player.stop() }
+      queue.async
+      { [self] in
+        started = nil
+        player.stop()
+      }
+    }
+
+    /// Changes how loud it plays without starting it again.
+    func setVolume(_ level: Double)
+    {
+      guard level != asked else { return }
+
+      asked = level
+      queue.async
+      { [self] in
+        volume = Float(level)
+        player.volume = gain * volume
+      }
     }
 
     private func start(_ format: AVAudioFormat) -> Bool
@@ -492,6 +613,9 @@ public extension Akari
       let engine = engine ?? AVAudioEngine()
       if self.engine == nil
       {
+        #if os(macOS)
+          Akari.SoundOutput.use(engine)
+        #endif
         engine.attach(player)
         engine.attach(varispeed)
         engine.connect(player,
@@ -501,6 +625,14 @@ public extension Akari
                        to: engine.mainMixerNode,
                        format: format)
         self.engine = engine
+        watcher = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange,
+                                                         object: engine,
+                                                         queue: nil)
+        { [weak self] _ in
+          guard let self else { return }
+
+          queue.async { self.followOutput() }
+        }
       }
 
       return (try? engine.start()) != nil
@@ -545,6 +677,7 @@ public extension Akari
     func play(at _: Double,
               frameRate _: Double) {}
     func stop() {}
+    func setVolume(_: Double) {}
   }
 
 #endif

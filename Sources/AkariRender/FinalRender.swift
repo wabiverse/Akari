@@ -49,14 +49,15 @@ import LabGL
 
 public extension Akari
 {
-  /// renders stage frames for output through its camera, accumulated from a clean history on the frame queue so the viewport waits rather than slips frames in between
+  /// Renders stage frames for output through the stage camera. Frames are accumulated from a clean history on the frame
+  /// queue, so the viewport waits rather than slipping frames in between.
   final class FinalRender: @unchecked Sendable
   {
     public enum Job: Sendable, Equatable
     {
-      /// one frame, `F12`
+      /// Renders one frame, bound to `F12`.
       case image(frame: Int)
-      /// every frame of the output range, `Ctrl F12`
+      /// Renders every frame of the output range, bound to `Ctrl F12`.
       case animation
     }
 
@@ -74,34 +75,43 @@ public extension Akari
       }
     }
 
-    /// a finished frame in display encoded rgba, rows top to bottom
+    /// A finished frame in display encoded RGBA, with rows from top to bottom.
     public struct Image: Sendable
     {
       public let width: Int
       public let height: Int
       public let rgba: [UInt8]
+
+      public init(width: Int,
+                  height: Int,
+                  rgba: [UInt8])
+      {
+        self.width = width
+        self.height = height
+        self.rgba = rgba
+      }
     }
 
     public struct Progress: Sendable
     {
       public var job: Job
       public var status: Status = .preparing
-      /// the frame being rendered, as a time code
+      /// The frame being rendered, as a time code.
       public var frame: Int
-      /// position of `frame` in the job, counting from 1
+      /// The position of `frame` in the job, counting from 1.
       public var frameNumber = 0
       public var frameCount: Int
       public var sample = 0
       public var samples: Int
-      /// set to `frame` once that frame is written
+      /// Set to `frame` once that frame is written.
       public var finishedFrame: Int?
       public var elapsed: TimeInterval = 0
       public var lastFrameTime: TimeInterval = 0
-      /// estimated from the average frame time so far
+      /// Estimated from the average frame time so far.
       public var remaining: TimeInterval?
-      /// the most recently finished frame
+      /// The most recently finished frame.
       public var image: Image?
-      /// where the most recent frame or the movie was written
+      /// Where the most recent frame or the movie was written.
       public var output: URL?
     }
 
@@ -115,10 +125,40 @@ public extension Akari
     private var _running = false
     private var _lastFrame: Frame?
 
-    /// called on the frame queue when a render takes the stage and when it gives it back, so the app can switch what it evaluates to its render settings
+    /// Called on the frame queue when a render takes the stage and when it gives it back, so the app can switch what it
+    /// evaluates to its render settings.
     public var onRenderStage: (@Sendable (UsdStage, Double, Bool) -> Void)?
 
-    /// the most recently rendered frame at its full color depth
+    /// Called on the frame queue before each frame of a render, with its time.
+    public var onFrameTime: (@Sendable (UsdStage, Double) -> Void)?
+
+    /// Called on the frame queue before each sample of a frame whose shutter is open, with the moment it sees.
+    public var onSampleTime: (@Sendable (UsdStage, Double) -> Void)?
+
+    /// Shows the frame while its samples add up. It reads the finished samples and never changes the render.
+    public struct Preview: Sendable
+    {
+      /// The widest picture to make. The frame shrinks to fit it.
+      public let width: Int
+      /// Whether anyone is looking right now, asked before each picture.
+      public let wanted: @Sendable () -> Bool
+      public let show: @Sendable (Image) -> Void
+
+      public init(width: Int,
+                  wanted: @escaping @Sendable () -> Bool,
+                  show: @escaping @Sendable (Image) -> Void)
+      {
+        self.width = width
+        self.wanted = wanted
+        self.show = show
+      }
+    }
+
+    /// Set this before a render starts to follow its frames.
+    public var preview: Preview?
+    private var lastPreview = Date.distantPast
+
+    /// The most recently rendered frame at its full color depth.
     public var lastFrame: Frame?
     {
       lock.withLock { _lastFrame }
@@ -133,7 +173,7 @@ public extension Akari
       hasAuthoredTimeCodeRange = hydra.stage.HasAuthoredTimeCodeRange()
     }
 
-    /// reads the cameras, frame range and soundtrack of the stage hydra now shows
+    /// Reads the cameras, frame range and soundtrack of the stage that Hydra currently shows.
     public func adoptStage()
     {
       guard let hydra else { return }
@@ -141,7 +181,7 @@ public extension Akari
       hasAuthoredTimeCodeRange = hydra.stage.HasAuthoredTimeCodeRange()
     }
 
-    /// the width over the height of a camera's aperture, nil when there is no camera at the path
+    /// The width over the height of a camera's aperture, or nil when there is no camera at the path.
     public func apertureAspect(of path: String) -> Double?
     {
       guard let hydra else { return nil }
@@ -160,7 +200,7 @@ public extension Akari
       lock.withLock { _running }
     }
 
-    /// stops after the current sample and keeps what was written
+    /// Stops after the current sample and keeps what was written.
     public func cancel()
     {
       lock.withLock { _cancelled = true }
@@ -171,7 +211,7 @@ public extension Akari
       lock.withLock { _cancelled }
     }
 
-    /// starts `job` on the frame queue and reports on the main actor, false when a render is already running
+    /// Starts `job` on the frame queue and reports on the main actor. Returns false when a render is already running.
     @discardableResult
     public func start(_ job: Job,
                       output: OutputSettings,
@@ -201,7 +241,7 @@ public extension Akari
       return true
     }
 
-    /// runs `job` on the calling thread for background renders, from a thread that isn't drawing a viewport
+    /// Runs `job` on the calling thread for background renders. Call it from a thread that isn't drawing a viewport.
     public func runBlocking(_ job: Job,
                             output: OutputSettings,
                             onProgress: @escaping @Sendable (Progress) -> Void)
@@ -226,8 +266,23 @@ public extension Akari
 
     private func run(_ job: Job,
                      output: OutputSettings,
-                     report: (Progress) -> Void)
+                     report send: (Progress) -> Void)
     {
+      // The clock and the time left keep up with the samples.
+      let began = Date()
+      func report(_ progress: Progress)
+      {
+        var progress = progress
+        if progress.status == .rendering
+        {
+          let sampled = Double(progress.sample) / Double(max(progress.samples, 1))
+          let done = (Double(max(progress.frameNumber - 1, 0)) + sampled) / Double(max(progress.frameCount, 1))
+          progress.elapsed = Date().timeIntervalSince(began)
+          progress.remaining = done > 0 ? progress.elapsed / done * (1 - done) : nil
+        }
+        send(progress)
+      }
+
       let frames: [Int] = switch job
       {
         case let .image(frame): [frame]
@@ -269,9 +324,9 @@ public extension Akari
 
         let saved = ViewState(hydra.viewCamera, timeCode: hydra.currentTimeCode)
         let isZUp = UsdGeom.getUpAxis(for: hydra.stage) == .z
-        let began = Date()
 
-        // final renders refine subdivision surfaces to the render level and the viewport gets its own back after
+        // Final renders refine subdivision surfaces to the render level, and the viewport gets its own level back
+        // afterwards.
         let viewportComplexity = hydra.complexity
         Pixar.HdAkariSetSubdivisionRender(true)
         hydra.complexity = RenderSettings.complexity(subdivision: akari.authoredSettings.renderSubdivision)
@@ -312,6 +367,7 @@ public extension Akari
 
           let timeCode = job == .animation ? output.timeCode(frame: frame) : Double(frame)
           hydra.currentTimeCode = timeCode
+          onFrameTime?(hydra.stage, timeCode)
 
           let pose: (Double) -> Void =
           { time in
@@ -343,10 +399,27 @@ public extension Akari
             break
           }
 
-          guard let image = autoreleasepool(invoking: {
-            Self.readback(texture,
-                          queue: Self.queue(hydra),
-                          depth: output.colorDepth)
+          guard let image = autoreleasepool(invoking: { () -> Frame? in
+            let queue = Self.queue(hydra)
+            guard var frame = Self.readback(texture,
+                                            queue: queue,
+                                            depth: output.format.colorDepth(for: output.colorDepth))
+            else { return nil }
+
+            // OpenEXR keeps the light the tonemap read, at the same size as the image it made. A still keeps it too,
+            // since its format can change before it is saved.
+            if output.format == .exr || job != .animation
+            {
+              if let linear = akari.labfx.sceneLinearTexture,
+                 linear.width == frame.width,
+                 linear.height == frame.height
+              {
+                frame.linear = Self.readbackLinear(linear,
+                                                   queue: queue)
+              }
+              if frame.linear == nil, output.format == .exr { return nil }
+            }
+            return frame.adding(Title.read(hydra.stage, at: timeCode))
           })
           else
           {
@@ -378,8 +451,6 @@ public extension Akari
           progress.image = image.display
           progress.finishedFrame = frame
           progress.lastFrameTime = Date().timeIntervalSince(frameBegan)
-          progress.elapsed = Date().timeIntervalSince(began)
-          progress.remaining = progress.elapsed / Double(index + 1) * Double(frames.count - index - 1)
           report(progress)
 
           if isCancelled
@@ -425,7 +496,7 @@ public extension Akari
                                                                      frameRate: output.frameRate) : nil)
       }
 
-      /// applies the camera, volume and fog the stage gives the frame at `timeCode`
+      /// Applies the camera, volume and fog that the stage gives the frame at `timeCode`.
       private func applyStageOverrides(at timeCode: Double,
                                        cameraPath: String?,
                                        hydra: Hydra.RenderEngine,
@@ -466,7 +537,7 @@ public extension Akari
         akari.labfx.fogSimRequest = nil
       }
 
-      /// appends the frame to the movie or writes its png for an animation, returning where it went
+      /// Appends the frame to the movie, or writes its PNG for an animation, and returns where it went.
       private static func write(_ image: Frame,
                                 index: Int,
                                 to movie: MovieWriter?,
@@ -482,13 +553,23 @@ public extension Akari
 
         guard animation else { return nil }
 
-        try writePNG(image,
-                     to: url,
-                     color: output.colorMode)
+        if output.format == .exr
+        {
+          try writeEXR(image,
+                       to: url,
+                       color: output.colorMode,
+                       depth: output.format.colorDepth(for: output.colorDepth))
+        }
+        else
+        {
+          try writePNG(image,
+                       to: url,
+                       color: output.colorMode)
+        }
         return url
       }
 
-      /// the stage soundtrack and where it starts relative to the first frame
+      /// Returns the stage soundtrack and where it starts relative to the first frame.
       private func soundtrack(frameStart: Int,
                               frameRate: Double) -> MovieWriter.Soundtrack?
       {
@@ -502,7 +583,8 @@ public extension Akari
                                       mediaOffset: info.soundtrackMediaOffset)
       }
 
-      /// renders `samples` jittered passes at `timeCode` from a clean history once the light probes bake and returns the last color aov
+      /// Renders `samples` jittered passes at `timeCode` from a clean history once the light probes have baked, and
+      /// returns the last color AOV.
       private func accumulate(at timeCode: Double,
                               size: (width: Int, height: Int),
                               samples: Int,
@@ -525,7 +607,7 @@ public extension Akari
           bake += 1
         }
 
-        // streamed ptex tiles arrive over several frames so the samples wait for the ones in view
+        // Streamed Ptex tiles arrive over several frames, so the samples wait for the ones in view.
         var streamed = 0
         while akari.labfx.ptex.isStreaming, streamed < Self.maxPtexStreamPasses, !isCancelled
         {
@@ -535,7 +617,7 @@ public extension Akari
 
         akari.labfx.resetHistory()
 
-        // an open shutter spreads the samples across it, each blurred over its own slice
+        // An open shutter spreads the samples across it, and each sample is blurred over its own slice.
         let shutter = SIMD2<Double>(akari.labfx.usdCameraShutter ?? akari.labfx.cameraShutter)
         let blur = akari.authoredSettings.features.contains(.motionBlur) && shutter.y > shutter.x
         let slice = (shutter.y - shutter.x) / Double(max(samples, 1))
@@ -559,9 +641,15 @@ public extension Akari
           if isCancelled { return nil }
 
           akari.finalRenderSample = sample
-          if blur { pose(timeCode + shutter.x + (Double(sample) + 0.5) * slice) }
+          if blur
+          {
+            let time = timeCode + shutter.x + (Double(sample) + 0.5) * slice
+            pose(time)
+            onSampleTime?(hydra.stage, time)
+          }
 
-          // each pass drains its own command buffers and encoders or a long render would hold them all
+          // Each pass drains its own command buffers and encoders, otherwise a long render would hold on to all of
+          // them.
           texture = autoreleasepool
           {
             Self.render(hydra,
@@ -571,16 +659,42 @@ public extension Akari
 
           progress.sample = sample + 1
           if sample + 1 == samples || (sample + 1) % 8 == 0 { report(progress) }
+          if let texture
+          {
+            showPreview(texture,
+                        finished: sample + 1 == samples,
+                        hydra: hydra)
+          }
         }
 
         return texture
       }
 
-      /// a probe bake that never settles, like a layout that keeps moving, stops here
+      /// Hands the preview a small copy of the frame, twice a second and once more when the frame is done.
+      private func showPreview(_ texture: MTLTexture,
+                               finished: Bool,
+                               hydra: Hydra.RenderEngine)
+      {
+        guard let preview,
+              finished
+              || Date().timeIntervalSince(lastPreview) > 0.5,
+              preview.wanted() else { return }
+
+        let picture = autoreleasepool
+        {
+          Self.readbackPreview(texture,
+                               queue: Self.queue(hydra),
+                               width: preview.width)
+        }
+        if let picture { preview.show(picture) }
+        lastPreview = Date()
+      }
+
+      /// A probe bake that never settles, such as one for a layout that keeps moving, stops here.
       private static let maxProbeBakePasses = 2048
       private static let maxPtexStreamPasses = 600
 
-      /// one hydra frame inside the same bracket the viewport renderer draws in
+      /// Renders one Hydra frame inside the same bracket that the viewport renderer draws in.
       private static func render(_ hydra: Hydra.RenderEngine,
                                  at timeCode: Double,
                                  size: CGSize) -> MTLTexture?
@@ -597,7 +711,7 @@ public extension Akari
         hgi.CommitPrimaryCommandBuffer(.init(rawValue: 0), false)
         hgi.EndFrame()
 
-        // waits for each pass on the gpu so two renders of the same frame come out identical
+        // Wait for each pass on the GPU, so two renders of the same frame come out identical.
         gl.finish()
 
         #if canImport(Hgi)
@@ -614,7 +728,7 @@ public extension Akari
 
     #endif
 
-    /// how fast the stage's water moves, from akari:water:timeScale on the default prim, 1 when unset
+    /// How fast the stage's water moves, from `akari:water:timeScale` on the default prim. It is 1 when unset.
     public static func waterTimeScale(_ stage: UsdStage,
                                       _ timeCode: Double) -> Double
     {
@@ -628,7 +742,8 @@ public extension Akari
       return Double(scale)
     }
 
-    /// the stage fog disturbers at `timeCode`, eight floats each, with velocity over the `window` frames before
+    /// Returns the stage fog disturbers at `timeCode`, eight floats each, with their velocity over the `window` frames
+    /// before it.
     public static func fogDisturbers(_ stage: UsdStage,
                                      _ timeCode: Double,
                                      window: Double = 1) -> [Float]
@@ -646,7 +761,8 @@ public extension Akari
       return Array(out.prefix(count * 8))
     }
 
-    /// steps the fog smoke simulation to `timeCode` from the stage's fog settings, a preview takes one substep and fewer pressure passes for playback
+    /// Steps the fog smoke simulation to `timeCode` from the stage's fog settings. A preview takes one substep and
+    /// fewer pressure passes for playback.
     public static func advanceFogSim(_ sim: Akari.FogSim,
                                      stage: UsdStage,
                                      to timeCode: Double,
@@ -657,11 +773,8 @@ public extension Akari
       sim.advance(to: timeCode,
                   framesPerSecond: framesPerSecond,
                   frameAt: {
-                    preview ? fogSimPreview(fogSimFrame(stage,
-                                                        $0,
-                                                        zUp: zUp)) : fogSimFrame(stage,
-                                                                                 $0,
-                                                                                 zUp: zUp)
+                    let frame = fogSimFrame(stage, $0, zUp: zUp)
+                    return preview ? fogSimPreview(frame) : frame
                   },
                   disturbersAt: { fogDisturbers(stage, $0, window: $1) })
     }
@@ -705,7 +818,8 @@ public extension Akari
       return f
     }
 
-    /// points hydra's orbit camera exactly along a usd camera with no orbit distance, so `getTransform` rebuilds its world matrix
+    /// Points Hydra's orbit camera exactly along a USD camera with no orbit distance, so `getTransform` rebuilds its
+    /// world matrix.
     static func pose(_ view: Hydra.Camera,
                      from camera: Gf.Camera,
                      aspect: Double,
@@ -717,7 +831,7 @@ public extension Akari
         m.TransformDir(Pixar.GfVec3d(0, 1, 0)),
         m.TransformDir(Pixar.GfVec3d(0, 0, 1)),
       ]
-      // a camera under a scaled parent has scaled axes, only their directions pose the view
+      // A camera under a scaled parent has scaled axes, so only their directions pose the view.
       var w = rows.map
       { axis in
         let length = max((axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]).squareRoot(), 1e-12)
@@ -730,7 +844,7 @@ public extension Akari
 
       if isZUp
       {
-        // undo the quarter turn about x the orbit camera appends for z up stages
+        // Undo the quarter turn about x that the orbit camera appends for z up stages.
         w = w.map
         {
           [
@@ -745,7 +859,8 @@ public extension Akari
       let degrees = 180 / Double.pi
       let pitch = asin(min(max(-r[1][2], -1), 1)) * degrees
 
-      // straight up or down the yaw and roll share an axis, so the roll folds into the yaw instead of flipping on signed zeros
+      // When looking straight up or down, the yaw and roll share an axis, so the roll folds into the yaw instead of
+      // flipping on signed zeros.
       if (r[1][0] * r[1][0] + r[1][1] * r[1][1]).squareRoot() < 1e-6
       {
         view.rotation = Pixar.GfVec3d(pitch, atan2(-r[2][0], r[0][0]) * degrees, 0)
@@ -757,15 +872,20 @@ public extension Akari
       view.focus = m.ExtractTranslation()
       view.distance = 0
 
-      // hydra takes its aperture angle as the vertical field of view, so the horizontal aperture is fitted to the image height
+      // Hydra takes its aperture angle as the vertical field of view, so the horizontal aperture is fitted to the image
+      // height.
       var lens = view.gfCamera
       lens.projection = camera.projection
       lens.focalLength = camera.focalLength
       lens.horizontalAperture = Float(Double(camera.horizontalAperture) / aspect)
       lens.verticalAperture = camera.verticalAperture
+
+      // the offsets shift the frame like a shift lens, so a level camera can frame up without tilting
+      lens.horizontalApertureOffset = camera.horizontalApertureOffset
+      lens.verticalApertureOffset = camera.verticalApertureOffset
       view.gfCamera = lens
 
-      // a scene camera projects the way it is authored, never with the orbit view's own framing
+      // A scene camera projects the way it is authored, never with the orbit view's own framing.
       view.orthographicFraming = nil
 
       let clipping = camera.clippingRange
@@ -773,7 +893,7 @@ public extension Akari
       view.farClipOverride = Double(clipping.GetMax())
     }
 
-    /// the viewport camera and time, put back once a render ends
+    /// The viewport camera and time, which are put back once a render ends.
     struct ViewState
     {
       let rotation: Pixar.GfVec3d

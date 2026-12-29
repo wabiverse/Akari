@@ -42,14 +42,14 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// drawn by the `taa` pass.
+  /// The shader drawn by the `taa` pass.
   struct TaaShader: FullscreenShader
   {
     let name = "taa"
 
     var uniforms: [Declaration]
     {
-      Sampler(ColorBuffer.`final`)
+      Sampler(ColorBuffer.final)
       Sampler(HistoryBuffer.history)
       Sampler(GBuffer.position)
       Sampler(GBuffer.normal)
@@ -160,13 +160,15 @@ extension Akari.RenderGraph
         vec4 currClip = u_currViewProj * world;
         vec2 motion = (prevClip.xy / prevClip.w - currClip.xy / currClip.w) * 0.5;
         if (texelFetch(u_normal_texture, pixel, 0).a >= 0.5) motion = texelFetch(u_velocity_texture, pixel, 0).xy;
+        if (u_taa.w > 0.5) motion = vec2(0.0);
         vec2 prevUV = uv + motion;
         bool offscreen = prevClip.w <= 0.0 || any(lessThan(prevUV, vec2(0.0))) || any(greaterThan(prevUV, vec2(1.0)));
 
         vec2 d = (lowPos - (vec2(pixel) + 0.5 - u_taaJitter.xy)) * vec2(outSize) / vec2(size);
-        float closeness = exp(-2.0 * dot(d, d));
+        float closeness = u_taa.w > 0.5 && size == outSize ? 1.0 : exp(-2.0 * dot(d, d));
         vec3 cur = rgbToYCoCg(current);
-        vec3 history = clamp(rgbToYCoCg(historyCatmullRom(clamp(prevUV, 0.0, 1.0), vec2(outSize))), boxMin, boxMax);
+        vec3 history = rgbToYCoCg(historyCatmullRom(clamp(prevUV, 0.0, 1.0), vec2(outSize)));
+        if (u_taa.w < 0.5) history = clamp(history, boxMin, boxMax);
         float upscale = float(outSize.x * outSize.y) / float(size.x * size.y);
         float alpha = (u_taa.y > 0.5 || offscreen) ? 1.0 : min(1.0, u_taa.z * upscale * closeness);
         float wc = alpha / (1.0 + cur.x);
@@ -282,7 +284,7 @@ extension Akari.RenderGraph
           bool offscreen = prevClip.w <= 0.0 || any(prevUV < float2(0.0)) || any(prevUV > float2(1.0));
 
           float2 d = (lowPos - (float2(pixel) + 0.5 - u_taaJitter.xy)) * float2(outSize) / float2(size);
-          float closeness = exp(-2.0 * dot(d, d));
+          float closeness = u_taa.w > 0.5 && all(size == outSize) ? 1.0 : exp(-2.0 * dot(d, d));
           float3 cur = rgbToYCoCg(current);
           float3 history = rgbToYCoCg(historyCatmullRom(u_history_texture, u_history_texture_smp,
                                                         clamp(prevUV, 0.0, 1.0), float2(outSize)));

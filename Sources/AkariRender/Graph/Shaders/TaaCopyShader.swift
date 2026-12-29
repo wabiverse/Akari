@@ -42,13 +42,18 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// copies one texture into a pass's output, the way frames move between the taa stages.
+  /// Copies one texture into a pass's output, which is how frames move between the taa stages.
   struct TaaCopyShader: FullscreenShader
   {
-    /// what gets copied, which also names the shader.
-    enum Source: String, Sendable
+    /// What gets copied, which also names the shader.
+    enum Source: String
     {
-      case taa, transparent, blurred, dof, glassStill
+      case taa
+      case transparent
+      case blurred
+      case dof
+      case glassStill
+      case sharpened
 
       var texture: TextureRef
       {
@@ -59,16 +64,23 @@ extension Akari.RenderGraph
           case .blurred: MotionBlurBuffer.motionBlurred.ref
           case .dof: DofBuffer.dofColor.ref
           case .glassStill: GlassStillBuffer.glassStill.ref
+          case .sharpened: SharpenBuffer.sharpened.ref
         }
       }
     }
 
     let source: Source
 
-    var name: String { source == .taa ? "taa-copy" : "taa-copy-\(source.rawValue)" }
+    var name: String
+    {
+      source == .taa ? "taa-copy" : "taa-copy-\(source.rawValue)"
+    }
 
-    /// the taa copy fills the history, the others write the `final` texture of whichever buffer their pass outputs.
-    var output: String { source == .taa ? HistoryBuffer.history.ref.output : "o_final_texture" }
+    /// The taa copy fills the history, and the others write the `final` texture of whichever buffer their pass outputs.
+    var output: String
+    {
+      source == .taa ? HistoryBuffer.history.ref.output : "o_final_texture"
+    }
 
     var uniforms: [Declaration]
     {

@@ -40,6 +40,7 @@
 
 import AkariCore
 import Foundation
+import LabGL
 #if canImport(Metal)
   import AVFoundation
   import CoreMedia
@@ -51,11 +52,14 @@ import Foundation
 
 public extension Akari.FinalRender
 {
-  /// a rendered frame with its display image, and the same pixels at 16 bits a channel when the output wants them
+  /// A rendered frame with its display image, plus the same pixels at 16 bits per channel when the output wants them.
   struct Frame: Sendable
   {
     public let display: Image
     let wide: [UInt16]?
+    /// the scene linear rgba floats from the top row down, before exposure and the view transform, when the output is
+    /// openexr
+    var linear: [Float]?
 
     public var width: Int
     {
@@ -71,6 +75,7 @@ public extension Akari.FinalRender
   enum OutputError: Error, CustomStringConvertible
   {
     case encode(URL)
+    case exr(URL, String)
     case movie(String)
 
     public var description: String
@@ -78,28 +83,70 @@ public extension Akari.FinalRender
       switch self
       {
         case let .encode(url): "could not write \(url.path)"
+        case let .exr(url, reason): "could not write \(url.path): \(reason)"
         case let .movie(reason): "movie: \(reason)"
       }
     }
   }
 
-  /// writes the most recent frame when saving a still render
-  func saveLastFrame(to url: URL) throws
+  /// Writes the most recent frame as the still of `frame` and returns its file. A movie output saves its still as a png.
+  @discardableResult
+  func saveLastFrame(frame: Int,
+                     output: OutputSettings) throws -> URL
+  {
+    var still = output
+    if !still.format.isImageSequence { still.format = .png }
+
+    let url = still.fileURL(frame: frame).deletingPathExtension().appendingPathExtension(still.fileExtension)
+    try saveLastFrame(to: url,
+                      output: still)
+    return url
+  }
+
+  /// Writes the most recent frame when saving a still render, as openexr when the output asks for it and png otherwise.
+  func saveLastFrame(to url: URL,
+                     output: OutputSettings = OutputSettings()) throws
   {
     guard let frame = lastFrame else { return }
 
+    if output.format == .exr
+    {
+      try Self.writeEXR(frame,
+                        to: url,
+                        color: output.colorMode,
+                        depth: output.format.colorDepth(for: output.colorDepth))
+      return
+    }
+
     #if canImport(Metal)
-      try Self.writePNG(frame, to: url)
+      try Self.writePNG(frame,
+                        to: url,
+                        color: output.colorMode)
     #endif
   }
 }
 
 #if canImport(Metal)
 
+  extension Akari.LabFXEngine
+  {
+    /// The scene linear color that the tonemap read for the last frame, before exposure and the view transform.
+    var sceneLinearTexture: MTLTexture?
+    {
+      let native = lglGetTextureNativeHandle(runtime.texture(.taa, named: .final))
+      guard native != 0, let pointer = UnsafeRawPointer(bitPattern: UInt(native)) else { return nil }
+
+      return Unmanaged<AnyObject>.fromOpaque(pointer).takeUnretainedValue() as? MTLTexture
+    }
+  }
+
   extension Akari.FinalRender
   {
-    /// copies the color aov into memory as the viewport shows it, opaque and flipped since the aov is stored bottom up
-    static func readback(_ texture: MTLTexture, queue: MTLCommandQueue, depth: ColorDepth) -> Frame?
+    /// Copies the color AOV into memory as the viewport shows it. The copy is opaque and flipped, since the AOV is
+    /// stored bottom up.
+    static func readback(_ texture: MTLTexture,
+                         queue: MTLCommandQueue,
+                         depth: ColorDepth) -> Frame?
     {
       let width = texture.width
       let height = texture.height
@@ -109,7 +156,10 @@ public extension Akari.FinalRender
       {
         case .rgba16Float: bytesPerPixel = 8
         case .rgba32Float: bytesPerPixel = 16
-        case .rgba8Unorm, .rgba8Unorm_srgb, .bgra8Unorm, .bgra8Unorm_srgb: bytesPerPixel = 4
+        case .rgba8Unorm,
+             .rgba8Unorm_srgb,
+             .bgra8Unorm,
+             .bgra8Unorm_srgb: bytesPerPixel = 4
         default: return nil
       }
 
@@ -122,17 +172,23 @@ public extension Akari.FinalRender
         let blit = commands.makeBlitCommandEncoder()
       else { return nil }
 
-      blit.copy(from: texture, sourceSlice: 0, sourceLevel: 0,
+      blit.copy(from: texture,
+                sourceSlice: 0,
+                sourceLevel: 0,
                 sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
-                sourceSize: MTLSize(width: width, height: height, depth: 1),
-                to: buffer, destinationOffset: 0,
-                destinationBytesPerRow: bytesPerRow, destinationBytesPerImage: bytesPerRow * height)
+                sourceSize: MTLSize(width: width,
+                                    height: height,
+                                    depth: 1),
+                to: buffer,
+                destinationOffset: 0,
+                destinationBytesPerRow: bytesPerRow,
+                destinationBytesPerImage: bytesPerRow * height)
       blit.endEncoding()
       commands.commit()
       commands.waitUntilCompleted()
 
       var display = [UInt8](repeating: 255, count: width * height * 4)
-      var wide = depth == .sixteen ? [UInt16](repeating: .max, count: width * height * 4) : nil
+      var wide = depth != .eight ? [UInt16](repeating: .max, count: width * height * 4) : nil
       let raw = buffer.contents()
       let swapsRedBlue = texture.pixelFormat == .bgra8Unorm || texture.pixelFormat == .bgra8Unorm_srgb
 
@@ -167,13 +223,159 @@ public extension Akari.FinalRender
         }
       }
 
-      return Frame(display: Image(width: width, height: height, rgba: display), wide: wide)
+      return Frame(display: Image(width: width,
+                                  height: height,
+                                  rgba: display), wide: wide)
     }
 
-    /// writes an srgb png, at 16 bits per channel when the frame carries them
-    static func writePNG(_ frame: Frame, to url: URL, color: ColorMode = .rgba) throws
+    /// Copies the color AOV like `readback`, averaging whole blocks of pixels until it is no wider than `width`.
+    static func readbackPreview(_ texture: MTLTexture,
+                                queue: MTLCommandQueue,
+                                width limit: Int) -> Image?
     {
-      try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+      guard texture.textureType == .type2D, texture.pixelFormat == .rgba16Float
+      else
+      {
+        return readback(texture,
+                        queue: queue,
+                        depth: .eight)?.display
+      }
+
+      let bytesPerRow = texture.width * 8
+      guard
+        let buffer = queue.device.makeBuffer(length: bytesPerRow * texture.height,
+                                             options: .storageModeShared),
+        let commands = queue.makeCommandBuffer(),
+        let blit = commands.makeBlitCommandEncoder()
+      else { return nil }
+
+      blit.copy(from: texture,
+                sourceSlice: 0,
+                sourceLevel: 0,
+                sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+                sourceSize: MTLSize(width: texture.width,
+                                    height: texture.height,
+                                    depth: 1),
+                to: buffer,
+                destinationOffset: 0,
+                destinationBytesPerRow: bytesPerRow,
+                destinationBytesPerImage: bytesPerRow * texture.height)
+      blit.endEncoding()
+      commands.commit()
+      commands.waitUntilCompleted()
+
+      let step = max((texture.width + limit - 1) / max(limit, 1), 1)
+      let width = texture.width / step
+      let height = texture.height / step
+      guard width > 0, height > 0 else { return nil }
+
+      let source = buffer.contents().assumingMemoryBound(to: SIMD4<Float16>.self)
+      let share = 1 / Float(step * step)
+      let rgba = [UInt8](unsafeUninitializedCapacity: width * height * 4)
+      { pixels, count in
+        for y in 0 ..< height
+        {
+          for x in 0 ..< width
+          {
+            var sum = SIMD4<Float>.zero
+            for v in 0 ..< step
+            {
+              let row = source + (texture.height - 1 - y * step - v) * texture.width + x * step
+              for u in 0 ..< step
+              {
+                sum += SIMD4<Float>(row[u])
+              }
+            }
+
+            // A value that isn't a number fails the comparison and turns black, like it does in the saved frame.
+            sum = (sum * share).replacing(with: 0, where: .!(sum .>= 0))
+            let color = SIMD4<UInt8>(sum.clamped(lowerBound: .zero, upperBound: .one) * 255,
+                                     rounding: .toNearestOrAwayFromZero)
+            let o = (y * width + x) * 4
+            pixels[o] = color.x
+            pixels[o + 1] = color.y
+            pixels[o + 2] = color.z
+            pixels[o + 3] = 255
+          }
+        }
+        count = width * height * 4
+      }
+      return Image(width: width,
+                   height: height,
+                   rgba: rgba)
+    }
+
+    /// Copies a half or full float color texture into rgba floats from the top row down, unclamped, since the texture
+    /// is stored bottom up.
+    static func readbackLinear(_ texture: MTLTexture,
+                               queue: MTLCommandQueue) -> [Float]?
+    {
+      let width = texture.width
+      let height = texture.height
+
+      let bytesPerPixel: Int
+      switch texture.pixelFormat
+      {
+        case .rgba16Float: bytesPerPixel = 8
+        case .rgba32Float: bytesPerPixel = 16
+        default: return nil
+      }
+
+      let bytesPerRow = width * bytesPerPixel
+
+      guard
+        texture.textureType == .type2D,
+        let buffer = queue.device.makeBuffer(length: bytesPerRow * height, options: .storageModeShared),
+        let commands = queue.makeCommandBuffer(),
+        let blit = commands.makeBlitCommandEncoder()
+      else { return nil }
+
+      blit.copy(from: texture,
+                sourceSlice: 0,
+                sourceLevel: 0,
+                sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+                sourceSize: MTLSize(width: width,
+                                    height: height,
+                                    depth: 1),
+                to: buffer,
+                destinationOffset: 0,
+                destinationBytesPerRow: bytesPerRow,
+                destinationBytesPerImage: bytesPerRow * height)
+      blit.endEncoding()
+      commands.commit()
+      commands.waitUntilCompleted()
+
+      var linear = [Float](repeating: 0, count: width * height * 4)
+      let raw = buffer.contents()
+
+      for y in 0 ..< height
+      {
+        let source = raw + (height - 1 - y) * bytesPerRow
+        for x in 0 ..< width
+        {
+          let o = (y * width + x) * 4
+          for c in 0 ..< 4
+          {
+            let v = bytesPerPixel == 8
+              ? Float(source.assumingMemoryBound(to: Float16.self)[x * 4 + c])
+              : source.assumingMemoryBound(to: Float.self)[x * 4 + c]
+
+            // a pixel that blew up is written as black so it cannot spread through a comp
+            linear[o + c] = v.isFinite ? v : 0
+          }
+        }
+      }
+
+      return linear
+    }
+
+    /// Writes an sRGB PNG, at 16 bits per channel when the frame carries them.
+    static func writePNG(_ frame: Frame,
+                         to url: URL,
+                         color: ColorMode = .rgba) throws
+    {
+      try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
+                                              withIntermediateDirectories: true)
 
       let width = frame.width
       let height = frame.height
@@ -199,13 +401,21 @@ public extension Akari.FinalRender
       guard
         let provider = CGDataProvider(data: data as CFData),
         let space = CGColorSpace(name: color == .bw ? CGColorSpace.genericGrayGamma2_2 : CGColorSpace.sRGB),
-        let image = CGImage(width: width, height: height,
+        let image = CGImage(width: width,
+                            height: height,
                             bitsPerComponent: bitsPerComponent,
                             bitsPerPixel: bitsPerComponent * channels,
                             bytesPerRow: width * bitsPerComponent / 8 * channels,
-                            space: space, bitmapInfo: bitmapInfo, provider: provider,
-                            decode: nil, shouldInterpolate: false, intent: .defaultIntent),
-        let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)
+                            space: space,
+                            bitmapInfo: bitmapInfo,
+                            provider: provider,
+                            decode: nil,
+                            shouldInterpolate: false,
+                            intent: .defaultIntent),
+        let destination = CGImageDestinationCreateWithURL(url as CFURL,
+                                                          UTType.png.identifier as CFString,
+                                                          1,
+                                                          nil)
       else { throw OutputError.encode(url) }
 
       CGImageDestinationAddImage(destination, image, nil)
@@ -214,21 +424,24 @@ public extension Akari.FinalRender
 
     private static func gray<T: FixedWidthInteger & UnsignedInteger>(_ rgba: [T]) -> [T]
     {
-      stride(from: 0, to: rgba.count, by: 4).map
+      stride(from: 0,
+             to: rgba.count,
+             by: 4).map
       { i in
         T((0.2126 * Double(rgba[i]) + 0.7152 * Double(rgba[i + 1]) + 0.0722 * Double(rgba[i + 2])).rounded())
       }
     }
 
-    /// an h264 movie with the stage soundtrack interleaved as aac
+    /// Writes an H.264 movie with the stage soundtrack interleaved as AAC.
     final class MovieWriter
     {
       struct Soundtrack
       {
         let url: URL
-        /// seconds after the first frame the sound starts, negative when it started before
+        /// How many seconds after the first frame the sound starts. It is negative when the sound started before the
+        /// first frame.
         let delay: TimeInterval
-        /// seconds into the file that playback begins from
+        /// How many seconds into the file playback begins.
         let mediaOffset: TimeInterval
       }
 
@@ -248,12 +461,17 @@ public extension Akari.FinalRender
 
       private static let timescale: CMTimeScale = 90000
 
-      init(url: URL, width: Int, height: Int, frameRate: Double, soundtrack: Soundtrack?) throws
+      init(url: URL,
+           width: Int,
+           height: Int,
+           frameRate: Double,
+           soundtrack: Soundtrack?) throws
       {
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
+                                                withIntermediateDirectories: true)
         try? FileManager.default.removeItem(at: url)
 
-        // h264 wants even dimensions
+        // H.264 wants even dimensions.
         self.width = max(width & ~1, 2)
         self.height = max(height & ~1, 2)
         self.frameRate = frameRate
@@ -316,8 +534,9 @@ public extension Akari.FinalRender
 
         let reader = try AVAssetReader(asset: asset)
 
-        // decode from the top and skip up to here since an mp3 seek only lands near it
-        let readStart = CMTime(seconds: soundtrack.mediaOffset + max(0, -soundtrack.delay), preferredTimescale: Self.timescale)
+        // Decode from the top and skip up to here, since an MP3 seek only lands near it.
+        let readStart = CMTime(seconds: soundtrack.mediaOffset + max(0, -soundtrack.delay),
+                               preferredTimescale: Self.timescale)
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
           AVFormatIDKey: kAudioFormatLinearPCM,
           AVSampleRateKey: 48000,
@@ -354,7 +573,8 @@ public extension Akari.FinalRender
         CMTime(seconds: Double(frame) / frameRate, preferredTimescale: Self.timescale)
       }
 
-      func append(_ image: Akari.FinalRender.Image, index: Int) throws
+      func append(_ image: Akari.FinalRender.Image,
+                  index: Int) throws
       {
         while !video.isReadyForMoreMediaData
         {
@@ -401,7 +621,7 @@ public extension Akari.FinalRender
         pumpAudio(until: time(of: frames))
       }
 
-      /// feeds the audio input up to `limit`, as much as it will take right now
+      /// Feeds the audio input up to `limit`, as much as it will take right now.
       private func pumpAudio(until limit: CMTime)
       {
         guard let audio, let readerOutput else { return }
@@ -441,7 +661,8 @@ public extension Akari.FinalRender
         pendingAudio = nil
       }
 
-      private static func trimmed(_ buffer: CMSampleBuffer, from start: CMTime) -> CMSampleBuffer?
+      private static func trimmed(_ buffer: CMSampleBuffer,
+                                  from start: CMTime) -> CMSampleBuffer?
       {
         let pts = CMSampleBufferGetPresentationTimeStamp(buffer)
         guard pts < start else { return buffer }
@@ -453,18 +674,26 @@ public extension Akari.FinalRender
         guard drop < count else { return nil }
 
         var out: CMSampleBuffer?
-        CMSampleBufferCopySampleBufferForRange(allocator: nil, sampleBuffer: buffer,
+        CMSampleBufferCopySampleBufferForRange(allocator: nil,
+                                               sampleBuffer: buffer,
                                                sampleRange: CFRange(location: drop, length: count - drop),
                                                sampleBufferOut: &out)
         return out
       }
 
-      private static func retimed(_ buffer: CMSampleBuffer, by shift: CMTime) -> CMSampleBuffer?
+      private static func retimed(_ buffer: CMSampleBuffer,
+                                  by shift: CMTime) -> CMSampleBuffer?
       {
         var count: CMItemCount = 0
-        CMSampleBufferGetSampleTimingInfoArray(buffer, entryCount: 0, arrayToFill: nil, entriesNeededOut: &count)
+        CMSampleBufferGetSampleTimingInfoArray(buffer,
+                                               entryCount: 0,
+                                               arrayToFill: nil,
+                                               entriesNeededOut: &count)
         var timing = [CMSampleTimingInfo](repeating: CMSampleTimingInfo(), count: count)
-        CMSampleBufferGetSampleTimingInfoArray(buffer, entryCount: count, arrayToFill: &timing, entriesNeededOut: &count)
+        CMSampleBufferGetSampleTimingInfoArray(buffer,
+                                               entryCount: count,
+                                               arrayToFill: &timing,
+                                               entriesNeededOut: &count)
 
         for i in timing.indices
         {
@@ -473,12 +702,15 @@ public extension Akari.FinalRender
         }
 
         var out: CMSampleBuffer?
-        CMSampleBufferCreateCopyWithNewTiming(allocator: nil, sampleBuffer: buffer, sampleTimingEntryCount: count,
-                                              sampleTimingArray: &timing, sampleBufferOut: &out)
+        CMSampleBufferCreateCopyWithNewTiming(allocator: nil,
+                                              sampleBuffer: buffer,
+                                              sampleTimingEntryCount: count,
+                                              sampleTimingArray: &timing,
+                                              sampleBufferOut: &out)
         return out
       }
 
-      /// closes the movie at the last frame with the sound trimmed to it
+      /// Closes the movie at the last frame, with the sound trimmed to it.
       func finish()
       {
         video.markAsFinished()

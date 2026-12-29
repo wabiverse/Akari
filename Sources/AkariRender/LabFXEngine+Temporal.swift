@@ -44,11 +44,19 @@ import HdAkari
 import HydraKit
 import LabFX
 import LabGL
-import simd
 
 public extension Akari.LabFXEngine
 {
-  /// turns the temporal resolve on for this frame
+  /// Sets the matrices the gbuffer writes its motion from. This has to come before the gbuffer is drawn, or its motion is
+  /// that of the frame before, and everything that follows the motion smears while the camera turns.
+  func setMotion(camera: Akari.Camera)
+  {
+    let viewProjection = camera.projection * camera.view
+    setMatrix(.prevViewProj, temporal.prevViewProjection ?? viewProjection)
+    setMatrix(.currViewProj, viewProjection)
+  }
+
+  /// Turns the temporal resolve on for this frame.
   func setTemporal(camera: Akari.Camera,
                    samples: Int,
                    moving: Bool)
@@ -57,7 +65,8 @@ public extension Akari.LabFXEngine
     let limit = max(samples, 1)
     let previous = temporal.prevViewProjection
 
-    // a cut starts every history over, since reprojecting the shot before it ghosts that shot over this one until it fades
+    // A cut starts every history over, since reprojecting the shot before it ghosts that shot over this one until it
+    // fades.
     let cut = temporal.prevView.map { cameraCut(from: $0, to: camera.view) } ?? false
     if cut
     {
@@ -73,24 +82,30 @@ public extension Akari.LabFXEngine
     let elapsed = max(now - temporal.lastFrame, 1e-3)
     temporal.lastFrame = now
 
-    // a moving view grows into its short history one frame at a time after a restart, so the first frame never outweighs the rest
+    // Animated meshes trail through a long history just like a moving camera does, so they shorten it too.
+    let animating = sceneEdits != temporal.sceneEdits
+    temporal.sceneEdits = sceneEdits
+    let moving = moving || animating
+
+    // A moving view grows into its short history one frame at a time after a restart, so the first frame never
+    // outweighs the rest.
     let moved = min(10, limit, max(2, Int(Self.movingHistorySeconds / elapsed)))
     temporal.samples = restart ? 1
-      : moving && motionBlur.subframes == 0 ? isFinalRender ? moved : min(temporal.samples + 1, moved)
+      : moving && !isFinalRender ? min(temporal.samples + 1, moved)
       : min(temporal.samples + 1, limit)
 
-    // the blends that keep a fixed share of each frame average evenly for their first frames instead, passed in the jitter's spare lane
-    // a final render keeps its own accumulation untouched
+    // The blends that keep a fixed share of each frame average evenly for their first frames instead, which is passed
+    // in the jitter's spare lane. A final render keeps its own accumulation untouched.
     temporal.sinceReset = restart ? 0 : temporal.sinceReset + 1
     let settle: Float = !isFinalRender
       && temporal.sinceReset < Self.settleFrames ? 1 / Float(temporal.sinceReset + 1) : 0
 
-    setMatrix(.prevViewProj, previous ?? viewProjection)
-    setMatrix(.currViewProj, viewProjection)
+    // A final frame is the average of all its samples. Each one lights the glass from its own point on every light, so
+    // holding the history to the colors of the newest sample would leave little more than that one sample's caustics.
     setVector(.taa, SIMD4(1,
                           restart ? 1 : 0,
                           1 / Float(temporal.samples),
-                          motionBlur.subframes > 0 ? 1 : 0))
+                          isFinalRender || motionBlur.subframes > 0 ? 1 : 0))
     setVector(.taaJitter, SIMD4(taaJitter.x,
                                 taaJitter.y,
                                 settle,
@@ -100,10 +115,12 @@ public extension Akari.LabFXEngine
     temporal.restart = false
     temporal.prevViewProjection = viewProjection
     temporal.prevView = camera.view
+    temporal.projection = camera.projection
     temporal.thisFrame = true
   }
 
-  /// whether the camera jumped between two frames rather than moved, a tenth of the scene or 15 degrees in one frame
+  /// Returns whether the camera jumped between two frames rather than moved, meaning a tenth of the scene or 15 degrees
+  /// in one frame.
   private func cameraCut(from before: Akari.Matrix4,
                          to now: Akari.Matrix4) -> Bool
   {
@@ -111,13 +128,14 @@ public extension Akari.LabFXEngine
     let b = now.inverse()
     let eyeA = a.transform(.zero)
     let eyeB = b.transform(.zero)
-    let aheadA = simd_normalize(a.transform(SIMD3(0, 0, -1)) - eyeA)
-    let aheadB = simd_normalize(b.transform(SIMD3(0, 0, -1)) - eyeB)
-    let extent = sceneBounds.map { simd_length($0.max - $0.min) } ?? 1
-    return simd_distance(eyeA, eyeB) > extent * 0.1 || simd_dot(aheadA, aheadB) < cos(Float.pi / 12)
+    let aheadA = Akari.Math.unit(a.transform(SIMD3(0, 0, -1)) - eyeA)
+    let aheadB = Akari.Math.unit(b.transform(SIMD3(0, 0, -1)) - eyeB)
+    let extent = sceneBounds.map { Akari.Math.length($0.max - $0.min) } ?? 1
+    return Akari.Math.distance(eyeA, eyeB) > extent * 0.1
+      || Akari.Math.dot(aheadA, aheadB) < cos(Float.pi / 12)
   }
 
-  /// starts every temporal accumulation over next frame so a final render frame never blends the one before
+  /// Starts every temporal accumulation over next frame, so a final render frame never blends the one before it.
   func resetHistory()
   {
     temporal.prevViewProjection = nil
@@ -127,7 +145,8 @@ public extension Akari.LabFXEngine
     ssr.needsReset = true
   }
 
-  /// restarts temporal accumulation next frame but keeps this frame's camera and geometry as previous for motion
+  /// Restarts temporal accumulation next frame, but keeps this frame's camera and geometry as the previous ones for
+  /// motion.
   func restartAccumulation()
   {
     temporal.restart = true
@@ -135,7 +154,7 @@ public extension Akari.LabFXEngine
     ssr.needsReset = true
   }
 
-  /// turns on screen space gi for this frame
+  /// Turns on screen space gi for this frame.
   func setScreenSpaceGI(maxRoughness: Float = 0.5)
   {
     let diagonal = sceneBounds.map { $0.max - $0.min } ?? SIMD3(repeating: 1)
@@ -159,7 +178,7 @@ public extension Akari.LabFXEngine
     ssgi.thisFrame = true
   }
 
-  /// turns on screen space reflections for this frame
+  /// Turns on screen space reflections for this frame.
   func setScreenSpaceReflections(maxRoughness: Float = 0.5)
   {
     let diagonal = sceneBounds.map { $0.max - $0.min } ?? SIMD3(repeating: 1)

@@ -45,44 +45,81 @@ import LabGL
 
 extension Akari.LabFXEngine
 {
-  /// how the scene reaches the target size and what the metalfx callback reads
+  /// How the scene reaches the target size, and what the metalfx callback reads.
   struct Upscale
   {
     var mode = UpscaleMode.taa
 
-    /// the textures the upscale callback reads, looked up before the graph runs
+    /// The textures the upscale callback reads, looked up before the graph runs.
     var textures = UpscaleTextures()
     var registered = false
 
-    /// set when metalfx refused an upscale, the taa pass takes over
+    /// This is set when metalfx refused an upscale, and the taa pass takes over.
     var failed = false
 
-    /// the metalfx temporal scaler waits out a heavy frame or memory pressure on the taa pass until then
+    /// Whether metalfx also takes the grain off this frame, and whether it refused to before.
+    var denoises = false
+    var denoiseFailed = false
+    var guides = labgl_DenoiseGuides()
+
+    /// Whether this frame's fine detail is sharpened once it is upscaled.
+    var sharpens = false
+
+    /// The metalfx temporal scaler waits out a heavy frame or memory pressure, and the taa pass upscales until this
+    /// time.
     var neuralHeldUntil = Date.distantPast
 
-    /// whether a final render found room for the metalfx scaler, judged once when it starts and kept to its end
-    var finalFits: Bool?
+    /// Why the metalfx temporal scaler may not run this frame. It is nil when it may.
+    var hold: Hold?
 
-    /// the capture rebuild count `prepareUpscale` last saw
+    enum Hold: String
+    {
+      case off
+      case supersampled
+      case tiny
+      case refused
+      case motionBlur
+      case resizing
+      case unsupported
+      case finalRender
+      case pressure
+      case slowFrame
+      case waiting
+      case loading
+      case memory
+    }
+
+    /// The upscaler in use, with what holds metalfx back.
+    var summary: String
+    {
+      let name = denoises && mode != .taa ? "\(mode) denoised" : "\(mode)"
+      return hold.map { "\(name), \($0.rawValue)" } ?? name
+    }
+
+    /// The capture rebuild count `prepareUpscale` last saw.
     var rebuilds = 0
 
-    /// metalfx did not run last frame so its history is from before the taa pass took over
+    /// The most triangles the scene has had, and when it last grew well past that.
+    var triangles = 0
+    var grewAt = Date.distantPast
+
+    /// Metalfx did not run last frame, so its history is from before the taa pass took over.
     var stale = true
 
-    /// the viewport size and when it last changed
+    /// The viewport size, and when it last changed.
     var size = PixelSize(width: 0, height: 0)
     var resizedAt = Date.distantPast
   }
 
-  /// what brings this frame's scene up to the target size
+  /// What brings this frame's scene up to the target size.
   enum UpscaleMode
   {
-    /// the `taa` pass, which also downsamples a supersampled frame
+    /// The `taa` pass, which also downsamples a supersampled frame.
     case taa
     case temporal
     case spatial
 
-    /// metalfx temporal up to `supersampleScale`, then the `downsample` pass
+    /// Metalfx temporal up to `supersampleScale`, followed by the `downsample` pass.
     case supersample
   }
 
@@ -91,10 +128,11 @@ extension Akari.LabFXEngine
     var color: GLuint = 0
     var depth: GLuint = 0
     var velocity: GLuint = 0
+    var reactive: GLuint = 0
     var output: GLuint = 0
   }
 
-  /// picks this frame's upscaler and turns its pass on
+  /// Picks this frame's upscaler and turns its pass on.
   func configureUpscale(settings: RenderSettings,
                         width: Int,
                         height: Int)
@@ -107,10 +145,10 @@ extension Akari.LabFXEngine
       upscaling.registered = true
     }
 
-    // metalfx cannot build its scaler for a frame as small as the 1x1 hydra populate pass
+    // Metalfx cannot build its scaler for a frame as small as the 1x1 hydra populate pass.
     let tiny = min(width, height) < 64
 
-    // metalfx builds a neural engine scaler for each size so use taa until a resize settles
+    // Metalfx builds a neural engine scaler for each size, so use taa until a resize settles.
     let size = PixelSize(width: width, height: height)
     if size != upscaling.size
     {
@@ -118,19 +156,29 @@ extension Akari.LabFXEngine
       upscaling.resizedAt = Date()
     }
 
-    // picks the final render resolve once from the settings so two renders of a frame never differ
-    if !isFinalRender { upscaling.finalFits = nil }
+    // A final frame averages its samples itself. Metalfx favors the newest one, and since each sample lights the glass
+    // from another point on every light, it would keep little more than the last sample's caustics.
     let resizing = !isFinalRender
       && (Self.resizingArea || Date().timeIntervalSince(upscaling.resizedAt) < 0.5)
-    let neuralHeld = isFinalRender ? !finalUpscaleFits() : !neuralUpscaleSafe
-    upscaling.mode = if settings.upscaler != .metalFX
-      || renderScale > 1
-      || tiny
-      || upscaling.failed
-      || motionBlur.subframes > 0
-      || resizing
-      || !Akari.GPU.Capabilities.current.temporalUpscalingFits
-      || (settings.features.contains(.temporalAA) && neuralHeld)
+    let neuralHold = isFinalRender ? .finalRender : neuralUpscaleHold
+    upscaling.denoises = settings.upscaler == .metalFXDenoised
+      && settings.features.contains(.temporalAA)
+      &&
+      !upscaling.denoiseFailed
+      && labgl.upscaleDenoisedSupported() != 0
+    upscaling.sharpens = settings.sharpening > 0 && settings.shading == .rendered
+    setFloat(.sharpening, settings.sharpening)
+    upscaling.hold = if !settings.upscaler.isMetalFX { .off }
+    else if renderScale > 1 { .supersampled }
+    else if tiny { .tiny }
+    else if upscaling.failed { .refused }
+    else if motionBlur.subframes > 0 { .motionBlur }
+    else if resizing { .resizing }
+    else if !Akari.GPU.Capabilities.current.temporalUpscalingFits { .unsupported }
+    else if settings.features.contains(.temporalAA) { neuralHold }
+    else { nil }
+
+    upscaling.mode = if upscaling.hold != nil
     {
       .taa
     }
@@ -144,16 +192,7 @@ extension Akari.LabFXEngine
     }
 
     setUpscalePasses()
-  }
-
-  /// whether the metalfx scaler fits in memory for a final render, judged on footprint alone once as it starts
-  func finalUpscaleFits() -> Bool
-  {
-    if let fits = upscaling.finalFits { return fits }
-
-    let fits = Self.footprint() + Akari.GPU.Capabilities.temporalUpscalingReserve < Akari.GPU.Capabilities.current.memoryBudget
-    upscaling.finalFits = fits
-    return fits
+    configureFrameGeneration(settings: settings)
   }
 
   private func setUpscalePasses()
@@ -163,13 +202,18 @@ extension Akari.LabFXEngine
     runtime.setPassActive(.upscaleSupersample, active: upscaling.mode == .supersample)
     runtime.setPassActive(.downsample, active: upscaling.mode == .supersample)
     runtime.setPassActive(.upscaleSanitize, active: upscaling.mode != .taa)
+
+    let isTemporal = upscaling.mode == .temporal || upscaling.mode == .supersample
+    runtime.setPassActive(.upscaleGuides, active: isTemporal && upscaling.denoises)
+    runtime.setPassActive(.sharpen, active: upscaling.mode != .taa && upscaling.sharpens)
+    runtime.setPassActive(.sharpenApply, active: upscaling.mode != .taa && upscaling.sharpens)
   }
 
-  /// set while a workspace edge is dragged so metalfx waits even if the drag pauses
+  /// This is set while a workspace edge is dragged, so metalfx waits even if the drag pauses.
   public nonisolated(unsafe) static var resizingArea = false
 
-  /// whether the metalfx temporal scaler may run this frame
-  var neuralUpscaleSafe: Bool
+  /// Returns what keeps the metalfx temporal scaler from running this frame. It is nil when it may run.
+  private var neuralUpscaleHold: Upscale.Hold?
   {
     var pressure: Int32 = 0
     var size = MemoryLayout<Int32>.size
@@ -178,20 +222,30 @@ extension Akari.LabFXEngine
                                  &size,
                                  nil,
                                  0) == 0
-      && pressure > 1
-    if pressured || labgl.lastFrameGPUTime() > 0.25
+      && pressure >= Akari.GPU.Capabilities.temporalUpscalingPressure
+    let stepsAside = Akari.GPU.Capabilities.temporalUpscalingStepsAside
+    let slow = stepsAside && labgl.lastFrameGPUTime() > 0.25
+    if pressured || slow
     {
       upscaling.neuralHeldUntil = Date(timeIntervalSinceNow: 2)
+      return pressured ? .pressure : .slowFrame
     }
 
-    // only judged once the scene geometry has settled, a load still syncing would let it in and keep it
-    return Date() >= upscaling.neuralHeldUntil
-      && (upscaling.mode != .taa
-        || geometry.record.triangles > 0 && Date().timeIntervalSince(geometry.record.rebuiltAt) > 5
-        && Self.footprint() + Akari.GPU.Capabilities.temporalUpscalingReserve < Akari.GPU.Capabilities.current.memoryBudget)
+    guard Date() >= upscaling.neuralHeldUntil else { return .waiting }
+    guard stepsAside, upscaling.mode == .taa else { return nil }
+
+    // This is only judged once the scene geometry has settled, since a load that is still syncing would let it in and
+    // keep it.
+    guard
+      geometry.record.triangles > 0,
+      Date().timeIntervalSince(upscaling.grewAt) > 5
+    else { return .loading }
+
+    let needed = Self.footprint() + Akari.GPU.Capabilities.temporalUpscalingReserve
+    return needed < Akari.GPU.Capabilities.current.memoryBudget ? nil : .memory
   }
 
-  /// the process's physical footprint, which is what the system counts against it
+  /// Returns the process's physical footprint, which is what the system counts against it.
   static func footprint() -> UInt64
   {
     var info = task_vm_info_data_t()
@@ -210,13 +264,19 @@ extension Akari.LabFXEngine
     return result == KERN_SUCCESS ? info.phys_footprint : 0
   }
 
-  /// the callback runs inside `runtime.render()` so it cannot look the textures up itself
+  /// The callback runs inside `runtime.render()`, so it cannot look the textures up itself.
   func prepareUpscale()
   {
-    // rebuilding the captures makes the heaviest frame there is
-    if geometry.record.rebuilds != upscaling.rebuilds
+    // Loading a scene makes the heaviest frames there are, so metalfx waits them out. Choosing the same scenery again as
+    // the camera moves, or a character that comes into view, is no load and keeps it running.
+    let triangles = geometry.record.triangles + geometry.deformer.cornerCount / 3
+    let grew = geometry.record.rebuilds != upscaling.rebuilds
+      && triangles > upscaling.triangles + max(upscaling.triangles / 4, 500_000)
+    upscaling.rebuilds = geometry.record.rebuilds
+    if grew
     {
-      upscaling.rebuilds = geometry.record.rebuilds
+      upscaling.triangles = triangles
+      upscaling.grewAt = Date()
       upscaling.neuralHeldUntil = Date(timeIntervalSinceNow: 2)
       if upscaling.mode == .temporal || upscaling.mode == .supersample
       {
@@ -235,9 +295,32 @@ extension Akari.LabFXEngine
     upscaling.textures = UpscaleTextures(color: runtime.texture(.upscaleInput, named: .upscaleColor),
                                          depth: runtime.bufferDepth(.gbuffer),
                                          velocity: runtime.texture(.upscaleInput, named: .upscaleVelocity),
+                                         reactive: runtime.texture(.upscaleInput, named: .upscaleReactive),
                                          output: upscaling.mode == .supersample
                                            ? runtime.writeTexture(.supersample, named: .supersample)
                                            : runtime.writeTexture(.taa, named: .final))
+    guard upscaling.denoises, upscaling.mode != .spatial, let view = temporal.prevView else { return }
+
+    upscaling.guides.diffuse = runtime.texture(.upscaleGuides, named: .guideDiffuse)
+    upscaling.guides.specular = runtime.texture(.upscaleGuides, named: .guideSpecular)
+    upscaling.guides.normal = runtime.texture(.upscaleGuides, named: .guideNormal)
+    upscaling.guides.roughness = runtime.texture(.upscaleGuides, named: .guideRoughness)
+
+    // The matrix has to agree with the depth texture, which is reversed. The rows of a target run upward, so to metalfx
+    // the image is upside down and so is its clip space.
+    var clip = Akari.Matrix4.reversedDepth(temporal.projection)
+    for column in 0 ..< 4
+    {
+      clip.simd[column].y = -clip.simd[column].y
+    }
+    view.withUnsafeFloats
+    { floats in
+      withUnsafeMutableBytes(of: &upscaling.guides.worldToView) { $0.copyMemory(from: UnsafeRawBufferPointer(floats)) }
+    }
+    clip.withUnsafeFloats
+    { floats in
+      withUnsafeMutableBytes(of: &upscaling.guides.viewToClip) { $0.copyMemory(from: UnsafeRawBufferPointer(floats)) }
+    }
   }
 
   fileprivate func upscale()
@@ -249,7 +332,26 @@ extension Akari.LabFXEngine
     {
       case .temporal,
            .supersample:
-        // labgl targets keep the bottom up rows of gl, so metalfx pixels run upward like the uv
+        labgl.upscaleReactive(mask: upscaling.textures.reactive)
+        if upscaling.denoises
+        {
+          upscaling.denoiseFailed = labgl.upscaleDenoised(color: color,
+                                                          depth: upscaling.textures.depth,
+                                                          motion: upscaling.textures.velocity,
+                                                          output: output,
+                                                          guides: &upscaling.guides,
+                                                          jitterX: taaJitter.x,
+                                                          jitterY: taaJitter.y,
+                                                          motionScaleX: Float(sizes.render.width),
+                                                          motionScaleY: Float(sizes.render.height),
+                                                          reversedDepth: 1,
+                                                          reset: temporalReset
+                                                            || upscaling.stale ? 1 : 0) == 0
+          upscaling.stale = upscaling.denoiseFailed
+          if !upscaling.denoiseFailed { return }
+        }
+
+        // Labgl targets keep the bottom up rows of gl, so metalfx pixels run upward like the uv.
         upscaling.failed = labgl.upscaleTemporal(color: color,
                                                  depth: upscaling.textures.depth,
                                                  motion: upscaling.textures.velocity,
@@ -269,7 +371,7 @@ extension Akari.LabFXEngine
   }
 }
 
-/// `Runtime.setPassCallback` takes a plain c function pointer
+/// `Runtime.setPassCallback` takes a plain c function pointer.
 private func akariUpscaleCallback(_ userdata: UnsafeMutableRawPointer?,
                                   _: Int32,
                                   _: Int32)

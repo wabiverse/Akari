@@ -42,7 +42,7 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// drawn by the `downsample` pass.
+  /// The shader drawn by the `downsample` pass.
   struct SupersampleDownsampleShader: FullscreenShader
   {
     let name = "supersample-downsample"

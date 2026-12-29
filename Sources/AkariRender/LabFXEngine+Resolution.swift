@@ -44,34 +44,39 @@ import LabGL
 
 extension Akari.LabFXEngine
 {
-  /// a buffer size in pixels
+  /// A buffer size in pixels.
   struct PixelSize: Equatable
   {
     var width: Int
     var height: Int
   }
 
-  /// the sizes a frame renders at, from the target down
+  /// The sizes a frame renders at, from the target down.
   struct FrameSizes
   {
     var target = PixelSize(width: 0, height: 0)
 
-    /// the gbuffer size, the target size times `renderScale`
+    /// The gbuffer size, which is the target size times `renderScale`.
     var render = PixelSize(width: 0, height: 0)
 
-    /// the half res effect buffer size, half of the smaller of the gbuffer and target
+    /// The half res effect buffer size, which is half of the smaller of the gbuffer and the target.
     var half = PixelSize(width: 1, height: 1)
+
+    /// The size reflections are traced at, which is the half size while someone watches and the gbuffer's for a render.
+    var reflections = PixelSize(width: 1, height: 1)
     var supersample = PixelSize(width: 1, height: 1)
 
-    /// the scales the scene buffers were last staged at
+    /// The scales the scene buffers were last staged at.
     var stagedRenderScale: Float = 1
+    var stagedFinalRender = false
     var stagedSupersampleScale: Float = 1
   }
 
-  /// steps the render scale down when the gpu can't keep up and back up, into supersampling as allowed, once the next step fits
+  /// Steps the render scale down when the gpu can't keep up, and back up once the next step fits, going into
+  /// supersampling as far as allowed.
   struct DynamicResolution
   {
-    /// the scales from `ceiling` down to `floor`, largest first
+    /// The scales from `ceiling` down to `floor`, largest first.
     static func scales(upTo ceiling: Float,
                        downTo floor: Float) -> [Float]
     {
@@ -91,62 +96,64 @@ extension Akari.LabFXEngine
     var scales: [Float] = []
     var step = 0
 
-    /// seconds a frame is meant to take, the glass also fits its caustics to this
+    /// The seconds a frame is meant to take. The glass also fits its caustics to this.
     var budget: Double = 1.0 / 60.0
 
-    /// smoothed gpu seconds per frame
+    /// The smoothed gpu seconds per frame.
     var gpuTime: Double = 0
     var overBudget: Double = 0
     var underBudget: Double = 0
     var sinceChange: Double = 0
     var lastUpdate: Double?
 
-    /// the gpu time measured at each scale and when it was measured
+    /// The gpu time measured at each scale, and when it was measured.
     var measured: [Float: (gpuTime: Double, at: Double)] = [:]
 
-    /// when each scale was last given up for running over budget, so it isn't tried again right away
+    /// When each scale was last given up for running over budget, so it isn't tried again right away.
     var leftForLoad: [Float: Double] = [:]
 
-    /// the share of a full size frame that costs the same at any scale, fit from times measured at scales far apart
+    /// The share of a full size frame that costs the same at any scale, fit from times measured at scales far apart.
     var fixedShare: Double?
 
-    /// when a frame last took long enough to be a load or compile stall rather than drawing
+    /// When a frame last took long enough to be a load or compile stall rather than drawing.
     var lastStall: Double = -.infinity
 
-    /// when the render scale last changed, the frames after it rebuild buffers and restart the temporal effects
+    /// When the render scale last changed. The frames after it rebuild buffers and restart the temporal effects.
     var scaleChangedAt: Double = -.infinity
 
-    /// seconds the gpu has run late in a row, instance detail only gives way to lateness that lasts
+    /// The seconds the gpu has run late in a row. Instance detail only gives way to lateness that lasts.
     var geometryLate: Double = 0
 
-    /// the last frame refined a still view at the ceiling instead of drawing at the moving scale
+    /// Whether the last frame refined a still view at the ceiling instead of drawing at the moving scale.
     var refining = false
 
-    /// how much finer or coarser than recorded the instances pick their levels, following shown frames toward the budget
+    /// How much finer or coarser than recorded the instances pick their levels, following the shown frames toward the
+    /// budget.
     var geometryScale: Float = 1
 
-    /// the scale `geometryScale` heads for in eighth octave steps so a settled frame culls the same
+    /// The scale `geometryScale` heads for in eighth octave steps, so a settled frame culls the same way.
     var geometryTarget: Float = 1
 
-    /// smoothed seconds between shown frames
+    /// The smoothed seconds between shown frames.
     var frameTime: Double = 0
   }
 
-  /// whether dynamic resolution renders at its ceiling, background work only takes spare gpu time once the pixels are back
+  /// Whether dynamic resolution renders at its ceiling. Background work only takes spare gpu time once the pixels are
+  /// back.
   var renderScaleAtCeiling: Bool
   {
     dynamicResolution.scales.isEmpty || dynamicResolution.step == 0
   }
 
-  /// the finest render scale the settings allow, and the metalfx supersampling that goes with it
+  /// The finest render scale the settings allow, and the metalfx supersampling that goes with it.
   func scaleCeiling(settings: RenderSettings) -> Float
   {
-    // metalfx only counts where its scaler fits in memory beside the scene, elsewhere the taa pass upscales
+    // Metalfx only counts where its scaler fits in memory beside the scene. Elsewhere, the taa pass upscales.
     let capabilities = Akari.GPU.Capabilities.current
     let step = RenderSettings.supersamplingStep(settings.supersampling)
     let chained = step > 1
       &&
-      settings.upscaler == .metalFX
+      settings.upscaler.isMetalFX
       &&
       settings.features.contains(.temporalAA)
       &&
@@ -157,7 +164,8 @@ extension Akari.LabFXEngine
     return min(chained ? 1 : step, capabilities.renderScaleCeiling)
   }
 
-  /// picks this frame's render scale, the supersampling ceiling while dynamic resolution is off with metalfx temporal on
+  /// Picks this frame's render scale. It uses the supersampling ceiling while dynamic resolution is off and metalfx
+  /// temporal is on.
   func updateRenderScale(settings: RenderSettings)
   {
     var res = dynamicResolution
@@ -165,7 +173,8 @@ extension Akari.LabFXEngine
 
     let now = ProcessInfo.processInfo.systemUptime
 
-    // a still view refines at the ceiling, the moving scale and all it learned wait untouched until the view moves
+    // A still view refines at the ceiling, while the moving scale and everything it learned wait untouched until the
+    // view moves.
     if viewStill, settings.features.contains(.dynamicResolution)
     {
       res.lastUpdate = nil
@@ -174,7 +183,7 @@ extension Akari.LabFXEngine
       return
     }
 
-    // the first frame back from refining reports the full resolution frame before it, so it teaches nothing
+    // The first frame back from refining reports the full resolution frame before it, so it teaches nothing.
     let resumed = res.refining
     if resumed
     {
@@ -187,7 +196,7 @@ extension Akari.LabFXEngine
 
     let sample = resumed ? 0 : labgl.lastFrameGPUTime()
 
-    // a long frame the gpu spent little of is loading, uploading or compiling rather than drawing
+    // A long frame that the gpu spent little of is loading, uploading or compiling rather than drawing.
     if let last = res.lastUpdate, now - last > 0.25, sample < (now - last) * 0.5 { res.lastStall = now }
     if sample > 0
     {
@@ -196,7 +205,8 @@ extension Akari.LabFXEngine
     res.lastUpdate = now
     let loading = now - res.lastStall < 2
 
-    // instance detail follows shown frames, coarser while they come late, finer only while well early, held in between
+    // Instance detail follows the shown frames. It goes coarser while they come late, finer only while they are well
+    // early, and holds in between.
     let frameBudget = 1 / Double(max(settings.targetFrameRate, 1))
     res.budget = frameBudget
 
@@ -209,8 +219,9 @@ extension Akari.LabFXEngine
     {
       let frame = Float(min(dt, 0.033))
 
-      // a display synced frame is never early, so on time with the gpu well under budget counts as room too
-      // pixels come back before extra instance detail, or the detail eats the room the render scale needs to climb
+      // A display synced frame is never early, so being on time with the gpu well under budget counts as room too.
+      // Pixels come back before extra instance detail does, or the detail would eat the room the render scale needs to
+      // climb.
       let atCeiling = !settings.features.contains(.dynamicResolution)
         || res.scales.isEmpty
         || res.step == 0
@@ -219,13 +230,13 @@ extension Akari.LabFXEngine
           && res.gpuTime > 0
           && res.gpuTime < frameBudget * 0.6))
 
-      // instance detail only costs gpu time, so frames late from a hitch or the cpu leave it alone
+      // Instance detail only costs gpu time, so frames that are late from a hitch or from the cpu leave it alone.
       let gpuLate = res.gpuTime == 0 || res.gpuTime > frameBudget * 0.9
       let late = res.frameTime > frameBudget * 1.1
         && gpuLate
         && now - res.scaleChangedAt > 1
       res.geometryLate = late ? res.geometryLate + dt : 0
-      // late frames never thin the instances below what the record fit, only spare room adds detail past it
+      // Late frames never thin the instances below what the record fit, and only spare room adds detail past it.
       let clampedStepFactor: Float = res.geometryLate > 0.5
         ? max(Float(frameBudget / res.frameTime), 1 - 3 * frame)
         : room ? 1 + 0.5 * frame : 1
@@ -261,8 +272,9 @@ extension Akari.LabFXEngine
       return
     }
 
-    // metalfx upscales up to 3x and the rest up to 2x, following only the chosen upscaler so pauses don't rebuild its scaler
-    let temporal = settings.upscaler == .metalFX
+    // Metalfx upscales up to 3x and the rest up to 2x. This follows only the chosen upscaler, so pauses don't rebuild
+    // its scaler.
+    let temporal = settings.upscaler.isMetalFX
       && settings.features.contains(.temporalAA)
       &&
       !upscaling.failed
@@ -279,12 +291,17 @@ extension Akari.LabFXEngine
 
     let budget = 1 / Double(max(settings.targetFrameRate, 1))
 
-    // frames right after a stall, a scale change or while the view is still loading would teach the wrong cost
+    // Frames right after a stall or a scale change, or while the view is still loading, would teach the wrong cost.
     if res.sinceChange > 1.5, !loading, !isSettling
     {
-      res.measured[scales[res.step]] = (res.gpuTime, now)
+      let scale = scales[res.step]
+      let time = res.gpuTime
+      res.measured[scale] = (time, now)
 
-      // scales measured far enough apart split the frame into a fixed part and a part that follows the pixel count
+      // More pixels never cost less, so a time that says they do was measured in another place and no longer holds.
+      res.measured = res.measured.filter { $0.key > scale ? $0.value.gpuTime > time * 0.9 : $0.value.gpuTime < time * 1.1 }
+
+      // Scales measured far enough apart split the frame into a fixed part and a part that follows the pixel count.
       let points = res.measured.filter { now - $0.value.at < 30 }.map { (x: Double($0.key * $0.key), y: $0.value.gpuTime) }
       if let low = points.map(\.x).min(), let high = points.map(\.x).max(), high - low >= 0.2
       {
@@ -298,7 +315,8 @@ extension Akari.LabFXEngine
       }
     }
 
-    // shadows, probes and the metalfx output cost the same at any scale, half the frame is assumed fixed until scales far enough apart are measured
+    // Shadows, probes and the metalfx output cost the same at any scale, so half the frame is assumed fixed until
+    // scales far enough apart are measured.
     let share = res.fixedShare ?? 0.5
     func cost(_ scale: Float) -> Double
     {
@@ -310,11 +328,12 @@ extension Akari.LabFXEngine
       return res.gpuTime * cost(scales[step]) / cost(scales[res.step])
     }
 
-    // every change rebuilds buffers and restarts the temporal effects, so the scale only moves after sustained misses with a wide band and a cooldown
-    // the first second after a change spends gpu time rebuilding and isn't held against the new scale
+    // Every change rebuilds buffers and restarts the temporal effects, so the scale only moves after sustained misses,
+    // with a wide band and a cooldown. The first second after a change spends gpu time rebuilding and isn't held
+    // against the new scale.
     res.overBudget = res.sinceChange > 1 && res.gpuTime > budget * 0.98 ? res.overBudget + dt : 0
 
-    /// the finest scale predicted to fit with room to spare, one step at a time until the split is learned
+    /// The finest scale predicted to fit with room to spare, moving one step at a time until the split is learned.
     func fits(_ step: Int) -> Bool
     {
       predicted(step) < budget * 0.9 && !(res.leftForLoad[scales[step]].map { now - $0 < 15 } ?? false)
