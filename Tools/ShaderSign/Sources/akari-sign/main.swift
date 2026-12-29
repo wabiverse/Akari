@@ -59,7 +59,10 @@ let usage = """
 struct Failure: Error, CustomStringConvertible
 {
   let description: String
-  init(_ description: String) { self.description = description }
+  init(_ description: String)
+  {
+    self.description = description
+  }
 }
 
 struct Options
@@ -85,7 +88,8 @@ struct Options
           port = number
         case "--no-reload":
           reload = false
-        case "-h", "--help":
+        case "-h",
+             "--help":
           print(usage)
           exit(0)
         default:
@@ -100,11 +104,14 @@ func makeKey(at file: URL) throws -> Curve25519.Signing.PrivateKey
 {
   let manager = FileManager.default
   guard !manager.fileExists(atPath: file.path) else { throw Failure("\(file.path) already holds a signing key, it was left alone") }
-  try manager.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true,
+  try manager.createDirectory(at: file.deletingLastPathComponent(),
+                              withIntermediateDirectories: true,
                               attributes: [.posixPermissions: 0o700])
   let key = Curve25519.Signing.PrivateKey()
   let contents = Data((Akari.ShaderSigning.hex(key.rawRepresentation) + "\n").utf8)
-  guard manager.createFile(atPath: file.path, contents: contents, attributes: [.posixPermissions: 0o600])
+  guard manager.createFile(atPath: file.path,
+                           contents: contents,
+                           attributes: [.posixPermissions: 0o600])
   else { throw Failure("can't write \(file.path)") }
   return key
 }
@@ -127,7 +134,8 @@ func printPublicKey(_ key: Curve25519.Signing.PrivateKey)
 }
 
 /// Signs one shader source and writes its signature beside it, returning the shader's name.
-func sign(_ path: String, with key: Curve25519.Signing.PrivateKey) throws -> String
+func sign(_ path: String,
+          with key: Curve25519.Signing.PrivateKey) throws -> String
 {
   let file = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
   guard file.pathExtension == "msl" else { throw Failure("\(path) isn't a .msl shader source") }
@@ -142,8 +150,9 @@ func sign(_ path: String, with key: Curve25519.Signing.PrivateKey) throws -> Str
   return name
 }
 
-/// Names the shaders on Akari's reload port and returns its reply, nothing when no Akari is listening.
-func requestReload(_ names: [String], port: UInt16) -> String?
+/// Sends the names of the shaders to Akari's reload port and returns its reply, or nil when no Akari is listening.
+func requestReload(_ names: [String],
+                   port: UInt16) -> String?
 {
   let socket = Darwin.socket(AF_INET, SOCK_STREAM, 0)
   guard socket >= 0 else { return nil }
@@ -151,7 +160,8 @@ func requestReload(_ names: [String], port: UInt16) -> String?
   var address = Akari.ShaderSigning.loopback(port)
   let connected = withUnsafePointer(to: &address)
   {
-    $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(socket, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+    $0.withMemoryRebound(to: sockaddr.self,
+                         capacity: 1) { connect(socket, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
   }
   guard connected == 0 else { return nil }
 
@@ -161,7 +171,8 @@ func requestReload(_ names: [String], port: UInt16) -> String?
 
   var reply = [UInt8](repeating: 0, count: 256)
   let count = read(socket, &reply, reply.count)
-  return count > 0 ? String(decoding: reply[..<count], as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) : ""
+  return count > 0 ? String(decoding: reply[..<count],
+                            as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) : ""
 }
 
 do
@@ -177,7 +188,7 @@ do
       print("made the signing key at \(options.key.path), keep it private")
       printPublicKey(key)
     case "key":
-      printPublicKey(try loadKey(at: options.key))
+      try printPublicKey(loadKey(at: options.key))
     default:
       let key = try loadKey(at: options.key)
       let names = try options.words.map { try sign($0, with: key) }

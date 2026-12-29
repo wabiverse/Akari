@@ -4,7 +4,7 @@
 #
 # ships everything to github and testflight
 #
-# usage: Tools/Distribute/ship-all.sh 0.0.9
+# usage: Tools/Distribute/ship-all.sh 0.1.0
 
 set -euo pipefail
 
@@ -13,8 +13,8 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(git -C "$script_dir" rev-parse --show-toplevel)"
 cd "$repo_root"
 
-# require a version argument (strips a leading 'v' if you type v0.0.9).
-raw_version="${1:?Usage: $0 <version> (e.g., 0.0.9)}"
+# require a version argument (strips a leading 'v' if you type v0.1.0).
+raw_version="${1:?Usage: $0 <version> (e.g., 0.1.0)}"
 release_version="${raw_version#v}"
 tag="v${release_version}"
 repo="wabiverse/Akari"

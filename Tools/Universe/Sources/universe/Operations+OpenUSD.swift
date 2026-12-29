@@ -40,23 +40,24 @@
 
 import Foundation
 
-/// openusd itself lives in swift-usd's usd_* packages, a custom openusd is converted into local copies of them
-/// swift-usd's usd() helper builds every one of them from SWIFTUSD_PACKAGES, which make sets from packagesFile
+/// OpenUSD itself lives in swift-usd's usd_* packages, and a custom OpenUSD is converted into local copies of them.
+/// swift-usd's usd() helper builds every one of them from SWIFTUSD_PACKAGES, which make sets from `packagesFile`.
 extension Operations
 {
-  /// the folder of converted usd_* packages, each one named like its repository as usd() expects
+  /// The folder of converted usd_* packages, each one named like its repository as usd() expects.
   var openusdPackages: URL
   {
     workspace.universeFolder.appendingPathComponent("openusd")
   }
 
-  /// holds the folder make passes as SWIFTUSD_PACKAGES, only there once a custom openusd is converted
+  /// Holds the folder that make passes as SWIFTUSD_PACKAGES. It only exists once a custom OpenUSD is converted.
   var packagesFile: URL
   {
     workspace.state.appendingPathComponent("packages")
   }
 
-  /// every usd_* package swift-usd asks for, and every one those ask for, fetched at the version swift-usd names
+  /// Fetches every usd_* package that swift-usd asks for, and every one that those ask for, at the version swift-usd
+  /// names.
   func fetchOpenUSDPackages(for swiftUsd: URL) -> [URL]?
   {
     guard let manifest = try? String(contentsOf: swiftUsd.appendingPathComponent("Package.swift"),
@@ -78,7 +79,7 @@ extension Operations
     try? FileManager.default.createDirectory(at: openusdPackages, withIntermediateDirectories: true)
 
     var seen: Set<String> = []
-    // akari asks for the storm and embree packages itself
+    // Akari asks for the Storm and Embree packages itself.
     let akari = (try? String(contentsOf: workspace.manifest, encoding: .utf8)) ?? ""
     var wave = Self.packageNames(in: manifest) + Self.packageNames(in: akari)
     var folders: [URL] = []
@@ -123,7 +124,7 @@ extension Operations
     return folders
   }
 
-  /// copies each package's sources into swift-usd, laid out the way ousd converts them
+  /// Copies each package's sources into swift-usd, laid out the way ousd converts them.
   func unsplit(_ packages: [URL],
                into swiftUsd: URL) -> Bool
   {
@@ -147,7 +148,7 @@ extension Operations
     return true
   }
 
-  /// moves the converted sources back into the package each came from
+  /// Moves the converted sources back into the package each one came from.
   func split(_ packages: [URL],
              from swiftUsd: URL) -> Bool
   {
@@ -172,7 +173,7 @@ extension Operations
     return true
   }
 
-  /// the header folders each package's targets include, by package and target
+  /// Returns the header folders that each package's targets include, by package and target.
   static func includes(of packages: [URL]) -> [String: Set<String>]
   {
     var includes: [String: Set<String>] = [:]
@@ -186,12 +187,13 @@ extension Operations
     return includes
   }
 
-  /// a custom openusd can include a library the released package never asked for, each one found goes into its manifest
-  /// only includes the released sources did not have count, a released manifest leaves some out on purpose
+  /// A custom OpenUSD can include a library that the released package never asked for, and each one found goes into its
+  /// manifest. Only includes that the released sources did not have count, since a released manifest leaves some out on
+  /// purpose.
   func addIncludedPackages(_ packages: [URL],
                            released: [String: Set<String>]) -> Bool
   {
-    // pxr is the namespace folder every package reaches already
+    // pxr is the namespace folder that every package reaches already.
     var owners: [String: String] = [:]
     for package in packages
     {
@@ -255,7 +257,7 @@ extension Operations
     return true
   }
 
-  /// the first folder of every header a target's sources include
+  /// Returns the first folder of every header that a target's sources include.
   private static func includedFolders(in folder: URL) -> Set<String>
   {
     let kinds: Set = [
@@ -279,7 +281,7 @@ extension Operations
     return folders
   }
 
-  /// a target's part of a manifest, from its name to the next target
+  /// Returns a target's part of a manifest, from its name to the next target.
   private static func targetBlock(_ target: String,
                                   in manifest: String) -> String
   {
@@ -290,7 +292,7 @@ extension Operations
     return String(rest[..<end])
   }
 
-  /// clones a package at its tag, or puts a clone made earlier back on it without the last conversion
+  /// Clones a package at its tag, or puts a clone made earlier back on that tag without the last conversion.
   private func fetchPackage(_ name: String,
                             _ version: String) -> String?
   {
@@ -357,7 +359,7 @@ extension Operations
     return "\(name) has no tag \(version) at \(url)"
   }
 
-  /// the usd_* packages a manifest asks for through usd()
+  /// Returns the usd_* packages that a manifest asks for through usd().
   private static func packageNames(in manifest: String) -> [String]
   {
     matches(#"usd\("(usd_[A-Za-z0-9_]+)"\)"#, in: manifest)
@@ -391,7 +393,7 @@ extension Operations
   }
 }
 
-/// errors gathered from packages fetched at the same time
+/// Errors gathered from packages fetched at the same time.
 private final class Errors: @unchecked Sendable
 {
   private let lock = NSLock()

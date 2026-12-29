@@ -1,8 +1,8 @@
 // swift-tools-version: 6.0
 import PackageDescription
 
-// Signs shaders for Akari's hot reload and asks a running Akari to reload them.
-// It shares its signing format with Akari through a symlink to AkariRender's ShaderSigning.swift.
+/// Signs shaders for Akari's hot reload and asks a running Akari to reload them.
+/// It shares its signing format with Akari through a symlink to AkariRender's ShaderSigning.swift.
 let package = Package(
   name: "ShaderSign",
   platforms: [.macOS(.v15)],

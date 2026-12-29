@@ -6,6 +6,7 @@ DerivedData/
 .DS_Store
 universe.json
 Tools/KrakenFormat/
+Tools/Showcases/Renders/
 /Packages/
 xcuserdata/
 *.xcuserstate

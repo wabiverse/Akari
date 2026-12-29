@@ -40,7 +40,7 @@
 
 import Foundation
 
-// make universe opens the screen, make bundle and make run call prepare and link
+// `make universe` opens the screen, and `make bundle` and `make run` call prepare and link.
 
 let usage = """
   universe            pick where each dependency comes from
@@ -58,7 +58,7 @@ else
   exit(1)
 }
 
-// each line shows as it is printed, also when make or tee sends it to a file
+// Each line shows as it is printed, even when make or tee sends it to a file.
 setvbuf(stdout,
         nil,
         _IOLBF,
@@ -85,7 +85,7 @@ switch CommandLine.arguments.dropFirst().first
   case "unlink":
     exit(operations.unlink() ? 0 : 1)
   case "sync":
-    // asked for by hand, so a custom openusd is always converted again from nothing
+    // This was asked for by hand, so a custom OpenUSD is always converted again from nothing.
     exit(operations.syncAll(universe,
                             reconvert: true) ? 0 : 1)
   case "status":

@@ -1,7 +1,7 @@
 // swift-tools-version: 6.0
 import PackageDescription
 
-// fits the linearly transformed cosine tables akari's area lights shade glossy highlights with, swift run -c release akari-ltc-fit writes LTC_GGX.bin
+/// fits the linearly transformed cosine tables akari's area lights shade glossy highlights with, swift run -c release akari-ltc-fit writes LTC_GGX.bin
 let package = Package(
   name: "LTCFit",
   platforms: [.macOS(.v15)],

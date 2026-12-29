@@ -42,14 +42,14 @@ import Foundation
 
 extension FileManager
 {
-  /// removes a folder, tries again if something writes into it meanwhile, and returns whether it is gone
+  /// Removes a folder, tries again if something writes into it in the meantime, and returns whether it is gone.
   func clear(_ folder: URL,
              attempts: Int = 4,
              pause: TimeInterval = 0.5) -> Bool
   {
     for attempt in 0 ..< attempts where fileExists(atPath: folder.path)
     {
-      // waits between attempts so a write that lands mid removal has time to finish
+      // Wait between attempts, so a write that lands in the middle of the removal has time to finish.
       if attempt > 0 { Thread.sleep(forTimeInterval: pause) }
       try? removeItem(at: folder)
     }

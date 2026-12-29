@@ -64,8 +64,15 @@ public class Atlas
 
   /// averages one destination texel's footprint in source space.
   @inline(__always)
-  static func boxFilterSample(_ src: UnsafePointer<Float>, _ srcW: Int, _ srcH: Int, _ nComp: Int,
-                              _ comp: Int, _ destX: Int, _ destW: Int, _ destY: Int, _ destH: Int) -> Float
+  static func boxFilterSample(_ src: UnsafePointer<Float>,
+                              _ srcW: Int,
+                              _ srcH: Int,
+                              _ nComp: Int,
+                              _ comp: Int,
+                              _ destX: Int,
+                              _ destW: Int,
+                              _ destY: Int,
+                              _ destH: Int) -> Float
   {
     let sx0 = (destX * srcW) / destW
     let sx1 = min(srcW, max(sx0 + 1, ((destX + 1) * srcW) / destW))
@@ -87,9 +94,13 @@ public class Atlas
   }
 
   /// flat-fills one semantic channel of a square region with a constant.
-  public static func fillChannel(_ pixels: UnsafeMutablePointer<UInt8>, atlasWidth: Int32,
-                                 px0: Int32, py0: Int32, regionSize: Int32,
-                                 channel: Int32, value: Float)
+  public static func fillChannel(_ pixels: UnsafeMutablePointer<UInt8>,
+                                 atlasWidth: Int32,
+                                 px0: Int32,
+                                 py0: Int32,
+                                 regionSize: Int32,
+                                 channel: Int32,
+                                 value: Float)
   {
     let width = Int(atlasWidth)
     let byte = quantize(value)
@@ -105,12 +116,19 @@ public class Atlas
   }
 
   /// flat-fills a square region of the color atlas with a constant rgb, alpha 255.
-  public static func fillColorRegion(_ pixels: UnsafeMutablePointer<UInt8>, atlasWidth: Int32,
-                                     px0: Int32, py0: Int32, regionSize: Int32,
-                                     r: Float, g: Float, b: Float)
+  public static func fillColorRegion(_ pixels: UnsafeMutablePointer<UInt8>,
+                                     atlasWidth: Int32,
+                                     px0: Int32,
+                                     py0: Int32,
+                                     regionSize: Int32,
+                                     r: Float,
+                                     g: Float,
+                                     b: Float)
   {
     let width = Int(atlasWidth)
-    let rb = quantize(r), gb = quantize(g), bb = quantize(b)
+    let rb = quantize(r)
+    let gb = quantize(g)
+    let bb = quantize(b)
 
     for y in 0 ..< Int(regionSize)
     {
@@ -126,10 +144,18 @@ public class Atlas
   }
 
   /// resamples one udim tile into a rect of one channel, `srcComponent` picking which source component feeds it
-  public static func bakeChannelTile(_ pixels: UnsafeMutablePointer<UInt8>, atlasWidth: Int32,
-                                     src: UnsafePointer<Float>, srcW: Int32, srcH: Int32, nComp: Int32,
-                                     srcComponent: Int32, channel: Int32,
-                                     subX0: Int32, subY0: Int32, subW: Int32, subH: Int32)
+  public static func bakeChannelTile(_ pixels: UnsafeMutablePointer<UInt8>,
+                                     atlasWidth: Int32,
+                                     src: UnsafePointer<Float>,
+                                     srcW: Int32,
+                                     srcH: Int32,
+                                     nComp: Int32,
+                                     srcComponent: Int32,
+                                     channel: Int32,
+                                     subX0: Int32,
+                                     subY0: Int32,
+                                     subW: Int32,
+                                     subH: Int32)
   {
     let width = Int(atlasWidth)
     let phys = physicalChannel(channel)
@@ -139,28 +165,68 @@ public class Atlas
     {
       for x in 0 ..< Int(subW)
       {
-        let v = boxFilterSample(src, Int(srcW), Int(srcH), Int(nComp), comp,
-                                x, Int(subW), y, Int(subH))
+        let v = boxFilterSample(src,
+                                Int(srcW),
+                                Int(srcH),
+                                Int(nComp),
+                                comp,
+                                x,
+                                Int(subW),
+                                y,
+                                Int(subH))
         pixels[((Int(subY0) + y) * width + (Int(subX0) + x)) * 4 + phys] = quantize(v)
       }
     }
   }
 
   /// resamples one udim tile into a rect of the color atlas, gray sources filling all three channels
-  public static func bakeColorTile(_ pixels: UnsafeMutablePointer<UInt8>, atlasWidth: Int32,
-                                   src: UnsafePointer<Float>, srcW: Int32, srcH: Int32, nComp: Int32,
-                                   subX0: Int32, subY0: Int32, subW: Int32, subH: Int32)
+  public static func bakeColorTile(_ pixels: UnsafeMutablePointer<UInt8>,
+                                   atlasWidth: Int32,
+                                   src: UnsafePointer<Float>,
+                                   srcW: Int32,
+                                   srcH: Int32,
+                                   nComp: Int32,
+                                   subX0: Int32,
+                                   subY0: Int32,
+                                   subW: Int32,
+                                   subH: Int32)
   {
     let width = Int(atlasWidth)
-    let w = Int(srcW), h = Int(srcH), n = Int(nComp)
+    let w = Int(srcW)
+    let h = Int(srcH)
+    let n = Int(nComp)
 
     for y in 0 ..< Int(subH)
     {
       for x in 0 ..< Int(subW)
       {
-        let r = boxFilterSample(src, w, h, n, 0, x, Int(subW), y, Int(subH))
-        let g = n >= 2 ? boxFilterSample(src, w, h, n, 1, x, Int(subW), y, Int(subH)) : r
-        let b = n >= 3 ? boxFilterSample(src, w, h, n, 2, x, Int(subW), y, Int(subH)) : r
+        let r = boxFilterSample(src,
+                                w,
+                                h,
+                                n,
+                                0,
+                                x,
+                                Int(subW),
+                                y,
+                                Int(subH))
+        let g = n >= 2 ? boxFilterSample(src,
+                                         w,
+                                         h,
+                                         n,
+                                         1,
+                                         x,
+                                         Int(subW),
+                                         y,
+                                         Int(subH)) : r
+        let b = n >= 3 ? boxFilterSample(src,
+                                         w,
+                                         h,
+                                         n,
+                                         2,
+                                         x,
+                                         Int(subW),
+                                         y,
+                                         Int(subH)) : r
 
         let idx = ((Int(subY0) + y) * width + (Int(subX0) + x)) * 4
         pixels[idx + physicalChannel(0)] = quantize(r)
@@ -175,11 +241,16 @@ public class Atlas
   public static func fillCellBorder(_ pixels: UnsafeMutablePointer<UInt8>,
                                     colorPixels: UnsafeMutablePointer<UInt8>,
                                     atlasWidth: Int32,
-                                    px0: Int32, py0: Int32, regionSize: Int32, padding: Int32)
+                                    px0: Int32,
+                                    py0: Int32,
+                                    regionSize: Int32,
+                                    padding: Int32)
   {
     let width = Int(atlasWidth)
-    let cx0 = Int(px0) + Int(padding), cx1 = Int(px0) + Int(regionSize) - Int(padding)
-    let cy0 = Int(py0) + Int(padding), cy1 = Int(py0) + Int(regionSize) - Int(padding)
+    let cx0 = Int(px0) + Int(padding)
+    let cx1 = Int(px0) + Int(regionSize) - Int(padding)
+    let cy0 = Int(py0) + Int(padding)
+    let cy1 = Int(py0) + Int(regionSize) - Int(padding)
 
     func fill(_ buffer: UnsafeMutablePointer<UInt8>)
     {

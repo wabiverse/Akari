@@ -40,7 +40,7 @@
 
 import Foundation
 
-/// clones, checkouts, the openusd conversion and the swiftpm edits, nothing is ever pushed
+/// The clones, checkouts, OpenUSD conversion and SwiftPM edits. Nothing is ever pushed.
 struct Operations
 {
   let workspace: Workspace
@@ -61,7 +61,7 @@ struct Operations
     workspace.state.appendingPathComponent("openusd.json")
   }
 
-  /// clones a missing folder and moves one make universe cloned to its ref, any other is left alone
+  /// Clones a missing folder and moves a folder that `make universe` cloned to its ref. Any other folder is left alone.
   @discardableResult
   func sync(_ entry: Entry) -> Bool
   {
@@ -165,7 +165,7 @@ struct Operations
         ref,
       ], in: folder)
     }
-    // a version from a manifest is often tagged with a leading v
+    // A version from a manifest is often tagged with a leading v.
     else if exists("v" + ref)
     {
       result = Git.run([
@@ -195,7 +195,7 @@ struct Operations
     return true
   }
 
-  /// every folder universe.json names, then swift-usd converted from the openusd it asks for
+  /// Syncs every folder that universe.json names, then swift-usd converted from the OpenUSD it asks for.
   func syncAll(_ universe: Universe,
                reconvert: Bool = false) -> Bool
   {
@@ -214,7 +214,7 @@ struct Operations
     return ok
   }
 
-  /// regenerates swift-usd from an openusd fork or branch with its own ousd tool
+  /// Regenerates swift-usd from an OpenUSD fork or branch with its own ousd tool.
   func convert(_ openusd: OpenUSD,
                _ universe: Universe,
                reconvert: Bool = false) -> Bool
@@ -229,7 +229,8 @@ struct Operations
                     "point swift-usd at \(Workspace.defaultPath("swift-usd")) instead")
     }
 
-    // a branch moves under the same name, so a conversion is only reused for the exact commits and converter it came from
+    // A branch moves under the same name, so a conversion is only reused for the exact commits and converter it came
+    // from.
     let converted = fileManager.fileExists(atPath: folder.path)
       && fileManager.fileExists(atPath: packagesFile.path)
     let openusdCommit = Git.remoteCommit(openusd.url, openusd.ref)
@@ -270,7 +271,7 @@ struct Operations
     try? fileManager.removeItem(at: openusdStamp)
     try? fileManager.removeItem(at: packagesFile)
 
-    // anything left from an earlier conversion goes, ignored files like ousd's openusd clone included
+    // Anything left from an earlier conversion is removed, including ignored files like ousd's OpenUSD clone.
     log(note("openusd", "clearing the last conversion out of \(Workspace.folderName)"))
     try? fileManager.removeItem(at: openusdPackages)
 
@@ -279,7 +280,7 @@ struct Operations
 
     guard sync(entry) else { return false }
 
-    // openusd lives in the usd_* packages, so their sources go back into swift-usd for ousd and out again after
+    // OpenUSD lives in the usd_* packages, so their sources go back into swift-usd for ousd and out again afterward.
     guard let packages = fetchOpenUSDPackages(for: folder) else { return false }
 
     let released = Self.includes(of: packages)
@@ -307,7 +308,7 @@ struct Operations
     let headers = folder.appendingPathComponent("Tools/vanilla-headers.py")
     if fileManager.fileExists(atPath: headers.path)
     {
-      // ousd moves the headers out of its openusd clone, the vanilla paths are read from the whole tree
+      // ousd moves the headers out of its OpenUSD clone, so the vanilla paths are read from the whole tree.
       let vanilla = folder.appendingPathComponent(".build/OpenUSD")
       let restore = Git.run([
         "checkout",
@@ -331,7 +332,7 @@ struct Operations
           addIncludedPackages(packages,
                               released: released) else { return false }
 
-    // swift-usd's swift api follows the schemas the custom openusd has, not the released ones
+    // swift-usd's Swift API follows the schemas that the custom OpenUSD has, not the released ones.
     log(note("openusd", "generating the swift api of the converted schemas"))
     guard stream([
       "swift",
@@ -359,13 +360,13 @@ struct Operations
     return true
   }
 
-  /// returns dependencies universe.json no longer names to swiftpm and clones folders that are missing
+  /// Returns the dependencies that universe.json no longer names to SwiftPM, and clones folders that are missing.
   func prepare(_ universe: Universe) -> Bool
   {
     let wanted = Dictionary(uniqueKeysWithValues: universe.dependencies.values.map { ($0.name, workspace.absolute($0.path).path) })
     var ok = unlink(except: wanted)
 
-    // without a custom openusd swift-usd asks github for the usd_* packages again
+    // Without a custom OpenUSD, swift-usd asks GitHub for the usd_* packages again.
     if let openusd = universe.openusd
     {
       if !fileManager.fileExists(atPath: packagesFile.path)
@@ -383,7 +384,8 @@ struct Operations
       ok = sync(entry) && ok
     }
 
-    // released swift-usd may not ask for the local usd_* packages, so swiftpm edits it before the update and from github
+    // Released swift-usd may not ask for the local usd_* packages, so SwiftPM edits it before the update and from
+    // GitHub.
     ok = link(universe,
               fromGitHub: true) && ok
     if !universe.dependencies.isEmpty
@@ -393,7 +395,7 @@ struct Operations
     return ok
   }
 
-  /// swiftpm edits each dependency to build from its folder, a path in the manifest would conflict with its url
+  /// SwiftPM edits each dependency to build from its folder, since a path in the manifest would conflict with its URL.
   func link(_ universe: Universe,
             fromGitHub: Bool = false) -> Bool
   {
@@ -424,7 +426,7 @@ struct Operations
         self.links = links
       }
 
-      // swift-bundler looks for an edited package under .build/checkouts by its repository name
+      // swift-bundler looks for an edited package under .build/checkouts by its repository name.
       let checkout = workspace.checkouts.appendingPathComponent(entry.name)
       if isLink(checkout) || fileManager.fileExists(atPath: checkout.path)
       {
@@ -436,7 +438,7 @@ struct Operations
     return ok
   }
 
-  /// returns edited dependencies to swiftpm, the folders stay
+  /// Returns edited dependencies to SwiftPM. The folders stay.
   @discardableResult
   func unlink(except wanted: [String: String] = [:]) -> Bool
   {
@@ -448,7 +450,7 @@ struct Operations
       let checkout = workspace.checkouts.appendingPathComponent(name)
       if isLink(checkout) { try? fileManager.removeItem(at: checkout) }
 
-      // without force swiftpm refuses while the folder has edits, the folder stays either way
+      // Without force, SwiftPM refuses while the folder has edits. The folder stays either way.
       let unedit = package([
         "unedit",
         "--force",
@@ -465,7 +467,7 @@ struct Operations
     return ok
   }
 
-  /// the folder each edited dependency builds from, by repository name
+  /// The folder that each edited dependency builds from, by repository name.
   private var links: [String: String]
   {
     get
@@ -486,8 +488,8 @@ struct Operations
     }
   }
 
-  /// a swift package command in akari's folder, with the environment make resolved it with
-  /// from github every usd_* package resolves as released, before swiftpm can know swift-usd builds from a folder
+  /// Runs a swift package command in Akari's folder, with the environment that make resolved it with. From GitHub,
+  /// every usd_* package resolves as released, before SwiftPM can know that swift-usd builds from a folder.
   private func package(_ arguments: [String],
                        fromGitHub: Bool = false) -> (ok: Bool, output: String)
   {
@@ -522,7 +524,7 @@ struct Operations
     (try? fileManager.destinationOfSymbolicLink(atPath: url.path)) != nil
   }
 
-  /// a command whose output goes straight to the terminal
+  /// Runs a command whose output goes straight to the terminal.
   func stream(_ arguments: [String],
               in folder: URL) -> Bool
   {

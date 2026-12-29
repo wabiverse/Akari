@@ -3,7 +3,7 @@ format_version = 2
 [apps.Kraken]
 identifier = 'foundation.wabi.usd'
 product = 'Kraken'
-version = '0.0.9'
+version = '0.1.0'
 category = 'public.app-category.graphics-design'
 icon = 'Branding/Akari.icon'
 
@@ -15,7 +15,7 @@ ITSAppUsesNonExemptEncryption = false
 UIApplicationSceneManifest = { type = "dict", value = { UIApplicationSupportsMultipleScenes = false, UISceneConfigurations = { type = "dict", value = { UIWindowSceneSessionRoleApplication = [ { type = "dict", value = { UISceneConfigurationName = 'Default Configuration', UISceneDelegateClassName = 'UIKitBackend.SceneDelegate' } } ] } } } }
 UISupportedInterfaceOrientations = [ 'UIInterfaceOrientationPortrait', 'UIInterfaceOrientationLandscapeLeft', 'UIInterfaceOrientationLandscapeRight' ]
 "UISupportedInterfaceOrientations~ipad" = [ 'UIInterfaceOrientationPortrait', 'UIInterfaceOrientationPortraitUpsideDown', 'UIInterfaceOrientationLandscapeLeft', 'UIInterfaceOrientationLandscapeRight' ]
-CFBundleDocumentTypes = [ { type = "dict", value = { CFBundleTypeExtensions = [ 'usd', 'usda', 'usdc', 'usdz' ], CFBundleTypeName = 'Universal Scene Description File', CFBundleTypeRole = 'Editor', LSHandlerRank = 'Default', LSIsAppleDefaultForType = true, LSItemContentTypes = [ 'com.pixar.universal-scene-description', 'com.pixar.universal-scene-description-mobile', 'com.pixar.usd.ascii', 'com.pixar.usd.crate' ], CFBundleTypeIconSystemGenerated = true } } ]
+CFBundleDocumentTypes = [ { type = "dict", value = { CFBundleTypeExtensions = [ 'usd', 'usda', 'usdc', 'usdz' ], CFBundleTypeName = 'Universal Scene Description File', CFBundleTypeRole = 'Editor', LSHandlerRank = 'Default', LSIsAppleDefaultForType = true, LSItemContentTypes = [ 'com.pixar.universal-scene-description', 'com.pixar.universal-scene-description-mobile', 'com.pixar.usd.ascii', 'com.pixar.usd.crate' ], CFBundleTypeIconSystemGenerated = true } }, { type = "dict", value = { CFBundleTypeExtensions = [ 'obj' ], CFBundleTypeName = 'Wavefront OBJ Mesh', CFBundleTypeRole = 'Editor', LSHandlerRank = 'Alternate', LSItemContentTypes = [ 'public.geometry-definition-format' ], CFBundleTypeIconSystemGenerated = true } }, { type = "dict", value = { CFBundleTypeExtensions = [ 'stl' ], CFBundleTypeName = 'STL Mesh', CFBundleTypeRole = 'Editor', LSHandlerRank = 'Alternate', LSItemContentTypes = [ 'public.standard-tesselated-geometry-format' ], CFBundleTypeIconSystemGenerated = true } }, { type = "dict", value = { CFBundleTypeExtensions = [ 'glb', 'gltf' ], CFBundleTypeName = 'glTF Scene', CFBundleTypeRole = 'Editor', LSHandlerRank = 'Alternate', CFBundleTypeIconSystemGenerated = true } }, { type = "dict", value = { CFBundleTypeExtensions = [ 'bvh' ], CFBundleTypeName = 'Motion Capture', CFBundleTypeRole = 'Editor', LSHandlerRank = 'Alternate', CFBundleTypeIconSystemGenerated = true } } ]
 
 [apps.usdview]
 identifier = 'foundation.wabi.usdview'

@@ -41,7 +41,8 @@
 import Foundation
 import simd
 
-// fits a linearly transformed cosine to the ggx lobe per roughness and view angle, after heitz, dupuy, hill and neubelt 2016
+// Fits a linearly transformed cosine to the GGX lobe for each roughness and view angle, following Heitz, Dupuy, Hill
+// and Neubelt 2016.
 
 typealias Vec = SIMD3<Double>
 
@@ -49,8 +50,11 @@ let size = 64
 let samples = 32
 let minAlpha = 1e-5
 
-/// the ggx lobe with smith's height correlated masking and no fresnel, the brdf times the cosine and its sampling pdf
-func brdf(_ v: Vec, _ l: Vec, alpha: Double) -> (value: Double, pdf: Double)
+/// Evaluates the GGX lobe with Smith's height correlated masking and no Fresnel. It returns the BRDF times the cosine,
+/// and its sampling PDF.
+func brdf(_ v: Vec,
+          _ l: Vec,
+          alpha: Double) -> (value: Double, pdf: Double)
 {
   guard l.z > 0 else { return (0, 0) }
 
@@ -62,21 +66,31 @@ func brdf(_ v: Vec, _ l: Vec, alpha: Double) -> (value: Double, pdf: Double)
   return (d * g2 / (4 * v.z), d * h.z / (4 * simd_dot(v, h)))
 }
 
-/// a direction drawn in proportion to the ggx normal distribution
-func sampleBRDF(_ v: Vec, alpha: Double, _ u1: Double, _ u2: Double) -> Vec
+/// Returns a direction drawn in proportion to the GGX normal distribution.
+func sampleBRDF(_ v: Vec,
+                alpha: Double,
+                _ u1: Double,
+                _ u2: Double) -> Vec
 {
-  let theta = atan(alpha * (u1 / (1 - u1)).squareRoot()), phi = 2 * .pi * u2
+  let theta = atan(alpha * (u1 / (1 - u1)).squareRoot())
+  let phi = 2 * .pi * u2
   let h = Vec(sin(theta) * cos(phi), sin(theta) * sin(phi), cos(theta))
   return 2 * simd_dot(v, h) * h - v
 }
 
-/// a clamped cosine stretched, skewed and turned by the matrix built from its frame and three parameters
+/// A clamped cosine that is stretched, skewed and turned by the matrix built from its frame and three parameters.
 struct LTC
 {
-  var m11 = 1.0, m22 = 1.0, m13 = 0.0
-  var x = Vec(1, 0, 0), y = Vec(0, 1, 0), z = Vec(0, 0, 1)
+  var m11 = 1.0
+  var m22 = 1.0
+  var m13 = 0.0
+  var x = Vec(1, 0, 0)
+  var y = Vec(0, 1, 0)
+  var z = Vec(0, 0, 1)
   var magnitude = 1.0
-  var m = matrix_identity_double3x3, inverse = matrix_identity_double3x3, determinant = 1.0
+  var m = matrix_identity_double3x3
+  var inverse = matrix_identity_double3x3
+  var determinant = 1.0
 
   mutating func update()
   {
@@ -92,22 +106,30 @@ struct LTC
     return magnitude * max(original.z, 0) / .pi / jacobian
   }
 
-  func sample(_ u1: Double, _ u2: Double) -> Vec
+  func sample(_ u1: Double,
+              _ u2: Double) -> Vec
   {
-    let r = u1.squareRoot(), phi = 2 * .pi * u2
+    let r = u1.squareRoot()
+    let phi = 2 * .pi * u2
     return simd_normalize(m * Vec(r * cos(phi), r * sin(phi), (1 - u1).squareRoot()))
   }
 }
 
-/// the brdf's albedo without fresnel, its schlick fresnel part and its average direction
-func averages(_ v: Vec, alpha: Double) -> (norm: Double, fresnel: Double, direction: Vec)
+/// Returns the BRDF's albedo without Fresnel, its Schlick Fresnel part, and its average direction.
+func averages(_ v: Vec,
+              alpha: Double) -> (norm: Double, fresnel: Double, direction: Vec)
 {
-  var norm = 0.0, fresnel = 0.0, direction = Vec.zero
+  var norm = 0.0
+  var fresnel = 0.0
+  var direction = Vec.zero
   for j in 0 ..< samples
   {
     for i in 0 ..< samples
     {
-      let l = sampleBRDF(v, alpha: alpha, (Double(j) + 0.5) / Double(samples), (Double(i) + 0.5) / Double(samples))
+      let l = sampleBRDF(v,
+                         alpha: alpha,
+                         (Double(j) + 0.5) / Double(samples),
+                         (Double(i) + 0.5) / Double(samples))
       let (value, pdf) = brdf(v, l, alpha: alpha)
       guard pdf > 0 else { continue }
 
@@ -123,16 +145,25 @@ func averages(_ v: Vec, alpha: Double) -> (norm: Double, fresnel: Double, direct
   return (norm / count, fresnel / count, simd_normalize(direction))
 }
 
-/// how far the fitted lobe is from the brdf, sampled from both so neither one's tails go unseen
-func error(_ ltc: LTC, _ v: Vec, alpha: Double) -> Double
+/// Returns how far the fitted lobe is from the BRDF. It samples from both, so neither one's tails go unseen.
+func error(_ ltc: LTC,
+           _ v: Vec,
+           alpha: Double) -> Double
 {
   var total = 0.0
   for j in 0 ..< samples
   {
     for i in 0 ..< samples
     {
-      let u1 = (Double(j) + 0.5) / Double(samples), u2 = (Double(i) + 0.5) / Double(samples)
-      for l in [ltc.sample(u1, u2), sampleBRDF(v, alpha: alpha, u1, u2)]
+      let u1 = (Double(j) + 0.5) / Double(samples)
+      let u2 = (Double(i) + 0.5) / Double(samples)
+      for l in [
+        ltc.sample(u1, u2),
+        sampleBRDF(v,
+                   alpha: alpha,
+                   u1,
+                   u2),
+      ]
       {
         let (value, pdf) = brdf(v, l, alpha: alpha)
         let fitted = ltc.eval(l)
@@ -146,11 +177,18 @@ func error(_ ltc: LTC, _ v: Vec, alpha: Double) -> Double
   return total / Double(samples * samples)
 }
 
-/// nelder and mead's downhill simplex
-func minimize(_ start: [Double], step: Double, iterations: Int, _ f: ([Double]) -> Double) -> [Double]
+/// Nelder and Mead's downhill simplex.
+func minimize(_ start: [Double],
+              step: Double,
+              iterations: Int,
+              _ f: ([Double]) -> Double) -> [Double]
 {
   let n = start.count
-  var simplex = [start] + (0 ..< n).map { i -> [Double] in var p = start; p[i] += step; return p }
+  var simplex = [start] + (0 ..< n).map
+  { i -> [Double] in var p = start
+    p[i] += step
+    return p
+  }
   var values = simplex.map(f)
 
   for _ in 0 ..< iterations
@@ -163,10 +201,12 @@ func minimize(_ start: [Double], step: Double, iterations: Int, _ f: ([Double]) 
     let centroid = (0 ..< n).map { k in simplex.prefix(n).map { $0[k] }.reduce(0, +) / Double(n) }
     let along = { (t: Double) in (0 ..< n).map { centroid[$0] + t * (simplex[n][$0] - centroid[$0]) } }
 
-    let reflected = along(-1), fr = f(reflected)
+    let reflected = along(-1)
+    let fr = f(reflected)
     if fr < values[0]
     {
-      let expanded = along(-2), fe = f(expanded)
+      let expanded = along(-2)
+      let fe = f(expanded)
       (simplex[n], values[n]) = fe < fr ? (expanded, fe) : (reflected, fr)
     }
     else if fr < values[n - 1]
@@ -175,7 +215,8 @@ func minimize(_ start: [Double], step: Double, iterations: Int, _ f: ([Double]) 
     }
     else
     {
-      let contracted = along(fr < values[n] ? -0.5 : 0.5), fc = f(contracted)
+      let contracted = along(fr < values[n] ? -0.5 : 0.5)
+      let fc = f(contracted)
       if fc < min(fr, values[n])
       {
         (simplex[n], values[n]) = (contracted, fc)
@@ -199,7 +240,9 @@ var amplitudes = [(Double, Double)](repeating: (1, 0), count: size * size)
 var ltc = LTC()
 
 let began = Date()
-for a in stride(from: size - 1, through: 0, by: -1)
+for a in stride(from: size - 1,
+                through: 0,
+                by: -1)
 {
   for t in 0 ..< size
   {
@@ -212,7 +255,8 @@ for a in stride(from: size - 1, through: 0, by: -1)
     let (norm, fresnel, direction) = averages(v, alpha: alpha)
     ltc.magnitude = norm
 
-    // facing the view the lobe is round, otherwise it leans along its average direction and starts from the last fit
+    // When it faces the view, the lobe is round. Otherwise it leans along its average direction and starts from the
+    // last fit.
     let isotropic = t == 0
     if isotropic
     {
@@ -234,7 +278,9 @@ for a in stride(from: size - 1, through: 0, by: -1)
     }
 
     ltc.update()
-    let best = minimize([ltc.m11, ltc.m22, ltc.m13], step: 0.05, iterations: 200)
+    let best = minimize([ltc.m11, ltc.m22, ltc.m13],
+                        step: 0.05,
+                        iterations: 200)
     { p in
       var trial = ltc
       trial.m11 = max(p[0], 1e-7)
@@ -253,21 +299,33 @@ for a in stride(from: size - 1, through: 0, by: -1)
     amplitudes[a + t * size] = (norm, fresnel)
   }
 
-  print(String(format: "roughness %.3f fitted, %.0fs", Double(a) / Double(size - 1), Date().timeIntervalSince(began)))
+  print(String(format: "roughness %.3f fitted, %.0fs",
+               Double(a) / Double(size - 1),
+               Date().timeIntervalSince(began)))
 }
 
-// the inverse matrix's four varying entries normalized by its middle one, then the amplitude and fresnel terms
+/// Write the inverse matrix's four varying entries normalized by its middle one, then the amplitude and Fresnel terms.
 var floats: [Float] = []
 for i in 0 ..< size * size
 {
   var inverse = fitted[i].inverse
   inverse = inverse * (1 / inverse[1][1])
-  floats += [Float(inverse[0][0]), Float(inverse[0][2]), Float(inverse[2][0]), Float(inverse[2][2])]
+  floats += [
+    Float(inverse[0][0]),
+    Float(inverse[0][2]),
+    Float(inverse[2][0]),
+    Float(inverse[2][2]),
+  ]
 }
 
 for (norm, fresnel) in amplitudes
 {
-  floats += [Float(norm), Float(fresnel), 0, 1]
+  floats += [
+    Float(norm),
+    Float(fresnel),
+    0,
+    1,
+  ]
 }
 
 let here = URL(fileURLWithPath: #filePath)

@@ -1,6 +1,46 @@
+/* -----------------------------------------------------------------
+ * :: :  A  K  A  R  I  :                                         ::
+ * -----------------------------------------------------------------
+ * Redistribution  and  use  in  source  and  binary  forms, with or
+ * without  modification,  are permitted provided that the following
+ * conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions  in  binary  form  must  reproduce  the  above
+ *    copyright  notice,  this  list of conditions and the following
+ *    disclaimer   in   the  documentation  and/or  other  materials
+ *    provided with the distribution.
+ *
+ * 3. Neither the name of  the copyright holder nor the names of its
+ *    contributors  may  be  used  to  endorse  or  promote products
+ *    derived  from  this  software  without  specific prior written
+ *    permission.
+ *
+ * THIS   SOFTWARE   IS   PROVIDED  BY  THE  COPYRIGHT  HOLDERS  AND
+ * CONTRIBUTORS  "AS  IS"  AND  ANY  EXPRESS  OR IMPLIED WARRANTIES,
+ * INCLUDING,   BUT  NOT  LIMITED  TO,  THE  IMPLIED  WARRANTIES  OF
+ * MERCHANTABILITY   AND   FITNESS  FOR  A  PARTICULAR  PURPOSE  ARE
+ * DISCLAIMED.   IN   NO   EVENT   SHALL  THE  COPYRIGHT  HOLDER  OR
+ * CONTRIBUTORS  BE  LIABLE  FOR  ANY  DIRECT, INDIRECT, INCIDENTAL,
+ * SPECIAL,  EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+ * LIMITED  TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF
+ * USE,  DATA,  OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED
+ * AND  ON  ANY  THEORY  OF  LIABILITY,  WHETHER IN CONTRACT, STRICT
+ * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
+ * ANY  WAY  OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
+ *
+ *                               Copyright (C) 2026 Wabi Foundation.
+ *                                              All rights reserved.
+ * -----------------------------------------------------------------
+ *  . x x x . o o o . x x x . : : : .    o  x  o    . : : : .
+ * ----------------------------------------------------------------- */
+
 import Foundation
 
-// the make universe screen
+/// the make universe screen
 final class App
 {
   enum Item: Equatable
@@ -9,7 +49,7 @@ final class App
     case dependency(Int)
   }
 
-  // the editor for one row, a dependency or openusd
+  /// the editor for one row, a dependency or openusd
   struct Editor
   {
     var item: Item
@@ -19,8 +59,11 @@ final class App
     var path: Field
     var focus = 0
 
-    // the fields tab moves through, only the switch while a row is remote
-    var stops: [Int] { local ? (item == .openusd ? [0, 1, 2] : [0, 1, 2, 3]) : [0] }
+    /// the fields tab moves through, only the switch while a row is remote
+    var stops: [Int]
+    {
+      local ? (item == .openusd ? [0, 1, 2] : [0, 1, 2, 3]) : [0]
+    }
   }
 
   struct Picker
@@ -37,21 +80,34 @@ final class App
     }
   }
 
-  // what b builds, each one is a make target
+  /// what b builds, each one is a make target
   enum Build: CaseIterable
   {
     case kraken
     case plugin
 
-    var key: Character { self == .kraken ? "k" : "p" }
-    var name: String { self == .kraken ? "kraken" : "akari plugin" }
-    var target: String { self == .kraken ? "bundle" : "plugin" }
+    var key: Character
+    {
+      self == .kraken ? "k" : "p"
+    }
+
+    var name: String
+    {
+      self == .kraken ? "kraken" : "akari plugin"
+    }
+
+    var target: String
+    {
+      self == .kraken ? "bundle" : "plugin"
+    }
+
     var detail: String
     {
       self == .kraken
         ? "the app, with openusd built from swift-usd's sources"
         : "the hydra plugin for a vanilla openusd, with apple's prebuilt openusd"
     }
+
     var done: String
     {
       self == .kraken ? "kraken is built, o in make universe opens it" : "the akari plugin is built, it is in .build/plugin/Akari"
@@ -93,9 +149,12 @@ final class App
     reload()
   }
 
-  var unsaved: Bool { universe != saved }
+  var unsaved: Bool
+  {
+    universe != saved
+  }
 
-  // what the list shows, openusd first then every dependency the filter lets through
+  /// what the list shows, openusd first then every dependency the filter lets through
   var items: [Item]
   {
     let query = filter.text.lowercased()
@@ -110,7 +169,7 @@ final class App
     refreshFolders()
   }
 
-  // what each local folder is on right now, read once instead of every frame
+  /// what each local folder is on right now, read once instead of every frame
   func refreshFolders()
   {
     folders = [:]
@@ -121,7 +180,8 @@ final class App
     }
   }
 
-  func say(_ text: String, _ style: String = Style.muted)
+  func say(_ text: String,
+           _ style: String = Style.muted)
   {
     message = text
     messageStyle = style
@@ -140,7 +200,10 @@ final class App
     while running
     {
       let keys = terminal.keys()
-      for key in keys where running { handle(key) }
+      for key in keys where running
+      {
+        handle(key)
+      }
       if !keys.isEmpty || terminal.size != lastSize
       {
         lastSize = terminal.size
@@ -163,7 +226,9 @@ final class App
         case .escape:
           filter = Field("")
           filtering = false
-        case .enter, .down, .up: filtering = false
+        case .enter,
+             .down,
+             .up: filtering = false
         default: _ = filter.handle(key)
       }
       cursor = min(cursor, max(items.count - 1, 0))
@@ -174,13 +239,18 @@ final class App
     let selected = list.indices.contains(cursor) ? list[cursor] : nil
     switch key
     {
-      case .up, .character("k"): cursor = max(cursor - 1, 0)
-      case .down, .character("j"): cursor = min(cursor + 1, max(list.count - 1, 0))
+      case .up,
+           .character("k"): cursor = max(cursor - 1, 0)
+      case .down,
+           .character("j"): cursor = min(cursor + 1, max(list.count - 1, 0))
       case .pageUp: cursor = max(cursor - 10, 0)
       case .pageDown: cursor = min(cursor + 10, max(list.count - 1, 0))
       case .home: cursor = 0
       case .end: cursor = max(list.count - 1, 0)
-      case .enter, .character("e"), .right, .character("l"):
+      case .enter,
+           .character("e"),
+           .right,
+           .character("l"):
         if let selected { modal = .editor(editor(for: selected)) }
       case .character(" "):
         if let selected { toggle(selected) }
@@ -191,7 +261,9 @@ final class App
           editor.local = true
           openPicker(editor)
         }
-      case .character("x"), .backspace, .delete:
+      case .character("x"),
+           .backspace,
+           .delete:
         if let selected { makeRemote(selected) }
       case .character("/"):
         filtering = true
@@ -202,20 +274,26 @@ final class App
       case .character("o"): openKraken()
       case .character("R"): modal = .reset
       case .character("?"): modal = .help
-      case .character("q"), .escape, .control("c"):
+      case .character("q"),
+           .escape,
+           .control("c"):
         if unsaved { modal = .quit } else { running = false }
       default: break
     }
   }
 
-  func handle(_ key: Key, in modal: Modal)
+  func handle(_ key: Key,
+              in modal: Modal)
   {
     switch modal
     {
       case let .build(selected):
         switch key
         {
-          case .up, .down, .tab, .backTab:
+          case .up,
+               .down,
+               .tab,
+               .backTab:
             self.modal = .build(selected == .kraken ? .plugin : .kraken)
           case .enter:
             self.modal = nil
@@ -230,10 +308,13 @@ final class App
       case .quit:
         switch key
         {
-          case .character("y"), .character("s"), .enter:
+          case .character("y"),
+               .character("s"),
+               .enter:
             save()
             running = false
-          case .character("n"), .character("d"): running = false
+          case .character("n"),
+               .character("d"): running = false
           default: self.modal = nil
         }
       case .reset:
@@ -247,7 +328,9 @@ final class App
       case let .editor(editor):
         handle(key, editing: editor)
       case let .picker(picker, editor):
-        handle(key, picking: picker, for: editor)
+        handle(key,
+               picking: picker,
+               for: editor)
     }
   }
 
@@ -259,20 +342,32 @@ final class App
     {
       case .openusd:
         let openusd = universe.openusd
-        return Editor(item: item, local: openusd != nil, url: Field(openusd?.url ?? OpenUSD.pixar), ref: Field(openusd?.ref ?? ""), path: Field(""))
+        return Editor(item: item,
+                      local: openusd != nil,
+                      url: Field(openusd?.url ?? OpenUSD.pixar),
+                      ref: Field(openusd?.ref ?? ""),
+                      path: Field(""))
       case let .dependency(index):
         let dependency = dependencies[index]
         if let entry = universe.dependencies[dependency.identity]
         {
-          return Editor(item: item, local: true, url: Field(entry.url), ref: Field(entry.ref), path: Field(entry.path))
+          return Editor(item: item,
+                        local: true,
+                        url: Field(entry.url),
+                        ref: Field(entry.ref),
+                        path: Field(entry.path))
         }
         // a dependency made local starts on the version it resolves to today
-        return Editor(item: item, local: false, url: Field(dependency.url), ref: Field(resolved[dependency.identity] ?? ""),
+        return Editor(item: item,
+                      local: false,
+                      url: Field(dependency.url),
+                      ref: Field(resolved[dependency.identity] ?? ""),
                       path: Field(Workspace.defaultPath(dependency.name)))
     }
   }
 
-  func handle(_ key: Key, editing original: Editor)
+  func handle(_ key: Key,
+              editing original: Editor)
   {
     var editor = original
     let stops = editor.stops
@@ -287,9 +382,11 @@ final class App
       case .enter:
         apply(editor)
         return
-      case .tab, .down:
+      case .tab,
+           .down:
         editor.focus = stops[(position + 1) % stops.count]
-      case .backTab, .up:
+      case .backTab,
+           .up:
         editor.focus = stops[(position + stops.count - 1) % stops.count]
       case .control("t"):
         if editor.local
@@ -301,7 +398,11 @@ final class App
         switch editor.focus
         {
           case 0:
-            if [.left, .right, .character(" ")].contains(key)
+            if [
+              .left,
+              .right,
+              .character(" "),
+            ].contains(key)
             {
               editor.local.toggle()
             }
@@ -362,7 +463,10 @@ final class App
           say("the folder has to end in /\(dependency.name) so swiftpm sees the same package", Style.red)
           return
         }
-        universe.dependencies[dependency.identity] = Entry(name: dependency.name, url: url, ref: ref, path: path)
+        universe.dependencies[dependency.identity] = Entry(name: dependency.name,
+                                                           url: url,
+                                                           ref: ref,
+                                                           path: path)
         if dependency.identity == "swift-usd", universe.openusd != nil { ensureConvertibleSwiftUsd() }
     }
 
@@ -371,13 +475,16 @@ final class App
     say("changed, press s to save, b to build kraken with it", Style.gold)
   }
 
-  // a custom openusd is converted into its own swift-usd, never into someone's checkout
+  /// a custom openusd is converted into its own swift-usd, never into someone's checkout
   func ensureConvertibleSwiftUsd()
   {
     let fallback = dependencies.first { $0.identity == "swift-usd" }
     var entry = universe.dependencies["swift-usd"] ?? Entry(
-      name: "swift-usd", url: fallback?.url ?? "https://github.com/wabiverse/swift-usd.git",
-      ref: resolved["swift-usd"] ?? "", path: Workspace.defaultPath("swift-usd"))
+      name: "swift-usd",
+      url: fallback?.url ?? "https://github.com/wabiverse/swift-usd.git",
+      ref: resolved["swift-usd"] ?? "",
+      path: Workspace.defaultPath("swift-usd")
+    )
 
     let folder = workspace.absolute(entry.path)
     if FileManager.default.fileExists(atPath: folder.path), !workspace.owns(folder)
@@ -461,7 +568,9 @@ final class App
     say("\(refs.count) refs, type to filter, enter picks one")
   }
 
-  func handle(_ key: Key, picking original: Picker, for editor: Editor)
+  func handle(_ key: Key,
+              picking original: Picker,
+              for editor: Editor)
   {
     var picker = original
     var editor = editor
@@ -509,7 +618,7 @@ final class App
     }
   }
 
-  // leaves the screen, then clones and builds what was asked for in the plain terminal
+  /// leaves the screen, then clones and builds what was asked for in the plain terminal
   func perform(_ build: Build?)
   {
     save()
@@ -525,7 +634,10 @@ final class App
     if ok, let build
     {
       print("\n  " + Style.violet + Style.bold + "make " + build.target + Style.reset + "\n")
-      ok = operations.stream(["make", build.target], in: workspace.root)
+      ok = operations.stream([
+        "make",
+        build.target,
+      ], in: workspace.root)
     }
 
     print("")
@@ -559,7 +671,10 @@ final class App
 
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-    process.arguments = ["-n", app.path]
+    process.arguments = [
+      "-n",
+      app.path,
+    ]
     try? process.run()
     say("opened kraken", Style.mint)
   }

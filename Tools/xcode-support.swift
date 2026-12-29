@@ -38,7 +38,7 @@
  *  . x x x . o o o . x x x . : : : .    o  x  o    . : : : .
  * ----------------------------------------------------------------- */
 
-// makes the schemes swift-bundler generates ready to build and run in xcode, run by make xcode
+// Makes the schemes that swift-bundler generates ready to build and run in Xcode. `make xcode` runs it as:
 //   swift Tools/xcode-support.swift Kraken
 import Foundation
 
@@ -65,14 +65,14 @@ func matches(_ pattern: String,
   }
 }
 
-// the apps swift-bundler made schemes for, and the package and test targets they belong to
+// The apps that swift-bundler made schemes for, and the package and test targets they belong to.
 let manifest = read(root.appendingPathComponent("Package.swift"))
 let apps = matches(#"^\[apps\.([^.\]]+)\]"#, in: read(root.appendingPathComponent("Bundler.toml")))
 let package = matches(#"Package\(\s*name:\s*"([^"]+)""#, in: manifest).first ?? root.lastPathComponent
 let tests = matches(#"\.testTarget\(\s*name:\s*"([^"]+)""#, in: manifest)
 let products = matches(#"\.(?:library|executable)\(\s*name:\s*"([^"]+)""#, in: manifest)
 
-/// sets an attribute on the first element of that name, adding it after the opening tag when missing
+/// Sets an attribute on the first element of that name, adding it after the opening tag when it is missing.
 func attribute(_ text: String,
                _ element: String,
                _ name: String,
@@ -95,6 +95,17 @@ func attribute(_ text: String,
     tag = tag.replacingOccurrences(of: "<\(element)", with: "<\(element)\n      \(name) = \"\(value)\"")
   }
   return text.replacingCharacters(in: start.lowerBound ..< end, with: tag)
+}
+
+/// Returns text escaped for writing into an XML attribute.
+func escaped(_ text: String) -> String
+{
+  text
+    .replacingOccurrences(of: "&", with: "&amp;")
+    .replacingOccurrences(of: "<", with: "&lt;")
+    .replacingOccurrences(of: ">", with: "&gt;")
+    .replacingOccurrences(of: "\"", with: "&quot;")
+    .replacingOccurrences(of: "'", with: "&apos;")
 }
 
 func testable(_ name: String) -> String
@@ -120,13 +131,13 @@ func patch(_ app: String)
   var text = read(url)
   guard !text.isEmpty else { return }
 
-  // match run destination builds only the architecture of the mac or device being run on
+  // Matching the run destination builds only the architecture of the Mac or device being run on.
   text = attribute(text,
                    "BuildAction",
                    "buildArchitectures",
                    "Automatic")
 
-  // run and profile the release build, the debug build is too slow to render with
+  // Run and profile the release build, since the debug build is too slow to render with.
   text = attribute(text,
                    "LaunchAction",
                    "buildConfiguration",
@@ -136,7 +147,7 @@ func patch(_ app: String)
                    "buildConfiguration",
                    "Release")
 
-  // metal api validation off, it costs a lot of frame time
+  // Turn Metal API validation off, since it costs a lot of frame time.
   text = attribute(text,
                    "LaunchAction",
                    "enableGPUValidationMode",
@@ -155,7 +166,16 @@ func patch(_ app: String)
     }
   }
 
-  // the default app's scheme also runs the package tests
+  // libgodot comes universal, and its Intel slice asks for a Swift overlay that Macs keep in the OS. swift-bundler
+  // reads every slice and looks for that overlay among the products, so the bundle step keeps only the slice that Xcode
+  // built.
+  let thin = #"lib="${BUILT_PRODUCTS_DIR}/libgodotkit.dylib"; arch="${ARCHS%% *}"; if lipo -archs "$lib" 2>/dev/null | grep -q ' '; then lipo "$lib" -thin "${arch:-$(uname -m)}" -output "$lib.thin" && mv -f "$lib.thin" "$lib"; fi; "#
+  if !text.contains("libgodotkit"), let script = text.range(of: #"scriptText = ""#)
+  {
+    text.insert(contentsOf: escaped(thin), at: script.upperBound)
+  }
+
+  // The default app's scheme also runs the package tests.
   let empty = text.range(of: #"<Testables>\s*</Testables>"#, options: .regularExpression)
   if app == defaultApp, !tests.isEmpty, let empty
   {
@@ -167,7 +187,7 @@ func patch(_ app: String)
     try text.write(to: url,
                    atomically: true,
                    encoding: .utf8)
-    print("✅ \(app).xcscheme release, metal api validation off, match run destination")
+    print("✅ \(app).xcscheme release, metal api validation off, match run destination, libgodot thinned before bundling")
   }
   catch
   {
@@ -175,8 +195,8 @@ func patch(_ app: String)
   }
 }
 
-/// xcode selects the -Package scheme it autocreates over the one the workspace state names
-/// a real one on disk means nothing gets autocreated, it builds every product and runs the tests
+/// Xcode selects the -Package scheme it autocreates over the one that the workspace state names. A real one on disk
+/// means nothing gets autocreated, and it builds every product and runs the tests.
 func packageScheme()
 {
   let url = schemes.appendingPathComponent("\(package)-Package.xcscheme")
@@ -268,7 +288,7 @@ func packageScheme()
   }
 }
 
-/// xcode lists schemes by orderHint, the default app goes first
+/// Xcode lists schemes by orderHint, and the default app goes first.
 func orderSchemes()
 {
   let folder = xcode.appendingPathComponent("xcuserdata/\(user).xcuserdatad/xcschemes")
@@ -312,15 +332,15 @@ func orderSchemes()
   }
 }
 
-/// xcode opens a package on its -Package scheme unless the workspace state names another
-/// a workspace xcode already opened keeps the scheme its user picked
+/// Xcode opens a package on its -Package scheme unless the workspace state names another. A workspace that Xcode
+/// already opened keeps the scheme its user picked.
 func selectScheme()
 {
   let folder = xcode.appendingPathComponent("package.xcworkspace/xcuserdata/\(user).xcuserdatad")
   let url = folder.appendingPathComponent("UserInterfaceState.xcuserstate")
   guard !FileManager.default.fileExists(atPath: url.path) else { return }
 
-  /// the smallest keyed archive xcode reads, State then IDEWorkspaceDocument then ActiveScheme
+  /// Returns the smallest keyed archive that Xcode reads, with State, then IDEWorkspaceDocument, then ActiveScheme.
   func reference(_ index: Int) -> String
   {
     "<dict><key>CF$UID</key><integer>\(index)</integer></dict>"

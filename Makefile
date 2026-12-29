@@ -1,7 +1,13 @@
-.PHONY: install bundle dev plugin apple_plugin plugin-zip apple_plugin-zip usdview run signer all dmg testflight universe format format-lint xcode
+.PHONY: install bundle dev test-ui plugin apple_plugin plugin-zip apple_plugin-zip usdview run signer all dmg testflight universe format format-lint xcode
 
 # Default target
 all: bundle
+
+# with submodule.recurse on in git's own settings, a package can't move to a version whose submodule has a commit that
+# isn't here yet, so git leaves submodules to swiftpm in everything that make runs
+export GIT_CONFIG_COUNT = 1
+export GIT_CONFIG_KEY_0 = submodule.recurse
+export GIT_CONFIG_VALUE_0 = false
 
 # Configurable app name (override via command line: make bundle APP_NAME=MyApp)
 APP_NAME ?= Kraken
@@ -30,8 +36,13 @@ UNIVERSE_PACKAGES = $(if $(wildcard universe.json),$(shell cat .build/universe/p
 SOURCE_ENV = SWIFT_COLLECTIVE_DYNAMIC_LIBRARIES=1 WITH_APPLE_SWIFTUSD=0$(if $(UNIVERSE_PACKAGES), SWIFTUSD_PACKAGES=$(UNIVERSE_PACKAGES))
 # swiftpm opens every openusd package at once, more files than the 256 a mac shell allows by default
 OPEN_FILES = ulimit -Sn 10240 2>/dev/null || true;
+# update takes the newest packages, make bundle PACKAGES=resolve keeps the ones Package.resolved names, like ci does
+PACKAGES ?= update
+# swift-bundler looks for every package in .build/checkouts, where swiftpm never puts one that swift package edit took to
+# a folder of its own, so that folder is linked there
+LINK_EDITED = for p in Packages/*; do c=".build/checkouts/$${p\#\#*/}"; [ ! -e "$$p" ] || [ -e "$$c" ] || ln -sfn "$$(cd "$$p" && pwd -P)" "$$c"; done
 # runs swift package update, with the folders universe.json names in place of their packages
-UPDATE_WITH = $(OPEN_FILES) $(if $(wildcard universe.json .build/universe/links.json),$(1) $(UNIVERSE) prepare && )$(1) swift package update$(if $(wildcard universe.json), && $(1) $(UNIVERSE) link)
+UPDATE_WITH = $(OPEN_FILES) $(if $(wildcard universe.json .build/universe/links.json),$(1) $(UNIVERSE) prepare && )$(1) swift package $(PACKAGES)$(if $(wildcard universe.json), && $(1) $(UNIVERSE) link) && $(LINK_EDITED)
 UPDATE = $(call UPDATE_WITH,$(SOURCE_ENV))
 
 install:
@@ -119,9 +130,18 @@ APP_BUNDLE = .build/bundler/apps/$(APP_NAME)/$(APP_NAME).app
 IS_MAC_BUILD = $(if $(CODESIGN_IDENTITY),,$(if $(filter-out macOS,$(PLATFORM)),,mac))
 HARDEN = codesign --force --sign - --options runtime --entitlements Tools/Distribute/hardened.entitlements $(APP_BUNDLE)
 
+# libgodot comes universal, and its intel slice asks for a swift overlay that macs keep in the os, which swift-bundler
+# looks for among the products since it reads every slice, so only the slice being built stays
+# swiftpm names the artifacts folder after the checkout, so any name is looked in
+GODOT_KITS = .build/artifacts/*/GodotLibrary/libgodot.xcframework/macos-arm64_x86_64/libgodotkit.dylib
+THIN_GODOT = for kit in $(GODOT_KITS); do \
+	if lipo -archs $$kit 2>/dev/null | grep -q ' '; then \
+		lipo $$kit -thin $(shell uname -m) -output $$kit.thin && mv -f $$kit.thin $$kit || exit 1; fi; done
+
 bundle: install
 	@echo "📦 Bundling $(APP_NAME)..."
 	$(UPDATE)
+	@$(THIN_GODOT)
 	@$(call WITHOUT,$(USDVIEW_RESOURCES))
 	$(OPEN_FILES) $(SOURCE_ENV) swift-bundler bundle -c $(BUILD_CONFIG) $(if $(PLATFORM),-p $(PLATFORM)) $(if $(DEVICE_ID),--device $(DEVICE_ID)) $(if $(CODESIGN_IDENTITY),--identity $(CODESIGN_IDENTITY) --codesign) $(DEVICE_SIGNING) $(APP_NAME)
 	$(if $(IS_MAC_BUILD),$(HARDEN))
@@ -133,24 +153,62 @@ DEV_BUILD = swift build -c $(BUILD_CONFIG) --product $(APP_NAME) --arch arm64 -X
 	-Xlinker -lmetadata -Xlinker -L$(DEV_METADATA) -Xswiftc -DSWIFT_BUNDLER_METADATA -Xcc -DSWIFT_BUNDLER_METADATA
 DEV_PRODUCTS = .build/out/Products/$(if $(filter release,$(BUILD_CONFIG)),Release,Debug)
 
-# rebuilds akari into the bundle make bundle made, new packages or resources still need make bundle
+# rebuilds akari into the bundle make bundle made, script module sources included, new packages or other resources still need make bundle
 dev: install
 	@test -f $(DEV_METADATA)/libmetadata.a -a -d $(APP_BUNDLE) || { echo "make bundle once first"; exit 1; }
 	@$(call WITHOUT,$(USDVIEW_RESOURCES))
 	$(OPEN_FILES) $(SOURCE_ENV) $(DEV_BUILD)
-	@for lib in $(DEV_PRODUCTS)/*.dylib; do \
+	@# xcode bundles each library as a framework, which the binary built here never looks for, so those come in as dylibs
+	@# a library from a package added since make bundle isn't there yet, so whatever the binary links comes in too
+	@linked=$$(otool -L $(DEV_PRODUCTS)/$(APP_NAME) | sed -n 's/^[[:space:]]*@rpath\/\([^/ ]*\.dylib\) .*/\1/p'); \
+	for lib in $(DEV_PRODUCTS)/*.dylib; do \
 		into=$(APP_BUNDLE)/Contents/Libraries/$$(basename $$lib); \
-		if [ -f $$into ] && [ $$lib -nt $$into ]; then cp $$lib $$into.new && codesign --force --sign - $$into.new 2>/dev/null && mv -f $$into.new $$into && echo "updated $$(basename $$lib)"; fi; \
+		twin=$(APP_BUNDLE)/Contents/Frameworks/$$(basename $$lib .dylib | sed 's/^lib//').framework; \
+		if { [ -f $$into ] && [ $$lib -nt $$into ]; } || { [ ! -f $$into ] && { [ -d $$twin ] || echo "$$linked" | grep -qx "$$(basename $$lib)"; }; }; then cp $$lib $$into.new && codesign --force --sign - $$into.new 2>/dev/null && mv -f $$into.new $$into && echo "updated $$(basename $$lib)"; fi; \
 	done
 	@# a running kraken keeps its mapped copy, so the new binary is written beside it and renamed over, never copied into it
+	@# a copy that fails, like on a full disk, leaves the bundle's binary alone instead of renaming half a file over it
 	@if [ $(DEV_PRODUCTS)/$(APP_NAME) -nt $(APP_BUNDLE)/Contents/MacOS/$(APP_NAME) ]; then \
-		cp $(DEV_PRODUCTS)/$(APP_NAME) $(APP_BUNDLE)/Contents/MacOS/$(APP_NAME).new && \
-		install_name_tool -add_rpath @executable_path/../Frameworks -add_rpath @executable_path/../Libraries \
-			$(APP_BUNDLE)/Contents/MacOS/$(APP_NAME).new 2>/dev/null; \
-		mv -f $(APP_BUNDLE)/Contents/MacOS/$(APP_NAME).new $(APP_BUNDLE)/Contents/MacOS/$(APP_NAME) && \
-		echo "updated $(APP_NAME)"; \
+		if cp $(DEV_PRODUCTS)/$(APP_NAME) $(APP_BUNDLE)/Contents/MacOS/$(APP_NAME).new; then \
+			install_name_tool -add_rpath @executable_path/../Frameworks -add_rpath @executable_path/../Libraries \
+				$(APP_BUNDLE)/Contents/MacOS/$(APP_NAME).new 2>/dev/null; \
+			mv -f $(APP_BUNDLE)/Contents/MacOS/$(APP_NAME).new $(APP_BUNDLE)/Contents/MacOS/$(APP_NAME) && \
+			echo "updated $(APP_NAME)"; \
+		else \
+			rm -f $(APP_BUNDLE)/Contents/MacOS/$(APP_NAME).new; exit 1; \
+		fi; \
 	fi
+	@# scripts compile against the script module's sources in the bundle, so those follow the code like the binaries do
+	@for kit in $$(find $(APP_BUNDLE)/Contents/Resources -type d -name ScriptKit -prune 2>/dev/null); do \
+		if ! diff -rq Sources/Kraken/ScriptKit $$kit >/dev/null 2>&1; then \
+			rsync -a --delete Sources/Kraken/ScriptKit/ $$kit/ && echo "updated ScriptKit"; \
+		fi; \
+	done
+	@# the assets tab shows the bundle's own copy of the library, and rsync renames each new file over the old one, so a
+	@# running kraken keeps reading the asset it opened
+	@for library in $$(find $(APP_BUNDLE)/Contents/Resources -type d -name AssetLibrary -prune 2>/dev/null); do \
+		if [ -n "$$(rsync -ai --delete --exclude .DS_Store Sources/Kraken/AssetLibrary/ $$library/)" ]; then \
+			echo "updated AssetLibrary"; \
+		fi; \
+	done
+	@# each package keeps its resources in a bundle of its own, like the splash artwork, and those follow the build too
+	@for kit in $(APP_BUNDLE)/Contents/Resources/*.bundle; do \
+		from=$(DEV_PRODUCTS)/$$(basename $$kit)/Contents/Resources; \
+		into=$$kit/Contents/Resources/Contents/Resources; \
+		if [ -d $$from ] && [ -d $$into ] && [ -n "$$(rsync -rci $$from/ $$into/)" ]; then \
+			echo "updated $$(basename $$kit)"; \
+		fi; \
+	done
 	$(HARDEN)
+
+# clicks, drags and types in the kraken make dev or make bundle built, then checks what came of it
+# make test-ui TEST=ClothTests runs one suite, and it works in windows of its own, so kraken can stay open meanwhile
+# make test-ui TEST_FLAGS=--no-parallel works one window at a time, for a machine too small for several
+TEST ?=
+TEST_FLAGS ?=
+test-ui:
+	@test -d $(APP_BUNDLE) || { echo "make bundle once first"; exit 1; }
+	cd Tests/KrakenUI && KRAKEN_APP=$(CURDIR)/$(APP_BUNDLE) swift test $(TEST_FLAGS) $(if $(TEST),--filter $(TEST))
 
 run: install
 	@echo "▶️  Running $(APP_NAME)..."
@@ -187,12 +245,22 @@ testflight: install
 universe:
 	@$(UNIVERSE)
 
+# xcode checks out packages with a PATH that skips homebrew, where a git-lfs filter set up globally fails, so the
+# packages resolve from this shell first and xcode finds them checked out
+XCODE_RESOLVE = xcodebuild -resolvePackageDependencies -skipMacroValidation -scheme $(APP_NAME) -scmProvider system -quiet
+
 # readies the package for xcode, Kraken opens as the scheme on a release build, metal api validation off, match run destination
 xcode: install
+	@if git config --get filter.lfs.process >/dev/null && ! command -v git-lfs >/dev/null 2>&1; then \
+		echo "git is set up for git-lfs but git-lfs isn't installed, install it with: brew install git-lfs"; \
+		exit 1; \
+	fi
 	@echo "🛠️  Generating Xcode support..."
 	$(UPDATE)
 	$(OPEN_FILES) $(SOURCE_ENV) swift-bundler generate-xcode-support
 	@swift Tools/xcode-support.swift $(APP_NAME)
+	$(OPEN_FILES) $(SOURCE_ENV) $(XCODE_RESOLVE)
+	@open Package.swift -a /Applications/Xcode.app
 
 # swiftformat plus one item per line, make format FILES="Sources/Kraken/KUI/KUI+PrimIcons.swift Sources/Kraken/KED"
 FILES ?=

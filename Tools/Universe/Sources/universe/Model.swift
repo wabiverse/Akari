@@ -40,7 +40,7 @@
 
 import Foundation
 
-/// a package akari builds with, as akari or swift-usd asks for it
+/// A package that Akari builds with, as Akari or swift-usd asks for it.
 struct Dependency
 {
   let name: String
@@ -54,7 +54,7 @@ struct Dependency
   }
 }
 
-/// a dependency built from a folder beside akari, cloned from url at ref when it is not there yet
+/// A dependency built from a folder beside Akari. It is cloned from `url` at `ref` when it is not there yet.
 struct Entry: Codable, Equatable
 {
   var name: String
@@ -63,7 +63,7 @@ struct Entry: Codable, Equatable
   var path: String
 }
 
-/// an openusd fork or build that swift-usd's sources are converted from
+/// An OpenUSD fork or build that swift-usd's sources are converted from.
 struct OpenUSD: Codable, Equatable
 {
   var url: String
@@ -72,14 +72,14 @@ struct OpenUSD: Codable, Equatable
   static let pixar = "https://github.com/PixarAnimationStudios/OpenUSD.git"
 }
 
-/// universe.json, what make universe saves and make bundle builds with
+/// The contents of universe.json, which `make universe` saves and `make bundle` builds with.
 struct Universe: Codable, Equatable
 {
   var openusd: OpenUSD?
   var dependencies: [String: Entry] = [:]
 }
 
-/// akari's checkout, what it asks for and where make universe keeps its own state
+/// Akari's checkout, what it asks for, and where `make universe` keeps its own state.
 struct Workspace
 {
   let root: URL
@@ -104,7 +104,7 @@ struct Workspace
     root.appendingPathComponent(".build/checkouts")
   }
 
-  // everything make universe clones lives here, beside akari
+  // Everything that `make universe` clones lives here, beside Akari.
   static let folderName = "AkariUniverse"
   var universeFolder: URL
   {
@@ -131,7 +131,7 @@ struct Workspace
     return (try? JSONDecoder().decode(Universe.self, from: data)) ?? Universe()
   }
 
-  /// an empty universe leaves no file, so akari builds as its manifest says
+  /// Saves the universe. An empty universe leaves no file, so Akari builds as its manifest says.
   func save(_ universe: Universe) throws
   {
     guard universe.openusd != nil || !universe.dependencies.isEmpty
@@ -156,7 +156,7 @@ struct Workspace
     return expanded.hasPrefix("/") ? URL(fileURLWithPath: expanded) : root.appendingPathComponent(expanded).standardizedFileURL
   }
 
-  /// what akari asks for, then whatever swift-usd asks for that akari does not
+  /// Returns what Akari asks for, then whatever swift-usd asks for that Akari does not.
   func dependencies(_ universe: Universe) -> [Dependency]
   {
     var found = Workspace.parse(manifest, via: "akari")
@@ -170,7 +170,7 @@ struct Workspace
     let known = Set(found.map(\.identity))
     found += Workspace.parse(swiftUsd, via: "swift-usd").filter { !known.contains($0.identity) }
 
-    // anything universe.json names that neither manifest does still shows up
+    // Anything that universe.json names but neither manifest does still shows up.
     let listed = Set(found.map(\.identity))
     for (key, entry) in universe.dependencies.sorted(by: { $0.key < $1.key }) where !listed.contains(key)
     {
@@ -192,7 +192,7 @@ struct Workspace
     let call = try! NSRegularExpression(pattern: #"^\s*(\w+)\("([^"]+)"\)\s*,?\s*$"#)
     let lines = text.split(separator: "\n").map(String.init).filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
 
-    // a helper like usd("usd_tf") fills a package name into one url
+    // A helper like usd("usd_tf") fills a package name into one URL.
     var helpers = [String: (url: String, rule: String)]()
     var function = ""
     for line in lines
@@ -229,7 +229,7 @@ struct Workspace
     return found
   }
 
-  /// what a helper in a manifest writes where the package name goes
+  /// What a helper in a manifest writes where the package name goes.
   private static let placeholder = #"\(name)"#
 
   private static func groups(_ pattern: NSRegularExpression,
@@ -251,7 +251,8 @@ struct Workspace
     return last.hasSuffix(".git") ? String(last.dropLast(4)) : last
   }
 
-  /// the version a manifest asks for, 1.0.0 and up reads as from 1.0.0 and up to next minor as minor 1.2.0
+  /// Returns the version that a manifest asks for. A rule from 1.0.0 and up reads as from 1.0.0, and up to the next
+  /// minor reads as minor 1.2.0.
   static func requirement(_ rule: String) -> String
   {
     let values = rule.split(separator: "\"",
@@ -271,7 +272,7 @@ struct Workspace
     return first
   }
 
-  /// the version, branch or commit Package.resolved settled on, by identity
+  /// Returns the version, branch or commit that Package.resolved settled on, by identity.
   func resolved() -> [String: String]
   {
     guard
@@ -292,7 +293,7 @@ struct Workspace
     return result
   }
 
-  /// the folders make universe cloned itself, the only ones it runs git in
+  /// The folders that `make universe` cloned itself, which are the only ones it runs git in.
   var owned: Set<String>
   {
     get
@@ -313,7 +314,7 @@ struct Workspace
   }
 }
 
-/// a branch or tag a remote offers
+/// A branch or tag that a remote offers.
 struct Ref: Equatable
 {
   enum Kind { case tag, branch }
@@ -322,7 +323,7 @@ struct Ref: Equatable
   let kind: Kind
 }
 
-/// runs git without asking for credentials, so a private url fails instead of hanging
+/// Runs git without asking for credentials, so a private URL fails instead of hanging.
 enum Git
 {
   @discardableResult
@@ -349,7 +350,7 @@ enum Git
     return (process.terminationStatus == 0, output)
   }
 
-  /// tags newest version first, then branches with main and dev on top
+  /// Returns the tags with the newest version first, then the branches with main and dev on top.
   static func refs(_ url: String) -> (refs: [Ref], error: String?)
   {
     let result = run([
@@ -395,7 +396,8 @@ enum Git
     return (tags + branches, nil)
   }
 
-  /// the commit a branch or tag points at now, a ref no remote name matches is taken as a commit, nil when unreachable
+  /// Returns the commit that a branch or tag points at now. A ref that no remote name matches is taken as a commit. It
+  /// returns nil when the remote is unreachable.
   static func remoteCommit(_ url: String,
                            _ ref: String) -> String?
   {
@@ -408,7 +410,7 @@ enum Git
     ])
     guard result.ok else { return nil }
 
-    // a peeled annotated tag names the commit itself, so it wins over the tag object
+    // A peeled annotated tag names the commit itself, so it wins over the tag object.
     let lines = result.output.split(separator: "\n")
     let line = lines.first { $0.hasSuffix("^{}") } ?? lines.first
     return line.flatMap { $0.split(separator: "\t").first.map(String.init) } ?? ref
@@ -428,7 +430,7 @@ enum Git
     return left > right
   }
 
-  /// the branch a folder is on, else its tag, else its commit
+  /// Returns the branch that a folder is on, or else its tag, or else its commit.
   static func describe(_ folder: URL) -> String
   {
     let branch = run([
