@@ -42,7 +42,7 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// drawn by the `ssgi` pass
+  /// The shader drawn by the `ssgi` pass.
   struct SsgiShader: FullscreenShader
   {
     let name = "ssgi"
@@ -119,6 +119,9 @@ extension Akari.RenderGraph
         vec2 scale = vec2(u_proj[0][0], u_proj[1][1]) * 0.5 * u_ssgi.x / depthDivide(-P.z, u_proj, 1e-3);
         scale *= min(1.0, 0.25 / max(length(scale), 1e-6));
 
+        // Things in a wide scene are not as thick as the scene is large, so the view up close holds the thickness down.
+        float thickness = min(u_ssgi.y, 0.25 * depthDivide(-P.z, u_proj, 1e-3) / abs(u_proj[1][1]));
+
         vec3 lighting = vec3(0.0);
         float visibility = 0.0;
         vec3 specLighting = vec3(0.0);
@@ -161,7 +164,7 @@ extension Akari.RenderGraph
               float dist = length(delta);
               if (dist < 1e-4) continue;
               vec3 h = delta / dist;
-              vec3 back = normalize(delta - V * u_ssgi.y);
+              vec3 back = normalize(delta - V * thickness);
               vec2 angles = s * vec2(fastAcos(clamp(dot(h, V), -1.0, 1.0)), fastAcos(clamp(dot(back, V), -1.0, 1.0)));
               vec2 sectors = 0.5 + 0.5 * sin(clamp(angles - n, -0.5 * PI, 0.5 * PI));
               uint bits = ssgiSectors(min(sectors.x, sectors.y), max(sectors.x, sectors.y));
@@ -251,6 +254,9 @@ extension Akari.RenderGraph
           float2 scale = float2(u_proj[0][0], u_proj[1][1]) * 0.5 * u_ssgi.x / depthDivide(-P.z, u_proj, 1e-3);
           scale *= min(1.0, 0.25 / max(length(scale), 1e-6));
 
+          // Things in a wide scene are not as thick as the scene is large, so the view up close holds the thickness down.
+          float thickness = min(u_ssgi.y, 0.25 * depthDivide(-P.z, u_proj, 1e-3) / abs(u_proj[1][1]));
+
           float3 lighting = float3(0.0);
           float visibility = 0.0;
           float3 specLighting = float3(0.0);
@@ -294,7 +300,7 @@ extension Akari.RenderGraph
                 float dist = length(delta);
                 if (dist < 1e-4) continue;
                 float3 h = delta / dist;
-                float3 back = normalize(delta - V * u_ssgi.y);
+                float3 back = normalize(delta - V * thickness);
                 float2 angles = s * float2(fastAcos(clamp(dot(h, V), -1.0, 1.0)), fastAcos(clamp(dot(back, V), -1.0, 1.0)));
                 float2 sectors = 0.5 + 0.5 * sin(clamp(angles - n, -0.5 * PI, 0.5 * PI));
                 uint bits = ssgiSectors(min(sectors.x, sectors.y), max(sectors.x, sectors.y));
@@ -317,7 +323,7 @@ extension Akari.RenderGraph
 
             visibility += 1.0 - float(popcount(mask)) / 32.0;
 
-            // average open direction in this slice, weighted by how open it is
+            // The average open direction in this slice, weighted by how open it is.
             uint open = ~mask;
             float openCount = float(popcount(open));
             if (openCount > 0.0) {

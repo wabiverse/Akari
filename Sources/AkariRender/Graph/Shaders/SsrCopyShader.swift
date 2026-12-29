@@ -42,7 +42,7 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// drawn by the `ssr history` pass.
+  /// The shader drawn by the `ssr history` pass.
   struct SsrCopyShader: FullscreenShader
   {
     let name = "ssr-copy"

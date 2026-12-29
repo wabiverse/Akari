@@ -44,22 +44,23 @@ import LabGL
 
 extension Akari.LightProbes
 {
-  /// the sun's bounce light baked for one direction.
+  /// The sun's bounce light, baked for one direction.
   struct SunBake
   {
     var direction: SIMD3<Float>
-    /// zero for a white sun colored at combine time, otherwise a key for the sky color it was baked with.
+    /// Zero for a white sun colored at combine time, and otherwise a key for the sky color it was baked with.
     var tint: Int
     var texture: GLuint
     var used: UInt64
-    /// the sphere probes' base level lit by this sun, while it holds one of the few the probes keep
+    /// The sphere probes' base level lit by this sun, while it holds one of the few the probes keep.
     var spheres: GLuint = 0
   }
 
-  /// sun directions whose sphere probe layer stays baked, each a whole atlas, so only the most recently used keep one
+  /// The sun directions whose sphere probe layer stays baked. Each one is a whole atlas, so only the most recently used
+  /// keep one.
   static let maxSunSphereLayers = 8
 
-  /// what the sky layer was baked with.
+  /// What the sky layer was baked with.
   struct SkyKey: Equatable
   {
     var environment: UInt64
@@ -69,7 +70,7 @@ extension Akari.LightProbes
     var sunAzimuth: Float
   }
 
-  /// what the probes were last combined from.
+  /// What the probes were last combined from.
   struct CombineKey: Equatable
   {
     var sunA: GLuint
@@ -80,11 +81,11 @@ extension Akari.LightProbes
     var layerBakes: Int
   }
 
-  /// how this frame's sun is baked and colored.
+  /// How this frame's sun is baked and colored.
   struct SunLook
   {
     var direction: SIMD3<Float>
-    /// authored suns bake white and get colored when combined, procedural suns keep their sky color.
+    /// Authored suns bake white and get colored when combined, while procedural suns keep their sky color.
     var isWhite: Bool
     var tint: Int
     var scale: SIMD3<Float>
@@ -111,7 +112,7 @@ extension Akari.LightProbes
     }
   }
 
-  /// sun bakes closer than this blend into each other.
+  /// Sun bakes closer than this blend into each other.
   static let sunSpacingDegrees = 2.0
   static let maxSunBakes = 192
 
@@ -120,7 +121,7 @@ extension Akari.LightProbes
     Float(cos(sunSpacingDegrees * .pi / 180))
   }
 
-  /// bakes sky, sun and point lights separately and sums them, so color changes never rebake.
+  /// Bakes the sky, sun and point lights separately and sums them, so color changes never rebake.
   func updateLayers(_ captures: [OpaquePointer],
                     sceneBounds: (min: SIMD3<Float>, max: SIMD3<Float>),
                     materials: (material: GLuint, color: GLuint, emissive: GLuint, constants: GLuint),
@@ -130,29 +131,55 @@ extension Akari.LightProbes
   {
     layerFrame += 1
     let sun = SunLook(lighting)
-    var baked = bakeSkyIfNeeded(lighting, environment: environment, bounces: bounces)
-    baked = bakeLocalIfNeeded(lighting, environment: environment, bounces: bounces) || baked
+    var baked = bakeSkyIfNeeded(lighting,
+                                environment: environment,
+                                bounces: bounces)
+    baked = bakeLocalIfNeeded(captures,
+                              materials: materials,
+                              lighting: lighting,
+                              environment: environment,
+                              bounces: bounces) || baked
 
-    let bakeSunLayer = { (direction: SIMD3<Float>, white: Bool, tint: Int, spheres: Bool) in
-      self.bakeSun(captures, direction: direction, sceneBounds: sceneBounds, materials: materials,
-                   environment: environment, lighting: lighting, white: white, tint: tint, bounces: bounces, spheres: spheres)
+    let bakeSunLayer =
+    { (direction: SIMD3<Float>, white: Bool, tint: Int, spheres: Bool) in
+      self.bakeSun(captures,
+                   direction: direction,
+                   sceneBounds: sceneBounds,
+                   materials: materials,
+                   environment: environment,
+                   lighting: lighting,
+                   white: white,
+                   tint: tint,
+                   bounces: bounces,
+                   spheres: spheres)
     }
 
     if sun.isLit, !hasSunBake(near: sun.direction, tint: sun.tint), allowsOnDemandSunBakes
     {
-      bakeSunLayer(sun.direction, sun.isWhite, sun.tint, true)
+      bakeSunLayer(sun.direction,
+                   sun.isWhite,
+                   sun.tint,
+                   true)
       baked = true
     }
 
-    // bake one planned sun direction every eight frames while nothing else is baking.
+    // Bake one planned sun direction every eight frames while nothing else is baking.
     if !baked, sun.isWhite, bakesAhead, layerFrame % 8 == 0, let planned = nextPlannedSunDirection()
     {
-      // a direction baked ahead takes no sphere layer until it is one the sun is near
-      bakeSunLayer(planned, true, 0, false)
+      // A direction baked ahead takes no sphere layer until it is one the sun is near.
+      bakeSunLayer(planned,
+                   true,
+                   0,
+                   false)
     }
 
-    if restoreSunSpheres(near: sun.direction, tint: sun.tint, captures: captures, sceneBounds: sceneBounds,
-                         materials: materials, environment: environment, lighting: lighting)
+    if restoreSunSpheres(near: sun.direction,
+                         tint: sun.tint,
+                         captures: captures,
+                         sceneBounds: sceneBounds,
+                         materials: materials,
+                         environment: environment,
+                         lighting: lighting)
     {
       combineKey = nil
     }
@@ -162,37 +189,86 @@ extension Akari.LightProbes
     return true
   }
 
-  private func bakeSkyIfNeeded(_ lighting: Lighting, environment: GLuint, bounces: Int) -> Bool
+  private func bakeSkyIfNeeded(_ lighting: Lighting,
+                               environment: GLuint,
+                               bounces: Int) -> Bool
   {
-    let key = SkyKey(environment: lighting.environment, zUp: lighting.zUp, iblEnabled: lighting.iblEnabled,
-                     sunHeight: lighting.sunHeight, sunAzimuth: lighting.sunAzimuth)
+    let key = SkyKey(environment: lighting.environment,
+                     zUp: lighting.zUp,
+                     iblEnabled: lighting.iblEnabled,
+                     sunHeight: lighting.sunHeight,
+                     sunAzimuth: lighting.sunAzimuth)
     guard key != skyKey else { return false }
 
     var untinted = lighting
     untinted.skyTint = SIMD3(repeating: 1)
-    bakeLayer(untinted, lights: .sky, environment: environment, bounces: bounces, into: skyLayer)
-    bakeSpheres(untinted, lights: .sky, environment: environment, sh: skyLayer, into: skySpheres)
+    bakeLayer(untinted,
+              lights: .sky,
+              environment: environment,
+              bounces: bounces,
+              into: skyLayer)
+    bakeSpheres(untinted,
+                lights: .sky,
+                environment: environment,
+                sh: skyLayer,
+                into: skySpheres)
     skyKey = key
     layerBakes += 1
     return true
   }
 
-  private func bakeLocalIfNeeded(_ lighting: Lighting, environment: GLuint, bounces: Int) -> Bool
+  private func bakeLocalIfNeeded(_ captures: [OpaquePointer],
+                                 materials: (material: GLuint, color: GLuint, emissive: GLuint, constants: GLuint),
+                                 lighting: Lighting,
+                                 environment: GLuint,
+                                 bounces: Int) -> Bool
   {
-    guard lighting.lights != localKey else { return false }
-    bakeLayer(lighting, lights: .local, environment: environment, bounces: bounces, into: localLayer)
-    bakeSpheres(lighting, lights: .local, environment: environment, sh: localLayer, into: localSpheres)
+    guard !holdsLocal(for: lighting.lights) else { return false }
+
+    // A light carried around during playback redraws the scene from itself only after a step of a thousandth of the
+    // scene, and exactly where it stands otherwise.
+    drawLampMap(captures,
+                lamps: lighting.lights,
+                slack: allowsOnDemandSunBakes ? 0 : near * 10,
+                materials: materials)
+    bakeLayer(lighting,
+              lights: .local,
+              environment: environment,
+              bounces: bounces,
+              into: localLayer)
+    bakeSpheres(lighting,
+                lights: .local,
+                environment: environment,
+                sh: localLayer,
+                into: localSpheres)
     localKey = lighting.lights
     layerBakes += 1
     return true
   }
 
-  private func hasSunBake(near direction: SIMD3<Float>, tint: Int) -> Bool
+  /// Whether the baked local light still holds for these lamps. A flame that shivers in a game or during playback keeps
+  /// its bounce until it is half its own radius from where it was baked, and any other change bakes it again.
+  private func holdsLocal(for lamps: [Lamp]) -> Bool
   {
-    nearestSunBakes(direction, tint: tint).first.map { Akari.Math.dot($0.direction, direction) >= Self.sunSpacingCos } ?? false
+    guard let baked = localKey, baked.count == lamps.count else { return false }
+    return zip(lamps, baked).allSatisfy
+    { lamp, baked in
+      var held = lamp
+      held.position = baked.position
+      let offset = lamp.position - baked.position
+      let slack = holdsShiveringLamps ? lamp.radius * Akari.LabFXEngine.shiverShare : 0
+      return held == baked && (offset * offset).sum() <= slack * slack
+    }
   }
 
-  /// pops planned directions until one has no bake near it yet.
+  private func hasSunBake(near direction: SIMD3<Float>,
+                          tint: Int) -> Bool
+  {
+    nearestSunBakes(direction,
+                    tint: tint).first.map { Akari.Math.dot($0.direction, direction) >= Self.sunSpacingCos } ?? false
+  }
+
+  /// Pops planned directions until one has no bake near it yet.
   private func nextPlannedSunDirection() -> SIMD3<Float>?
   {
     while !plannedSunDirections.isEmpty
@@ -204,26 +280,33 @@ extension Akari.LightProbes
     return nil
   }
 
-  /// sums the layers into the probes, blending the sun between its two nearest bakes.
-  private func combine(_ sun: SunLook, lighting: Lighting)
+  /// Sums the layers into the probes, blending the sun between its two nearest bakes.
+  private func combine(_ sun: SunLook,
+                       lighting: Lighting)
   {
     let skyTint = lighting.skyTint
     let nearest = sun.isLit ? nearestSunBakes(sun.direction, tint: sun.tint) : []
-    var key = CombineKey(sunA: skyLayer, sunB: skyLayer, blend: 0, sunScale: .zero, skyTint: skyTint, layerBakes: layerBakes)
+    var key = CombineKey(sunA: skyLayer,
+                         sunB: skyLayer,
+                         blend: 0,
+                         sunScale: .zero,
+                         skyTint: skyTint,
+                         layerBakes: layerBakes)
     if let a = nearest.first
     {
       key.sunA = a.texture
       key.sunB = a.texture
       key.sunScale = sun.scale
 
-      // only blend toward a second bake on the far side of the current direction.
+      // Only blend toward a second bake on the far side of the current direction.
       if nearest.count > 1
       {
         let b = nearest[1]
         let toA = angle(a.direction, sun.direction)
         let toB = angle(b.direction, sun.direction)
         let spacing = Float(Self.sunSpacingDegrees * .pi / 180)
-        if Akari.Math.dot(b.direction, a.direction) < 1, toB < 2 * spacing,
+        if Akari.Math.dot(b.direction, a.direction) < 1,
+           toB < 2 * spacing,
            Akari.Math.dot(b.direction - a.direction, sun.direction - a.direction) > 0
         {
           key.sunB = b.texture
@@ -233,36 +316,52 @@ extension Akari.LightProbes
     }
 
     guard key != combineKey else { return }
-    combineLayers(sunA: key.sunA, sunB: key.sunB, blend: key.blend, sunScale: key.sunScale, skyTint: key.skyTint, into: sh[0])
+    combineLayers(sunA: key.sunA,
+                  sunB: key.sunB,
+                  blend: key.blend,
+                  sunScale: key.sunScale,
+                  skyTint: key.skyTint,
+                  into: sh[0])
     shIndex = 0
     combineKey = key
 
-    // the sphere probes sum the same layers, every level of them at once
+    // The sphere probes sum the same layers, every level of them at once.
     if !layout.spheres.isEmpty
     {
       let sphereOf = { (texture: GLuint) in self.sunBakes.first { $0.texture == texture }?.spheres ?? 0 }
       let sunA = key.sunA == skyLayer ? skySpheres : sphereOf(key.sunA)
       let sunB = key.sunB == skyLayer ? skySpheres : sphereOf(key.sunB)
       guard sunA != 0, sunB != 0 else { return }
-      combineLayers(sunA: sunA, sunB: sunB, blend: key.blend, sunScale: key.sunScale, skyTint: key.skyTint, into: sphereAtlas,
-                    sky: skySpheres, local: localSpheres,
+      combineLayers(sunA: sunA,
+                    sunB: sunB,
+                    blend: key.blend,
+                    sunScale: key.sunScale,
+                    skyTint: key.skyTint,
+                    into: sphereAtlas,
+                    sky: skySpheres,
+                    local: localSpheres,
                     size: SIMD2(Self.octTile.x * Self.octTilesPerRow, Self.octTile.y * Self.maxSphereProbes / Self.octTilesPerRow))
     }
   }
 
-  private func angle(_ a: SIMD3<Float>, _ b: SIMD3<Float>) -> Float
+  private func angle(_ a: SIMD3<Float>,
+                     _ b: SIMD3<Float>) -> Float
   {
     acos(min(max(Akari.Math.dot(a, b), -1), 1))
   }
 
-  /// the two bakes nearest `direction` for this tint, marked as used.
-  private func nearestSunBakes(_ direction: SIMD3<Float>, tint: Int) -> [SunBake]
+  /// Returns the two bakes nearest `direction` for this tint, marked as used.
+  private func nearestSunBakes(_ direction: SIMD3<Float>,
+                               tint: Int) -> [SunBake]
   {
     let order = sunBakes.indices
       .filter { sunBakes[$0].tint == tint }
       .sorted { Akari.Math.dot(sunBakes[$0].direction, direction) > Akari.Math.dot(sunBakes[$1].direction, direction) }
       .prefix(2)
-    for i in order { sunBakes[i].used = layerFrame }
+    for i in order
+    {
+      sunBakes[i].used = layerFrame
+    }
     return order.map { sunBakes[$0] }
   }
 
@@ -291,29 +390,45 @@ extension Akari.LightProbes
       guard texture != 0 else { return }
     }
 
-    drawSunMap(captures, sceneBounds: sceneBounds, direction: direction, materials: materials)
+    drawSunMap(captures,
+               sceneBounds: sceneBounds,
+               direction: direction,
+               materials: materials)
     var sunlit = lighting
     sunlit.sunDirection = direction
     if white { sunlit.sunColor = SIMD4(1, 1, 1, 2) }
-    bakeLayer(sunlit, lights: .sun, environment: environment, bounces: bounces, into: texture)
+    bakeLayer(sunlit,
+              lights: .sun,
+              environment: environment,
+              bounces: bounces,
+              into: texture)
 
-    // the sun map is still this direction's, so its sphere layer is shaded now
+    // The sun map is still this direction's, so its sphere layer is shaded now.
     if withSpheres, !layout.spheres.isEmpty
     {
       if spheres == 0 { spheres = takeSunSphereLayer() }
-      bakeSpheres(sunlit, lights: .sun, environment: environment, sh: texture, into: spheres)
+      bakeSpheres(sunlit,
+                  lights: .sun,
+                  environment: environment,
+                  sh: texture,
+                  into: spheres)
     }
     else if spheres != 0
     {
-      // an evicted bake's sphere layer holds another direction's light
+      // An evicted bake's sphere layer holds another direction's light.
       gl.deleteTextures(count: 1, textures: &spheres)
       spheres = 0
     }
 
-    sunBakes.append(SunBake(direction: direction, tint: tint, texture: texture, used: layerFrame, spheres: spheres))
+    sunBakes.append(SunBake(direction: direction,
+                            tint: tint,
+                            texture: texture,
+                            used: layerFrame,
+                            spheres: spheres))
   }
 
-  /// a sphere atlas for another sun direction, a fresh one while fewer than the most are kept, else the least recently used one's
+  /// Returns a sphere atlas for another sun direction. It is a fresh one while fewer than the most are kept, and
+  /// otherwise the least recently used one's.
   private func takeSunSphereLayer() -> GLuint
   {
     let holders = sunBakes.indices.filter { sunBakes[$0].spheres != 0 }
@@ -325,11 +440,15 @@ extension Akari.LightProbes
     return atlas
   }
 
-  /// gives the two sun bakes nearest `direction` their sphere layer back and draws their sun map again, true when one was shaded
-  private func restoreSunSpheres(near direction: SIMD3<Float>, tint: Int, captures: [OpaquePointer],
+  /// Gives the two sun bakes nearest `direction` their sphere layer back and draws their sun map again. Returns true
+  /// when one was shaded.
+  private func restoreSunSpheres(near direction: SIMD3<Float>,
+                                 tint: Int,
+                                 captures: [OpaquePointer],
                                  sceneBounds: (min: SIMD3<Float>, max: SIMD3<Float>),
                                  materials: (material: GLuint, color: GLuint, emissive: GLuint, constants: GLuint),
-                                 environment: GLuint, lighting: Lighting) -> Bool
+                                 environment: GLuint,
+                                 lighting: Lighting) -> Bool
   {
     guard !layout.spheres.isEmpty else { return false }
     var shaded = false
@@ -337,11 +456,18 @@ extension Akari.LightProbes
     {
       guard let index = sunBakes.firstIndex(where: { $0.texture == bake.texture }) else { continue }
       let atlas = takeSunSphereLayer()
-      drawSunMap(captures, sceneBounds: sceneBounds, direction: bake.direction, materials: materials)
+      drawSunMap(captures,
+                 sceneBounds: sceneBounds,
+                 direction: bake.direction,
+                 materials: materials)
       var sunlit = lighting
       sunlit.sunDirection = bake.direction
       if bake.tint == 0 { sunlit.sunColor = SIMD4(1, 1, 1, 2) }
-      bakeSpheres(sunlit, lights: .sun, environment: environment, sh: bake.texture, into: atlas)
+      bakeSpheres(sunlit,
+                  lights: .sun,
+                  environment: environment,
+                  sh: bake.texture,
+                  into: atlas)
       sunBakes[index].spheres = atlas
       shaded = true
     }
@@ -349,7 +475,7 @@ extension Akari.LightProbes
     return shaded
   }
 
-  /// drops every bake after the scene they were made from changes.
+  /// Drops every bake after the scene they were made from changes.
   func resetLayers()
   {
     for var texture in sunBakes.flatMap({ [$0.texture, $0.spheres] }) where texture != 0
@@ -360,6 +486,7 @@ extension Akari.LightProbes
     sunBakes = []
     skyKey = nil
     localKey = nil
+    mappedLamps = []
     combineKey = nil
   }
 }

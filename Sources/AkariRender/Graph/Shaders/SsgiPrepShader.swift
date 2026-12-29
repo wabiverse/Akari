@@ -42,7 +42,7 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// drawn by the `ssgi prep` pass
+  /// The shader drawn by the `ssgi prep` pass.
   struct SsgiPrepShader: FullscreenShader
   {
     let name = "ssgi-prep"

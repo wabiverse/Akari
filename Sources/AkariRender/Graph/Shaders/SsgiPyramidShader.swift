@@ -42,7 +42,7 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// drawn by the `ssgi pyramid` pass
+  /// The shader drawn by the `ssgi pyramid` pass.
   struct SsgiPyramidShader: FullscreenShader
   {
     let name = "ssgi-pyramid"

@@ -43,7 +43,7 @@ import OpenUSDKit
 
 extension Akari.RenderGraph
 {
-  /// drawn by the `ssr` pass.
+  /// The shader drawn by the `ssr` pass.
   struct SsrShader: FullscreenShader
   {
     let name = "ssr"
@@ -57,6 +57,7 @@ extension Akari.RenderGraph
       Sampler(HistoryBuffer.history)
       Sampler(SsgiPrepBuffer.ssgiDepth)
       Sampler(HizBuffer.hiz)
+      Sampler(SsrHistoryBuffer.ssrGuideHistory)
       Sampler(BackGBuffer.backPosition)
       Sampler(BackGBuffer.backNormal)
       Sampler(BackGBuffer.backDiffuse)
@@ -132,16 +133,25 @@ extension Akari.RenderGraph
                     (ndc.y * w - u_proj[2][1] * z - u_proj[3][1]) / u_proj[1][1], z);
       }
 
-      /// how deep the nearest face turned away from the eye lies behind a visible surface, which bounds that surface's solid
+      /// How deep the nearest face turned away from the eye lies behind a visible surface, which bounds how far that
+      /// surface's solid reaches.
       float backDepth(vec2 uv, float front)
       {
         ivec2 size = textureSize(u_backPosition_texture, 0);
         ivec2 p = clamp(ivec2(uv * vec2(size)), ivec2(0), size - 1);
 
-        // with no face behind it, or when the visible face is itself one turned away, the surface counts as a thin shell
+        // When there is no face behind it, or when the visible face is itself turned away, the surface counts as a thin
+        // shell.
         float thin = front + 0.05 + 0.02 * front;
-        if (texelFetch(u_backNormal_texture, p, 0).a < 0.5) return thin;
-        float z = -texelFetch(u_backPosition_texture, p, 0).z;
+        vec4 behind = texelFetch(u_backPosition_texture, p, 0);
+        float marked = texelFetch(u_backNormal_texture, p, 0).a;
+        if (marked < 0.5) return thin;
+
+        // An open sheet has no inside, and a far face of some other prim says nothing of how deep this one reaches.
+        ivec2 frontSize = textureSize(u_position_texture, 0);
+        ivec2 fp = clamp(ivec2(uv * vec2(frontSize)), ivec2(0), frontSize - 1);
+        if (marked > 1.5 || abs(behind.w - texelFetch(u_position_texture, fp, 0).w) > 0.5) return thin;
+        float z = -behind.z;
         return z > front + 1e-3 ? z : thin;
       }
 
@@ -152,7 +162,29 @@ extension Akari.RenderGraph
         return z == 0.0 ? 1e30 : -z;
       }
 
-      /// the closest eye distance under one cell of the atlas, the half resolution depth itself at level zero
+      /// Moves a hit along its ray to the nearest spot of the same surface that last frame showed too. Its color comes from
+      /// last frame, and a spot that something moving covered then would lend the reflection the color of that instead.
+      float seenHit(vec2 s0, vec2 d, float t, float first, float texels, float tMax, ivec2 size)
+      {
+        float front = sceneDepth(s0 + d * (first > 0.0 ? t + 0.5 / texels : t));
+        ivec2 guideSize = textureSize(u_ssrGuideHistory_texture, 0);
+        float ahead = first;
+        for (int i = 0; i < 6; ++i) {
+          float at = min(t + ahead / texels, tMax);
+          vec2 uv = s0 + d * at;
+          float there = sceneDepth(uv);
+          ahead = max(ahead * 2.0, 4.0);
+          if (abs(there - front) > 0.1 + 0.05 * front) continue;
+          if (u_taa.x < 0.5) return at;
+
+          vec2 last = uv + texelFetch(u_velocity_texture, clamp(ivec2(uv * vec2(size)), ivec2(0), size - 1), 0).xy;
+          vec4 guide = texelFetch(u_ssrGuideHistory_texture, clamp(ivec2(last * vec2(guideSize)), ivec2(0), guideSize - 1), 0);
+          if (all(equal(guide.xyz, vec3(0.0))) || -guide.w > there * 0.9 - 0.1) return at;
+        }
+        return -1.0;
+      }
+
+      /// The closest eye distance under one cell of the atlas. At level zero this is the half resolution depth itself.
       float hizClosest(int level, ivec2 cell, ivec2 atlas)
       {
         if (level < 1) {
@@ -166,7 +198,7 @@ extension Akari.RenderGraph
       void main()
       {
         ivec2 size = textureSize(u_position_texture, 0);
-        ivec2 fp = min(ivec2(floor(gl_FragCoord.xy) * u_halfScale.xy), size - 1);
+        ivec2 fp = min(ivec2(floor(gl_FragCoord.xy) * u_halfScale.zw), size - 1);
         vec4 n = texelFetch(u_normal_texture, fp, 0);
         vec3 P = texelFetch(u_position_texture, fp, 0).xyz;
         float roughness = clamp(texelFetch(u_material_texture, fp, 0).r, 0.045, 1.0);
@@ -179,7 +211,8 @@ extension Akari.RenderGraph
         vec2 noisePixel = gl_FragCoord.xy + 5.588238 * float(frameIndex % 64);
         float noise = fract(52.9829189 * fract(dot(noisePixel, vec2(0.06711056, 0.00583715))));
 
-        // the second dimension is a per pixel hash stepped by the golden ratio each frame, so the pair never lines up into a pattern
+        // The second dimension is a per pixel hash stepped by the golden ratio each frame, so the pair never lines up
+        // into a pattern.
         uvec2 q = uvec2(gl_FragCoord.xy);
         uint seed = (q.x * 1597334677u) ^ (q.y * 3812015801u);
         seed = (seed ^ (seed >> 16)) * 0x7feb352du;
@@ -192,7 +225,7 @@ extension Akari.RenderGraph
         vec3 R = reflect(-V, sampleGGXVisible(N, V, roughness * roughness, vec2(noise, noiseB)));
         if (dot(R, N) <= 0.0) R = reflect(-V, N);
 
-        // how likely this ray was to be picked, so the resolve can weigh it for a neighbour's own lobe
+        // How likely this ray was to be picked, so the resolve can weigh it for a neighbour's own lobe.
         float a2 = roughness * roughness * roughness * roughness;
         float NoV = max(dot(N, V), 1e-4);
         float NoH = clamp(dot(N, normalize(V + R)), 0.0, 1.0);
@@ -222,18 +255,22 @@ extension Akari.RenderGraph
         float minT = 0.5 / texels;
         if (tMax <= minT) return;
 
-        // walks the atlas a cell at a time, a level up for each clear cell and down when a cell may hold a hit
+        // Walks the atlas one cell at a time, going up a level for each clear cell and down when a cell may hold a hit.
         int top = hizTopLevel(atlas);
         int level = 1;
         float t = minT;
         float tHit = -1.0;
         bool hidden = false;
 
-        // whether the ray was clear of everything at its last step, rather than behind something
+        // Whether the ray was clear of everything at its last step, rather than behind something.
         bool wasInFront = true;
 
-        // how deep the nearest thing the ray went behind lies, to tell when it comes out behind something farther
+        // How deep the nearest thing the ray went behind lies, so we can tell when it comes out behind something
+        // farther.
         float occluder = 0.0;
+
+        // How many texels past the hit its color is first looked for.
+        float first = 0.0;
         float depthPrev = 1.0 / mix(k0, k1, minT);
         for (int i = 0; i < 80 && t < tMax; ++i) {
           vec2 cell = vec2(hizLevelSize(level, atlas));
@@ -243,7 +280,7 @@ extension Akari.RenderGraph
           float depthFar = 1.0 / mix(k0, k1, tNext);
           float closest = hizClosest(level, ivec2(floor(mid * cell)), atlas);
           if (max(depthNear, depthFar) < closest) {
-            // nothing under this cell reaches as near as the ray, so the ray clears all of it at once
+            // Nothing under this cell reaches as near as the ray, so the ray clears all of it at once.
             wasInFront = true;
             depthPrev = depthFar;
             t = tNext;
@@ -255,10 +292,11 @@ extension Akari.RenderGraph
             continue;
           }
 
-          // one texel of the half resolution depth, where the crossing is solved rather than stepped
+          // This is one texel of the half resolution depth, where the crossing is solved rather than stepped.
           float front = closest;
 
-          // a straight ray only reaches what stands off the plane it left, which keeps a surface from reflecting itself
+          // A straight ray only reaches what stands off the plane it left, which keeps a surface from reflecting
+          // itself.
           if (dot(viewPosition(mid, -front) - P, N) <= 0.0006 * front) {
             wasInFront = true;
             depthPrev = depthFar;
@@ -281,10 +319,11 @@ extension Akari.RenderGraph
             continue;
           }
 
-          // how deep this solid reaches, the far side the back layer holds or a thin shell where it holds none
+          // How deep this solid reaches. That is the far side the back layer holds, or a thin shell where the back
+          // layer holds none.
           float back = backDepth(mid, front);
           if (wasInFront) {
-            // clear of everything a texel ago, so the ray met this surface's own face between then and now
+            // The ray was clear of everything a texel ago, so it met this surface's own face between then and now.
             if (depthNear <= back + abs(depthFar - depthNear)) {
               vec4 facing = texelFetch(u_normal_texture, clamp(ivec2(mid * vec2(size)), ivec2(0), size - 1), 0);
               tHit = 0.5 * (t + tNext);
@@ -292,7 +331,7 @@ extension Akari.RenderGraph
               break;
             }
 
-            // it already runs deeper than this solid reaches, so it passed clean behind
+            // The ray already runs deeper than this solid reaches, so it passed cleanly behind it.
             occluder = front;
             wasInFront = false;
             depthPrev = depthFar;
@@ -301,35 +340,39 @@ extension Akari.RenderGraph
           }
 
           if (depthNear <= back + abs(depthNear - depthPrev)) {
-            // already behind one thing and now within the next, so it came in through a face the camera never sees
+            // The ray was already behind one thing and is now within the next, so it came in through a face the camera
+            // never sees.
             tHit = t;
             hidden = true;
             break;
           }
           if (front > occluder * 1.05 + 0.1) {
-            // out from behind something past a farther surface, so it crossed it hidden, read a few texels on clear of the near rim
-            float onward = min(t + 4.0 / texels, tMax);
-            float there = sceneDepth(s0 + d * onward);
-            tHit = abs(there - front) < 0.1 + 0.05 * front ? onward : t;
+            // The ray came out from behind something past a farther surface, so it crossed that surface while hidden.
+            // The hit is read further on, clear of the near rim.
+            tHit = t;
+            first = 4.0;
             break;
           }
           depthPrev = depthFar;
           t = tNext;
         }
 
-        // only the metal backend draws the back layer, so here a face the camera never saw stays unknown
+        // Only the metal backend draws the back layer, so here a face the camera never saw stays unknown.
         if (tHit < 0.0 || hidden) return;
+        tHit = seenHit(s0, d, tHit, first, texels, tMax, size);
+        if (tHit < 0.0) return;
 
         vec2 hitUV = s0 + d * tHit;
         ivec2 hitPixel = clamp(ivec2(hitUV * vec2(size)), ivec2(0), size - 1);
         vec4 hitNormal = texelFetch(u_normal_texture, hitPixel, 0);
         if (hitNormal.a < 0.5 || dot(hitNormal.xyz, R) > 0.0) return;
 
-        // the hit is read where its surface was last frame, moving with it rather than only with the camera
+        // The hit is read where its surface was last frame, so it moves with that surface rather than only with the
+        // camera.
         vec2 hitMotion = texelFetch(u_velocity_texture, hitPixel, 0).xy;
         vec2 prevUV = u_taa.x > 0.5 ? hitUV + hitMotion : hitUV;
 
-        // only what the hit or the surface moved on their own counts, the camera's part is followed exactly below
+        // Only what the hit or the surface moved on their own counts here. The camera's part is followed exactly below.
         vec3 hitEye = texelFetch(u_position_texture, hitPixel, 0).xyz;
         vec2 hitOwn = hitMotion - cameraMotion(hitEye);
         vec2 surfaceVelocity = texelFetch(u_velocity_texture, fp, 0).xy;
@@ -337,12 +380,14 @@ extension Akari.RenderGraph
         float moved = max(length((hitOwn - (surfaceVelocity - surfaceCamera)) * vec2(atlas)) - 0.5, 0.0);
         o_ssrMotion_texture = vec4(0.0, 0.0, moved, 0.0);
 
-        // where the hit stood last frame as seen from this frame's camera, so a moving object's own step is known in 3d
+        // Where the hit stood last frame, as seen from this frame's camera, so a moving object's own step is known in
+        // 3d.
         vec4 hc = u_proj * vec4(hitEye, 1.0);
         vec4 was = u_invProj * vec4(hc.xy / hc.w + 2.0 * hitOwn, hc.z / hc.w, 1.0);
         vec3 travel = hitEye - was.xyz / was.w;
 
-        // the reflection is an image mirrored behind the surface, its step mirrored the same way, and its history waits where that image was
+        // The reflection is an image mirrored behind the surface, and its step is mirrored the same way, so its history
+        // waits where that image was.
         mat3 invRot = transpose(mat3(u_view));
         vec3 image = P - towardEye(P, u_proj) * length(hitEye - P);
         vec3 imagePrev = image - (travel - 2.0 * dot(travel, N) * N);
@@ -421,16 +466,50 @@ extension Akari.RenderGraph
         return z == 0.0 ? 1e30 : -z;
       }
 
-      /// how deep the nearest face turned away from the eye lies behind a visible surface, which bounds that surface's solid
-      float backDepth(float2 uv, float front, texture2d<float> backPos, texture2d<float> backNormal)
+      /// Moves a hit along its ray to the nearest spot of the same surface that last frame showed too. Its color comes from
+      /// last frame, and a spot that something moving covered then would lend the reflection the color of that instead.
+      float seenHit(float2 s0, float2 d, float t, float first, float texels, float tMax, int2 size,
+                    texture2d<float> depthTex, texture2d<float> velocityTex, texture2d<float> guideTex,
+                    constant Uniforms& u)
+      {
+        float front = sceneDepth(s0 + d * (first > 0.0 ? t + 0.5 / texels : t), depthTex);
+        int2 guideSize = int2(guideTex.get_width(), guideTex.get_height());
+        float ahead = first;
+        for (int i = 0; i < 6; ++i) {
+          float at = min(t + ahead / texels, tMax);
+          float2 uv = s0 + d * at;
+          float there = sceneDepth(uv, depthTex);
+          ahead = max(ahead * 2.0, 4.0);
+          if (abs(there - front) > 0.1 + 0.05 * front) continue;
+          if (u.u_taa.x < 0.5) return at;
+
+          float2 last = uv + velocityTex.read(uint2(clamp(int2(uv * float2(size)), int2(0), size - 1))).xy;
+          float4 guide = guideTex.read(uint2(clamp(int2(last * float2(guideSize)), int2(0), guideSize - 1)));
+          if (all(guide.xyz == float3(0.0)) || -guide.w > there * 0.9 - 0.1) return at;
+        }
+        return -1.0;
+      }
+
+      /// How deep the nearest face turned away from the eye lies behind a visible surface, which bounds how far that
+      /// surface's solid reaches.
+      float backDepth(float2 uv, float front, texture2d<float> positionTex, texture2d<float> backPos,
+                      texture2d<float> backNormal)
       {
         int2 size = int2(backPos.get_width(), backPos.get_height());
         uint2 p = uint2(clamp(int2(uv * float2(size)), int2(0), size - 1));
+        int2 frontSize = int2(positionTex.get_width(), positionTex.get_height());
+        uint2 fp = uint2(clamp(int2(uv * float2(frontSize)), int2(0), frontSize - 1));
 
-        // with no face behind it, or when the visible face is itself one turned away, the surface counts as a thin shell
+        // When there is no face behind it, or when the visible face is itself turned away, the surface counts as a thin
+        // shell.
         float thin = front + 0.05 + 0.02 * front;
-        if (backNormal.read(p).a < 0.5) return thin;
-        float z = -backPos.read(p).z;
+        float4 behind = backPos.read(p);
+        float marked = backNormal.read(p).a;
+        if (marked < 0.5) return thin;
+
+        // An open sheet has no inside, and a far face of some other prim says nothing of how deep this one reaches.
+        if (marked > 1.5 || abs(behind.w - positionTex.read(fp).w) > 0.5) return thin;
+        float z = -behind.z;
         return z > front + 1e-3 ? z : thin;
       }
 
@@ -438,7 +517,8 @@ extension Akari.RenderGraph
                       texture2d<float> positionTex, texture2d<float> normalTex, texture2d<float> materialTex,
                       texture2d<float> historyTex, sampler historySmp, texture2d<float> depthTex,
                       texture2d<float> hizTex, texture2d<float> velocityTex, texture2d<float> backPosTex,
-                      texture2d<float> backNormalTex, thread float4& reflectionMotion, thread float4& ray,
+                      texture2d<float> backNormalTex, texture2d<float> guideTex,
+                      thread float4& reflectionMotion, thread float4& ray,
                       thread bool& hiddenHit, thread uint2& hiddenPixel, constant Uniforms& u)
       {
         float roughness = clamp(materialTex.read(fp).r, 0.045, 1.0);
@@ -447,7 +527,8 @@ extension Akari.RenderGraph
         float2 noisePixel = fragCoord + 5.588238 * float(u.frameIndex % 64);
         float noise = fract(52.9829189 * fract(dot(noisePixel, float2(0.06711056, 0.00583715))));
 
-        // the second dimension is a per pixel hash stepped by the golden ratio each frame, so the pair never lines up into a pattern
+        // The second dimension is a per pixel hash stepped by the golden ratio each frame, so the pair never lines up
+        // into a pattern.
         uint2 q = uint2(fragCoord);
         uint seed = (q.x * 1597334677u) ^ (q.y * 3812015801u);
         seed = (seed ^ (seed >> 16)) * 0x7feb352du;
@@ -460,7 +541,7 @@ extension Akari.RenderGraph
         float3 R = reflect(-V, sampleGGXVisible(N, V, roughness * roughness, float2(noise, noiseB)));
         if (dot(R, N) <= 0.0) R = reflect(-V, N);
 
-        // how likely this ray was to be picked, so the resolve can weigh it for a neighbour's own lobe
+        // How likely this ray was to be picked, so the resolve can weigh it for a neighbour's own lobe.
         float a2 = roughness * roughness * roughness * roughness;
         float NoV = max(dot(N, V), 1e-4);
         float NoH = saturate(dot(N, normalize(V + R)));
@@ -490,18 +571,22 @@ extension Akari.RenderGraph
         float minT = 0.5 / texels;
         if (tMax <= minT) return float4(0.0);
 
-        // walks the atlas a cell at a time, a level up for each clear cell and down when a cell may hold a hit
+        // Walks the atlas one cell at a time, going up a level for each clear cell and down when a cell may hold a hit.
         int top = hizTopLevel(atlas);
         int level = 1;
         float t = minT;
         float tHit = -1.0;
         bool hidden = false;
 
-        // whether the ray was clear of everything at its last step, rather than behind something
+        // Whether the ray was clear of everything at its last step, rather than behind something.
         bool wasInFront = true;
 
-        // how deep the nearest thing the ray went behind lies, to tell when it comes out behind something farther
+        // How deep the nearest thing the ray went behind lies, so we can tell when it comes out behind something
+        // farther.
         float occluder = 0.0;
+
+        // How many texels past the hit its color is first looked for.
+        float first = 0.0;
         float depthPrev = 1.0 / mix(k0, k1, minT);
         for (int i = 0; i < 80 && t < tMax; ++i) {
           float2 cell = float2(hizLevelSize(level, atlas));
@@ -511,7 +596,7 @@ extension Akari.RenderGraph
           float depthFar = 1.0 / mix(k0, k1, tNext);
           float closest = hizClosest(level, int2(floor(mid * cell)), atlas, hizTex, depthTex);
           if (max(depthNear, depthFar) < closest) {
-            // nothing under this cell reaches as near as the ray, so the ray clears all of it at once
+            // Nothing under this cell reaches as near as the ray, so the ray clears all of it at once.
             wasInFront = true;
             depthPrev = depthFar;
             t = tNext;
@@ -523,10 +608,11 @@ extension Akari.RenderGraph
             continue;
           }
 
-          // one texel of the half resolution depth, where the crossing is solved rather than stepped
+          // This is one texel of the half resolution depth, where the crossing is solved rather than stepped.
           float front = closest;
 
-          // a straight ray only reaches what stands off the plane it left, which keeps a surface from reflecting itself
+          // A straight ray only reaches what stands off the plane it left, which keeps a surface from reflecting
+          // itself.
           if (dot(viewPosition(mid, -front, u.u_proj) - P, N) <= 0.0006 * front) {
             wasInFront = true;
             depthPrev = depthFar;
@@ -549,10 +635,11 @@ extension Akari.RenderGraph
             continue;
           }
 
-          // how deep this solid reaches, the far side the back layer holds or a thin shell where it holds none
-          float back = backDepth(mid, front, backPosTex, backNormalTex);
+          // How deep this solid reaches. That is the far side the back layer holds, or a thin shell where the back
+          // layer holds none.
+          float back = backDepth(mid, front, positionTex, backPosTex, backNormalTex);
           if (wasInFront) {
-            // clear of everything a texel ago, so the ray met this surface's own face between then and now
+            // The ray was clear of everything a texel ago, so it met this surface's own face between then and now.
             if (depthNear <= back + abs(depthFar - depthNear)) {
               float4 facing = normalTex.read(uint2(clamp(int2(mid * float2(size)), int2(0), size - 1)));
               tHit = 0.5 * (t + tNext);
@@ -560,7 +647,7 @@ extension Akari.RenderGraph
               break;
             }
 
-            // it already runs deeper than this solid reaches, so it passed clean behind
+            // The ray already runs deeper than this solid reaches, so it passed cleanly behind it.
             occluder = front;
             wasInFront = false;
             depthPrev = depthFar;
@@ -569,29 +656,34 @@ extension Akari.RenderGraph
           }
 
           if (depthNear <= back + abs(depthNear - depthPrev)) {
-            // already behind one thing and now within the next, so it came in through a face the camera never sees
+            // The ray was already behind one thing and is now within the next, so it came in through a face the camera
+            // never sees.
             tHit = t;
             hidden = true;
             break;
           }
           if (front > occluder * 1.05 + 0.1) {
-            // out from behind something past a farther surface, so it crossed it hidden, read a few texels on clear of the near rim
-            float onward = min(t + 4.0 / texels, tMax);
-            float there = sceneDepth(s0 + d * onward, depthTex);
-            tHit = abs(there - front) < 0.1 + 0.05 * front ? onward : t;
+            // The ray came out from behind something past a farther surface, so it crossed that surface while hidden.
+            // The hit is read further on, clear of the near rim.
+            tHit = t;
+            first = 4.0;
             break;
           }
           depthPrev = depthFar;
           t = tNext;
         }
         if (tHit < 0.0) return float4(0.0);
+        if (!hidden) {
+          tHit = seenHit(s0, d, tHit, first, texels, tMax, size, depthTex, velocityTex, guideTex, u);
+          if (tHit < 0.0) return float4(0.0);
+        }
 
         float2 hitUV = s0 + d * tHit;
         uint2 hitPixel = uint2(clamp(int2(hitUV * float2(size)), int2(0), size - 1));
         float3 hitEye;
         float4 hitNormal = normalTex.read(hitPixel);
         if (hidden) {
-          // a hidden face is read from the back layer, which holds the side of the solid turned away from the eye
+          // A hidden face is read from the back layer, which holds the side of the solid turned away from the eye.
           int2 backSize = int2(backPosTex.get_width(), backPosTex.get_height());
           uint2 backPixel = uint2(clamp(int2(hitUV * float2(backSize)), int2(0), backSize - 1));
           if (backNormalTex.read(backPixel).a >= 0.5) {
@@ -599,7 +691,7 @@ extension Akari.RenderGraph
             hiddenHit = true;
             hiddenPixel = backPixel;
           } else if (hitNormal.a >= 0.5) {
-            // an open sheet has no far side drawn, so the face the camera does see is what the ray ran into
+            // An open sheet has no far side drawn, so the face the camera does see is what the ray ran into.
             hidden = false;
             hitEye = positionTex.read(hitPixel).xyz;
           } else {
@@ -610,11 +702,12 @@ extension Akari.RenderGraph
           hitEye = positionTex.read(hitPixel).xyz;
         }
 
-        // the hit is read where its surface was last frame, moving with it rather than only with the camera
+        // The hit is read where its surface was last frame, so it moves with that surface rather than only with the
+        // camera.
         float2 hitMotion = velocityTex.read(hitPixel).xy;
         float2 prevUV = u.u_taa.x > 0.5 ? hitUV + hitMotion : hitUV;
 
-        // only what the hit or the surface moved on their own counts, the camera's part is followed exactly below
+        // Only what the hit or the surface moved on their own counts here. The camera's part is followed exactly below.
         float3x3 invRot = transpose(float3x3(u.u_view[0].xyz, u.u_view[1].xyz, u.u_view[2].xyz));
         float2 hitOwn = hitMotion - cameraMotion(hitEye, invRot, u);
         float2 surfaceVelocity = velocityTex.read(fp).xy;
@@ -622,12 +715,14 @@ extension Akari.RenderGraph
         float moved = max(length((hitOwn - (surfaceVelocity - surfaceCamera)) * float2(atlas)) - 0.5, 0.0);
         reflectionMotion = float4(0.0, 0.0, moved, 0.0);
 
-        // where the hit stood last frame as seen from this frame's camera, so a moving object's own step is known in 3d
+        // Where the hit stood last frame, as seen from this frame's camera, so a moving object's own step is known in
+        // 3d.
         float4 hc = u.u_proj * float4(hitEye, 1.0);
         float4 was = u.u_invProj * float4(hc.xy / hc.w + 2.0 * hitOwn, hc.z / hc.w, 1.0);
         float3 travel = hitEye - was.xyz / was.w;
 
-        // the reflection is an image mirrored behind the surface, its step mirrored the same way, and its history waits where that image was
+        // The reflection is an image mirrored behind the surface, and its step is mirrored the same way, so its history
+        // waits where that image was.
         float3 image = P - towardEye(P, u.u_proj) * length(hitEye - P);
         float3 imagePrev = image - (travel - 2.0 * dot(travel, N) * N);
         float4 ip = u.u_prevViewProj * float4(invRot * (imagePrev - u.u_view[3].xyz), 1.0);
@@ -641,7 +736,7 @@ extension Akari.RenderGraph
         float confidence = saturate(min(edge.x, edge.y) * 10.0)
                          * (1.0 - saturate((roughness - u.u_ssr.x) / 0.2));
 
-        // a hidden face is lit by the caller, a visible one is read from last frame where it stood
+        // A hidden face is lit by the caller, and a visible one is read from last frame where it stood.
         if (hidden) return float4(0.0, 0.0, 0.0, confidence);
         float3 hit = finiteColor(historyTex.sample(historySmp, prevUV).rgb);
         hit *= min(1.0, 10.0 / max(max(hit.r, max(hit.g, hit.b)), 1e-6));
@@ -651,7 +746,7 @@ extension Akari.RenderGraph
       //@main
       {
         int2 size = int2(u_position_texture.get_width(), u_position_texture.get_height());
-        uint2 fp = uint2(min(int2(floor(gl_FragCoord.xy) * u_halfScale.xy), size - 1));
+        uint2 fp = uint2(min(int2(floor(gl_FragCoord.xy) * u_halfScale.zw), size - 1));
         float4 n = u_normal_texture.read(fp);
         float3 P = u_position_texture.read(fp).xyz;
         o_ssrGuide_texture = float4(n.a < 0.5 ? float3(0.0) : normalize(n.xyz), P.z);
@@ -663,9 +758,11 @@ extension Akari.RenderGraph
                                    u_position_texture, u_normal_texture, u_material_texture,
                                    u_history_texture, u_history_texture_smp, u_ssgiDepth_texture,
                                    u_hiz_texture, u_velocity_texture, u_backPosition_texture,
-                                   u_backNormal_texture, reflectionMotion, ray, hiddenHit, hiddenPixel, _u);
+                                   u_backNormal_texture, u_ssrGuideHistory_texture, reflectionMotion, ray,
+                                   hiddenHit, hiddenPixel, _u);
         if (hiddenHit) {
-          // the camera never saw this face, so it is lit here from its own albedo and the room's irradiance along its normal
+          // The camera never saw this face, so it is lit here from its own albedo and the room's irradiance along its
+          // normal.
           float3x3 invRot = transpose(float3x3(u_view[0].xyz, u_view[1].xyz, u_view[2].xyz));
           float3 eye = u_backPosition_texture.read(hiddenPixel).xyz;
           float3 worldPos = invRot * (eye - u_view[3].xyz);
@@ -675,7 +772,8 @@ extension Akari.RenderGraph
           float3 sky = mix(worldN, float3(worldN.x, worldN.z, -worldN.y), u_zUp);
           float3 fallback = texture(u_irradiance_texture, sky).rgb * u_iblTint.rgb * u_iblEnabled;
 
-          // a face the camera never saw is often inside something, like a roof's lining, so the sky maps say how much dome reaches it
+          // A face the camera never saw is often inside something, like a roof's lining, so the sky maps say how much
+          // of the dome reaches it.
           float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * float(frameIndex % 64), float2(0.06711056, 0.00583715))));
           fallback *= skyVisibility(worldPos, worldN, noise, u_skyMap, u_skyViews, _u);
           float3 irradiance = probeVolumeIrradiance(worldPos, worldN, fallback, u_probe_volume, _u);

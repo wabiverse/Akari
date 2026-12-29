@@ -42,13 +42,13 @@ import AkariCore
 
 extension Akari.RenderGraph.ShaderLibrary
 {
-  /// the texel each light's shaping starts at, after its six texels and its outline points
+  /// The texel where each light's shaping starts, after its six texels and its outline points.
   static let lightShapingTexel = 6 + Akari.Lux.PointLight.maxOutlinePoints
 
   static let lightShapingMSL = #"""
-    /// usdlux shaping of the light in row `i` toward `toPoint`, the unit direction from the light to the shaded point,
-    /// its focus scales by the axis cosine to a power and fades to the focus tint, its cone cuts off past the cutoff
-    /// with a smoothstep from where the soft edge starts
+    /// Applies the UsdLux shaping of the light in row `i` toward `toPoint`, which is the unit direction from the light
+    /// to the shaded point. Its focus scales by the axis cosine to a power and fades to the focus tint, and its cone
+    /// cuts off past the cutoff with a smoothstep from where the soft edge starts.
     float3 lightShaping(texture2d<float> lightData, int i, float3 toPoint)
     {
       float4 axisFocus = lightData.read(uint2(\#(lightShapingTexel), i));
@@ -68,7 +68,8 @@ extension Akari.RenderGraph.ShaderLibrary
       return shaping;
     }
 
-    /// the light row `i` lets through a shadow of `shade`, fading to the light's usdlux shadow color where it is blocked
+    /// Returns what the light in row `i` lets through for a shadow of `shade`, fading to the light's UsdLux shadow
+    /// color where it is blocked.
     float3 lightShadowed(texture2d<float> lightData, int i, float shade)
     {
       return mix(lightData.read(uint2(\#(lightShapingTexel + 2), i)).yzw, float3(1.0), shade);
@@ -76,7 +77,8 @@ extension Akari.RenderGraph.ShaderLibrary
     """#
 
   static let lightShapingGLSL = #"""
-    /// usdlux shaping of the light in row `i` toward `toPoint`, the unit direction from the light to the shaded point
+    /// Applies the UsdLux shaping of the light in row `i` toward `toPoint`, which is the unit direction from the light
+    /// to the shaded point.
     vec3 lightShaping(sampler2D lightData, int i, vec3 toPoint)
     {
       vec4 axisFocus = texelFetch(lightData, ivec2(\#(lightShapingTexel), i), 0);
@@ -96,16 +98,17 @@ extension Akari.RenderGraph.ShaderLibrary
       return shaping;
     }
 
-    /// the light row `i` lets through a shadow of `shade`, fading to the light's usdlux shadow color where it is blocked
+    /// Returns what the light in row `i` lets through for a shadow of `shade`, fading to the light's UsdLux shadow
+    /// color where it is blocked.
     vec3 lightShadowed(sampler2D lightData, int i, float shade)
     {
       return mix(texelFetch(lightData, ivec2(\#(lightShapingTexel + 2), i), 0).yzw, vec3(1.0), shade);
     }
     """#
 
-  /// lambert's polygon integral clipped to the horizon, which a rect or glowing mesh lights and highlights with
+  /// Lambert's polygon integral clipped to the horizon, which a rect or glowing mesh lights and highlights with.
   static let polygonLightMSL = #"""
-    // returns one edge of the lambert polygon integral using a rational fit instead of acos
+    // Returns one edge of the Lambert polygon integral, using a rational fit instead of acos.
     float lambertArc(float3 a, float3 b)
     {
       float x = dot(a, b);
@@ -115,8 +118,8 @@ extension Akari.RenderGraph.ShaderLibrary
       return 6.2831853 * arcOverSine * (a.x * b.y - a.y * b.x);
     }
 
-    // adds a clipped polygon's next vertex to its running edge integral, the horizon being the z = 0 plane
-    // each vertex is normalized once as it joins, both edges meeting there share it
+    // Adds a clipped polygon's next vertex to its running edge integral, where the horizon is the z = 0 plane. Each
+    // vertex is normalized once as it joins, and both edges meeting there share it.
     void polygonStep(float3 a, float3 b, thread float3& first, thread float3& last, thread bool& started, thread float& sum)
     {
       if (a.z >= 0.0) {

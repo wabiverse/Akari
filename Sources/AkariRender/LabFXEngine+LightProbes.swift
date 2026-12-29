@@ -46,39 +46,42 @@ import OpenUSDKit
 
 public extension Akari.LabFXEngine
 {
-  /// what the light probes bake from besides the scene
+  /// What the light probes bake from besides the scene.
   struct Probes
   {
     var overrides: [Akari.LightProbes.Override] = []
     var overrideRevision: UInt64 = .max
 
-    /// probe identity without the transform, used as the key for the probe layout bake
+    /// The probe identity without the transform, used as the key for the probe layout bake.
     var structuralRevision: UInt64 = 0
 
-    /// the material, color and emissive atlases the probe capture samples
+    /// The material, color and emissive atlases the probe capture samples.
     var materials: (material: GLuint, color: GLuint, emissive: GLuint, constants: GLuint) = (0, 0, 0, 0)
 
-    /// how many cube faces the probe capture draws per frame
+    /// How many cube faces the probe capture draws per frame.
     var captureViews: Int = 24
 
-    /// the automatic volume last baked, kept while the scene still fits inside it
+    /// The automatic volume that was last baked, kept while the scene still fits inside it.
     var automaticBox: (min: SIMD3<Float>, max: SIMD3<Float>)?
 
-    /// when the bake the sky maps stood in for landed, nil while it is still baking
+    /// The probes that glass objects last got.
+    var glass: [Akari.LightProbes.Override]?
+
+    /// When the bake the sky maps stood in for landed. It is nil while it is still baking.
     var landedAt: TimeInterval?
   }
 
-  /// seconds the sky maps take to hand the shading over to freshly baked probes
+  /// The seconds the sky maps take to hand the shading over to freshly baked probes.
   private static let standInFade: TimeInterval = 0.5
 
-  /// the sky maps still fading out after a bake landed, the view keeps drawing until they're gone
+  /// Whether the sky maps are still fading out after a bake landed. The view keeps drawing until they're gone.
   var isHandingOverToProbes: Bool
   {
     guard let landed = probes.landedAt else { return false }
     return ProcessInfo.processInfo.systemUptime - landed < Self.standInFade
   }
 
-  /// stands the sky maps in for the probes while they bake and fades them out once the bake lands
+  /// Stands the sky maps in for the probes while they bake, and fades them out once the bake lands.
   private func setProbeStandIn(baking: Bool)
   {
     let now = ProcessInfo.processInfo.systemUptime
@@ -89,27 +92,57 @@ public extension Akari.LabFXEngine
       return
     }
 
-    // a final render waits the bake out and never shows the hand over
+    // A final render waits the bake out and never shows the hand over.
     let landed = probes.landedAt ?? now
     probes.landedAt = landed
     let fade = isFinalRender ? 0 : max(1 - (now - landed) / Self.standInFade, 0)
     setFloat(.probeStandIn, Float(fade))
   }
 
-  /// advances the light probe bake and binds the probes for the deferred resolve
+  /// Advances the light probe bake and binds the probes for the deferred resolve.
   func updateLightProbes(renderParam: Pixar.HdAkariRenderParam,
                          camera: Akari.Camera,
                          settings: RenderSettings)
   {
+    // Both views of a scene share its probes and what they were placed from.
+    if let source { probes = source.probes }
+    defer { source?.probes = probes }
+
     let captures = geometry.probeCaptures
+
+    // With nothing still to capture, the sky lights the scene, the same as when there are no probes in view.
+    guard !captures.isEmpty
+    else
+    {
+      // A bake from still geometry that has since been deleted would light what is left, so it is dropped once.
+      if lightProbes.layoutKey != nil
+      {
+        lightProbes.forgetScene()
+        bindLightProbes()
+        setProbeStandIn(baking: false)
+      }
+
+      lightProbes.inView = false
+      return
+    }
+
     guard
-      !captures.isEmpty,
       let sceneBounds,
       let scene = renderParam.GetScene()
     else { return }
 
-    // a transform in progress keeps the last bake and pauses any bake underway, both catch up once it ends
+    // A transform in progress keeps the last bake and pauses any bake under way. Both catch up once it ends.
     if isEditing
+    {
+      if lightProbes.isReady { bindLightProbes() }
+      setProbeStandIn(baking: !lightProbes.isReady)
+      return
+    }
+
+    // The engine that loaded the scene bakes its probes, and a second view only does when that one draws without them.
+    let now = ProcessInfo.processInfo.systemUptime
+    if ownsScene { lightProbes.updatedAt = now }
+    else if now - lightProbes.updatedAt < 1
     {
       if lightProbes.isReady { bindLightProbes() }
       setProbeStandIn(baking: !lightProbes.isReady)
@@ -134,7 +167,12 @@ public extension Akari.LabFXEngine
       automatic.append(volume)
     }
 
-    automatic += automaticGlassProbes(besides: overrides.filter(\.isSphere).count)
+    // Glass that rolls or flies would start the bake over on every frame, so playback keeps the probes it began with.
+    let holdsGlass = (isPlaying || storm.game.isRunning) && !isFinalRender
+    let glass = holdsGlass ? probes.glass : nil
+    let placed = glass ?? automaticGlassProbes(besides: overrides.filter(\.isSphere).count)
+    probes.glass = placed
+    automatic += placed
     for probe in automatic
     {
       structural = (structural ^ (probe.isSphere ? 1 : 0)) &* 0x100_0000_01B3
@@ -145,7 +183,16 @@ public extension Akari.LabFXEngine
     }
     overrides += automatic
 
-    // with no probes in view the sky lights the scene and the last bake stays for when they come back
+    let lamps = pointLights.probed.map
+    {
+      // The intensity is rounded to an eighth of a stop, so flicker doesn't relight every probe.
+      Akari.LightProbes.Lamp($0, intensity: exp2((log2(max($0.intensity, 1e-6)) * 8).rounded() / 8))
+    }
+    let baked = heldProbes(.init(overrides: overrides, key: structural), lamps: lamps)
+    overrides = baked.placement.overrides
+    structural = baked.placement.key
+
+    // With no probes in view, the sky lights the scene and the last bake stays for when they come back.
     lightProbes.inView = !overrides.isEmpty
     guard lightProbes.inView else { return }
 
@@ -163,13 +210,14 @@ public extension Akari.LabFXEngine
                                                              limit: limit)
     }
 
-    // sun directions the animation needs are only baked ahead while the view is idle
+    // The sun directions the animation needs are only baked ahead while the view is idle.
     lightProbes.bakesAhead = !loadsInBackground || (!isPlaying && hasRoom)
     lightProbes.allowsOnDemandSunBakes = !isPlaying || isFinalRender
+    lightProbes.holdsShiveringLamps = (isPlaying || storm.game.isRunning) && !isFinalRender
 
     var lighting = Akari.LightProbes.Lighting(
       sunDirection: worldSpaceSunDirection(settings.light),
-      // only the default sky relights the probes, a stage sun that moves every frame never does
+      // Only the default sky relights the probes. A stage sun that moves every frame never does.
       sunHeight: authoredSunDirection == nil
         && dome == nil
         && atmosphere.planet == nil ? environment.probeSunHeight : 0,
@@ -179,17 +227,10 @@ public extension Akari.LabFXEngine
       zUp: stageIsZUp,
       iblEnabled: settings.features.contains(.imageBasedLighting),
       sunColor: sunColor(settings.light, iblEnabled: settings.features.contains(.imageBasedLighting)),
-      environment: environment.bakedRevision,
-      // intensity rounded to an eighth of a stop so flicker doesn't relight every probe
-      lights: pointLights.shadowed.filter(\.probes).flatMap
-      {
-        [
-          SIMD4($0.position, exp2((log2(max($0.intensity, 1e-6)) * 8).rounded() / 8)),
-          SIMD4($0.color, $0.radius),
-        ]
-      }
+      environment: (source ?? self).environment.bakedRevision,
+      lights: baked.lamps
     )
-    lighting.skyTint = probeSkyTint
+    lighting.skyTint = probeSkyTint(settings.light)
 
     let ready = lightProbes.update(captures: captures,
                                    sceneBounds: sceneBounds,
@@ -207,7 +248,7 @@ public extension Akari.LabFXEngine
       environment.probeSunAzimuth = environment.bakedSunAzimuth
     }
 
-    // until the first bake finishes the resolve lights the scene by the sky, shaded by the sky maps
+    // Until the first bake finishes, the resolve lights the scene by the sky, shaded by the sky maps.
     guard ready
     else
     {
@@ -221,12 +262,61 @@ public extension Akari.LabFXEngine
     setProbeStandIn(baking: false)
   }
 
-  /// draws the scene from across the sky once per change to it, so the resolve can shut the dome out of gaps the screen never shows
+  /// Returns what the probes bake from. In the viewport that is what the last bake was made from until the scene is
+  /// edited, while a final render bakes for its own frame and a game for wherever it is.
+  private func heldProbes(_ placement: Akari.LightProbes.Placement,
+                          lamps: [Akari.LightProbes.Lamp]) -> (placement: Akari.LightProbes.Placement, lamps: [Akari.LightProbes.Lamp])
+  {
+    guard !isFinalRender, !storm.game.isRunning
+    else
+    {
+      lightProbes.hold = nil
+      return (placement, lamps)
+    }
+
+    var hold = lightProbes.hold ?? .init(placement: placement,
+                                         lamps: lamps,
+                                         time: worldTime)
+    hold.update(placement: placement,
+                lamps: lamps,
+                time: worldTime,
+                isPlaying: isPlaying)
+    lightProbes.hold = hold
+    return (hold.placement, hold.lamps)
+  }
+
+  /// The box the sky maps cover. While a game runs it has some room to spare and stays as it is for as long as it holds
+  /// the scene, since a character at the edge of the scene moves the scene's own box on every frame.
+  private func skyBounds() -> (min: SIMD3<Float>, max: SIMD3<Float>)?
+  {
+    guard let sceneBounds, storm.game.isRunning
+    else
+    {
+      lightProbes.heldSkyBounds = nil
+      return sceneBounds
+    }
+
+    if let held = lightProbes.heldSkyBounds,
+       held.statics == geometry.record.statics,
+       all(held.box.min .<= sceneBounds.min),
+       all(held.box.max .>= sceneBounds.max)
+    {
+      return held.box
+    }
+
+    let room = (sceneBounds.max - sceneBounds.min) * 0.05
+    let box = (min: sceneBounds.min - room, max: sceneBounds.max + room)
+    lightProbes.heldSkyBounds = (geometry.record.statics, box)
+    return box
+  }
+
+  /// Draws the scene from across the sky once per change to it, so the resolve can shut the dome out of gaps the screen
+  /// never shows.
   func updateSkyMaps(settings: RenderSettings)
   {
     guard
       settings.features.tracesGI,
-      let sceneBounds
+      let sceneBounds = skyBounds()
     else { return }
 
     var key: UInt64 = stageIsZUp ? 1 : 2
@@ -235,23 +325,35 @@ public extension Akari.LabFXEngine
       key = (key ^ bits) &* 0x100_0000_01B3
     }
 
-    // follows the scene and the meshes recorded so far but not a reframe swapping detail levels, which playback does twice a second
-    mix(lastGeometryRevision)
-    for batch in [
-      geometry.staticBatch,
-      geometry.instancedBatch,
-      geometry.dynamicBatch,
-    ]
-    {
-      mix(UInt64(batch.casterKeys.count))
-    }
-
+    // Only the still scene goes into the sky maps, like the probes, since drawing a deforming character into all
+    // sixteen views whenever it moved cost hundreds of milliseconds per frame. The maps change when the static captures
+    // are rebuilt or when what they draw with changes.
+    mix(UInt64(geometry.record.statics))
+    mix(geometry.record.staticKey)
+    mix(geometry.record.instancedKey)
+    mix(materialAtlas.uploads)
     [sceneBounds.min, sceneBounds.max].flatMap { [$0.x, $0.y, $0.z] }.forEach { mix(UInt64($0.bitPattern)) }
 
+    let still = [
+      geometry.staticBatch.isEmpty ? nil : geometry.staticShadow,
+      geometry.instancedBatch.isEmpty ? nil : geometry.staticInstancedCapture,
+    ].compactMap(\.self)
+
+    // With nothing still in the scene, the sky maps are off and the resolve lets the dome through.
+    guard !still.isEmpty
+    else
+    {
+      lightProbes.skyMapKey = nil
+      setVector(.skyMaps, .zero)
+      return
+    }
+
     let up: SIMD3<Float> = stageIsZUp ? SIMD3(0, 0, 1) : SIMD3(0, 1, 0)
-    guard lightProbes.updateSkyMaps(captures: geometry.shadowCaptures,
+    guard lightProbes.updateSkyMaps(still: still,
+                                    moving: [],
                                     sceneBounds: sceneBounds,
                                     up: up,
+                                    stillKey: key,
                                     key: key,
                                     materials: probes.materials)
     else { return }
@@ -264,7 +366,7 @@ public extension Akari.LabFXEngine
                               1))
   }
 
-  /// points the deferred resolve at the baked probes
+  /// Points the deferred resolve at the baked probes.
   private func bindLightProbes()
   {
     let layout = lightProbes.layout
@@ -277,7 +379,7 @@ public extension Akari.LabFXEngine
     setVector(.probeGridSize, SIMD4(SIMD3<Float>(layout.dims), layout.normalBias))
   }
 
-  /// halves the probe faces drawn per frame when a frame runs long and grows them back while there is room
+  /// Halves the probe faces drawn per frame when a frame runs long, and grows them back while there is room.
   private func adaptCaptureViews(overBudget: Bool,
                                  hasRoom: Bool,
                                  limit: Int) -> Int
@@ -295,7 +397,8 @@ public extension Akari.LabFXEngine
     return probes.captureViews
   }
 
-  /// a sphere probe at the middle of each glass object, for what the view through the glass can't see, the glass itself left out
+  /// A sphere probe at the middle of each glass object, for what the view through the glass can't see. The glass itself
+  /// is left out of it.
   func automaticGlassProbes(besides authored: Int) -> [Akari.LightProbes.Override]
   {
     let room = Akari.LightProbes.maxSphereProbes - authored
@@ -303,7 +406,8 @@ public extension Akari.LabFXEngine
 
     let spheres = geometry.deformer.glassBounds.map
     { bounds -> SIMD4<Float> in
-      // snapped to a sixteenth of the glass's size so glass that drifts a little keeps its probe instead of rebaking
+      // The probe is snapped to a sixteenth of the glass's size, so glass that drifts a little keeps its probe instead
+      // of rebaking.
       let extent = bounds.max - bounds.min
       let snap = max(extent.max() / 16, 1e-3)
       let center = ((bounds.min + bounds.max) * 0.5 / snap).rounded(.toNearestOrAwayFromZero) * snap
@@ -311,7 +415,8 @@ public extension Akari.LabFXEngine
       return SIMD4(center, radius)
     }
 
-    // the largest glass gets the probes when there is more glass than room, picked the same way whatever order hydra synced it in
+    // The largest glass gets the probes when there is more glass than room, picked the same way whatever order hydra
+    // synced it in.
     return spheres.sorted(by: Akari.LightProbes.largerSphere).prefix(room).map
     { sphere in
       let center = SIMD3(sphere.x, sphere.y, sphere.z)
@@ -322,13 +427,13 @@ public extension Akari.LabFXEngine
     }
   }
 
-  /// a probe volume for scenes without their own, covering the scene or following the view on large landscapes
+  /// A probe volume for scenes without their own, which covers the scene or follows the view on large landscapes.
   func automaticProbeVolume(camera: Akari.Camera,
                             sceneBounds: (min: SIMD3<Float>, max: SIMD3<Float>)) -> Akari.LightProbes.Override?
   {
     guard ProcessInfo.processInfo.environment["AKARI_LANDSCAPE_PROBES"] != "0" else { return nil }
 
-    // only still geometry places the volume so animation and edits do not relayout and rebake every probe
+    // Only still geometry places the volume, so animation and edits do not relayout and rebake every probe.
     let still = probeBounds()
     if still == nil, let held = probes.automaticBox
     {
@@ -346,7 +451,7 @@ public extension Akari.LabFXEngine
       let lo = sceneBounds.min - pad
       let hi = sceneBounds.max + pad
 
-      // the baked box stays while it still holds the scene and has not become far too big for it
+      // The baked box stays while it still holds the scene and has not become far too big for it.
       if let held = probes.automaticBox,
          all(held.min .<= lo),
          all(held.max .>= hi),
@@ -394,7 +499,7 @@ public extension Akari.LabFXEngine
                                       resolution: resolution)
   }
 
-  /// the bounds of the static and instanced geometry, the part of the scene that holds still
+  /// Returns the bounds of the static and instanced geometry, which is the part of the scene that holds still.
   private func probeBounds() -> (min: SIMD3<Float>, max: SIMD3<Float>)?
   {
     [
@@ -406,7 +511,8 @@ public extension Akari.LabFXEngine
     }
   }
 
-  /// the authored probes as world boxes and a revision over their ids and local bounds that ignores the transform
+  /// Returns the authored probes as world boxes, and a revision over their ids and local bounds that ignores the
+  /// transform.
   private static func lightProbeOverrides(_ scene: Pixar.HdAkariScene) -> (overrides: [Akari.LightProbes.Override], structural: UInt64)
   {
     let probes = scene.ProbeSnapshot()

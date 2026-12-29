@@ -42,7 +42,7 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// drawn by the `ssgi history` pass
+  /// The shader drawn by the `ssgi history` pass.
   struct SsgiCopyShader: FullscreenShader
   {
     let name = "ssgi-copy"

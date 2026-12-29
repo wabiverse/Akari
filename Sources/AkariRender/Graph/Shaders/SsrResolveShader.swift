@@ -38,12 +38,12 @@
  *  . x x x . o o o . x x x . : : : .    o  x  o    . : : : .
  * ----------------------------------------------------------------- */
 
-
 import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// drawn by the ssr resolve pass, each pixel's reflection rebuilt from its own and its neighbours' rays weighed by its glossy lobe
+  /// The shader drawn by the ssr resolve pass. It rebuilds each pixel's reflection from its own rays and its
+  /// neighbours' rays, weighed by its glossy lobe.
   struct SsrResolveShader: FullscreenShader
   {
     let name = "ssr-resolve"
@@ -93,7 +93,7 @@ extension Akari.RenderGraph
         float4 gc = u_ssrGuide_texture.read(uint2(hp));
         float4 resolved = float4(0.0);
         if (u_ssr.z > 0.5 && any(gc.xyz != float3(0.0))) {
-          uint2 fp = uint2(min(int2(float2(hp) * u_halfScale.xy), fullSize - 1));
+          uint2 fp = uint2(min(int2(float2(hp) * u_halfScale.zw), fullSize - 1));
           float roughness = clamp(u_material_texture.read(fp).r, 0.045, 1.0);
           float a2 = roughness * roughness * roughness * roughness;
           float3 N = gc.xyz;
@@ -103,8 +103,12 @@ extension Akari.RenderGraph
           float depthScale = 1.0 / max(0.01 * abs(gc.w), 1e-3);
           float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * float(frameIndex % 64), float2(0.06711056, 0.00583715))));
 
-          // a rougher lobe borrows from a little farther, kept tight so the grain stays fine and the temporal pass can see it
-          float radius = mix(1.0, 2.5, saturate(roughness * 1.4));
+          // A rougher lobe borrows from a little farther away, but the radius is kept tight so the grain stays fine and
+          // the temporal pass can see it.
+          //
+          // A render traces every pixel and averages many frames, so a mirror keeps to its own ray there and stays sharp.
+          float least = u_halfScale.z < 1.01 ? 0.0 : 1.0;
+          float radius = mix(least, 2.5, saturate(roughness * 1.4));
           float4 sum = float4(0.0);
           float wsum = 0.0;
           for (int i = 0; i < 9; ++i) {
@@ -115,13 +119,14 @@ extension Akari.RenderGraph
             float4 ray = u_ssrRay_texture.read(uint2(h));
             if (all(gs.xyz == float3(0.0)) || ray.w <= 0.0 || dot(N, ray.xyz) <= 0.0) continue;
 
-            // how likely this pixel was to send that ray, over how likely its own pixel was
+            // How likely this pixel was to send that ray, divided by how likely its own pixel was.
             float NoH = saturate(dot(N, normalize(V + ray.xyz)));
             float dd = NoH * NoH * (a2 - 1.0) + 1.0;
             float w = min(a2 / (PI * dd * dd) * G1 / (4.0 * NoV) / max(ray.w, 1e-4), 10.0);
             w *= exp(-abs(gs.w - gc.w) * depthScale) * pow(max(dot(gc.xyz, gs.xyz), 0.0), 8.0);
 
-            // misses count too so coverage stays smooth, averaged with bright samples squashed so one lucky ray lights a speck not a blob
+            // Misses count too, so the coverage stays smooth. Bright samples are squashed before averaging, so one
+            // lucky ray lights a speck rather than a blob.
             float4 hit = u_ssrRadiance_texture.read(uint2(h));
             float3 c = finiteColor(hit.rgb) * hit.a;
             sum += w * float4(c / (1.0 + luma(c)), hit.a);

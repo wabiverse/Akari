@@ -44,11 +44,10 @@ import HdAkari
 import HydraKit
 import LabFX
 import LabGL
-import simd
 
 extension Akari.LabFXEngine
 {
-  /// sets the deferred lighting state, the split sum ibl toggle, the inverse projection and the sky parameters
+  /// Sets the deferred lighting state: the split sum ibl toggle, the inverse projection and the sky parameters.
   public func setLighting(iblEnabled: Bool,
                           projection: Akari.Matrix4,
                           view: Akari.Matrix4,
@@ -58,20 +57,24 @@ extension Akari.LabFXEngine
                           grid: Bool = false,
                           gridProjection: Akari.Matrix4? = nil)
   {
-    setFloat(.iblEnabled, iblEnabled ? 1 : 0)
+    // the passes that draw the sky look for zero here, so a sky that lights nothing is still seen
+    let skyLight = max(surroundingLight(light), 1e-4)
+
+    // a strike's light from the clouds is added where the sky is open, so it never lights the fog under a roof
+    setFloat(.iblEnabled, iblEnabled ? skyLight : 0)
     setMatrix(.proj, projection)
     setMatrix(.invProj, projection.inverse())
 
     adoptAuthoredSun()
 
-    // the stage dome and sun hand over to the procedural sunset and then the moon as sun height goes down
+    // The stage dome and sun hand over to the procedural sunset, and then to the moon, as the sun height goes down.
     let sunHeight = effectiveSunHeight(light)
     environment.domeWeight = authoredSunDirection == nil
       || !light.overridesStageSun ? 1 : Akari.Math.smoothstep(0.05, 0.3, sunHeight)
     setFloat(.sunHeight, sunHeight)
     setFloat(.sunAzimuth, light.sunAzimuth)
 
-    // only the procedural sky, or a dome the sliders rotate, bakes from sun height and azimuth
+    // Only the procedural sky, or a dome the sliders rotate, bakes from the sun height and azimuth.
     if atmosphere.planet == nil, dome == nil || light.overridesStageSun
     {
       lastSunHeight = sunHeight
@@ -79,32 +82,37 @@ extension Akari.LabFXEngine
     }
 
     let sun = worldSpaceSunDirection(light)
-    setVector(.sunDirection, SIMD4(sun.x,
-                                   sun.y,
-                                   sun.z,
-                                   effectiveSunAngle(light) * 0.5))
+    let sunRadius = effectiveSunAngle(light) * 0.5
+    setVector(.sunDirection, SIMD4(sun, sunRadius))
     let sunLight = sunIrradiance(light, iblEnabled: iblEnabled)
     setVector(.sunIrradiance, SIMD4(sunLight, 0))
+    setVector(.skySunDirection, SIMD4(sun, sunRadius))
+    setVector(.skySunIrradiance, SIMD4(sunLight, 0))
+    applyLightning()
 
-    // a dark sun lights nothing, so its five full resolution shadow passes are skipped. A planet's sun takes its color from the
-    // atmosphere instead, and the material preview lights with a sun of its own, so both keep them. Freshly built buffers are
-    // filled once first, since the resolve still reads them before it multiplies by the dark sun.
+    // A dark sun lights nothing, so its five full resolution shadow passes are skipped. A planet's sun takes its color
+    // from the atmosphere instead, and the material preview lights with a sun of its own, so both keep them. Freshly
+    // built buffers are filled once first, since the resolve still reads them before it multiplies by the dark sun.
     setSunShadowPasses(active: sunLight != .zero
       || atmosphere.planet != nil
       || shading == .materialPreview
       || shadows.sunBuffersFresh)
     setVector(.skyDisk, skyDisk(light, iblEnabled: iblEnabled))
+    applyClouds(light.clouds)
+    applyMoon(light)
 
     applyAtmosphere(sun: sun)
     applyVolumes(sun: sun)
     applyTransparency(projection: projection, view: view)
 
-    // a scene with no water and no planet resolves through the shader that leaves their code out, the pixels come out the same
-    let lean = water == nil && atmosphere.planet == nil
-    if lean != resolveIsLean
+    // A scene with no water resolves through a shader that leaves the water code out, and the same goes for the
+    // atmosphere's code when there is no planet. The pixels come out the same.
+    let variant: Akari.RenderGraph.DeferredShadeShader.Variant = water != nil ? .full : atmosphere.planet == nil ? .lean : .dry
+    if variant != resolveVariant
     {
-      runtime.setPassShader(Pass.resolve.rawValue, lean ? Akari.RenderGraph.DeferredShadeShader.leanName : nil)
-      resolveIsLean = lean
+      let shader = Akari.RenderGraph.DeferredShadeShader(variant: variant)
+      runtime.setPassShader(Pass.resolve.rawValue, variant == .full ? nil : shader.name)
+      resolveVariant = variant
     }
 
     applyWaterCaustics(sun: sun,
@@ -113,12 +121,12 @@ extension Akari.LabFXEngine
                        projection: projection,
                        rendered: shading == .rendered)
 
-    // the viewport traces caustics toward the shadow sun so they move with the shadows, final renders use their own time's sun.
-    // The shadow sun is rounded, so tracing toward the animated sun during playback would key the caustic tiles differently from a
-    // paused view, and every pause and play would start them over.
+    // The viewport traces caustics toward the shadow sun so they move with the shadows, while final renders use the sun
+    // at their own time. The shadow sun is rounded, so tracing toward the animated sun during playback would key the
+    // caustic tiles differently from a paused view, and every pause and play would start them over.
     let causticSun = shadows.tracesShadowSun ? shadowAtlas.sunMotion.smoothDirection : sun
     applyGlassShadow(sun: causticSun,
-                     sunAngle: effectiveSunAngle(light) * 0.5,
+                     sunAngle: sunRadius,
                      castsShadows: shadowsEnabled && shadows.ready)
 
     setFloat(.shadowEnabled, shadowsEnabled && shadows.ready ? 1 : 0)
@@ -147,7 +155,8 @@ extension Akari.LabFXEngine
     uploadPointLights()
     buildLightTiles(view: view)
 
-    // a light hidden from refraction is gone from the mirrors seen through glass, the dome's own sun goes with the dome
+    // A light hidden from refraction is gone from the mirrors seen through glass, and the dome's own sun goes with the
+    // dome.
     let domeThroughGlass: Float = dome?.refractionVisible == false ? 0 : 1
     let sunThroughGlass: Float = environment.distantSun == nil ? domeThroughGlass : environment.distantSunRefractionVisible ? 1 : 0
     setVector(.throughGlass, SIMD4(pointLights.lit.contains { !$0.refractionVisible } ? 1 : 0,
@@ -164,7 +173,7 @@ extension Akari.LabFXEngine
                                0,
                                0))
 
-    // the grid draws over the final image with the unjittered camera so its lines hold still
+    // The grid draws over the final image with the unjittered camera, so its lines hold still.
     setMatrix(.gridInvProj, (gridProjection ?? projection).inverse())
     runtime.setPassActive(.gridOverlay, active: grid)
     guard shading != .rendered else { return }
@@ -172,7 +181,7 @@ extension Akari.LabFXEngine
     runtime.setPassActive(.atmosphereBackground, active: false)
     if shading == .materialPreview
     {
-      let key = view.simd.inverse * SIMD4(simd_normalize(SIMD3<Float>(-0.45, 0.65, 0.6)), 0)
+      let key = view.simd.inverse * SIMD4(Akari.Math.unit(SIMD3<Float>(-0.45, 0.65, 0.6)), 0)
       setVector(.sunDirection, SIMD4(key.x,
                                      key.y,
                                      key.z,
@@ -182,13 +191,14 @@ extension Akari.LabFXEngine
     }
   }
 
-  /// texels per light, six for every light then a glowing mesh's outline points, then three of usdlux shaping
+  /// The texels per light: six for every light, then a glowing mesh's outline points, then three for usdlux shaping.
   static let pointLightTexels = shapingTexel + 3
 
-  /// where a light's shaping starts, its axis and focus, its focus tint and cutoff, then where its soft edge starts
+  /// Where a light's shaping starts. The shaping holds its axis and focus, its focus tint and cutoff, and then where
+  /// its soft edge starts.
   static let shapingTexel = 6 + Akari.Lux.PointLight.maxOutlinePoints
 
-  /// uploads every lit point light for the lighting pass, a row of texels per light
+  /// Uploads every lit point light for the lighting pass, with a row of texels per light.
   private func uploadPointLights()
   {
     if pointLights.texture == 0
@@ -218,7 +228,8 @@ extension Akari.LabFXEngine
     { slot, light in
       let shadowed = slot < pointLights.shadowed.count
 
-      // a tube's half axis and radius, or a rect's half width and -1, -2 when an outline shades in its place, then a rect's half height
+      // A tube's half axis and radius, or a rect's half width followed by -1, or -2 when an outline shades in its
+      // place. A rect's half height comes after.
       let outline = light.outline.prefix(Akari.Lux.PointLight.maxOutlinePoints)
       let shape = light.halfWidth != .zero ? SIMD4(light.halfWidth, outline.isEmpty ? -1 : -2) : SIMD4(light.halfAxis, light.tubeRadius)
       let points: [Float] = outline.flatMap { [$0.x, $0.y, $0.z, 0] }
@@ -287,10 +298,66 @@ extension Akari.LabFXEngine
     bindLTC()
   }
 
-  /// the side of the ltc tables, a cell per roughness and view angle
+  /// Binds the default sky's clouds and bakes the sky again when they change. A planet or a dome brings its own sky,
+  /// so it draws none.
+  private func applyClouds(_ clouds: SkyClouds)
+  {
+    let shows = clouds.enabled
+      && atmosphere.planet == nil
+      && !bakesDome
+    let shape = clouds.shape
+    let look = shows ? clouds.look : .zero
+    setVector(.skyClouds, shape)
+
+    setVector(.skyCloudLook, look)
+    setFloat(.skyCloudScale, 0.001 * stageMetersPerUnit)
+    setFloat(.skyCloudGlow, clouds.glow)
+    setFloat(.skyCloudDetail, clouds.detail)
+
+    let key = [
+      shows ? shape : .zero,
+      look,
+      SIMD4(shows ? clouds.glow : 0,
+            shows ? clouds.detail : 0,
+            0,
+            0),
+    ]
+    guard key != environment.bakedClouds else { return }
+
+    // the background draws drifting clouds live, so playback only bakes them again for the lighting once they have
+    // moved a good part of a cloud
+    let baked = environment.bakedClouds
+    let onlyDrifted = baked.count == key.count
+      && baked[0] == key[0]
+      && baked[2] == key[2]
+      && SIMD3(baked[1].x, baked[1].y, baked[1].w) == SIMD3(look.x, look.y, look.w)
+    if isPlaying, !isFinalRender, onlyDrifted, abs(baked[1].z - look.z) < shape.z * 0.25 { return }
+
+    environment.bakedClouds = key
+    environment.skyNeedsUpdate = true
+    environment.iblNeedsBake = true
+  }
+
+  /// Binds how high the default sky's moon rides and what light it gives, and bakes the sky again when either changes,
+  /// since the bake lights the sky round the moon.
+  private func applyMoon(_ light: LightSettings)
+  {
+    let tint = Self.moonTint(light)
+    setFloat(.moonHighest, light.highestMoon)
+    setVector(.moonTint, SIMD4(tint, 0))
+    guard light.highestMoon != environment.bakedHighestMoon
+      || tint != environment.bakedMoonTint else { return }
+    environment.bakedHighestMoon = light.highestMoon
+    environment.bakedMoonTint = tint
+    environment.skyNeedsUpdate = true
+    environment.iblNeedsBake = true
+  }
+
+  /// The side of the ltc tables, with a cell per roughness and view angle.
   static let ltcSize = 64
 
-  /// loads Tools/LTCFit's tables once and binds them, area lights fall back to the closest point highlight without them
+  /// Loads the tables from Tools/LTCFit once and binds them. Area lights fall back to the closest point highlight
+  /// without them.
   private func bindLTC()
   {
     if pointLights.ltc.matrix == 0

@@ -42,7 +42,7 @@ import AkariCore
 
 extension Akari.RenderGraph.ShaderLibrary
 {
-  /// a sphere probe's radiance along a world direction, read from its octahedral tile in the sphere atlas
+  /// A sphere probe's radiance along a world direction, read from its octahedral tile in the sphere atlas.
   static let probeSphereMSL = #"""
     static float2 probeOctEncode(float3 d)
     {
@@ -52,18 +52,32 @@ extension Akari.RenderGraph.ShaderLibrary
       return p * 0.5 + 0.5;
     }
 
+    // Where a sphere's level starts in the atlas. The levels after the first stand in a column beside it.
+    static float2 probeSphereOrigin(int sphere, int mip)
+    {
+      float2 tile = float2(float((sphere % \#(Akari.LightProbes.octTilesPerRow)) * \#(Akari.LightProbes.octTile.x)),
+                           float((sphere / \#(Akari.LightProbes.octTilesPerRow)) * \#(Akari.LightProbes.octTile.y)));
+      float y = 0.0;
+      for (int k = 1; k < mip; ++k) y += float((\#(Akari.LightProbes.octResolution) >> k) + 2);
+      return tile + (mip == 0 ? float2(0.0) : float2(\#(Akari.LightProbes.octResolution + 2).0, y));
+    }
+
+    // One over how far a sphere probe sees along a world direction. Zero is open sky.
+    static float probeSphereNearness(texture2d<float> atlas, sampler smp, int sphere, float3 d)
+    {
+      float2 texel = probeSphereOrigin(sphere, 0) + probeOctEncode(d) * \#(Akari.LightProbes.octResolution).0 + 1.0;
+      return atlas.sample(smp, texel / float2(atlas.get_width(), atlas.get_height()), level(0.0)).a;
+    }
+
     static float3 probeSphereMip(texture2d<float> atlas, sampler smp, int sphere, int mip, float3 d)
     {
-      float res = float(128 >> mip);
-      float2 tile = float2(float((sphere % 4) * 196), float((sphere / 4) * 130));
-      float2 offset = mip == 0 ? float2(0.0)
-                    : float2(130.0, mip == 1 ? 0.0 : mip == 2 ? 66.0 : mip == 3 ? 100.0 : 118.0);
-      float2 texel = tile + offset + probeOctEncode(d) * res + 1.0;
+      float res = float(\#(Akari.LightProbes.octResolution) >> mip);
+      float2 texel = probeSphereOrigin(sphere, mip) + probeOctEncode(d) * res + 1.0;
       return atlas.sample(smp, texel / float2(atlas.get_width(), atlas.get_height()), level(0.0)).rgb;
     }
     """#
 
-  /// the irradiance volume's light at a point and normal, blended toward a fallback where the point leaves the volume
+  /// The irradiance volume's light at a point and normal, blended toward a fallback where the point leaves the volume.
   static let probeVolumeMSL = #"""
     float3 probeVolumeIrradiance(float3 worldPos, float3 N, float3 fallback,
                                  texture2d<float> sh, constant Uniforms& u)
@@ -91,7 +105,8 @@ extension Akari.RenderGraph.ShaderLibrary
         float facing = dot(toProbe, N) * rsqrt(max(dot(toProbe, toProbe), 1e-12)) * 0.5 + 0.5;
         float trilinear = w3.x * w3.y * w3.z;
 
-        // buried probes carry their neighbors' light, so they blend in at a quarter weight rather than snapping at cell edges
+        // Buried probes carry their neighbors' light, so they blend in at a quarter weight rather than snapping at cell
+        // edges.
         float w = trilinear * (facing * facing + 0.05) * (0.25 + 0.75 * c0.a);
         l0 += c0.rgb * w;
         lx += sh.read(t + uint2(1, 0)).rgb * w;

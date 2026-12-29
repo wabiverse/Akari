@@ -41,22 +41,22 @@
 import AkariCore
 import Foundation
 import LabGL
-import simd
 
 public extension Akari
 {
-  /// volume and sphere light probes, the scene is rasterized once into cube faces then relit on the gpu when the sun or lights change
+  /// Volume and sphere light probes. The scene is rasterized once into cube faces, then relit on the gpu when the sun
+  /// or lights change.
   final class LightProbes
   {
-    /// a probe authored in usd, as a world space box.
+    /// A probe authored in usd, as a world space box.
     public struct Override: Sendable
     {
       public var min: SIMD3<Float>
       public var max: SIMD3<Float>
       public var isSphere: Bool
-      /// volume probe counts per axis, zero picks them from the settings.
+      /// The volume probe counts per axis. Zero picks them from the settings.
       public var resolution: SIMD3<Int32>
-      /// a sphere fitted around glass for the view through it, which lights no surface
+      /// A sphere fitted around glass for the view through it, which lights no surface.
       public var lensOnly: Bool
 
       public init(min: SIMD3<Float>,
@@ -73,23 +73,89 @@ public extension Akari
       }
     }
 
-    /// what the relight shades the captured surfaces with.
+    /// What the relight shades the captured surfaces with.
     public struct Lighting: Equatable
     {
       public var sunDirection: SIMD3<Float>
       public var sunHeight: Float
-      /// turns the default sky's sun, which the sky layer bakes from like the height
+      /// Turns the default sky's sun, which the sky layer bakes from, just like the height.
       public var sunAzimuth: Float
       public var zUp: Bool
       public var iblEnabled: Bool
-      /// the sun's color when `w` is 2, the procedural sky's scaled by `w` otherwise.
+      /// The sun's color when `w` is 2, and the procedural sky's color scaled by `w` otherwise.
       public var sunColor: SIMD4<Float>
-      /// changes with the environment cube so the probes relight from it.
+      /// This changes with the environment cube, so the probes relight from it.
       public var environment: UInt64
-      /// per point light, position and intensity then color and radius
-      public var lights: [SIMD4<Float>]
-      /// scales the environment cube by the dome color, rounded the same way as `environment`.
+      /// The local lights whose bounce the probes gather.
+      public var lights: [Lamp]
+      /// Scales the environment cube by the dome color, rounded the same way as `environment`.
       public var skyTint = SIMD3<Float>(repeating: 1)
+    }
+
+    /// A local light as the probes gather it.
+    public struct Lamp: Equatable, Sendable
+    {
+      /// A lamp that gives no light, for the slots no light takes.
+      static let dark = Lamp(Akari.Lux.PointLight(position: .zero,
+                                                  color: .zero,
+                                                  intensity: 0,
+                                                  radius: 0),
+                             intensity: 0)
+
+      public var position: SIMD3<Float>
+      public var intensity: Float
+      public var color: SIMD3<Float>
+      public var radius: Float
+      /// A flat light's half extents, which are zero for a round one. It emits away from their cross product.
+      public var halfWidth: SIMD3<Float>
+      public var halfHeight: SIMD3<Float>
+      public var twoSided: Bool
+      /// The axis its focus and cone are shaped around, with the same meaning as the light's own fields.
+      public var axis: SIMD3<Float>
+      public var focus: Float
+      public var focusTint: SIMD3<Float>
+      public var coneCutoff: Float
+      public var coneSmoothStart: Float
+
+      public init(_ light: Akari.Lux.PointLight,
+                  intensity: Float)
+      {
+        position = light.position
+        self.intensity = intensity
+        color = light.color
+        radius = light.radius
+        halfWidth = light.halfWidth
+        halfHeight = light.halfHeight
+        twoSided = light.twoSided
+        axis = light.axis
+        focus = light.axisFocus
+        focusTint = light.focusTint
+        coneCutoff = light.coneCutoff
+        coneSmoothStart = light.coneSmoothStart
+      }
+
+      /// How close to the light its shadow starts, the same as in the shadow maps, so a fixture around it blocks
+      /// nothing.
+      var near: Float
+      {
+        max(radius * 0.25, 0.02)
+      }
+
+      var isFlat: Bool
+      {
+        halfWidth != .zero && halfHeight != .zero
+      }
+
+      /// The points its shadow is drawn from. A flat light has one in the middle of each quarter, so its shadows are
+      /// about as soft as its size makes them.
+      var shadowPoints: [SIMD3<Float>]
+      {
+        guard isFlat else { return [position] }
+        return (0 ..< Akari.LightProbes.lampPoints).map
+        { k in
+          position + halfWidth * (k & 1 == 0 ? -0.5 : 0.5) + halfHeight * (k >> 1 == 0 ? -0.5 : 0.5)
+        }
+      }
     }
 
     struct Layout: Equatable
@@ -97,15 +163,25 @@ public extension Akari
       var gridMin = SIMD3<Float>(repeating: 0)
       var gridMax = SIMD3<Float>(repeating: 0)
       var dims = SIMD3<Int32>(repeating: 0)
-      /// center and radius, largest first so smaller ones blend over them
+      /// The center and radius, largest first, so smaller ones blend over them.
       var spheres: [SIMD4<Float>] = []
 
-      /// the count of spheres that light surfaces, the lens only spheres come after them
+      /// The count of spheres that light surfaces. The lens only spheres come after them.
       var shadedSpheres = 0
 
       var volumeCount: Int
       {
         Int(dims.x) * Int(dims.y) * Int(dims.z)
+      }
+
+      /// Whether the probes that light surfaces are where another layout has them.
+      func lights(sameAs other: Layout) -> Bool
+      {
+        gridMin == other.gridMin
+          && gridMax == other.gridMax
+          && dims == other.dims
+          && shadedSpheres == other.shadedSpheres
+          && spheres.prefix(shadedSpheres) == other.spheres.prefix(shadedSpheres)
       }
 
       var probeCount: Int
@@ -118,7 +194,7 @@ public extension Akari
         (gridMax - gridMin) / SIMD3<Float>(Akari.Math.max(dims &- 1, SIMD3(repeating: 1)))
       }
 
-      /// how far along the normal a shading point steps before picking its probes.
+      /// How far along the normal a shading point steps before picking its probes.
       var normalBias: Float
       {
         cell.min() * 0.25
@@ -139,6 +215,7 @@ public extension Akari
       case sphereBase
       case sphereFilter
       case combine
+      case skyMerge
 
       static let label = "probe"
 
@@ -151,6 +228,7 @@ public extension Akari
           case .sphereBase: sphereBaseMSL
           case .sphereFilter: sphereFilterMSL
           case .combine: combineMSL
+          case .skyMerge: skyMergeMSL
         }
       }
 
@@ -162,26 +240,35 @@ public extension Akari
 
     static let atlasWidth = 2048
     static let volumeFace = 16
-    static let sphereFace = 128
+
+    /// Glass shows what a sphere probe captured nearly as it is, so it is drawn finely where there is memory for it.
+    static let sphereFace = ProcessInfo.processInfo.physicalMemory >= 12 << 30 ? 256 : 128
     static let maxVolumeProbes = 1024
     static let maxSphereProbes = 16
     static let volumeRegionHeight = maxVolumeProbes * 6 / (atlasWidth / volumeFace) * volumeFace
     static let atlasHeight = volumeRegionHeight + maxSphereProbes * 6 / (atlasWidth / sphereFace) * sphereFace
-    static let octResolution = 128
+    static let octResolution = sphereFace
     static let octLevels = 5
-    static let octTile = SIMD2<Int>(196, 130)
+    static let octTile = SIMD2(octResolution * 3 / 2 + 4, octResolution + 2)
     static let octTilesPerRow = 4
     static let sunResolution = 2048
-    /// directions across the sky the scene is drawn from, a tile each, to tell how much of the dome reaches a point
+    /// The most local lights a bake gathers, and the most points each one's shadow is drawn from.
+    static let maxLamps = 4
+    static let lampPoints = 4
+    /// The lamp shadow map is as big as the sun's and holds a cube face for every lamp point.
+    static let lampPerRow = 10
+    static let lampFace = sunResolution / lampPerRow
+    /// The directions across the sky the scene is drawn from, with a tile each, used to tell how much of the dome
+    /// reaches a point.
     static let skyViews = 16
     static let skyPerRow = 4
     static let skyTile = Akari.GPU.Capabilities.current.memory >= 16 << 30 ? 1024 : 512
     static let skyResolution = skyTile * skyPerRow
     static let shProbesPerRow = 256
-    /// width and height of a texture holding the volume probes' spherical harmonics.
+    /// The width and height of a texture holding the volume probes' spherical harmonics.
     static let shTextureSize = SIMD2(shProbesPerRow * 4, maxVolumeProbes / shProbesPerRow)
 
-    /// the lights a probe bake gathers.
+    /// The lights a probe bake gathers.
     struct LightLayers: OptionSet
     {
       let rawValue: Int
@@ -192,27 +279,27 @@ public extension Akari
       static let all: LightLayers = [.sky, .sun, .local]
     }
 
-    /// volume probe L1 spherical harmonics, four texels per probe.
+    /// The volume probe L1 spherical harmonics, with four texels per probe.
     public var volumeSH: GLuint
     {
       sh[shIndex]
     }
 
-    /// octahedral sphere probe radiance, one tile of roughness levels per probe.
+    /// The octahedral sphere probe radiance, with one tile of roughness levels per probe.
     public private(set) var sphereAtlas: GLuint = 0
-    /// per sphere probe, center and radius then validity
+    /// For each sphere probe, the center and radius, then the validity.
     public private(set) var sphereInfo: GLuint = 0
-    /// set once every probe has been captured and lit.
+    /// This is set once every probe has been captured and lit.
     public internal(set) var isReady = false
-    /// authored probes are in view, set each frame, true until the first frame says otherwise.
+    /// Whether authored probes are in view. It is set each frame, and stays true until the first frame says otherwise.
     public var inView = true
-    /// probes in view still baking, which a final render waits out.
+    /// Whether probes in view are still baking, which a final render waits out.
     public var isBaking: Bool
     {
       inView && !isReady
     }
 
-    /// cube faces the current layout needs captured, zero before the first layout.
+    /// The cube faces the current layout needs captured. It is zero before the first layout.
     public var captureTotal: Int
     {
       layoutKey == nil ? 0 : layout.probeCount * 6
@@ -221,11 +308,18 @@ public extension Akari
     var layout = Layout()
     var layoutKey: LayoutKey?
 
+    /// What the probes were baked from, kept until the scene is edited.
+    var hold: Hold?
+    /// The lights the bake gathers, by the key of each, and all the lights it picked them from.
+    var pickedLamps: (keys: [Akari.LabFXEngine.LightKey], pool: Set<Akari.LabFXEngine.LightKey>)?
+    /// When the engine that loaded the scene last looked after the bake.
+    var updatedAt: TimeInterval = 0
+
     var kernels = Akari.ComputeKernels<Kernel>()
     var captureShader: GLuint = 0
     var captureTarget: GLuint = 0
     var captureDepth: GLuint = 0
-    /// albedo and facing, normal and depth, emission and metallic
+    /// The albedo and facing, the normal and depth, and the emission and metallic.
     var captureTextures: [GLuint] = []
     var sunTarget: GLuint = 0
     var sunDepth: GLuint = 0
@@ -233,51 +327,65 @@ public extension Akari
     var sunMatrix = Akari.Matrix4.identity
     var sunTexelWorld: Float = 0
     var sunDepthPerWorld: Float = 0
+    /// How far the scene lies from each local light, which is made the first time the scene has one. It draws with the
+    /// sun map's depth.
+    var lampTarget: GLuint = 0
+    var lampMap: GLuint = 0
+    /// The lights as they were when `lampMap` was drawn.
+    var mappedLamps: [Lamp] = []
     var skyTarget: GLuint = 0
     var skyDepth: GLuint = 0
     var skyMap: GLuint = 0
-    /// a row per sky view, its matrix columns then its direction
+    /// The sky maps of the still scene alone, which the moving meshes are drawn over each time they move.
+    var skyStill: GLuint = 0
+    /// A row per sky view, holding its matrix columns and then its direction.
     var skyViewTable: GLuint = 0
     var skyTexelWorld: Float = 0
     var skyDepthPerWorld: Float = 0
-    /// the scene the sky maps were drawn from, nil until they are
+    /// The box a running game draws the sky maps for, and the record of the still scene it was made for.
+    var heldSkyBounds: (statics: Int, box: (min: SIMD3<Float>, max: SIMD3<Float>))?
+    /// The scene the sky maps were drawn from. It is nil until they are drawn.
     var skyMapKey: UInt64?
+    /// The still scene `skyStill` was drawn from. It is nil until it is drawn.
+    var skyStillKey: UInt64?
     var sh: [GLuint] = [0, 0]
     var shIndex = 0
     var amplification = Akari.ShadowAtlas.Amplification()
-    /// one projection per amplified view for the combined instanced entry point
+    /// One projection per amplified view of the last run, for the combined instanced entry point. Every run gets its own.
     var captureViewXf: GLuint = 0
     var near: Float = 1e-3
 
     private var resourcesReady = false
     private var failed = false
-    /// cube faces captured so far out of `captureTotal`.
+    /// The cube faces captured so far, out of `captureTotal`.
     public private(set) var captured = 0
-    /// relight dispatches left before the current bake settles.
+    /// The relight dispatches left before the current bake settles.
     public private(set) var relightFrames = 0
     private var sunKey: SIMD3<Float>?
     private var lastLighting: Lighting?
 
-    /// bounce light from the sky and from the point lights, baked apart from the sun.
+    /// The bounce light from the sky and from the point lights, baked apart from the sun.
     var skyLayer: GLuint = 0
     var localLayer: GLuint = 0
-    /// the sphere probes' base level lit by the sky alone and by the point lights alone
+    /// The sphere probes' base level lit by the sky alone, and by the point lights alone.
     var skySpheres: GLuint = 0
     var localSpheres: GLuint = 0
-    /// ping pong textures for the bounces of a bake.
+    /// The ping pong textures for the bounces of a bake.
     var bounceScratch: [GLuint] = [0, 0]
-    /// sun bounce light for each baked sun direction.
+    /// The sun bounce light for each baked sun direction.
     var sunBakes: [SunBake] = []
-    /// sun directions from the stage still waiting to be baked ahead of playback.
+    /// The sun directions from the stage that are still waiting to be baked ahead of playback.
     public var plannedSunDirections: [SIMD3<Float>] = []
-    /// whether planned sun directions may bake now.
+    /// Whether planned sun directions may bake now.
     public var bakesAhead = true
-    /// viewport playback reuses cached sun directions instead of baking a missing direction on demand.
+    /// Viewport playback reuses cached sun directions instead of baking a missing direction on demand.
     var allowsOnDemandSunBakes = true
+    /// Whether a lamp that shivers in place keeps the bounce it has. Still views and final renders bake it exactly.
+    var holdsShiveringLamps = false
     var skyKey: SkyKey?
-    var localKey: [SIMD4<Float>]?
+    var localKey: [Lamp]?
     var combineKey: CombineKey?
-    /// bumped each time the sky or local layer bakes
+    /// This is bumped each time the sky or local layer bakes.
     var layerBakes = 0
     var layerFrame: UInt64 = 0
 
@@ -289,7 +397,8 @@ public extension Akari
       release()
     }
 
-    /// advances the bake by one frame and relights when the lights changed, true when the probes can be sampled.
+    /// Advances the bake by one frame, and relights when the lights changed. Returns true when the probes can be
+    /// sampled.
     func update(captures: [OpaquePointer],
                 sceneBounds: (min: SIMD3<Float>, max: SIMD3<Float>),
                 overrides: [Override],
@@ -317,7 +426,19 @@ public extension Akari
         let next = Self.place(overrides: overrides,
                               resolution: settings.volumeResolution,
                               upAxis: upAxis)
-        if next != layout
+        // Glass only moves its own probes, which come last, so what the others captured still holds.
+        let isSameScene = captured == layout.probeCount * 6
+          && captured > 0
+          && next.lights(sameAs: layout)
+        if isSameScene
+        {
+          layout = next
+          uploadSphereInfo()
+          captured = (next.volumeCount + next.shadedSpheres) * 6
+          sunKey = nil
+          resetLayers()
+        }
+        else if next != layout
         {
           layout = next
           isReady = false
@@ -334,18 +455,21 @@ public extension Akari
                 height: Self.octTile.y * Self.maxSphereProbes / Self.octTilesPerRow)
         }
 
-        let extent = sceneBounds.max - sceneBounds.min
-        near = max((extent * extent).sum().squareRoot() * 1e-4, 1e-4)
-        for tex in captureTextures
+        if !isSameScene
         {
-          clear(tex,
-                width: Self.atlasWidth,
-                height: Self.atlasHeight)
-        }
+          let extent = sceneBounds.max - sceneBounds.min
+          near = max((extent * extent).sum().squareRoot() * 1e-4, 1e-4)
+          for tex in captureTextures
+          {
+            clear(tex,
+                  width: Self.atlasWidth,
+                  height: Self.atlasHeight)
+          }
 
-        captured = 0
-        sunKey = nil
-        resetLayers()
+          captured = 0
+          sunKey = nil
+          resetLayers()
+        }
       }
 
       let total = layout.probeCount * 6
@@ -367,7 +491,7 @@ public extension Akari
                           bounces: settings.bounces)
     }
 
-    /// where a capture view lands in the capture atlas
+    /// Returns where a capture view lands in the capture atlas.
     func faceRect(_ view: Int) -> SIMD4<Int32>
     {
       let probe = view / 6
@@ -408,7 +532,7 @@ public extension Akari
       return layout.gridMin + c * layout.cell
     }
 
-    /// forward and up of each cube face, matching the kernels' `faceBasis`.
+    /// The forward and up vectors of each cube face, matching the kernels' `faceBasis`.
     static let faces: [(forward: SIMD3<Float>, up: SIMD3<Float>)] = [
       (SIMD3(1, 0, 0), SIMD3(0, 1, 0)),
       (SIMD3(-1, 0, 0), SIMD3(0, 1, 0)),
@@ -418,7 +542,7 @@ public extension Akari
       (SIMD3(0, 0, -1), SIMD3(0, 1, 0)),
     ]
 
-    /// the authored volume's grid, and the authored sphere probes.
+    /// The authored volume's grid, and the authored sphere probes.
     static func place(overrides: [Override],
                       resolution: Int,
                       upAxis _: Int) -> Layout
@@ -469,7 +593,8 @@ public extension Akari
           return SIMD4(center, ((probe.max - probe.min) * 0.5).max())
         }
 
-        // hydra hands meshes over in a different order each run, so equal sizes fall back to position and the order never changes
+        // Hydra hands meshes over in a different order on each run, so equal sizes fall back to position and the order
+        // never changes.
         return picked.sorted(by: Self.largerSphere)
       }
 
@@ -480,7 +605,7 @@ public extension Akari
       return layout
     }
 
-    /// orders sphere probes largest first, then by position so the same spheres always come out in the same order
+    /// Orders sphere probes largest first, then by position, so the same spheres always come out in the same order.
     static func largerSphere(_ a: SIMD4<Float>,
                              _ b: SIMD4<Float>) -> Bool
     {
@@ -496,7 +621,7 @@ public extension Akari
       return false
     }
 
-    /// forgets the scene the probes were captured in so the next update places, captures and lights them again
+    /// Forgets the scene the probes were captured in, so the next update places, captures and lights them again.
     public func forgetScene()
     {
       layoutKey = nil
@@ -505,7 +630,10 @@ public extension Akari
       captured = 0
       sunKey = nil
       skyMapKey = nil
+      skyStillKey = nil
       lastLighting = nil
+      hold = nil
+      pickedLamps = nil
       resetLayers()
     }
 
@@ -514,6 +642,7 @@ public extension Akari
       for target in [
         captureTarget,
         sunTarget,
+        lampTarget,
         skyTarget,
       ] where target != 0
       {
@@ -523,6 +652,7 @@ public extension Akari
       resetLayers()
       let skyTextures = [
         skyMap,
+        skyStill,
         skyDepth,
         skyViewTable,
       ]
@@ -534,6 +664,7 @@ public extension Akari
         captureDepth,
         sunMap,
         sunDepth,
+        lampMap,
         sphereAtlas,
         sphereInfo,
       ]
@@ -563,11 +694,15 @@ public extension Akari
       sunTarget = 0
       sunDepth = 0
       sunMap = 0
+      lampTarget = 0
+      lampMap = 0
       skyTarget = 0
       skyDepth = 0
       skyMap = 0
+      skyStill = 0
       skyViewTable = 0
       skyMapKey = nil
+      skyStillKey = nil
       sh = [0, 0]
       shIndex = 0
       skyLayer = 0
@@ -590,7 +725,7 @@ public extension Akari
       lastLighting = nil
     }
 
-    /// starts the capture and relight shaders compiling in the background.
+    /// Starts the capture and relight shaders compiling in the background.
     func precompileShaders()
     {
       guard captureShader == 0, !failed else { return }
@@ -618,13 +753,9 @@ public extension Akari
 
       amplification.views = gl.genInstanceTransforms(count: GLsizei(Akari.ShadowAtlas.maxAmplificationViews))
       amplification.viewports = gl.genInstanceViewports(count: GLsizei(Akari.ShadowAtlas.maxAmplificationViews))
-      captureViewXf = gl.createBuffer(usage: LGL_BUFFER_VERTEX | LGL_BUFFER_MAP_WRITE,
-                                      sizeBytes: GLsizei(Akari.ShadowAtlas.maxAmplificationViews
-                                        * 16 * MemoryLayout<Float>.stride))
       guard
         amplification.views != 0,
-        amplification.viewports != 0,
-        captureViewXf != 0
+        amplification.viewports != 0
       else { return fail("amplification handle allocation failed") }
 
       captureTextures = (0 ..< 3).map
@@ -634,7 +765,7 @@ public extension Akari
                     internalFormat: GLint(GL_RGBA16F))
       }
 
-      // both passes draw the whole scene into many views, so their depth stays in memory for the gpu to spill tiles.
+      // Both passes draw the whole scene into many views, so their depth stays in memory for the gpu to spill tiles.
       captureDepth = makeTexture(width: Self.atlasWidth,
                                  height: Self.atlasHeight,
                                  internalFormat: GLint(GL_DEPTH_COMPONENT32F))
@@ -647,6 +778,9 @@ public extension Akari
       skyMap = makeTexture(width: Self.skyResolution,
                            height: Self.skyResolution,
                            internalFormat: GLint(GL_R32F))
+      skyStill = makeTexture(width: Self.skyResolution,
+                             height: Self.skyResolution,
+                             internalFormat: GLint(GL_R32F))
       skyDepth = makeTexture(width: Self.skyResolution,
                              height: Self.skyResolution,
                              internalFormat: GLint(GL_DEPTH_COMPONENT32F))
@@ -675,6 +809,7 @@ public extension Akari
         sunMap != 0,
         sunDepth != 0,
         skyMap != 0,
+        skyStill != 0,
         skyDepth != 0,
         skyViewTable != 0,
         sphereAtlas != 0,
@@ -725,23 +860,51 @@ public extension Akari
       return true
     }
 
-    /// draws the sky maps again when the scene they were drawn from changed, true once they hold the scene
-    func updateSkyMaps(captures: [OpaquePointer],
+    /// Makes the lamp shadow map the first time a light needs it. Returns false when there is no memory for it.
+    func ensureLampMap() -> Bool
+    {
+      if lampTarget != 0 { return true }
+      if lampMap == 0
+      {
+        lampMap = makeTexture(width: Self.sunResolution,
+                              height: Self.sunResolution,
+                              internalFormat: GLint(GL_R32F))
+      }
+
+      var target: GLuint = 0
+      gl.genRenderTarget(hasDepth: GLboolean(1), target: &target)
+      guard lampMap != 0, target != 0 else { return false }
+      gl.renderTargetTexture(target: target,
+                             attachment: GLenum(GL_COLOR_ATTACHMENT0),
+                             texture: lampMap)
+      gl.renderTargetTexture(target: target,
+                             attachment: GLenum(GL_DEPTH_ATTACHMENT),
+                             texture: sunDepth)
+      lampTarget = target
+      return true
+    }
+
+    /// Draws the sky maps again when the scene they were drawn from changed. Returns true once they hold the scene.
+    func updateSkyMaps(still: [OpaquePointer],
+                       moving: [OpaquePointer],
                        sceneBounds: (min: SIMD3<Float>, max: SIMD3<Float>),
                        up: SIMD3<Float>,
+                       stillKey: UInt64,
                        key: UInt64,
                        materials: (material: GLuint, color: GLuint, emissive: GLuint, constants: GLuint)) -> Bool
     {
       if skyMapKey == key { return true }
       guard
-        !captures.isEmpty,
+        !still.isEmpty || !moving.isEmpty,
         materials.material != 0,
         materials.color != 0,
         materials.emissive != 0,
         ensureResources()
       else { return false }
 
-      drawSkyMaps(captures,
+      drawSkyMaps(still: still,
+                  moving: moving,
+                  stillKey: stillKey,
                   sceneBounds: sceneBounds,
                   up: up,
                   materials: materials)
@@ -749,7 +912,7 @@ public extension Akari
       return true
     }
 
-    /// every amplified run the capture and sun passes replay, direct and indirect.
+    /// Every amplified run the capture and sun passes replay, both direct and indirect.
     private func precompileCaptureVariants()
     {
       let runs = [
@@ -779,7 +942,7 @@ public extension Akari
       }
     }
 
-    /// row 0 of the sphere info, row 1 is the validity `project` writes.
+    /// Row 0 of the sphere info. Row 1 is the validity that `project` writes.
     private func uploadSphereInfo()
     {
       var texels = [Float](repeating: 0, count: Self.maxSphereProbes * 2 * 4)
@@ -808,7 +971,7 @@ public extension Akari
       gl.bindTexture(target: GL_TEXTURE_2D, texture: 0)
     }
 
-    /// a texture laid out like `sphereAtlas`, every sphere probe's levels side by side
+    /// A texture laid out like `sphereAtlas`, with every sphere probe's levels side by side.
     func makeSphereAtlas() -> GLuint
     {
       makeTexture(width: Self.octTile.x * Self.octTilesPerRow,

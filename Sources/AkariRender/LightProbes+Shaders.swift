@@ -178,7 +178,7 @@ extension Akari.LightProbes
       float4 c0 = float4(0.0), c2 = float4(0.0);
       if (row >= 0)
       {
-        // 128 material rows share a scanline
+        // 128 material rows share a scanline.
         uint line = uint(row) >> 7u;
         uint base = uint(row & 127) * 4u;
         c0 = constants.t.read(uint2(base, line));
@@ -186,11 +186,16 @@ extension Akari.LightProbes
         c2 = constants.t.read(uint2(base + 2u, line));
         mat = float4(c1.r, c1.g, c0.a, c1.b);
 
-        // a glow that lights the scene as a mesh light already shades directly, gathering it too would count it twice
-        // the slot also holds the film code in steps of eight, the glow mark is the one on top
-        if (fmod(constants.t.read(uint2(base + 3u, line)).a, 8.0) > 0.5) c2.rgb = float3(0.0);
+        // A glow that lights the scene as a mesh light already shades directly, so gathering it too would count it
+        // twice. The slot also holds the film code in steps of eight, and the glow mark is the one on top.
+        // It blocks no light either.
+        if (fmod(constants.t.read(uint2(base + 3u, line)).a, 8.0) > 0.5)
+        {
+          if (u.u_mode.x > 1.5) discard_fragment();
+          c2.rgb = float3(0.0);
+        }
       }
-      if (mat.b < (mat.a > 0.0 ? mat.a : 0.5)) discard_fragment();
+      if (mat.b < (mat.a > 0.01 ? mat.a : 0.5)) discard_fragment();
       FragOut out;
       if (u.u_mode.x > 0.5)
       {
@@ -222,7 +227,21 @@ extension Akari.LightProbes
     }
     """
 
-  /// sums the baked layers into the probes, tinting the sky and blending the sun between its two nearest bakes.
+  /// Lays the still scene's sky depths under what the moving meshes drew, and the nearest one wins as the depth test
+  /// would.
+  static let skyMergeMSL = """
+    #include <metal_stdlib>
+    using namespace metal;
+    kernel void compute_main(texture2d<float, access::read_write> o [[texture(0)]],
+                             texture2d<float> still [[texture(1)]],
+                             uint2 gid [[thread_position_in_grid]])
+    {
+      if (gid.x >= o.get_width() || gid.y >= o.get_height()) return;
+      o.write(max(o.read(gid), still.read(gid)), gid);
+    }
+    """
+
+  /// Sums the baked layers into the probes, tinting the sky and blending the sun between its two nearest bakes.
   static let combineMSL = """
     #include <metal_stdlib>
     using namespace metal;
@@ -242,6 +261,21 @@ extension Akari.LightProbes
     }
     """
 
+  /// Each local light's position and intensity, color and radius, half width and shape, half height and soft cone
+  /// start, axis and focus, focus tint and cone cutoff, and where its shadow was drawn from and how close it starts.
+  private static let lampFields = (0 ..< maxLamps).flatMap
+  { i in
+    [
+      "Pos",
+      "Color",
+      "Width",
+      "Height",
+      "Axis",
+      "Tint",
+      "Mapped",
+    ].map { "float4 u_light\($0)\(i);" }
+  }.joined(separator: "\n      ")
+
   private static let common = """
     #include <metal_stdlib>
     using namespace metal;
@@ -256,14 +290,7 @@ extension Akari.LightProbes
       float4 u_gridMin;
       float4 u_gridMax;
       float4 u_gridSize;
-      float4 u_lightPos0;
-      float4 u_lightPos1;
-      float4 u_lightPos2;
-      float4 u_lightPos3;
-      float4 u_lightColor0;
-      float4 u_lightColor1;
-      float4 u_lightColor2;
-      float4 u_lightColor3;
+      \(lampFields)
       float4 u_params;
       float4 u_skyTint;
     };
@@ -275,6 +302,9 @@ extension Akari.LightProbes
     constant int VOLUME_HEIGHT = \(volumeRegionHeight);
     constant int OCT_RES = \(octResolution);
     constant int SH_PER_ROW = \(shProbesPerRow);
+    constant int LAMP_FACE = \(lampFace);
+    constant int LAMP_PER_ROW = \(lampPerRow);
+    constant int LAMP_POINTS = \(lampPoints);
 
     float3 toSkySpace(float3 v, float zUp)
     {
@@ -379,14 +409,94 @@ extension Akari.LightProbes
       return max((cosTheta * acos(y) - x * sinThetaSqrtY) * sinSigmaSqr + atan(sinThetaSqrtY / x), 0.0);
     }
 
-    float4 lightPos(int i, constant U& u)
+    // This lays out exactly like one light's run of fields in U.
+    struct Lamp
     {
-      return i == 0 ? u.u_lightPos0 : i == 1 ? u.u_lightPos1 : i == 2 ? u.u_lightPos2 : u.u_lightPos3;
+      float4 posIntensity;
+      float4 colorRadius;
+      float4 width;
+      float4 height;
+      float4 axisFocus;
+      float4 tintCutoff;
+      float4 mapped;
+    };
+
+    // Returns how much of the light at one of its shadow points reaches x. The map holds near over the distance along
+    // each face's axis, and an empty texel is open.
+    float lampVisibility(float3 x, float3 N, float3 point, int view, float near, texture2d<float> lampMap)
+    {
+      if (near <= 0.0) return 1.0;
+      float3 d = x - point;
+      float texel = 2.0 / float(LAMP_FACE) * max3(abs(d.x), abs(d.y), abs(d.z));
+      d += N * (texel * 1.5);
+      int face;
+      float2 ndc;
+      cubeFace(d, face, ndc);
+      float depth = max3(abs(d.x), abs(d.y), abs(d.z));
+      float limit = near / depth * (1.0 + 2.0 * texel / depth);
+      int tile = view * 6 + face;
+      int2 origin = int2(tile % LAMP_PER_ROW, tile / LAMP_PER_ROW) * LAMP_FACE;
+      int2 center = int2(floor((ndc * 0.5 + 0.5) * float(LAMP_FACE) - 0.5));
+      float lit = 0.0;
+      for (int k = 0; k < 4; ++k)
+      {
+        int2 t = clamp(center + int2(k & 1, k >> 1), int2(0), int2(LAMP_FACE - 1));
+        lit += limit >= lampMap.read(uint2(origin + t)).x ? 0.25 : 0.0;
+      }
+      return lit;
     }
 
-    float4 lightColor(int i, constant U& u)
+    // Applies the light's focus and cone, with the same falloff the lighting pass shades with.
+    float3 lampShaping(constant Lamp& lamp, float3 toPoint)
     {
-      return i == 0 ? u.u_lightColor0 : i == 1 ? u.u_lightColor1 : i == 2 ? u.u_lightColor2 : u.u_lightColor3;
+      float cosOff = clamp(dot(lamp.axisFocus.xyz, toPoint), -1.0, 1.0);
+      float3 shaping = float3(1.0);
+      if (lamp.axisFocus.w > 0.0) shaping = mix(lamp.tintCutoff.rgb, float3(1.0), pow(abs(cosOff), lamp.axisFocus.w));
+      if (lamp.tintCutoff.w < 3.14159)
+      {
+        float off = acos(cosOff);
+        shaping *= off > lamp.tintCutoff.w ? 0.0
+                 : lamp.height.w < lamp.tintCutoff.w ? 1.0 - smoothstep(lamp.height.w, lamp.tintCutoff.w, off) : 1.0;
+      }
+      return shaping;
+    }
+
+    // Returns the light of one lamp that lands on x. A round lamp lights as its sphere, and a flat one as the four
+    // quarters of its rect, each as a disc of the same area.
+    float3 lampIrradiance(constant Lamp& lamp, int slot, float3 x, float3 N, texture2d<float> lampMap)
+    {
+      float3 radiance = lamp.colorRadius.rgb * lamp.posIntensity.w;
+      bool flat = lamp.width.w > 0.5;
+      if (!flat)
+      {
+        float3 toLight = lamp.posIntensity.xyz - x;
+        float distSq = max(dot(toLight, toLight), lamp.colorRadius.w * lamp.colorRadius.w);
+        float sinSigmaSqr = min(lamp.colorRadius.w * lamp.colorRadius.w / distSq, 0.9999);
+        float3 L = toLight * rsqrt(distSq);
+        float landed = sphereIrradiance(dot(N, L), sinSigmaSqr);
+        if (landed <= 0.0) return float3(0.0);
+        return radiance * lampShaping(lamp, -normalize(toLight)) * landed
+             * lampVisibility(x, N, lamp.mapped.xyz, slot * LAMP_POINTS, lamp.mapped.w, lampMap);
+      }
+
+      float3 across = cross(lamp.width.xyz, lamp.height.xyz);
+      float size = length(across);
+      float3 forward = -across / max(size, 1e-12);
+      float3 sum = float3(0.0);
+      for (int k = 0; k < LAMP_POINTS; ++k)
+      {
+        float3 offset = lamp.width.xyz * ((k & 1) == 0 ? -0.5 : 0.5) + lamp.height.xyz * ((k >> 1) == 0 ? -0.5 : 0.5);
+        float3 toLight = lamp.posIntensity.xyz + offset - x;
+        float distSq = max(dot(toLight, toLight), 1e-12);
+        float3 L = toLight * rsqrt(distSq);
+        float facing = -dot(forward, L);
+        if (lamp.width.w > 1.5) facing = abs(facing);
+        float landed = max(dot(N, L), 0.0) * max(facing, 0.0) * size / (distSq + size / PI);
+        if (landed <= 0.0) continue;
+        sum += lampShaping(lamp, -L) * landed
+             * lampVisibility(x, N, lamp.mapped.xyz + offset, slot * LAMP_POINTS + k, lamp.mapped.w, lampMap);
+      }
+      return radiance * sum;
     }
 
     float3 volumeIrradiance(float3 x, float3 N, texture2d<float> sh, constant U& u)
@@ -438,9 +548,9 @@ extension Akari.LightProbes
 
     float3 shadeHit(float3 origin, float3 dir, float2 ndc, float4 a, float4 n, float4 e,
                     texturecube<float> env, sampler envSmp, texture2d<float> sunMap,
-                    texture2d<float> sh, constant U& u, float skyLod)
+                    texture2d<float> lampMap, texture2d<float> sh, constant U& u, float skyLod)
     {
-      // u_params.z picks the lights to gather, matching LightLayers on the swift side.
+      // `u_params.z` picks the lights to gather, matching LightLayers on the swift side.
       int lights = int(u.u_params.z);
       bool gathersSky = (lights & 1) != 0;
       bool gathersSun = (lights & 2) != 0;
@@ -473,15 +583,10 @@ extension Akari.LightProbes
       }
 
       int count = gathersLocal ? int(u.u_params.x) : 0;
+      constant Lamp* lamps = reinterpret_cast<constant Lamp*>(&u.u_lightPos0);
       for (int i = 0; i < count; ++i)
       {
-        float4 posIntensity = lightPos(i, u);
-        float4 colorRadius = lightColor(i, u);
-        float3 toLight = posIntensity.xyz - x;
-        float distSq = max(dot(toLight, toLight), colorRadius.w * colorRadius.w);
-        float sinSigmaSqr = min(colorRadius.w * colorRadius.w / distSq, 0.9999);
-        irradiance += colorRadius.rgb * posIntensity.w
-                    * sphereIrradiance(dot(N, toLight * rsqrt(distSq)), sinSigmaSqr);
+        irradiance += lampIrradiance(lamps[i], i, x, N, lampMap);
       }
 
       float3 indirect = volumeIrradiance(x, N, sh, u);
@@ -502,6 +607,7 @@ extension Akari.LightProbes
                              texturecube<float> env [[texture(5)]],
                              texture2d<float> sunMap [[texture(6)]],
                              texture2d<float> shIn [[texture(7)]],
+                             texture2d<float> lampMap [[texture(8)]],
                              sampler envSmp [[sampler(0)]],
                              uint group [[threadgroup_position_in_grid]],
                              uint tid [[thread_index_in_threadgroup]],
@@ -531,7 +637,7 @@ extension Akari.LightProbes
         if (!isVolume) continue;
         float3 dir = faceDirection(f, ndc);
         float3 radiance = shadeHit(origin, dir, ndc, a, normalTex.read(texel), emissionTex.read(texel),
-                                   env, envSmp, sunMap, shIn, u, 4.0);
+                                   env, envSmp, sunMap, lampMap, shIn, u, 4.0);
         float3 y1 = 0.488603 * dir * dw;
         float3 l0 = radiance * (0.282095 * dw);
         sums[0] += l0.r; sums[1] += l0.g; sums[2] += l0.b;
@@ -603,6 +709,7 @@ extension Akari.LightProbes
                              texturecube<float> env [[texture(5)]],
                              texture2d<float> sunMap [[texture(6)]],
                              texture2d<float> sh [[texture(7)]],
+                             texture2d<float> lampMap [[texture(8)]],
                              sampler envSmp [[sampler(0)]],
                              uint3 gid [[thread_position_in_grid]])
     {
@@ -611,6 +718,10 @@ extension Akari.LightProbes
       int volumeCount = int(u.u_gridMin.w);
       float3 origin = info.read(uint2(sphere, 0)).xyz;
       float3 sum = float3(0.0);
+
+      // One over how far away the scene is, which lets a ray that starts beside the probe find where it lands. It
+      // changes evenly across a flat surface, so it can be blended between texels, and open sky is zero.
+      float nearness = 0.0;
       for (int k = 0; k < 4; ++k)
       {
         float2 q = float2(int2(gid.xy) - 1) + float2(k & 1, k >> 1) * 0.5 + 0.25;
@@ -621,10 +732,14 @@ extension Akari.LightProbes
         int2 p = clamp(int2((ndc * 0.5 + 0.5) * float(SPHERE_FACE)), int2(0), int2(SPHERE_FACE - 1));
         float2 texelNdc = (float2(p) + 0.5) / float(SPHERE_FACE) * 2.0 - 1.0;
         uint2 texel = uint2(faceOrigin((volumeCount + sphere) * 6 + face, volumeCount) + p);
-        sum += shadeHit(origin, faceDirection(face, texelNdc), texelNdc, albedoTex.read(texel),
-                        normalTex.read(texel), emissionTex.read(texel), env, envSmp, sunMap, sh, u, 1.0);
+        float4 albedo = albedoTex.read(texel);
+        float4 normal = normalTex.read(texel);
+        sum += shadeHit(origin, faceDirection(face, texelNdc), texelNdc, albedo,
+                        normal, emissionTex.read(texel), env, envSmp, sunMap, lampMap, sh, u, 1.0);
+        if (albedo.w != 0.0) nearness += max(normal.w, 1e-8) / (u.u_sky.z * length(float3(texelNdc, 1.0)));
       }
-      atlas.write(float4(sum * 0.25, 1.0), uint2(octOrigin(sphere, 0) + int2(gid.xy)));
+
+      atlas.write(float4(sum, nearness) * 0.25, uint2(octOrigin(sphere, 0) + int2(gid.xy)));
     }
     """
 

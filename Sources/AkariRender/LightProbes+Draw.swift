@@ -39,12 +39,23 @@
  * ----------------------------------------------------------------- */
 
 import AkariCore
+import Foundation
 import LabGL
-import simd
 
 extension Akari.LightProbes
 {
-  /// rasterizes the views into the capture atlas, a run of amplified faces per replay of the scene capture
+  /// What a pass over the scene keeps.
+  private enum PassKind: Float
+  {
+    /// The surfaces the probes relight.
+    case surface = 0
+    /// The depth of everything.
+    case depth = 1
+    /// The depth of what blocks a light. A glowing mesh is a light itself and blocks none, as in the shadow maps.
+    case shadow = 2
+  }
+
+  /// Rasterizes the views into the capture atlas, with a run of amplified faces per replay of the scene capture.
   func drawCapture(_ captures: [OpaquePointer],
                    views range: Range<Int>,
                    materials: (material: GLuint, color: GLuint, emissive: GLuint, constants: GLuint))
@@ -57,7 +68,7 @@ extension Akari.LightProbes
                                                               far: near * 1e6))
     beginPass(captureTarget,
               size: SIMD2(Self.atlasWidth, Self.atlasHeight),
-              sunPass: false,
+              kind: .surface,
               materials: materials)
 
     var start = range.lowerBound
@@ -94,7 +105,7 @@ extension Akari.LightProbes
     endPass()
   }
 
-  /// an orthographic sun depth map over the whole scene.
+  /// An orthographic sun depth map over the whole scene.
   func drawSunMap(_ captures: [OpaquePointer],
                   sceneBounds: (min: SIMD3<Float>, max: SIMD3<Float>),
                   direction: SIMD3<Float>,
@@ -124,7 +135,7 @@ extension Akari.LightProbes
           format: GLenum(GL_R32F))
     beginPass(sunTarget,
               size: SIMD2(Self.sunResolution, Self.sunResolution),
-              sunPass: true,
+              kind: .shadow,
               materials: materials)
     var transform: [Float] = []
     sunMatrix.withUnsafeFloats { transform.append(contentsOf: $0) }
@@ -146,7 +157,88 @@ extension Akari.LightProbes
     endPass()
   }
 
-  /// returns the sky view directions spread evenly over the hemisphere around up
+  /// Draws how far the scene lies from every local light, as cube faces around each light's shadow points. A light that
+  /// moved less than `slack` keeps the map it has.
+  func drawLampMap(_ captures: [OpaquePointer],
+                   lamps: [Lamp],
+                   slack: Float,
+                   materials: (material: GLuint, color: GLuint, emissive: GLuint, constants: GLuint))
+  {
+    guard !lamps.isEmpty else { return }
+    let settled = lamps.count == mappedLamps.count && zip(lamps, mappedLamps).allSatisfy
+    { lamp, mapped in
+      let offset = lamp.position - mapped.position
+      return lamp.halfWidth == mapped.halfWidth
+        && lamp.halfHeight == mapped.halfHeight
+        && lamp.radius == mapped.radius
+        && (offset * offset).sum() <= slack * slack
+    }
+    guard !settled, ensureLampMap() else { return }
+
+    var transforms: [Float] = []
+    var rects: [Int32] = []
+    let size = Self.lampFace
+    for (slot, lamp) in lamps.enumerated()
+    {
+      let near = lamp.near
+      let projection = Akari.Matrix4.reversedDepth(.perspective(left: -near,
+                                                                right: near,
+                                                                bottom: -near,
+                                                                top: near,
+                                                                near: near,
+                                                                far: near * 1e6))
+      for (point, eye) in lamp.shadowPoints.enumerated()
+      {
+        for (index, face) in Self.faces.enumerated()
+        {
+          let view = Akari.Matrix4.lookAt(eye: eye,
+                                          target: eye + face.forward,
+                                          up: face.up)
+          (projection * view).withUnsafeFloats { transforms.append(contentsOf: $0) }
+          let tile = (slot * Self.lampPoints + point) * 6 + index
+          rects += [
+            Int32(tile % Self.lampPerRow * size),
+            Int32(tile / Self.lampPerRow * size),
+            Int32(size),
+            Int32(size),
+          ]
+        }
+      }
+    }
+
+    clear(lampMap,
+          width: Self.sunResolution,
+          height: Self.sunResolution,
+          format: GLenum(GL_R32F))
+    beginPass(lampTarget,
+              size: SIMD2(Self.sunResolution, Self.sunResolution),
+              kind: .shadow,
+              materials: materials)
+
+    let views = rects.count / 4
+    for start in stride(from: 0,
+                        to: views,
+                        by: Akari.ShadowAtlas.maxAmplificationViews)
+    {
+      let end = min(start + Akari.ShadowAtlas.maxAmplificationViews, views)
+      let run = Array(transforms[start * 16 ..< end * 16])
+      setAmplification(transforms: run,
+                       viewports: Array(rects[start * 4 ..< end * 4]),
+                       count: end - start)
+      setCaptureViews(run)
+      for capture in captures
+      {
+        labgl.capturePlaybackIndirectDraws(capture)
+      }
+
+      gl.disableVertexAmplification()
+    }
+
+    endPass()
+    mappedLamps = lamps
+  }
+
+  /// Returns the sky view directions spread evenly over the hemisphere around up.
   static func skyDirections(up: SIMD3<Float>) -> [SIMD3<Float>]
   {
     let n = Akari.Matrix.normalize(up)
@@ -154,7 +246,7 @@ extension Akari.LightProbes
     let other = Akari.Matrix.cross(n, side)
     return (0 ..< skyViews).map
     { i in
-      // even steps in height are even steps in solid angle, the golden angle keeps neighbors apart
+      // Even steps in height are even steps in solid angle, and the golden angle keeps neighbors apart.
       let height = 1 - (Float(i) + 0.5) / Float(skyViews)
       let ring = (1 - height * height).squareRoot()
       let angle = Float(i) * 2.399963
@@ -162,11 +254,64 @@ extension Akari.LightProbes
     }
   }
 
-  /// orthographic depth over the whole scene from each sky direction, a tile apiece
-  func drawSkyMaps(_ captures: [OpaquePointer],
+  /// Orthographic depth over the whole scene from each sky direction, with a tile apiece. The still scene is drawn once
+  /// per change to it and kept, and the moving meshes are drawn alone over it each time they move. This comes out the
+  /// same as drawing everything, since each texel keeps the nearest depth either way.
+  func drawSkyMaps(still: [OpaquePointer],
+                   moving: [OpaquePointer],
+                   stillKey: UInt64,
                    sceneBounds: (min: SIMD3<Float>, max: SIMD3<Float>),
                    up: SIMD3<Float>,
                    materials: (material: GLuint, color: GLuint, emissive: GLuint, constants: GLuint))
+  {
+    let transforms = placeSkyViews(sceneBounds: sceneBounds,
+                                   up: up)
+    guard !moving.isEmpty
+    else
+    {
+      drawSky(still,
+              transforms: transforms,
+              materials: materials)
+      skyStillKey = nil
+      return
+    }
+
+    if skyStillKey != stillKey
+    {
+      drawSky(still,
+              transforms: transforms,
+              materials: materials)
+      clear(skyStill,
+            width: Self.skyResolution,
+            height: Self.skyResolution,
+            format: GLenum(GL_R32F))
+      mergeSky(into: skyStill,
+               from: skyMap)
+      skyStillKey = stillKey
+    }
+
+    drawSky(moving,
+            transforms: transforms,
+            materials: materials)
+    mergeSky(into: skyMap,
+             from: skyStill)
+  }
+
+  /// Keeps the nearer depth of the two maps in `target`.
+  private func mergeSky(into target: GLuint,
+                        from source: GLuint)
+  {
+    let kernel = kernels[.skyMerge]
+    kernel.image(target,
+                 at: 0,
+                 format: GLenum(GL_R32F))
+    kernel.sample(source, at: 1)
+    kernel.dispatch((Self.skyResolution + 15) / 16, (Self.skyResolution + 15) / 16)
+  }
+
+  /// Fits an orthographic view of the scene to each sky direction, and uploads them for the resolve.
+  private func placeSkyViews(sceneBounds: (min: SIMD3<Float>, max: SIMD3<Float>),
+                             up: SIMD3<Float>) -> [Float]
   {
     let center = (sceneBounds.min + sceneBounds.max) * 0.5
     let extent = sceneBounds.max - sceneBounds.min
@@ -206,19 +351,27 @@ extension Akari.LightProbes
                      type: GL_FLOAT,
                      pixels: table)
     gl.bindTexture(target: GL_TEXTURE_2D, texture: 0)
+    return transforms
+  }
 
+  /// Draws the captures alone into the sky maps from every placed sky view.
+  private func drawSky(_ captures: [OpaquePointer],
+                       transforms: [Float],
+                       materials: (material: GLuint, color: GLuint, emissive: GLuint, constants: GLuint))
+  {
+    let directions = transforms.count / 16
     clear(skyMap,
           width: Self.skyResolution,
           height: Self.skyResolution,
           format: GLenum(GL_R32F))
     beginPass(skyTarget,
               size: SIMD2(Self.skyResolution, Self.skyResolution),
-              sunPass: true,
+              kind: .depth,
               materials: materials)
     var start = 0
-    while start < directions.count
+    while start < directions
     {
-      let run = start ..< min(start + Akari.ShadowAtlas.maxAmplificationViews, directions.count)
+      let run = start ..< min(start + Akari.ShadowAtlas.maxAmplificationViews, directions)
       var rects: [Int32] = []
       for view in run
       {
@@ -247,7 +400,8 @@ extension Akari.LightProbes
     endPass()
   }
 
-  /// shades each sphere probe lit by `lights` alone with bounce light from `sh`, so the baked layers sum to the probes lit by everything
+  /// Shades each sphere probe lit by `lights` alone, with bounce light from `sh`, so the baked layers sum to the probes
+  /// lit by everything.
   func bakeSpheres(_ lighting: Lighting,
                    lights: LightLayers,
                    environment: GLuint,
@@ -270,7 +424,8 @@ extension Akari.LightProbes
               sh: sh)
     base.dispatch(groups, groups, layout.spheres.count)
 
-    // the filter is a fixed weighted sum, so filtering layers then summing equals filtering the sum and a color change never refilters
+    // The filter is a fixed weighted sum, so filtering the layers and then summing them equals filtering the sum, and a
+    // color change never refilters.
     let filter = kernels[.sphereFilter]
     for level in 1 ..< Self.octLevels
     {
@@ -283,7 +438,7 @@ extension Akari.LightProbes
     }
   }
 
-  /// bakes every bounce of the probes lit by `lights` alone into `target`.
+  /// Bakes every bounce of the probes lit by `lights` alone into `target`.
   func bakeLayer(_ lighting: Lighting,
                  lights: LightLayers,
                  environment: GLuint,
@@ -317,7 +472,7 @@ extension Akari.LightProbes
     }
   }
 
-  /// combines the baked layers into the probes the resolve samples.
+  /// Combines the baked layers into the probes the resolve samples.
   func combineLayers(sunA: GLuint,
                      sunB: GLuint,
                      blend: Float,
@@ -369,9 +524,10 @@ extension Akari.LightProbes
     kernel.sample(environment, at: 5)
     kernel.sample(sunMap, at: 6)
     kernel.sample(sh, at: 7)
+    kernel.sample(lampMap != 0 ? lampMap : sunMap, at: 8)
   }
 
-  /// every relight kernel shares `U` fields set in declaration order.
+  /// Every relight kernel shares `U` fields, set in declaration order.
   private func setUniforms(_ kernel: Akari.ComputeKernel,
                            _ lighting: Lighting,
                            param: Float,
@@ -391,15 +547,21 @@ extension Akari.LightProbes
     kernel.set(.gridMin, SIMD4(layout.gridMin, Float(layout.volumeCount)))
     kernel.set(.gridMax, SIMD4(layout.gridMax, Float(layout.spheres.count)))
     kernel.set(.gridSize, SIMD4(SIMD3<Float>(layout.dims), layout.normalBias))
-    let lightCount = min(lighting.lights.count / 2, 4)
-    for i in 0 ..< 4
-    {
-      kernel.set(.lightPos, index: i, i < lightCount ? lighting.lights[i * 2] : .zero)
-    }
+    let lamps = lighting.lights
+    let lightCount = min(lamps.count, Self.maxLamps)
 
-    for i in 0 ..< 4
+    // Every slot is set each time, since the fields pack in the order they are set.
+    for i in 0 ..< Self.maxLamps
     {
-      kernel.set(.lightColor, index: i, i < lightCount ? lighting.lights[i * 2 + 1] : .zero)
+      let lamp = i < lightCount ? lamps[i] : Lamp.dark
+      let mapped = i < mappedLamps.count ? mappedLamps[i].position : lamp.position
+      kernel.set(.lightPos, index: i, SIMD4(lamp.position, lamp.intensity))
+      kernel.set(.lightColor, index: i, SIMD4(lamp.color, lamp.radius))
+      kernel.set(.lightWidth, index: i, SIMD4(lamp.halfWidth, lamp.isFlat ? (lamp.twoSided ? 2 : 1) : 0))
+      kernel.set(.lightHeight, index: i, SIMD4(lamp.halfHeight, lamp.coneSmoothStart))
+      kernel.set(.lightAxis, index: i, SIMD4(lamp.axis, lamp.focus))
+      kernel.set(.lightTint, index: i, SIMD4(lamp.focusTint, lamp.coneCutoff))
+      kernel.set(.lightMapped, index: i, SIMD4(mapped, i < mappedLamps.count ? lamp.near : 0))
     }
 
     kernel.set(.params, SIMD4(Float(lightCount),
@@ -409,9 +571,14 @@ extension Akari.LightProbes
     kernel.set(.skyTint, SIMD4(lighting.skyTint, 1))
   }
 
-  /// uploads the run's projections for the combined instanced entry point
+  /// Uploads the run's projections for the combined instanced entry point.
   private func setCaptureViews(_ transforms: [Float])
   {
+    // The runs of a pass are all recorded before the GPU draws the first one, so each run needs a buffer of its own.
+    // Writing over the last one would draw every run's instances from the views of the last run.
+    if captureViewXf != 0 { gl.deleteBuffer(captureViewXf) }
+    captureViewXf = gl.createBuffer(usage: LGL_BUFFER_VERTEX | LGL_BUFFER_MAP_WRITE,
+                                    sizeBytes: GLsizei(transforms.count * MemoryLayout<Float>.stride))
     guard
       captureViewXf != 0,
       let ptr = gl.mapBuffer(captureViewXf)
@@ -455,12 +622,12 @@ extension Akari.LightProbes
 
   private func beginPass(_ target: GLuint,
                          size: SIMD2<Int>,
-                         sunPass: Bool,
+                         kind: PassKind,
                          materials: (material: GLuint, color: GLuint, emissive: GLuint, constants: GLuint))
   {
     gl.bindRenderTarget(target)
 
-    // the depth left by the last draw into this target would otherwise load and reject the same scene drawn again
+    // The depth left by the last draw into this target would otherwise load and reject the same scene drawn again.
     gl.clearDepth(0)
     gl.clear(mask: GLbitfield(GL_DEPTH_BUFFER_BIT))
     gl.disable(GLenum(GL_BLEND))
@@ -479,7 +646,7 @@ extension Akari.LightProbes
                height: GLsizei(size.y))
 
     gl.useShader(captureShader)
-    gl.setShaderUniform(captureShader, .mode, SIMD4<Float>(sunPass ? 1 : 0,
+    gl.setShaderUniform(captureShader, .mode, SIMD4<Float>(kind.rawValue,
                                                            0,
                                                            0,
                                                            0))
@@ -497,11 +664,11 @@ extension Akari.LightProbes
                               texture: materials.constants != 0 ? materials.constants : materials.material)
   }
 
+  /// Culling stays off, because the static replays take it as they find it and draw both sides of a mesh.
   private func endPass()
   {
     gl.useShader(0)
     gl.disable(GLenum(GL_SCISSOR_TEST))
-    gl.enable(GL_CULL_FACE)
     gl.bindRenderTarget(gl.rootRenderTarget())
   }
 }

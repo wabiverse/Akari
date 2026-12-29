@@ -43,33 +43,41 @@ import LabGL
 
 extension Akari.LabFXEngine
 {
-  /// which lights can reach each tile of the gbuffer, so the resolve only walks the lights that can light a pixel
+  /// Tracks which lights can reach each tile of the gbuffer, so the resolve only walks the lights that can light a
+  /// pixel.
   struct LightTiles
   {
     var kernel = Akari.ComputeKernel()
 
-    /// the kernel failed to build, the resolve then walks every light as it did before
+    /// The kernel failed to build, so the resolve walks every light as it did before.
     var failed = false
 
-    /// a texel per tile, its four channels each hold sixteen lights as bits
+    /// A row of texels per tile, each holding sixty four lights as bits, sixteen to a channel.
     var texture: GLuint = 0
     var size = SIMD2<Int>(0, 0)
 
-    /// what the resolve was last told about the lists
+    /// What the resolve was last told about the lists.
     var uploadedInfo = SIMD4<Float>(-1, 0, 0, 0)
   }
 
-  /// the side of a tile in pixels, one threadgroup gathers a tile
+  /// The side of a tile in pixels. One threadgroup gathers a tile.
   static let lightTileSize = 16
 
-  /// lists the lights each tile of this frame's gbuffer can be lit by, from the world space box around the tile's pixels
+  /// The texels in a tile's list, one for each sixty four lights. Every thread of a tile tests one light, so a tile
+  /// holds as many threads as there are lights.
+  static let lightTileTexels = maxPointLights / 64
+
+  /// Lists the lights each tile of this frame's gbuffer can be lit by, using the world space box around the tile's pixels.
   ///
-  /// a pixel skips a light once its distance passes the light's reach, so a light whose reach misses the box around a tile's
+  /// A pixel skips a light once its distance passes the light's reach, so a light whose reach misses the box around a tile's
   /// pixels adds nothing to any of them, and leaving it out of the tile's list leaves every pixel exactly as it was.
   func buildLightTiles(view: Akari.Matrix4)
   {
     let ready = encodeLightTiles(view: view)
-    let info = SIMD4<Float>(ready ? 1 : 0, Float(Self.lightTileSize), 0, 0)
+    let info = SIMD4<Float>(ready ? 1 : 0,
+                            Float(Self.lightTileSize),
+                            0,
+                            0)
     if info != pointLights.tiles.uploadedInfo
     {
       setVector(.lightTileInfo, info)
@@ -111,7 +119,9 @@ extension Akari.LabFXEngine
                                      0,
                                      Float(render.width),
                                      Float(render.height)))
-    kernel.image(pointLights.tiles.texture, at: 0, format: GL_RGBA32F)
+    kernel.image(pointLights.tiles.texture,
+                 at: 0,
+                 format: GL_RGBA32F)
     kernel.sample(position, at: 1)
     kernel.sample(normal, at: 2)
     kernel.sample(pointLights.texture, at: 3)
@@ -120,7 +130,7 @@ extension Akari.LabFXEngine
     return true
   }
 
-  /// grows the list texture to cover `tiles`, it only shrinks with the engine since render scales come and go
+  /// Grows the list texture to cover `tiles`. It only shrinks with the engine, since render scales come and go.
   private func ensureLightTileTexture(_ tiles: SIMD2<Int>) -> Bool
   {
     let current = pointLights.tiles.size
@@ -135,14 +145,22 @@ extension Akari.LabFXEngine
     guard texture != 0 else { return false }
 
     gl.bindTexture(target: GL_TEXTURE_2D, texture: texture)
-    gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_MIN_FILTER, param: GLint(GL_NEAREST))
-    gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_MAG_FILTER, param: GLint(GL_NEAREST))
-    gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_WRAP_S, param: GLint(GL_CLAMP_TO_EDGE))
-    gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_WRAP_T, param: GLint(GL_CLAMP_TO_EDGE))
+    gl.texParameter(target: GL_TEXTURE_2D,
+                    pname: GL_TEXTURE_MIN_FILTER,
+                    param: GLint(GL_NEAREST))
+    gl.texParameter(target: GL_TEXTURE_2D,
+                    pname: GL_TEXTURE_MAG_FILTER,
+                    param: GLint(GL_NEAREST))
+    gl.texParameter(target: GL_TEXTURE_2D,
+                    pname: GL_TEXTURE_WRAP_S,
+                    param: GLint(GL_CLAMP_TO_EDGE))
+    gl.texParameter(target: GL_TEXTURE_2D,
+                    pname: GL_TEXTURE_WRAP_T,
+                    param: GLint(GL_CLAMP_TO_EDGE))
     gl.texImage2D(target: GL_TEXTURE_2D,
                   level: 0,
                   internalFormat: GL_RGBA32F,
-                  width: GLsizei(size.x),
+                  width: GLsizei(size.x * Self.lightTileTexels),
                   height: GLsizei(size.y),
                   border: 0,
                   format: GL_RGBA,
@@ -156,14 +174,15 @@ extension Akari.LabFXEngine
     return true
   }
 
-  /// the reach test the resolve skips a light with, written once for both languages. A light is kept while its reach takes in
-  /// the nearest point of the box, with a thousandth to spare so rounding never drops a light a pixel would still keep.
+  /// The reach test the resolve skips a light with, written once for both languages. A light is kept while its reach
+  /// takes in the nearest point of the box, with a thousandth to spare so rounding never drops a light a pixel would
+  /// still keep.
   private static let lightTilesBody = """
       int count = int(PARAMS.x);
       IVEC2 screen = IVEC2(PARAMS.zw);
       IVEC2 pixel = IVEC2(GROUP) * \(lightTileSize) + IVEC2(LOCAL);
 
-      // only pixels with a surface are shaded, the sky's never reach the light loop
+      // Only pixels with a surface are shaded, so the sky's pixels never reach the light loop.
       VEC3 lo = VEC3(1e30);
       VEC3 hi = VEC3(-1e30);
       if (pixel.x < screen.x && pixel.y < screen.y && FETCH(NORMAL, pixel).w >= 0.5)
@@ -186,7 +205,8 @@ extension Akari.LabFXEngine
         BARRIER;
       }
 
-      if (LI < 64u)
+      // Each thread of the tile tests one light.
+      if (LI < \(maxPointLights)u)
       {
         bool keep = false;
         if (int(LI) < count && boxLo[0].x <= boxHi[0].x)
@@ -202,16 +222,17 @@ extension Akari.LabFXEngine
       }
       BARRIER;
 
-      if (LI == 0u)
+      // A float holds sixteen bits exactly, so each texel keeps sixty four lights, sixteen to a channel.
+      if (LI < \(lightTileTexels)u)
       {
         VEC4 lists = VEC4(0.0);
         for (int channel = 0; channel < 4; ++channel)
         {
           uint bits = 0u;
-          for (int bit = 0; bit < 16; ++bit) bits |= kept[channel * 16 + bit] << uint(bit);
+          for (int bit = 0; bit < 16; ++bit) bits |= kept[int(LI) * 64 + channel * 16 + bit] << uint(bit);
           lists[channel] = float(bits);
         }
-        STORE(lists);
+        STORE(lists, int(LI));
       }
     """
 
@@ -226,7 +247,7 @@ extension Akari.LabFXEngine
     uniform vec4 u_params;
     shared vec3 boxLo[\(lightTileSize * lightTileSize)];
     shared vec3 boxHi[\(lightTileSize * lightTileSize)];
-    shared uint kept[64];
+    shared uint kept[\(maxPointLights)];
     #define PARAMS u_params
     #define INV_VIEW u_invView
     #define VEC3 vec3
@@ -240,7 +261,7 @@ extension Akari.LabFXEngine
     #define LOCAL gl_LocalInvocationID.xy
     #define LI gl_LocalInvocationIndex
     #define BARRIER barrier()
-    #define STORE(v) imageStore(o_tiles, ivec2(gl_WorkGroupID.xy), v)
+    #define STORE(v, k) imageStore(o_tiles, ivec2(int(gl_WorkGroupID.x) * \(lightTileTexels) + k, int(gl_WorkGroupID.y)), v)
     void main()
     {
       \(lightTilesBody)
@@ -264,7 +285,7 @@ extension Akari.LabFXEngine
     #define LOCAL lid
     #define LI li
     #define BARRIER threadgroup_barrier(mem_flags::mem_threadgroup)
-    #define STORE(v) o_tiles.write(v, group)
+    #define STORE(v, k) o_tiles.write(v, uint2(group.x * \(lightTileTexels) + uint(k), group.y))
     kernel void compute_main(constant U& u [[buffer(0)]],
                              texture2d<float, access::write> o_tiles [[texture(0)]],
                              texture2d<float> positionTex [[texture(1)]],
@@ -276,7 +297,7 @@ extension Akari.LabFXEngine
     {
       threadgroup float3 boxLo[\(lightTileSize * lightTileSize)];
       threadgroup float3 boxHi[\(lightTileSize * lightTileSize)];
-      threadgroup uint kept[64];
+      threadgroup uint kept[\(maxPointLights)];
       \(lightTilesBody)
     }
     """
