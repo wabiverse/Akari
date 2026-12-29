@@ -46,86 +46,84 @@ import OpenUSDKit
 
 extension Akari.LabFXEngine
 {
-  /// transparent materials, weighted blended over the resolve with refraction
+  /// Transparent materials, weighted blended over the resolve with refraction.
   struct Transparency
   {
     var passesActive = true
 
-    /// every glass pass starts on in the graph so each is turned off the first frame it has nothing to do
+    /// Every glass pass starts on in the graph, so each is turned off the first frame it has nothing to do.
     var glassPassesActive: [Akari.LabFXEngine.Pass: Bool] = [:]
 
-    /// this frame's glass lights in the order the glass maps draw them
+    /// This frame's glass lights, in the order the glass maps draw them.
     var glass: [Akari.LabFXEngine.GlassFrame] = []
     var glassTextures = Akari.LabFXEngine.GlassTextures()
-    /// each glass as a sphere and the light it lets through, which dims the sky light under it
+    /// Each glass as a sphere and the light it lets through, which dims the sky light under it.
     var glassOccluders: GLuint = 0
 
-    /// each glass light's map matrix and light, one row per tile, see `GlassAtlas.dataWidth`
+    /// Each glass light's map matrix and light, with one row per tile. See `GlassAtlas.dataWidth`.
     var glassLights: GLuint = 0
 
-    /// what each glass light's tile of the caustic atlas holds, keyed by its tile, so a tile is only drawn again when its glass map
-    /// or the shadow pages its rays land on change.
+    /// What each glass light's tile of the caustic atlas holds, keyed by its tile, so a tile is only drawn again when
+    /// its glass map or the shadow pages its rays land on change.
     var causticTiles: [Int: Akari.LabFXEngine.CausticTile] = [:]
 
-    /// the caustic tiles this frame clears, fades, traces and adds to, decided before the graph runs.
+    /// The caustic tiles this frame clears, fades, traces and adds to, decided before the graph runs.
     var causticWork = Akari.LabFXEngine.CausticWork()
 
-    /// whether a tile the view can see still owes samples, either to finish or to refresh over pages that changed.
+    /// Whether a tile the view can see still owes samples, either to finish or to refresh over pages that changed.
     var causticsPending = false
 
-    /// whether a still tile waits to trace a sample, which draws the glass maps again on the next frame so the sample reads maps
-    /// drawn that same frame, just as each sample traced while the glass moves does.
+    /// Whether a still tile is waiting to trace a sample. This draws the glass maps again on the next frame so the
+    /// sample reads maps drawn that same frame, just as each sample traced while the glass moves does.
     var causticsWantMaps = false
 
-    /// counts each time the glass maps are drawn or streamed in from different glass, materials or lights, since each of those
-    /// starts every caustic tile over.
+    /// Counts each time the glass maps are drawn from glass that is still assembling, since each of those starts every
+    /// caustic tile over.
     var causticGeneration: UInt64 = 0
 
-    /// a key for what the glass maps held the last time they were drawn or streamed in.
-    var causticMapContent: UInt64 = 0
-
-    /// counts the frames a final render traced, so each of its samples shifts the ray grid to a new place.
+    /// Counts the frames a final render traced, so each of its samples shifts the ray grid to a new place.
     var causticFrame: UInt64 = 0
 
-    /// the view and zoom the caustic tiles were last planned under, which tells them whether the camera is moving.
+    /// The view and zoom the caustic tiles were last planned under, which tells them whether the camera is moving.
     var causticCamera: (view: Akari.Matrix4, zoom: SIMD2<Float>)?
 
-    /// a hash of what the glass views are traced from, including the camera, so a still view knows to keep averaging them.
+    /// A hash of what the glass views are traced from, including the camera, so a still view knows to keep averaging
+    /// them.
     var glassViewKey: UInt64 = 0
 
-    /// how many frames the view has held still with glass in it
+    /// How many frames the view has held still with glass in it.
     var stillGlass = 0
 
-    /// the camera the gbuffer was drawn with, which tells us which local lights reach the view.
+    /// The camera the gbuffer was drawn with, which tells us which local lights reach the view.
     var view: Akari.Matrix4 = .identity
     var projection: Akari.Matrix4 = .identity
 
-    /// what the glass maps are drawn from, which excludes the camera so moving the view keeps the existing maps
+    /// What the glass maps are drawn from. This excludes the camera, so moving the view keeps the existing maps.
     var glassMapKey: UInt64 = 0
     var glassMapsDrawn = false
-    /// whether the glass maps were drawn since the caustic trace last gathered their id ranges
+    /// Whether the glass maps were drawn since the caustic trace last gathered their id ranges.
     var glassRangesStale = true
     var waterTime: Double = 0
   }
 
-  /// the clear always runs so motion blur never reads a transparent surface's motion from a past shot
+  /// The clear always runs, so motion blur never reads a transparent surface's motion from a past shot.
   static let transparencyPasses: [Pass] = [
     .transparent,
     .transparentComposite,
     .transparentApply,
   ]
 
-  /// the timeline time in seconds that the water waves move with
+  /// The timeline time in seconds that the water waves move with.
   public var waterTime: Double
   {
     get { transparency.waterTime }
     set { transparency.waterTime = newValue }
   }
 
-  /// the index of refraction every transparent material uses
+  /// The index of refraction every transparent material uses.
   static let transparencyIOR: Float = 1.5
 
-  /// a large flat transparent sheet like an ocean or a lake, which the composite shades as a plane at `level`
+  /// A large, flat, transparent sheet like an ocean or a lake, which the composite shades as a plane at `level`.
   struct WaterPlane
   {
     var level: Float
@@ -135,7 +133,7 @@ extension Akari.LabFXEngine
     var roughness: Float
     var ior: Float = 1.33
     var detail = 0
-    /// the cosine and sine of the sheet's heading on the ground, `lo` and `hi` are measured along it
+    /// The cosine and sine of the sheet's heading on the ground. `lo` and `hi` are measured along it.
     var turn = SIMD2<Float>(1, 0)
 
     var footprint: Float
@@ -143,13 +141,13 @@ extension Akari.LabFXEngine
       (hi.x - lo.x) * (hi.y - lo.y)
     }
 
-    /// a point on the ground measured along the sheet's heading
+    /// Returns a point on the ground measured along the sheet's heading.
     func local(_ ground: SIMD2<Float>) -> SIMD2<Float>
     {
       SIMD2(ground.x * turn.x + ground.y * turn.y, ground.y * turn.x - ground.x * turn.y)
     }
 
-    /// the box the turned rectangle covers on the ground
+    /// The box the turned rectangle covers on the ground.
     var groundBox: (lo: SIMD2<Float>, hi: SIMD2<Float>)
     {
       let corners = [
@@ -165,23 +163,23 @@ extension Akari.LabFXEngine
       return (corners.reduce(corners[0], pointwiseMin), corners.reduce(corners[0], pointwiseMax))
     }
 
-    /// how far wind runs over it, its width, what the swell grows with
+    /// How far the wind runs over the sheet, which is its width and is what the swell grows with.
     var fetch: Float
     {
       max(hi.x - lo.x, hi.y - lo.y)
     }
   }
 
-  /// a mesh that passes as water and the plane it makes, kept so it can go back to being drawn
+  /// A mesh that passes as water and the plane it makes, kept so it can go back to being drawn.
   struct WaterSheet
   {
     var mesh: Akari.Geom.Recorder.RawMesh
     var plane: WaterPlane
-    /// a sheet without a material is only water once something lies under it, a floor stays a floor
+    /// A sheet without a material is only water once something lies under it, so a floor stays a floor.
     var needsBed: Bool
   }
 
-  /// the look of a sea without a material of its own, clear water that refracts and reflects
+  /// The look of a sea without a material of its own, which is clear water that refracts and reflects.
   static let ocean: Pixar.HdAkariPxrSurface =
   {
     var surface = Pixar.HdAkariPxrSurface()
@@ -197,7 +195,8 @@ extension Akari.LabFXEngine
     return surface
   }()
 
-  /// the water plane `mesh` makes, nil unless it is at least 20 m across with small waves, resting at the median height
+  /// Returns the water plane `mesh` makes, resting at the median height. It is nil unless the mesh is at least 20 m
+  /// across with small waves.
   func waterSheet(_ mesh: Akari.Geom.Recorder.RawMesh) -> WaterSheet?
   {
     guard mesh.transparent
@@ -218,7 +217,7 @@ extension Akari.LabFXEngine
                       needsBed: !mesh.transparent)
   }
 
-  /// a mesh's corners in world space, along the ground then up
+  /// Returns a mesh's corners in world space, along the ground and then up.
   func worldBounds(_ mesh: Akari.Geom.Recorder.RawMesh) -> (lo: SIMD3<Float>, hi: SIMD3<Float>)
   {
     var b = [Float](repeating: 0, count: 6)
@@ -245,7 +244,8 @@ extension Akari.LabFXEngine
     return (lo, hi)
   }
 
-  /// whether ground dips at least half a meter under `plane` across half its width, a sea floor and not a floor
+  /// Returns whether the ground dips at least half a meter under `plane` across half its width, which marks a sea floor
+  /// rather than a floor.
   func hasBed(_ plane: WaterPlane,
               except key: UInt64) -> Bool
   {
@@ -255,7 +255,8 @@ extension Akari.LabFXEngine
     var lo = SIMD2<Float>(repeating: .greatestFiniteMagnitude)
     var hi = -lo
 
-    // a dome or a backdrop wrapping the scene sinks as far as it is wide, sea floors are shallow next to their sea
+    // A dome or a backdrop wrapping the scene sinks as far as it is wide, while sea floors are shallow next to their
+    // sea.
     for (other, bed) in waterBeds where other != key
     {
       let inside = bed.lo.x <= box.hi.x
@@ -265,14 +266,19 @@ extension Akari.LabFXEngine
       let sinks = bed.lo.z <= plane.level - depth && plane.level - bed.lo.z <= across * 0.25
       guard inside, sinks else { continue }
 
-      lo = pointwiseMin(lo, SIMD2(max(bed.lo.x, box.lo.x), max(bed.lo.y, box.lo.y)))
-      hi = pointwiseMax(hi, SIMD2(min(bed.hi.x, box.hi.x), min(bed.hi.y, box.hi.y)))
+      // A wall that reaches through a floor is wide but thin, and only ground lies under a sea.
+      let from = SIMD2(max(bed.lo.x, box.lo.x), max(bed.lo.y, box.lo.y))
+      let to = SIMD2(min(bed.hi.x, box.hi.x), min(bed.hi.y, box.hi.y))
+      guard (to - from).min() >= across * 0.05 else { continue }
+
+      lo = pointwiseMin(lo, from)
+      hi = pointwiseMax(hi, to)
     }
 
     return max(hi.x - lo.x, hi.y - lo.y) >= across * 0.5
   }
 
-  /// the plane a flat sheet makes, before what it is made of is looked at
+  /// Returns the plane a flat sheet makes, before what it is made of is looked at.
   private func waterPlane(_ mesh: Akari.Geom.Recorder.RawMesh) -> WaterPlane?
   {
     var sample = [Float](repeating: 0, count: 65536 * 3)
@@ -284,7 +290,7 @@ extension Akari.LabFXEngine
     let across0 = 0
     let across1 = stageIsZUp ? 1 : 2
 
-    // the sheet is measured along its own heading, so a turned sea is still a rectangle
+    // The sheet is measured along its own heading, so a turned sea is still a rectangle.
     var sheet = WaterPlane(level: 0, lo: .zero, hi: .zero, color: .zero, roughness: 0)
     let heading = SIMD2(matrix[across0], matrix[across1])
     let length = (heading * heading).sum().squareRoot()
@@ -310,7 +316,7 @@ extension Akari.LabFXEngine
     let swell = heights[count * 19 / 20] - heights[count / 20]
     guard across * stageMetersPerUnit >= 20, swell <= across * 0.02 else { return nil }
 
-    // the composite shades the whole rectangle, so a winding river or a pond in a big box is not a plane
+    // The composite shades the whole rectangle, so a winding river or a pond in a big box is not a plane.
     let footprint = (hi.x - lo.x) * (hi.y - lo.y)
     guard footprint > 0,
           waterCoverage(mesh,
@@ -325,7 +331,7 @@ extension Akari.LabFXEngine
                       turn: sheet.turn)
   }
 
-  /// the area `mesh` covers seen from above, from up to 65536 of its triangles
+  /// Returns the area `mesh` covers seen from above, using up to 65536 of its triangles.
   private func waterCoverage(_ mesh: Akari.Geom.Recorder.RawMesh,
                              across: (Int, Int)) -> Float
   {

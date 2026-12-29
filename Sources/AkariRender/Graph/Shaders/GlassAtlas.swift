@@ -42,7 +42,8 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// where each glass light's maps sit in the shared atlases, tile 0 for the sun and 1 plus k for shadow slot k
+  /// Where each glass light's maps sit in the shared atlases. Tile 0 is for the sun, and tile 1 plus k is for shadow
+  /// slot k.
   enum GlassAtlas
   {
     static let tile = 512
@@ -51,30 +52,33 @@ extension Akari.RenderGraph
     static let width = tile * columns
     static let height = tile * rows
 
-    /// the local lights glass casts light and caustics for, as many as cast shadows.
+    /// The local lights that glass casts light and caustics for, which is as many as cast shadows.
     static let localLights = Akari.ShadowAtlas.maxPunctualLights
     static let tiles = 1 + localLights
     static let sunTile = 0
 
-    static func localTile(slot: Int) -> Int { 1 + slot }
+    static func localTile(slot: Int) -> Int
+    {
+      1 + slot
+    }
 
-    /// a tile's lower left texel.
+    /// Returns a tile's lower left texel.
     static func origin(_ tile: Int) -> SIMD2<Int>
     {
       SIMD2(tile % columns, tile / columns) &* Self.tile
     }
 
-    /// the number of texels in each light's row of glass data. The row holds the map matrix, whether the map ran and its size, and
-    /// the sun direction or light position. After those come the caustic matrix and the share of the caustic tile's samples traced
-    /// so far, as `causticColumn` describes.
+    /// The number of texels in each light's row of glass data. The row holds the map matrix, whether the map ran and
+    /// its size, and the sun direction or light position. After those come the caustic matrix and the share of the
+    /// caustic tile's samples traced so far, as `causticColumn` describes.
     static let dataWidth = 11
-    /// the texel where the caustic matrix's four columns begin. The texel after them holds the share of the tile's samples traced
-    /// so far in x, and how far the shading softens the caustics in y.
+    /// The texel where the caustic matrix's four columns begin. The texel after them holds the share of the tile's
+    /// samples traced so far in x, and how far the shading softens the caustics in y.
     static let causticColumn = 6
     static let causticFillColumn = 10
 
-    /// how much wider than the glass map's widest side a caustic tile reaches. A lens can spread light well past the glass, so the
-    /// tile is made square and much wider to keep that light from being cut off at its edge.
+    /// How much wider than the glass map's widest side a caustic tile reaches. A lens can spread light well past the
+    /// glass, so the tile is made square and much wider to keep that light from being cut off at its edge.
     static let causticWidening: Float = 2.5
   }
 }

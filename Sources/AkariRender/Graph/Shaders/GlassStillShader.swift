@@ -42,7 +42,7 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// averages a still view's glass over the upscaled frames
+  /// Averages a still view's glass over the upscaled frames.
   struct GlassStillShader: FullscreenShader
   {
     let name = "glass-still"
@@ -55,7 +55,7 @@ extension Akari.RenderGraph
       Uniforms.glassStill
     }
 
-    // refraction near a rim flickers with the jitter, so glass and the pixels next to it average over frames
+    // Refraction near a rim flickers with the jitter, so glass and the pixels next to it are averaged over frames.
 
     let fragmentGLSL = #"""
       void main()
@@ -104,7 +104,7 @@ extension Akari.RenderGraph
       """#
   }
 
-  /// keeps the averaged frame for the next one to blend into
+  /// Keeps the averaged frame for the next frame to blend into.
   struct GlassStillCopyShader: FullscreenShader
   {
     let name = "glass-still-copy"

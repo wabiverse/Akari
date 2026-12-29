@@ -42,10 +42,10 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// drawn by the `transparent` pass
+  /// The shader drawn by the `transparent` pass.
   struct MeshTransparentShader: ShaderProgram
   {
-    /// every transparent surface, or only those behind the nearest glass
+    /// Every transparent surface, or only those behind the nearest glass.
     enum Layer
     {
       case all
@@ -184,7 +184,59 @@ extension Akari.RenderGraph
       \#(ShaderLibrary.styleMSL)
       \#(ShaderLibrary.lightShapingMSL)
       \#(ShaderLibrary.polygonLightMSL)
-      \#(ShaderLibrary.atlasPlaceMSL)
+      \#(ShaderLibrary.glassSurfaceMSL)
+
+      // Returns whether a lamp's light reaches the glass from a spot, by walking to it across the screen. Only a surface the
+      // way goes into blocks it, and never one that it passes behind.
+      float lightSeen(float3 from, float3 to, float phase, uint2 px, float4x4 proj, texture2d<float> positions, texture2d<float> normals)
+      {
+        const int steps = 24;
+        float2 size = float2(positions.get_width(), positions.get_height());
+        auto pixelOf = [&](float3 p) {
+          float4 clip = proj * float4(p, 1.0);
+          return (clip.xy / max(clip.w, 1e-6) * 0.5 + 0.5) * size;
+        };
+
+        float2 here = pixelOf(from), center = float2(px) + 0.5;
+        bool flipped = abs(size.y - here.y - center.y) < abs(here.y - center.y) - 1.0;
+        float lastZ = from.z;
+        bool wasSeen = true;
+        for (int k = 1; k <= steps; ++k) {
+          // What blocks a lamp mostly stands close by, so the steps crowd toward the glass.
+          float along = (float(k) - phase) / float(steps);
+          float3 at = mix(from, to, along * along);
+          if (at.z > -1e-3) return 1.0;
+
+          float2 pixel = pixelOf(at);
+          if (flipped) pixel.y = size.y - pixel.y;
+          if (any(pixel < 0.0) || any(pixel >= size)) return 1.0;
+
+          uint2 texel = uint2(pixel);
+          float gap = normals.read(texel).a >= 0.5 ? positions.read(texel).z - at.z : -1.0;
+          bool seen = gap <= 0.01 * abs(at.z);
+          if (!seen && wasSeen && gap <= abs(at.z - lastZ) + 0.02 * abs(at.z)) return 0.0;
+
+          wasSeen = seen;
+          lastZ = at.z;
+        }
+        return 1.0;
+      }
+
+      // Returns how much of a lamp's light reaches the glass. A rough highlight gathers from a patch of the lamp and not
+      // from one spot, so it is hidden bit by bit as something moves across that patch.
+      float lightReaches(float3 from, float3 to, float3 acrossX, float3 acrossY, float noise, uint2 px, float4x4 proj,
+                         texture2d<float> positions, texture2d<float> normals)
+      {
+        const int rays = 6;
+        float seen = 0.0;
+        for (int k = 0; k < rays; ++k) {
+          float turn = 2.399963 * float(k) + 6.2831853 * noise;
+          float wide = sqrt((float(k) + noise) / float(rays));
+          float phase = fract(noise + 0.618034 * float(k));
+          seen += lightSeen(from, to + (acrossX * cos(turn) + acrossY * sin(turn)) * wide, phase, px, proj, positions, normals);
+        }
+        return seen / float(rays);
+      }
 
       //@main
       {
@@ -198,7 +250,7 @@ extension Akari.RenderGraph
         float3 albedo = u_color_atlas.sample(u_color_atlas_smp, auv, atlasGrad).rgb;
         float3 emission = float3(0.0);
         if (row >= 0) {
-          // 128 material rows share a scanline, see `MaterialAtlas.constantsRowsPerLine`
+          // 128 material rows share a scanline. See `MaterialAtlas.constantsRowsPerLine`.
           uint line = uint(row) >> 7u;
           uint base = uint(row & 127) * 4u;
           float4 c0 = u_materialConstants.read(uint2(base, line));
@@ -209,7 +261,7 @@ extension Akari.RenderGraph
         }
 
         if (var.vcolor.w > 0.5) albedo *= var.vcolor.rgb;
-        if (mat.a > 0.0 || mat.b >= 0.98) discard_fragment();
+        if (mat.a > 0.01 || mat.b >= 0.98) discard_fragment();
 
         uint2 px = uint2(gl_FragCoord.xy);
         if (u_normal_texture.read(px).a >= 0.5 && var.posEye.z < u_position_texture.read(px).z - 1e-4 * abs(var.posEye.z)) discard_fragment();
@@ -225,6 +277,7 @@ extension Akari.RenderGraph
         float3 Ve = towardEye(var.posEye, u_proj);
         bool back = dot(Ne, Ve) < 0.0;
         if (back) Ne = -Ne;
+        float3x3 toEye = transpose(invView);
         float3 N = invView * Ne;
         float3 V = invView * Ve;
 
@@ -232,10 +285,11 @@ extension Akari.RenderGraph
         float NoV = saturate(dot(N, V));
         float alpha = saturate(mat.b);
         float roughness = max(mat.r * mat.r, 0.002);
-        float f0 = pow((u_transparency.y - 1.0) / (u_transparency.y + 1.0), 2.0);
-        float F = f0 + (1.0 - f0) * pow(1.0 - NoV, 5.0);
+        float4 glass = glassBend(var.uv, u_transparency.y, u_materialConstants);
+        float f0 = pow((glass.x - 1.0) / (glass.x + 1.0), 2.0) * glass.z;
+        float F = f0 + (glass.z - f0) * pow(1.0 - NoV, 5.0);
 
-        // the same sun the lighting pass shades with
+        // This is the same sun that the lighting pass shades with.
         float3 sun = u_sunIrradiance.rgb;
 
         float3 R = reflect(-V, N);
@@ -249,7 +303,8 @@ extension Akari.RenderGraph
         float NoL = dot(N, L);
         reflection += sun * saturate(NoL) * F * a2 / (3.14159265 * d * d) * 0.25 / max(NoV * saturate(NoL), 0.05);
 
-        // heitz's linearly transformed cosine turning the glass's ggx lobe into a clamped cosine, for area light highlights
+        // Heitz's linearly transformed cosine turns the glass's GGX lobe into a clamped cosine, for area light
+        // highlights.
         float2 ltcUv = float2(sqrt(roughness), sqrt(1.0 - NoV)) * (63.0 / 64.0) + 0.5 / 64.0;
         float4 ltcM = u_ltcMatrix.sample(u_ltcMatrix_smp, ltcUv);
         float2 ltcA = u_ltcAmplitude.sample(u_ltcAmplitude_smp, ltcUv).xy;
@@ -257,13 +312,13 @@ extension Akari.RenderGraph
         T1 = dot(T1, T1) > 1e-10 ? normalize(T1) : normalize(cross(N, abs(N.z) < 0.9 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0)));
         float3x3 ltcInverse = float3x3(float3(ltcM.x, 0.0, ltcM.y), float3(0.0, 1.0, 0.0), float3(ltcM.z, 0.0, ltcM.w))
                             * transpose(float3x3(T1, cross(N, T1), N));
-        float ltcGain = f0 * (ltcA.x - ltcA.y) + ltcA.y;
+        float ltcGain = f0 * (ltcA.x - ltcA.y) + ltcA.y * glass.z;
 
-        // fine scratches spread this share of an area light's highlight into a soft veil, matched to renderman's car windows
-        const float glassHaze = 0.25;
+        float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * float(frameIndex % 64), float2(0.06711056, 0.00583715))));
 
-        // each light's highlight off the outside of the glass, aimed at the nearest point on the light and widened by its size
-        int lights = back ? 0 : int(min(u_pointLightCount, 64.0));
+        // Each light's highlight off the outside of the glass, aimed at the nearest point on the light and widened by
+        // its size.
+        int lights = back ? 0 : int(min(u_pointLightCount, 256.0));
         for (int i = 0; i < lights; ++i) {
           float4 posIntensity = u_pointLightData.read(uint2(0, i));
           float4 colorRadius = u_pointLightData.read(uint2(1, i));
@@ -277,8 +332,6 @@ extension Akari.RenderGraph
           float window = 1.0 - (distSq / reach) * (distSq / reach);
           float radius = colorRadius.w;
           float lineEnergy = 0.0;
-          float facing = 1.0;
-          float share = 1.0;
 
           if (tube.w > 0.0) {
             float3 full = 2.0 * tube.xyz;
@@ -292,13 +345,13 @@ extension Akari.RenderGraph
             float3 hx = tube.xyz, hy = u_pointLightData.read(uint2(4, i)).xyz;
             float4 shape = u_pointLightData.read(uint2(5, i));
 
-            // a double sided glowing mesh highlights from its back as it does from its front
+            // A double sided glowing mesh highlights from its back as it does from its front.
             if (dot(cross(hx, hy), toLight) <= 0.0) {
               if (shape.z < 0.5) continue;
               hx = -hx;
             }
 
-            // the exact ggx integral over the polygon gives the sharp mirror image of the light
+            // The exact GGX integral over the polygon gives the sharp mirror image of the light.
             float specularSum = 0.0;
             float3 specularFirst = float3(0.0), specularLast = float3(0.0);
             bool specularStarted = false;
@@ -318,20 +371,23 @@ extension Akari.RenderGraph
             }
             if (specularStarted) specularSum += lambertArc(specularLast, specularFirst);
 
-            reflection += colorRadius.rgb * lightShaping(u_pointLightData, i, normalize(var.posWorld - posIntensity.xyz))
-                        * posIntensity.w * specular * window * window * ltcGain * (0.5 * abs(specularSum) / 3.14159265)
-                        * (1.0 - glassHaze);
+            float mirrored = ltcGain * (0.5 * abs(specularSum) / 3.14159265);
+            if (mirrored <= 1e-5) continue;
 
-            // scratches in real glass scatter the rest about as wide as the light itself, so a sphere at its nearest point spreads that share
-            share = glassHaze;
+            // The share of the lamp that the highlight gathers from, which is all of it once the glass is rough.
+            float gathered = saturate(2.0 * roughness * length(toLight) / max(max(length(hx), length(hy)), 1e-6));
+
+            // The spot on the light that the glass mirrors, or the nearest to it.
             float3 nL = normalize(cross(hx, hy));
-            facing = saturate(dot(nL, normalize(toLight)));
             float rn = dot(nL, R);
             float3 hit = rn > 1e-4 ? R * (dot(nL, toLight) / rn) - toLight : R - nL * rn;
             toLight += hx * clamp(dot(hit, hx) / max(dot(hx, hx), 1e-12), -1.0, 1.0)
                      + hy * clamp(dot(hit, hy) / max(dot(hy, hy), 1e-12), -1.0, 1.0);
-            distSq = max(dot(toLight, toLight), 1e-8);
-            radius = sqrt(4.0 * length(hx) * length(hy) / 3.14159265);
+            reflection += colorRadius.rgb * lightShaping(u_pointLightData, i, normalize(var.posWorld - posIntensity.xyz))
+                        * posIntensity.w * specular * window * window * mirrored
+                        * lightReaches(var.posEye, var.posEye + toEye * toLight, toEye * hx * gathered, toEye * hy * gathered, noise, px,
+                                       u_proj, u_position_texture, u_normal_texture);
+            continue;
           }
 
           float sinSigmaSqr = min(radius * radius / distSq, 0.9999);
@@ -346,13 +402,18 @@ extension Akari.RenderGraph
           float normalization = (roughness / widened) * (roughness / widened);
           float along = widened / (widened + length(tube.w > 0.0 ? tube.xyz : float3(0.0)) / sqrt(distSq));
           normalization *= 1.0 + lineEnergy * along * along;
-          // the lobe keeps the surface roughness, the light's size only changes the normalization
+          // The lobe keeps the surface roughness, and the light's size only changes the normalization.
           float dw = NoHs * NoHs * (a2 - 1.0) + 1.0;
           float D = a2 / (3.14159265 * dw * dw) * normalization;
 
-          reflection += colorRadius.rgb * lightShaping(u_pointLightData, i, normalize(var.posWorld - posIntensity.xyz))
-                      * posIntensity.w * specular * window * window
-                      * F * D * 0.25 / max(NoV * NoLs, 0.05) * 3.14159265 * sinSigmaSqr * NoLs * facing * share;
+          float3 lit = colorRadius.rgb * lightShaping(u_pointLightData, i, normalize(var.posWorld - posIntensity.xyz))
+                     * posIntensity.w * specular * window * window
+                     * F * D * 0.25 / max(NoV * NoLs, 0.05) * 3.14159265 * sinSigmaSqr * NoLs;
+          if (all(lit <= 1e-5)) continue;
+
+          float3 sideX = normalize(cross(Ls, abs(Ls.z) < 0.9 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0))) * radius;
+          reflection += lit * lightReaches(var.posEye, var.posEye + toEye * (Ls * sqrt(distSq)), toEye * sideX, toEye * cross(Ls, sideX),
+                                           noise, px, u_proj, u_position_texture, u_normal_texture);
         }
 
         float3 Ns = mix(N, float3(N.x, N.z, -N.y), u_zUp);
@@ -362,7 +423,8 @@ extension Akari.RenderGraph
         float depth = max(-var.posEye.z * u_transparency.x, 1e-3);
         float w = alpha * clamp(0.03 / (1e-5 + pow(depth / 200.0, 4.0)), 1e-2, 3e3);
 
-        // the far side is only seen bent through the near side, so it adds just the light it absorbs and no surface of its own
+        // The far side is only seen bent through the near side, so it adds just the light it absorbs and no surface of
+        // its own.
         float3 transmit = (1.0 - alpha) * (back ? 1.0 : 1.0 - F) * mix(float3(1.0), albedo, saturate(1.0 - alpha));
         float3 refracted = refract(-Ve, Ne, 1.0 / u_transparency.y);
         float2 offset = (refracted.xy + Ve.xy) * (1.0 - alpha) * 2.0 * u_transparency.w / depthDivide(-var.posEye.z, u_proj, 1e-4);
@@ -373,7 +435,7 @@ extension Akari.RenderGraph
       """#
     }
 
-    /// only what lies behind the nearest glass and is not that glass itself
+    /// Only what lies behind the nearest glass and is not that glass itself.
     private static let behindTest = "float4 nearestGlass = u_glassFront_texture.read(px); if (nearestGlass.w < 0.5 || abs(nearestGlass.w - (var.primId + 1.0)) < 0.5 || var.posEye.z > nearestGlass.z - 1e-4 * abs(var.posEye.z)) discard_fragment();"
 
     private static let allOutputs = #"""

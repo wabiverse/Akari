@@ -38,17 +38,17 @@
  *  . x x x . o o o . x x x . : : : .    o  x  o    . : : : .
  * ----------------------------------------------------------------- */
 
-
 import AkariCore
 import LabGL
-import simd
 
 extension Akari.LabFXEngine
 {
-  /// caustics under the water plane, a grid of sun rays over the visible sea floor refracted by the waves and drawn as the triangles between where they land
+  /// Caustics from the water plane. A grid of sun rays over the visible surfaces is bent by the waves and drawn as the
+  /// triangles between where the rays land. Surfaces under the water get the rays it refracts, and surfaces above it get
+  /// the ones it reflects.
   final class WaterCaustics
   {
-    /// the most rays per side of the grid, laid over the screen
+    /// The most rays per side of the grid, which is laid over the screen.
     static let maxGrid = 512
 
     fileprivate enum Kernel: Akari.ComputeKernelName
@@ -56,13 +56,24 @@ extension Akari.LabFXEngine
       case trace
 
       static let label = "water"
-      var glsl: String { "" }
-      var msl: String { WaterCaustics.traceMSL }
-      var threadgroup: SIMD3<Int> { SIMD3(64, 1, 1) }
+      var glsl: String
+      {
+        ""
+      }
+
+      var msl: String
+      {
+        WaterCaustics.traceMSL
+      }
+
+      var threadgroup: SIMD3<Int>
+      {
+        SIMD3(64, 1, 1)
+      }
     }
 
-    /// draws each grid cell's two triangles between the points where its corners landed on the gbuffer. Rays that gather together
-    /// shrink the triangles and make them brighter.
+    /// Draws each grid cell's two triangles between the points where its corners landed on the gbuffer. Rays that
+    /// gather together shrink the triangles and make them brighter.
     static let meshMSL = #"""
       #include <metal_stdlib>
       using namespace metal;
@@ -96,8 +107,8 @@ extension Akari.LabFXEngine
         float4 acrossY;
       };
 
-      // the cell's corners b, c and d relative to a in the plane of the surface through a, along with each triangle's sweeps and
-      // light.
+      // The cell's corners b, c and d relative to a, in the plane of the surface through a, along with each triangle's
+      // sweeps and light.
       struct VertOut
       {
         float4 position [[position]];
@@ -113,6 +124,8 @@ extension Akari.LabFXEngine
         float3 irradiance1 [[flat]];
         float2 q;
         float slack [[flat]];
+        // How far a point in eye space lies on the cell's own side of the water, or 0 everywhere away from water.
+        float4 side [[flat]];
       };
 
       struct GBufferImage
@@ -125,16 +138,18 @@ extension Akari.LabFXEngine
 
       static float cross2(float2 a, float2 b) { return a.x * b.y - a.y * b.x; }
 
-      // corners that lie on surfaces facing different ways, or that are spread far apart, straddle a gap instead of lying on one
-      // surface.
+      // Corners that lie on surfaces facing different ways, or that are spread far apart, straddle a gap instead of
+      // lying on one surface.
       static bool onOneSurface(Bundle a, Bundle b, Bundle c, float reach)
       {
         if (min(a.hit.w, min(b.hit.w, c.hit.w)) < 0.5) return false;
+        // Rays that went through the water and rays that came off it never share a cell.
+        if (a.hit.w != b.hit.w || a.hit.w != c.hit.w) return false;
         if (min(dot(a.normal.xyz, b.normal.xyz), min(dot(a.normal.xyz, c.normal.xyz), dot(b.normal.xyz, c.normal.xyz))) < 0.8) return false;
         return max(distance(a.hit.xyz, b.hit.xyz), max(distance(a.hit.xyz, c.hit.xyz), distance(b.hit.xyz, c.hit.xyz))) <= reach;
       }
 
-      // the corners only sweep when every one of them was traced, so the triangle moves as one piece.
+      // The corners only sweep when every one of them was traced, so the triangle moves as one piece.
       static float3 sweepOf(float4 a, float4 b, float4 c, float3x3 rotate)
       {
         return min(a.w, min(b.w, c.w)) > 0.5 ? rotate * (a.xyz + b.xyz + c.xyz) / 3.0 : float3(0.0);
@@ -156,13 +171,13 @@ extension Akari.LabFXEngine
         Bundle b = bundles[base + 1];
         Bundle c = bundles[base + grid + 1];
         Bundle d = bundles[base + grid];
-        // water cells are spaced as far apart as the grid lands them, so a gap is a few of their own widths.
+        // Water cells are spaced as far apart as the grid lands them, so a gap is a few of their own widths.
         float reach = u.strength.w < 0.0 ? u.params.z * max(max(a.power.w, b.power.w), max(c.power.w, d.power.w)) : u.params.z;
         bool first = onOneSurface(a, b, c, reach);
         bool second = onOneSurface(a, c, d, reach);
         if (!first && !second) return out;
 
-        // everything is in eye space, in the plane of the surface the corners landed on.
+        // Everything is in eye space, in the plane of the surface the corners landed on.
         float3x3 rotate = float3x3(u.view[0].xyz, u.view[1].xyz, u.view[2].xyz);
         float3 A = (u.view * float4(a.hit.xyz, 1.0)).xyz;
         float3 B = (u.view * float4(b.hit.xyz, 1.0)).xyz;
@@ -183,7 +198,8 @@ extension Akari.LabFXEngine
         float4 sweep0 = float4(dot(sx0, px), dot(sx0, py), dot(sy0, px), dot(sy0, py));
         float4 sweep1 = float4(dot(sx1, px), dot(sx1, py), dot(sy1, px), dot(sy1, py));
 
-        // one quad that covers both triangles at every point of their sweep. It is a pixel wider so that no edge gets cut off.
+        // One quad that covers both triangles at every point of their sweep. It is a pixel wider so that no edge gets
+        // cut off.
         float pixel = pixelSizeAt(abs(A.z), u.proj, u.params.y);
         float2 spread = 0.5 * max(abs(sweep0.xy) + abs(sweep0.zw), abs(sweep1.xy) + abs(sweep1.zw)) + pixel;
         float2 lo = float2(0.0), hi = float2(0.0);
@@ -193,7 +209,8 @@ extension Akari.LabFXEngine
         float4 clip = u.proj * float4(A + px * corner.x + py * corner.y, 1.0);
         if (clip.w <= 1e-4) return out;
 
-        // spreads half of a cell's light over each triangle's area, with a small floor for triangles that have collapsed.
+        // Spreads half of a cell's light over each triangle's area, with a small floor for triangles that have
+        // collapsed.
         float minimum = 0.02 * pixel * pixel;
         out.position = clip;
         out.a = A;
@@ -207,11 +224,16 @@ extension Akari.LabFXEngine
         out.irradiance0 = first ? (a.power.rgb + b.power.rgb + c.power.rgb) / 6.0 / max(0.5 * abs(cross2(b2, c2)), minimum) : float3(0.0);
         out.q = corner;
         out.slack = 2.0 * pixel;
+        out.side = float4(0.0);
+        if (u.strength.w < 0.0) {
+          float3 up = u.view[u.strength.x > 0.5 ? 2 : 1].xyz;
+          out.side = float4(up, -dot(up, u.view[3].xyz) - u.water.x) * (a.hit.w > 1.5 ? 1.0 : -1.0);
+        }
         out.irradiance1 = second ? (a.power.rgb + c.power.rgb + d.power.rgb) / 6.0 / max(0.5 * abs(cross2(c2, d2)), minimum) : float3(0.0);
         return out;
       }
 
-      // narrows a segment's span to the part on the kept side of one line.
+      // Narrows a segment's span to the part on the kept side of one line.
       static void keep(thread float& t0, thread float& t1, float a, float b)
       {
         if (abs(b) < 1e-12) { if (a < 0.0) t1 = -1e30; }
@@ -219,8 +241,8 @@ extension Akari.LabFXEngine
         else t1 = min(t1, -a / b);
       }
 
-      // the share of the light's square that lies inside all three lines. It is summed along the square's boundary, so nothing that
-      // leaves the square is counted.
+      // The share of the light's square that lies inside all three lines. It is summed along the square's boundary, so
+      // nothing that leaves the square is counted.
       static float squareInside(float3 l, float2 g0, float2 g1, float2 g2)
       {
         float2 g[3] = { g0, g1, g2 };
@@ -247,7 +269,7 @@ extension Akari.LabFXEngine
         return saturate(0.5 * area);
       }
 
-      // the share of the light whose sweeping triangle covers p, as the light's width and height move it.
+      // The share of the light whose sweeping triangle covers p, as the light's width and height move it.
       static float coverage(float2 p, float2 e1, float2 e2, float4 sweep)
       {
         float det = cross2(e1, e2);
@@ -257,7 +279,7 @@ extension Akari.LabFXEngine
         float2 alongX = -(inverse * sweep.xy);
         float2 alongY = -(inverse * sweep.zw);
 
-        // only pixels on the soft border of a caustic need the exact share.
+        // Only pixels on the soft border of a caustic need the exact share.
         float3 edge = float3(at.x, at.y, 1.0 - at.x - at.y);
         float2 gx = float2(alongX.x, alongY.x);
         float2 gy = float2(alongX.y, alongY.y);
@@ -269,7 +291,7 @@ extension Akari.LabFXEngine
         return squareInside(edge, gx, gy, gz);
       }
 
-      // whether the swept triangle can reach p at all, widened a little on the surface.
+      // Whether the swept triangle can reach p at all, widened a little on the surface.
       static bool reaches(float2 p, float2 e1, float2 e2, float4 sweep, float slack)
       {
         float det = cross2(e1, e2);
@@ -284,7 +306,7 @@ extension Akari.LabFXEngine
         float2 gz = -float2(alongX.x + alongX.y, alongY.x + alongY.y);
         float3 reach = 0.5 * float3(abs(gx.x) + abs(gx.y), abs(gy.x) + abs(gy.y), abs(gz.x) + abs(gz.y));
 
-        // how far the slack moves each barycentric coordinate.
+        // How far the slack moves each barycentric coordinate.
         float2 r0 = float2(inverse[0][0], inverse[1][0]);
         float2 r1 = float2(inverse[0][1], inverse[1][1]);
         float3 widen = slack * float3(length(r0), length(r1), length(r0 + r1));
@@ -296,8 +318,8 @@ extension Akari.LabFXEngine
                                 constant GBufferImage& positions [[buffer(5)]],
                                 constant GBufferImage& normals [[buffer(6)]])
       {
-        // the caustic texture has its own size and the gbuffer has the render's size. The quad's plane rules out most pixels before
-        // any gbuffer read.
+        // The caustic texture has its own size and the gbuffer has the render's size. The quad's plane rules out most
+        // pixels before any gbuffer read.
         bool may0 = any(in.irradiance0 > 0.0) && reaches(in.q, in.b, in.c, in.sweep0, in.slack);
         bool may1 = any(in.irradiance1 > 0.0) && reaches(in.q, in.c, in.d, in.sweep1, in.slack);
         if (!may0 && !may1) discard_fragment();
@@ -310,10 +332,13 @@ extension Akari.LabFXEngine
         float3 x = positions.image.read(pixel).xyz;
         float3 offset = x - in.a;
 
-        // only draws on the surface the cell lies on, not on whatever stands in front of or behind it. The surface may be off by a
-        // centimeter plus a little more with distance, and the water's meters per unit turns that centimeter into stage units.
+        // Only draws on the surface the cell lies on, not on whatever stands in front of or behind it. The surface may
+        // be off by a centimeter plus a little more with distance, and the water's meters per unit turns that
+        // centimeter into stage units.
         float centimeter = 0.01 / max(u.water.y, 1e-6);
         if (abs(dot(offset, cross(in.planeX, in.planeY))) > centimeter + 0.02 * abs(x.z)) discard_fragment();
+
+        if (dot(in.side.xyz, x) + in.side.w < 0.0) discard_fragment();
 
         float2 p = float2(dot(offset, in.planeX), dot(offset, in.planeY));
         float cover0 = may0 ? coverage(p, in.b, in.c, in.sweep0) : 0.0;
@@ -321,7 +346,8 @@ extension Akari.LabFXEngine
         float3 irradiance = in.irradiance0 * cover0 + in.irradiance1 * cover1;
         if (all(irradiance <= 0.0)) discard_fragment();
 
-        // water keeps how much of the pixel its cells covered and at what depth, so the shading knows where it has caustics.
+        // Water keeps how much of the pixel its cells covered and at what depth, so the shading knows where it has
+        // caustics.
         if (u.strength.w < 0.0) {
           float cover = cover0 + cover1;
           return float4(irradiance.r, cover, cover * log2(max(-x.z, 1e-4)), 0.0);
@@ -330,13 +356,13 @@ extension Akari.LabFXEngine
         float3 toLight = u.light.w > 0.5 ? (u.view * float4(u.light.xyz, 1.0)).xyz - x : (u.view * float4(u.light.xyz, 0.0)).xyz;
         float3 light;
         if (u.strength.w > 0.0) {
-          // a local light's caustics add up with every other light's as irradiance, faded the same way the lighting pass fades its
-          // light.
+          // A local light's caustics add up with every other light's as irradiance, faded the same way the lighting
+          // pass fades its light.
           float reach = length_squared(toLight) / u.strength.w;
           float window = saturate(1.0 - reach * reach);
           light = irradiance * u.strength.rgb * window * window;
         } else {
-          // the sun's caustics are stored as a fraction of the light it would bring without the glass.
+          // The sun's caustics are stored as a fraction of the light it would bring without the glass.
           light = irradiance / max(dot(normalize(n.xyz), normalize(toLight)), 0.05);
         }
         return float4(min(light, float3(60000.0)), 0.0);
@@ -350,21 +376,25 @@ extension Akari.LabFXEngine
     private var failed = false
     private var frame: UInt32 = 0
 
-    /// the frame's sun, camera, water and gbuffer, set before the graph runs
+    /// The frame's sun, camera, water and gbuffer, set before the graph runs.
     var sun = SIMD4<Float>.zero
-    var view = Akari.Matrix4(matrix_identity_float4x4)
-    var projection = Akari.Matrix4(matrix_identity_float4x4)
+    var view = Akari.Matrix4.identity
+    var projection = Akari.Matrix4.identity
     var water = GlassCaustics.Water()
     var gbuffer: (position: GLuint, normal: GLuint) = (0, 0)
     var size = SIMD2<Float>(1, 1)
     var grid = 384
     var final = false
+    /// The sun's shadow pages, which say what stands between the sun and the water.
+    var pages = GlassCaustics.Pages()
 
     func precompileShaders()
     {
       guard kernels.isEmpty, !failed else { return }
       kernels = .precompile()
-      meshShader = Akari.ShaderSource.shader("akari-water-mesh", msl: WaterCaustics.meshMSL, owner: self)
+      meshShader = Akari.ShaderSource.shader("akari-water-mesh",
+                                             msl: WaterCaustics.meshMSL,
+                                             owner: self)
       { owner, fresh in
         defer { owner.meshShader = fresh }
         return owner.meshShader
@@ -389,23 +419,41 @@ extension Akari.LabFXEngine
       return true
     }
 
-    /// traces the grid's rays through the waves onto the gbuffer
+    /// Traces the grid's rays through the waves onto the gbuffer.
     func trace()
     {
       guard prepare(), gbuffer.position != 0, gbuffer.normal != 0, ensureBuffers() else { return }
       frame &+= 1
       let kernel = kernels[.trace]
 
-      // labgl lays uniforms out in the order they're first set, the order of `U`
+      // Labgl lays uniforms out in the order they're first set, which is the order of `U`.
       kernel.set(.invView, view.inverse())
       kernel.set(.view, view)
-      kernel.set(.params, SIMD4<Float>(Float(grid), water.plane.z, final ? Float(frame % 4096) : 0, final ? 1 : 0))
+      kernel.set(.params, SIMD4<Float>(Float(grid),
+                                       water.plane.z,
+                                       final ? Float(frame % 4096) : 0,
+                                       final ? 1 : 0))
       kernel.set(.sun, sun)
       kernel.set(.glassWater, water.plane)
       kernel.set(.glassWaterBounds, water.bounds)
       kernel.set(.glassWaterWaves, water.waves)
       kernel.set(.waterOcean, water.ocean)
       kernel.set(.glassWaterTurn, water.turn)
+      kernel.set(.proj, projection)
+      kernel.set(.sunMatrix, pages.sun.view)
+      kernel.set(.eyeToLightRotation, pages.sun.eyeToLightRotation)
+      kernel.set(.directionalRefOffset, SIMD4<Float>(pages.sun.refOffset.x,
+                                                     pages.sun.refOffset.y,
+                                                     pages.sun.refOffset.z,
+                                                     pages.sun.lodBias))
+      kernel.set(.lodRange, SIMD4<Float>(Float(pages.sun.lodMin),
+                                         Float(pages.sun.lodMax),
+                                         pages.sun.isClipmap ? 1 : 0,
+                                         Float(pages.sunLevels)))
+      kernel.set(.pages, SIMD4<Float>(pages.ready ? 1 : 0,
+                                      0,
+                                      0,
+                                      0))
       kernel.bind(bundles)
       kernel.sample(gbuffer.position, at: 0)
       kernel.sample(gbuffer.normal, at: 1)
@@ -413,25 +461,46 @@ extension Akari.LabFXEngine
       {
         kernel.sample(tile, at: 2 + index)
       }
+      kernel.sample(pages.data, at: 5)
+      kernel.sample(pages.table, at: 6)
+      kernel.image(pages.atlas,
+                   at: 7,
+                   format: GLenum(GL_R32UI))
       kernel.dispatch((grid * grid + 63) / 64)
     }
 
-    /// draws the traced grid as triangles into the water caustic texture
+    /// Draws the traced grid as triangles into the water caustic texture.
     func splat()
     {
       guard meshShader != 0, bundles != 0, cells != 0 else { return }
       gl.useShader(meshShader)
       gl.setShaderUniform(meshShader, .view, view)
       gl.setShaderUniform(meshShader, .proj, projection)
-      gl.setShaderUniform(meshShader, .glassLight, SIMD4<Float>(sun.x, sun.y, sun.z, 0))
+      gl.setShaderUniform(meshShader, .glassLight, SIMD4<Float>(sun.x,
+                                                                sun.y,
+                                                                sun.z,
+                                                                0))
 
-      // a triangle wider than a few grid cells spans a gap between surfaces, negative strength marks the water
-      gl.setShaderUniform(meshShader, .params, SIMD4<Float>(size.x, size.y, 6, Float(grid)))
-      gl.setShaderUniform(meshShader, .strength, SIMD4<Float>(1, 1, 1, -1))
+      // A triangle wider than a few grid cells spans a gap between surfaces. A negative strength marks the water,
+      // and the first number is then whether the stage is z up.
+      gl.setShaderUniform(meshShader, .params, SIMD4<Float>(size.x,
+                                                            size.y,
+                                                            6,
+                                                            Float(grid)))
+      gl.setShaderUniform(meshShader, .strength, SIMD4<Float>(water.waves.y,
+                                                              1,
+                                                              1,
+                                                              -1))
       gl.setShaderUniform(meshShader, .glassWater, water.plane)
-      gl.setShaderVertexBuffer(meshShader, index: 5, buffer: bundles)
-      gl.setShaderImageArgument(meshShader, bufferIndex: 5, texture: gbuffer.position)
-      gl.setShaderImageArgument(meshShader, bufferIndex: 6, texture: gbuffer.normal)
+      gl.setShaderVertexBuffer(meshShader,
+                               index: 5,
+                               buffer: bundles)
+      gl.setShaderImageArgument(meshShader,
+                                bufferIndex: 5,
+                                texture: gbuffer.position)
+      gl.setShaderImageArgument(meshShader,
+                                bufferIndex: 6,
+                                texture: gbuffer.normal)
 
       let stride = GLsizei(Akari.Geom.Batch.vertexStride)
       let floatBytes = MemoryLayout<Float>.stride
@@ -440,11 +509,24 @@ extension Akari.LabFXEngine
       gl.enableClientState(GL_COLOR_ARRAY)
       gl.enableClientState(GL_TEXTURE_COORD_ARRAY)
       gl.enableClientState(GL_NORMAL_ARRAY)
-      gl.vertexPointer(size: 4, type: GL_FLOAT, stride: stride, pointer: .init(bitPattern: 0))
-      gl.colorPointer(size: 4, type: GL_FLOAT, stride: stride, pointer: .init(bitPattern: 4 * floatBytes))
-      gl.texCoordPointer(size: 2, type: GL_FLOAT, stride: stride, pointer: .init(bitPattern: 8 * floatBytes))
-      gl.normalPointer(type: GL_FLOAT, stride: stride, pointer: .init(bitPattern: 10 * floatBytes))
-      gl.drawArrays(mode: GL_TRIANGLES, first: 0, count: GLsizei(grid * grid * GlassCaustics.cellVertices))
+      gl.vertexPointer(size: 4,
+                       type: GL_FLOAT,
+                       stride: stride,
+                       pointer: .init(bitPattern: 0))
+      gl.colorPointer(size: 4,
+                      type: GL_FLOAT,
+                      stride: stride,
+                      pointer: .init(bitPattern: 4 * floatBytes))
+      gl.texCoordPointer(size: 2,
+                         type: GL_FLOAT,
+                         stride: stride,
+                         pointer: .init(bitPattern: 8 * floatBytes))
+      gl.normalPointer(type: GL_FLOAT,
+                       stride: stride,
+                       pointer: .init(bitPattern: 10 * floatBytes))
+      gl.drawArrays(mode: GL_TRIANGLES,
+                    first: 0,
+                    count: GLsizei(grid * grid * GlassCaustics.cellVertices))
       gl.disableClientState(GL_NORMAL_ARRAY)
       gl.disableClientState(GL_TEXTURE_COORD_ARRAY)
       gl.disableClientState(GL_COLOR_ARRAY)
@@ -487,12 +569,19 @@ extension Akari.LabFXEngine
       kernels.release()
       if meshShader != 0 { gl.deleteShader(meshShader) }
       meshShader = 0
-      for buffer in [bundles, cells] where buffer != 0 { gl.deleteBuffer(buffer) }
+      for buffer in [
+        bundles,
+        cells,
+      ] where buffer != 0
+      {
+        gl.deleteBuffer(buffer)
+      }
       bundles = 0
       cells = 0
     }
 
-    /// one thread per grid corner, the sea floor under a screen point traced up to the surface along calm water and back down through the waves
+    /// Runs one thread per grid corner. What a screen point shows is traced back to the surface as calm water would have
+    /// lit it, and then out again through the waves, or off them for a point above the water.
     fileprivate static let traceMSL = #"""
       #include <metal_stdlib>
       using namespace metal;
@@ -510,7 +599,26 @@ extension Akari.LabFXEngine
         float4 waterWaves;
         float4 waterOcean;
         float4 waterTurn;
+        float4x4 proj;
+        float4x4 sunView;
+        float4x4 sunRotation;
+        float4 sunOffset;
+        float4 sunLevels;
+        float4 pages;
       };
+
+      struct Pages
+      {
+        texture2d_array<uint, access::read> atlas;
+        texture2d<float> data;
+        texture2d<float> table;
+
+        // The water is traced on every frame, so it never needs to know which pages it looked at.
+        void look(int, int) const {}
+        void lookAt(int, float2) const {}
+      };
+
+      \#(GlassCaustics.sunPageMSL)
 
       struct Bundle
       {
@@ -521,13 +629,14 @@ extension Akari.LabFXEngine
         float4 acrossY;
       };
 
-      // water space has the up axis in z, swapping y and z both ways for a y up stage
+      // Water space has the up axis in z, so y and z are swapped both ways for a y up stage.
       static float3 swapUp(float3 p, bool zUp)
       {
         return zUp ? p : p.xzy;
       }
 
-      // the sea floor under a grid corner in water space, with its normal there in water space and in eye space
+      // Returns the surface under a grid corner in water space, with its normal there in water space and in eye space.
+      // It has to lie where the water can light it, either under the water or facing the sun's reflection above it.
       static bool floorAt(constant U& u, texture2d<float> positions, texture2d<float> normals, int2 corner, float2 shift,
                           thread float3& bed, thread float3& n, thread float3& eyeNormal)
       {
@@ -540,8 +649,8 @@ extension Akari.LabFXEngine
         float4 n4 = normals.read(pixel);
         if (n4.a < 0.5) return false;
 
-        // the floor right under the corner, blended from the four texels around it when they lie on one surface
-        // a corner snapped to its texel spaces the cells unevenly, which shows as a checker of brighter and dimmer cells
+        // The floor right under the corner is blended from the four texels around it when they lie on one surface. A
+        // corner snapped to its texel spaces the cells unevenly, which shows as a checker of brighter and dimmer cells.
         float3 eye = positions.read(pixel).xyz;
         float2 f = at - 0.5;
         uint2 i0 = uint2(clamp(floor(f), float2(0.0), screen - 2.0));
@@ -557,29 +666,78 @@ extension Akari.LabFXEngine
 
         bool zUp = u.waterWaves.y > 0.5;
         bed = swapUp((u.invView * float4(eye, 1.0)).xyz, zUp);
-        float2 along = float2(dot(bed.xy, u.waterTurn.xy), bed.y * u.waterTurn.x - bed.x * u.waterTurn.y);
-        if (bed.z >= u.water.x || any(along < u.waterBounds.xy) || any(along > u.waterBounds.zw)) return false;
-
-        // past the depth the shading fades the caustics out, their rays land far apart and would only overdraw
-        if ((u.water.x - bed.z) * u.water.y > 8.0) return false;
-
         eyeNormal = normalize(n4.xyz);
         n = normalize(swapUp((u.invView * float4(eyeNormal, 0.0)).xyz, zUp));
+
+        // Past the depth where the shading fades the caustics out, their rays land far apart and would only overdraw.
+        if (abs(u.water.x - bed.z) * u.water.y > 8.0) return false;
+
+        float2 over = bed.xy;
+        if (bed.z >= u.water.x) {
+          float3 up = swapUp(-normalize(u.sun.xyz), zUp) * float3(1.0, 1.0, -1.0);
+          if (up.z < 1e-3 || dot(up, n) > -1e-3) return false;
+          over -= up.xy * ((bed.z - u.water.x) / up.z);
+        }
+
+        float2 along = float2(dot(over, u.waterTurn.xy), over.y * u.waterTurn.x - over.x * u.waterTurn.y);
+        return all(along >= u.waterBounds.xy) && all(along <= u.waterBounds.zw);
+      }
+
+      // Finds where light coming down along incident at s lands on the plane through bed, once the surface has let it
+      // through or reflected it.
+      static bool landOn(constant U& u, float2 s, float2 g, float3 incident, float3 bed, float3 n, bool above, thread float3& hit)
+      {
+        float3 facet = normalize(float3(-g, 1.0));
+        float3 r = above ? reflect(incident, facet) : refract(incident, facet, 1.0 / u.params.y);
+        float3 top = float3(s, u.water.x);
+        float facing = dot(r, n);
+        hit = bed;
+        if ((above ? -r.z : r.z) > -1e-3 || facing > -1e-3) return false;
+
+        hit = top + r * (dot(bed - top, n) / facing);
         return true;
       }
 
-      // where light coming down along incident through the surface at s lands on the floor's plane through bed
-      static float3 landOn(constant U& u, float2 s, float2 g, float3 incident, float3 bed, float3 n)
+      // Returns whether the sun reaches the surface at top, and its reflection then reaches hit. The sun's shadow pages
+      // answer the first, and what the camera sees between the two answers the second.
+      static bool bounces(constant U& u, Pages pages, texture2d<float> positions, texture2d<float> normals, float3 top, float3 hit, bool zUp)
       {
-        float3 r = refract(incident, normalize(float3(-g, 1.0)), 1.0 / u.params.y);
-        float3 top = float3(s, u.water.x);
-        float facing = dot(r, n);
-        if (r.z > -1e-3 || facing > -1e-3) return bed;
+        if (u.pages.x > 0.5) {
+          float3 from = swapUp(top, zUp), surface, drawn;
+          float texel;
+          int found = sunPageSurface(u, pages, from, surface, texel, drawn);
+          if (found < 0) return false;
+          if (found == 1 && dot(surface - from, normalize(u.sun.xyz)) > 0.03 / u.water.y + 4.0 * texel) return false;
+        }
 
-        return top + r * (dot(bed - top, n) / facing);
+        float2 screen = float2(positions.get_width(), positions.get_height());
+        float3 a = (u.view * float4(swapUp(top, zUp), 1.0)).xyz;
+        float3 b = (u.view * float4(swapUp(hit, zUp), 1.0)).xyz;
+        const int steps = 24;
+        for (int i = 1; i < steps; ++i) {
+          float3 p = mix(a, b, float(i) / float(steps));
+          float4 clip = u.proj * float4(p, 1.0);
+          if (clip.w <= 1e-4 || any(abs(clip.xy) >= clip.w)) continue;
+
+          uint2 pixel = uint2((clip.xy / clip.w * 0.5 + 0.5) * screen);
+          if (normals.read(pixel).a < 0.5) continue;
+
+          // Something thinner than half a meter is taken to hold the ray up, and anything deeper lets it pass behind.
+          float behind = positions.read(pixel).z - p.z;
+          if (behind > 0.03 / u.water.y + 0.01 * abs(p.z) && behind < 0.5 / u.water.y) return false;
+        }
+        return true;
       }
 
-      // the shorter of the two steps to a corner's neighbors along one grid axis, the other side when one is missing
+      // Returns the share of light the surface reflects at this cosine, by Schlick's approximation.
+      static float mirrored(float cosine, float ior)
+      {
+        float f0 = pow((ior - 1.0) / (ior + 1.0), 2.0);
+        return f0 + (1.0 - f0) * pow(1.0 - saturate(cosine), 5.0);
+      }
+
+      // Returns the shorter of the two steps to a corner's neighbors along one grid axis, using the other side when one
+      // is missing.
       static bool neighborStep(constant U& u, texture2d<float> positions, texture2d<float> normals, int2 corner, int2 axis, float2 shift,
                        float3 bed, thread float3& d)
       {
@@ -601,6 +759,9 @@ extension Akari.LabFXEngine
                                texture2d<float> ocean0 [[texture(2)]],
                                texture2d<float> ocean1 [[texture(3)]],
                                texture2d<float> ocean2 [[texture(4)]],
+                               texture2d<float> pageData [[texture(5)]],
+                               texture2d<float> pageTable [[texture(6)]],
+                               texture2d_array<uint, access::read> pageAtlas [[texture(7)]],
                                uint id [[thread_position_in_grid]])
       {
         int grid = int(u.params.x);
@@ -613,7 +774,7 @@ extension Akari.LabFXEngine
         bundle.acrossX = float4(0.0);
         bundle.acrossY = float4(0.0);
 
-        // a final render shifts the grid a fresh fraction of a cell every sample, the viewport keeps it still
+        // A final render shifts the grid by a fresh fraction of a cell every sample, while the viewport keeps it still.
         float2 shift = u.params.w > 0.5 ? fract(0.5 + u.params.z * float2(0.7548776662, 0.5698402910)) : float2(0.5);
         int2 corner = int2(int(id) % grid, int(id) / grid);
         bool zUp = u.waterWaves.y > 0.5;
@@ -627,30 +788,58 @@ extension Akari.LabFXEngine
           return;
         }
 
-        // the surface point calm water would have sent here, which the waves then bend
+        // The surface point calm water would have sent here, which the waves then bend.
         float mpu = u.water.y;
-        float depth = u.water.x - bed.z;
-        float2 s = bed.xy - calm.xy * (depth / -calm.z);
+        bool above = bed.z >= u.water.x;
+        if (above) calm = incident * float3(1.0, 1.0, -1.0);
+        float2 s = bed.xy - calm.xy * ((bed.z - u.water.x) / calm.z);
 
-        // waves shorter than two cells would alias, shorter than the sun's disc at this depth only blur
+        // Light coming off the water keeps its slant, so it travels much farther than the surface is high.
+        float depth = above ? distance(bed, float3(s, u.water.x)) : u.water.x - bed.z;
+
+        // Waves shorter than two cells would alias, while waves shorter than the sun's disc at this depth only blur.
         float cell = max(length(dx), length(dy));
         float shortest = waterCausticShortest(depth * mpu, 2.0 * cell * mpu);
         WaterOcean ocean = { ocean0, ocean1, ocean2, u.waterOcean };
         float2 g = waterSlope(ocean, s * mpu, u.waterWaves.x, shortest, u.waterWaves.w);
-        float3 hit = landOn(u, s, g, incident, bed, n);
+        float3 hit;
+        bool lands = landOn(u, s, g, incident, bed, n, above, hit);
 
-        // the sun's disc sweeps each landing across the floor, which softens the caustics with depth
+        // The sun's disc sweeps each landing across the floor, which softens the caustics with depth.
         float3 helper = abs(incident.z) < 0.99 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0);
         float3 ax = normalize(cross(helper, incident));
         float3 ay = cross(incident, ax);
         float spread = tan(u.sun.w) * 0.886;
-        float3 sweepX = landOn(u, s, g, normalize(incident + ax * spread), bed, n) - landOn(u, s, g, normalize(incident - ax * spread), bed, n);
-        float3 sweepY = landOn(u, s, g, normalize(incident + ay * spread), bed, n) - landOn(u, s, g, normalize(incident - ay * spread), bed, n);
+        float3 x0, x1, y0, y1;
+        bool sweeps = landOn(u, s, g, normalize(incident - ax * spread), bed, n, above, x0)
+                    & landOn(u, s, g, normalize(incident + ax * spread), bed, n, above, x1)
+                    & landOn(u, s, g, normalize(incident - ay * spread), bed, n, above, y0)
+                    & landOn(u, s, g, normalize(incident + ay * spread), bed, n, above, y1);
+        float3 sweepX = x1 - x0;
+        float3 sweepY = y1 - y0;
+        if (above) {
+          if (!lands || !sweeps) {
+            bundles[id] = bundle;
+            return;
+          }
+        }
 
-        // each corner carries its cell's floor area, so a triangle's light over its landed area is the calm area over the bent one
+        // Each corner carries its cell's floor area, so a triangle's light over its landed area is the calm area over
+        // the bent one.
         float area = length(cross(dx, dy));
-        bundle.hit = float4(swapUp(hit, zUp), 1.0);
-        bundle.power = float4(area, area, area, cell);
+        float power = area;
+        if (above) {
+          // The shading brings what calm water reflects, so a wave only adds how much more or less it does.
+          power *= mirrored(-dot(incident, normalize(float3(-g, 1.0))), u.params.y) / mirrored(-incident.z, u.params.y);
+          Pages pages = { pageAtlas, pageData, pageTable };
+          if (!bounces(u, pages, positions, normals, float3(s, u.water.x), hit, zUp)) power = 0.0;
+
+          // Waves throw reflected light much farther apart than refracted light.
+          cell *= 4.0;
+        }
+
+        bundle.hit = float4(swapUp(hit, zUp), above ? 2.0 : 1.0);
+        bundle.power = float4(power, power, power, cell);
         bundle.normal = float4(eyeNormal, 0.0);
         bundle.acrossX = float4(swapUp(sweepX, zUp), 1.0);
         bundle.acrossY = float4(swapUp(sweepY, zUp), 1.0);
@@ -659,39 +848,57 @@ extension Akari.LabFXEngine
       """#
   }
 
-  /// traces the water's caustics, once the gbuffer holds the sea floor
+  /// Traces the water's caustics once the gbuffer holds the sea floor.
   fileprivate func traceWater()
   {
     waterCaustics.trace()
   }
 
-  /// splats them into the water caustic texture
+  /// Splats them into the water caustic texture.
   fileprivate func splatWater()
   {
     waterCaustics.splat()
   }
 
-  /// hands the water caustics this frame's sun, camera and gbuffer, and turns their passes on while there is water and a sun
-  func applyWaterCaustics(sun: SIMD3<Float>, sunAngle: Float, view: Akari.Matrix4, projection: Akari.Matrix4, rendered: Bool)
+  /// Hands the water caustics this frame's sun, camera and gbuffer, and turns their passes on while there is water and
+  /// a sun.
+  func applyWaterCaustics(sun: SIMD3<Float>,
+                          sunAngle: Float,
+                          view: Akari.Matrix4,
+                          projection: Akari.Matrix4,
+                          rendered: Bool)
   {
     let active = water != nil && rendered
     runtime.setPassActive(.waterCausticTrace, active: active)
     runtime.setPassActive(.waterCaustics, active: active)
 
-    // open water past a pool's size takes its waves from the sea's spectrum, brought to the water's clock every frame
+    // Open water past a pool's size takes its waves from the sea's spectrum, brought to the water's clock every frame.
     let fetch = (water?.fetch ?? 0) * stageMetersPerUnit
-    if water != nil { ocean.update(time: Float(transparency.waterTime.truncatingRemainder(dividingBy: Double(Ocean.period))), fetch: fetch) }
-    let open = water != nil && fetch >= 60 && ocean.isActive
-    oceanState = SIMD4(open ? 1 : 0, 1, ocean.variance, 0)
+    if water != nil
+    {
+      ocean.update(time: Float(transparency.waterTime.truncatingRemainder(dividingBy: Double(Ocean.period))),
+                   fetch: fetch)
+    }
+    let open = water != nil
+      && fetch >= 60
+      && ocean.isActive
+    oceanState = SIMD4(open ? 1 : 0,
+                       1,
+                       ocean.variance,
+                       0)
     setVector(.waterOcean, oceanState)
     for (index, name) in [Uniform.ocean0, .ocean1, .ocean2].enumerated() where index < ocean.tiles.count
     {
       setSampler(name, ocean.tiles[index])
     }
 
-    // the shading reads the splatted caustics where they landed while y is set
+    // The shading reads the splatted caustics where they landed while y is set.
     let waves = glassWater.waves
-    setVector(.waterWaves, SIMD4(waves.x, active ? 1 : 0, waves.z, waves.w))
+    setVector(.waterWaves, SIMD4(waves.x,
+                                 active ? 1 : 0,
+                                 waves.z,
+                                 waves.w))
+    shadowAtlas.mirror = active ? (level: glassWater.plane.x, sun: sun, zUp: stageIsZUp) : nil
     guard active else { return }
 
     waterCaustics.sun = SIMD4(sun, sunAngle)
@@ -701,23 +908,32 @@ extension Akari.LabFXEngine
     waterCaustics.gbuffer = (texture(Akari.RenderGraph.GBuffer.position.ref), texture(Akari.RenderGraph.GBuffer.normal.ref))
     waterCaustics.size = SIMD2(Float(sizes.render.width), Float(sizes.render.height))
     waterCaustics.final = causticLightSample != nil
+    waterCaustics.pages = causticPages
     waterCaustics.grid = waterCaustics.final ? WaterCaustics.maxGrid : 384
   }
 
   func attachWaterCaustics()
   {
     let userdata = Unmanaged.passUnretained(self).toOpaque()
-    runtime.setPassCallback(.traceWaterCaustics, callback: akariTraceWater, userdata: userdata)
-    runtime.setPassCallback(.splatWaterCaustics, callback: akariSplatWater, userdata: userdata)
+    runtime.setPassCallback(.traceWaterCaustics,
+                            callback: akariTraceWater,
+                            userdata: userdata)
+    runtime.setPassCallback(.splatWaterCaustics,
+                            callback: akariSplatWater,
+                            userdata: userdata)
   }
 }
 
-private func akariTraceWater(_ userdata: UnsafeMutableRawPointer?, _: Int32, _: Int32)
+private func akariTraceWater(_ userdata: UnsafeMutableRawPointer?,
+                             _: Int32,
+                             _: Int32)
 {
   userdata.map { Unmanaged<Akari.LabFXEngine>.fromOpaque($0).takeUnretainedValue() }?.traceWater()
 }
 
-private func akariSplatWater(_ userdata: UnsafeMutableRawPointer?, _: Int32, _: Int32)
+private func akariSplatWater(_ userdata: UnsafeMutableRawPointer?,
+                             _: Int32,
+                             _: Int32)
 {
   userdata.map { Unmanaged<Akari.LabFXEngine>.fromOpaque($0).takeUnretainedValue() }?.splatWater()
 }

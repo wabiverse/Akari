@@ -42,10 +42,12 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// drawn by the glass view passes, keeping the nearest or farthest glass so the transparent composite can trace through it
+  /// The shader drawn by the glass view passes. It keeps the nearest or farthest glass so the transparent composite can
+  /// trace through it.
   struct GlassViewShader: ShaderProgram
   {
-    /// the near and far side of the nearest glass and of the one behind it, then the nearest again for the upscaler
+    /// The near and far sides of the nearest glass and of the one behind it, followed by the nearest again for the
+    /// upscaler.
     enum Side: String
     {
       case front
@@ -147,7 +149,7 @@ extension Akari.RenderGraph
     {
       let (surface, normal) = outputs
 
-      // the opaque scene hides the near sides that lie behind it
+      // The opaque scene hides the near sides that lie behind it.
       let hidden = side.isFar || side == .upscale ? "" : """
         bool opaque = u_normal_texture.read(px).a >= 0.5;
           if (opaque && var.posEye.z < u_position_texture.read(px).z - 1e-4 * abs(var.posEye.z)) discard_fragment();
@@ -160,7 +162,7 @@ extension Akari.RenderGraph
 
         //@main
         {
-          // glass only, a glowing shell counts as light rather than glass.
+          // Only glass is kept, since a glowing shell counts as light rather than glass.
           float4 flags = styleTexel(u_primStyle, var.primId, 4);
           if (flags.y < 0.5 || flags.z > 0.5) discard_fragment();
 
@@ -173,7 +175,8 @@ extension Akari.RenderGraph
 
           \#(match)
 
-          // the normal faces the camera at the front and away from it at the back, an orthographic camera looks the same way everywhere
+          // The normal faces the camera at the front and away from it at the back. An orthographic camera looks the
+          // same way everywhere.
           float3 n = normalize(var.normalEye);
           bool facing = dot(n, towardEye(var.posEye, u_proj)) > 0.0;
           \#(side == .upscale ? "" : "float3 geometric = n; n = glassBentNormal(n, var.posEye, var.uv, u_normal_atlas, u_normal_atlas_smp, u_materialConstants); float bend = length(n - geometric);")
@@ -184,14 +187,24 @@ extension Akari.RenderGraph
         """#
     }
 
-    /// the glass's prim id plus one in w, zero means no glass, and in the normal's w one plus how far its normal map bends it
+    /// Writes the glass's prim id plus one in w, where zero means no glass. The normal's w holds how the glass looks. On a
+    /// near side its whole part is one plus the roughness in thirty seconds, and the rest is how far the normal map bends
+    /// it. A far side holds the index of refraction, with four added for a thin sheet and eight for one that never
+    /// reflects.
     private func surfaceOutput(_ surface: String,
                                _ normal: String) -> String
     {
-      "\(surface) = float4(var.posEye, var.primId + 1.0);\n  \(normal) = float4(n, 1.0 + bend);"
+      let look = side.isFar
+        ? "glass.x + 4.0 * glass.y + 8.0 * (1.0 - glass.z)"
+        : "1.0 + floor(glass.w * 31.0 + 0.5) + min(bend, 0.9)"
+      return """
+        float4 glass = glassBend(var.uv, \(Akari.LabFXEngine.transparencyIOR), u_materialConstants);
+          \(surface) = float4(var.posEye, var.primId + 1.0);
+          \(normal) = float4(n, \(look));
+        """
     }
 
-    /// how far the glass moved on screen, for the upscaler
+    /// How far the glass moved on screen, for the upscaler.
     private var upscaleOutput: String
     {
       let velocity = GBuffer.velocity.ref.output
@@ -213,7 +226,8 @@ extension Akari.RenderGraph
       }
     }
 
-    /// which glass each side keeps, so overlapping glass never pairs one object's near side with another's far side
+    /// Which glass each side keeps, so overlapping glass never pairs one object's near side with another object's far
+    /// side.
     private var match: String
     {
       switch side

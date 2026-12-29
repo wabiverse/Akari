@@ -39,34 +39,39 @@
  * ----------------------------------------------------------------- */
 
 import AkariCore
+import Foundation
 import LabGL
-import simd
 
 extension Akari.LabFXEngine
 {
-  /// where one glass light's maps sit this frame, used by its maps, caustic trace and splat
+  /// Where one glass light's maps sit this frame, used by its maps, its caustic trace and its splat.
   struct GlassFrame
   {
-    /// the light's tile in the glass atlases, see `GlassAtlas`
+    /// The light's tile in the glass atlases. See `GlassAtlas`.
     var tile: Int
     var matrix: Akari.Matrix4
 
-    /// the direction toward the sun with w 0, or the local light's position with w 1
+    /// The direction toward the sun with w set to 0, or the local light's position with w set to 1.
     var light: SIMD4<Float>
 
-    /// the tangent of the sun's angular radius or the local light's radius, which blurs its caustics
+    /// The tangent of the sun's angular radius, or the local light's radius, which blurs its caustics.
     var size: Float
 
-    /// how far a light bundle travels past the glass looking for somewhere to land
+    /// How near the glass comes to a local light, and the radius of the disc with that light's area. Both are 0 for the
+    /// sun.
+    var near: Float = 0
+    var disc: Float = 0
+
+    /// How far a light bundle travels past the glass looking for somewhere to land.
     var reach: Float
 
-    /// a local light's color and intensity in rgb and its squared reach in w, 0 for the sun
+    /// A local light's color and intensity in rgb, and its squared reach in w. It is 0 for the sun.
     var strength: SIMD4<Float> = .zero
 
-    /// a local light's emitting shape that its caustics sample a point of each frame
+    /// A local light's emitting shape, of which its caustics sample one point each frame.
     var shape: (x: SIMD4<Float>, y: SIMD4<Float>) = (.zero, .zero)
 
-    /// the usdlux shaping the caustics of a local light fall off with
+    /// The usdlux shaping that a local light's caustics fall off with.
     var emission = Emission()
 
     struct Emission
@@ -86,7 +91,7 @@ extension Akari.LabFXEngine
     }
   }
 
-  /// the glass atlases the caustic trace reads, looked up before the graph runs.
+  /// The glass atlases the caustic trace reads, looked up before the graph runs.
   struct GlassTextures
   {
     var near: (surface: GLuint, normal: GLuint) = (0, 0)
@@ -96,15 +101,15 @@ extension Akari.LabFXEngine
     var behindFar: (surface: GLuint, normal: GLuint) = (0, 0)
   }
 
-  /// most glass objects that dim the sky light under them
+  /// The most glass objects that dim the sky light under them.
   static let maxGlassOccluders = 32
 
-  /// how far the shading spreads the caustics in the viewport and in a final render, in meters, which takes the edge off where
-  /// the rays gather tightest.
+  /// How far the shading spreads the caustics in the viewport and in a final render, in meters, which takes the edge
+  /// off where the rays gather tightest.
   static let viewportCausticSofteningMeters: Float = 0.05
   static let finalCausticSofteningMeters: Float = 0.012
 
-  /// each glass as a sphere the size of its bounds with the light it lets through, a row of two texels each
+  /// Each glass as a sphere the size of its bounds, with the light it lets through, in a row of two texels each.
   private func uploadGlassOccluders(_ glass: [(min: SIMD3<Float>, max: SIMD3<Float>)],
                                     tints: [SIMD4<Float>])
   {
@@ -137,7 +142,8 @@ extension Akari.LabFXEngine
       let half = (glass[i].max - glass[i].min) * 0.5
       let radius = cbrt(max(half.x * half.y * half.z, 1e-9))
 
-      // one side lets through the same as in the glass maps, then both sides and the light reflecting away
+      // One side lets through the same light as in the glass maps, followed by both sides and the light reflecting
+      // away.
       let opacity = tints[i].w
       let color = SIMD3(tints[i].x, tints[i].y, tints[i].z)
       let side = (1 - opacity) * (SIMD3<Float>(repeating: 1) + (color - 1) * (1 - opacity))
@@ -172,7 +178,8 @@ extension Akari.LabFXEngine
     setFloat(.glassOccluderCount, Float(count))
   }
 
-  /// fits glass maps around transparent meshes for the sun and each shadowed light that reaches them, a tile each
+  /// Fits glass maps around transparent meshes for the sun and for each shadowed light that reaches them, with a tile
+  /// each.
   func applyGlassShadow(sun: SIMD3<Float>,
                         sunAngle: Float,
                         castsShadows: Bool)
@@ -188,7 +195,7 @@ extension Akari.LabFXEngine
       let reach = Self.glassReach(glass)
       if var matrix = Self.sunGlassMatrix(glass, toSun: sun)
       {
-        // each final render sample shifts the map by part of a texel, so the stair steps average out
+        // Each final render sample shifts the map by part of a texel, so the stair steps average out.
         if let sample = causticLightSample
         {
           let texel = 2 / Float(Atlas.tile)
@@ -198,12 +205,12 @@ extension Akari.LabFXEngine
 
         frames.append(GlassFrame(tile: Atlas.sunTile,
                                  matrix: matrix,
-                                 light: SIMD4(simd_normalize(sun), 0),
+                                 light: SIMD4(Akari.Math.unit(sun), 0),
                                  size: tan(sunAngle),
                                  reach: reach))
       }
 
-      // shadowed lights come first in slot order and only they shadow the glass besides the sun
+      // Shadowed lights come first in slot order, and only they shadow the glass besides the sun.
       for (slot, light) in pointLights.shadowed.prefix(Atlas.localLights).enumerated()
       {
         let lightReach = Self.shadingReach(light)
@@ -221,6 +228,8 @@ extension Akari.LabFXEngine
                                  matrix: matrix,
                                  light: SIMD4(light.position, 1),
                                  size: Self.extent(light),
+                                 near: Self.distanceSquared(glass, to: light.position).squareRoot(),
+                                 disc: (Self.crossSection(light) / .pi).squareRoot(),
                                  reach: reach,
                                  strength: SIMD4(strength, lightReach),
                                  shape: Self.shape(light),
@@ -231,20 +240,22 @@ extension Akari.LabFXEngine
 
     let hasSun = frames.contains { $0.tile == Atlas.sunTile }
 
-    // the view through the glass is traced whenever there is glass, lit or not
+    // The view through the glass is traced whenever there is glass, whether it is lit or not.
     let lens = geometry.deformer.hasGlass && !geometry.dynamicBatch.isEmpty
 
-    // a still view keeps averaging its glass views as long as the glass, the lights, the view and the scene stay put.
+    // A still view keeps averaging its glass views as long as the glass, the lights, the view and the scene stay put.
     let key = glassViewKey(frames)
     let moving = key != transparency.glassViewKey
     transparency.glassViewKey = key
 
-    // a local light's caustics fade to nothing at its reach, so one whose reach misses the view adds nothing to any pixel
+    // A local light's caustics fade to nothing at its reach, so a light whose reach misses the view adds nothing to any
+    // pixel.
     let local = frames.filter { $0.tile != Atlas.sunTile }
     var seen = Set(local.filter { reachesView($0) }.map(\.tile))
     if hasSun { seen.insert(Atlas.sunTile) }
 
-    // the glass maps are drawn from each light, so a moving camera keeps them until the glass, a light or a material changes
+    // The glass maps are drawn from each light, so a moving camera keeps them until the glass, a light or a material
+    // changes.
     let mapKey = glassMapKey(frames)
     let assembling = geometry.deformer.drawBounded.contains(false)
     let wantsMaps = !frames.isEmpty
@@ -252,12 +263,13 @@ extension Akari.LabFXEngine
         || !transparency.glassMapsDrawn
         || assembling)
 
-    // a still tile that is about to trace a sample has the maps drawn again for it rather than streamed in, so its sample reads
-    // maps drawn that same frame, the way every sample traced while the glass moves does. Once its tiles are finished, nothing
-    // asks for them.
+    // A still tile that is about to trace a sample has the maps drawn again for it rather than streamed in, so its
+    // sample reads maps drawn that same frame, the way every sample traced while the glass moves does. Once its tiles
+    // are finished, nothing asks for them.
     let redrawsMaps = !frames.isEmpty && transparency.causticsWantMaps
 
-    // maps whose files are ready stream in instead of being drawn, and maps the atlases hold stay while they still match
+    // Maps whose files are ready stream in instead of being drawn, and maps the atlases hold stay while they still
+    // match.
     let streamed = streamGlassMaps(frames,
                                    drawsMaps: wantsMaps || redrawsMaps,
                                    redraws: redrawsMaps,
@@ -269,7 +281,8 @@ extension Akari.LabFXEngine
       || drawsMaps
       || streamed.loaded
 
-    // the jitter only shifts the projection's offsets, so the view and the zoom alone tell whether the camera is moving.
+    // The jitter only shifts the projection's offsets, so the view and the zoom alone tell whether the camera is
+    // moving.
     let causticCamera = (view: transparency.view,
                          zoom: SIMD2(transparency.projection[0, 0], transparency.projection[1, 1]))
     let cameraMoving = transparency.causticCamera.map
@@ -278,15 +291,13 @@ extension Akari.LabFXEngine
     } ?? true
     transparency.causticCamera = causticCamera
 
-    // the caustic tiles only start over when the maps come from different glass, materials or lights. Maps drawn again from the
-    // same ones, such as after an edit somewhere else in the scene or while the animation plays, hold the same glass, so the tiles
-    // keep what they traced and never stream their files in again. Glass that is still assembling changes on every frame it is drawn.
-    let mapContent = glassMapContent(frames)
-    let mapsChanged = (drawsMaps || streamed.loaded)
-      && (assembling || mapContent != transparency.causticMapContent)
-    if drawsMaps || streamed.loaded { transparency.causticMapContent = mapContent }
+    // A caustic tile only starts over when its own light, the glass or the glass's materials change. Maps drawn again
+    // from the same ones, such as after an edit somewhere else in the scene or while the animation plays, hold the same
+    // glass, so the tiles keep what they traced and never stream their files in again. Glass that is still assembling
+    // changes on every frame it is drawn.
+    let mapsChanged = (drawsMaps || streamed.loaded) && assembling
 
-    // each light's caustic tile is only drawn again when its glass maps or the shadow pages its rays land on change.
+    // Each light's caustic tile is only drawn again when its glass maps or the shadow pages its rays land on change.
     let causticTiles = planGlassCaustics(frames,
                                          seen: seen,
                                          mapsChanged: mapsChanged,
@@ -294,7 +305,7 @@ extension Akari.LabFXEngine
                                          cameraMoving: cameraMoving)
     let work = transparency.causticWork
 
-    // a still view averages its upscaled glass, any edit starts it over and a moving view skips it
+    // A still view averages its upscaled glass. Any edit starts it over, and a moving view skips it.
     let sweep = viewportCausticSamples
     transparency.stillGlass = moving
       || !lens
@@ -311,7 +322,7 @@ extension Akari.LabFXEngine
       .glassStillHistory,
     ], active: transparency.stillGlass >= 1)
 
-    // the views are drawn with this frame's jitter, holding an older one would shift the refraction
+    // The views are drawn with this frame's jitter, since holding an older one would shift the refraction.
     setGlassPasses([
       .glassFrontView,
       .glassBackView,
@@ -320,10 +331,10 @@ extension Akari.LabFXEngine
     ],
     active: lens)
 
-    // the upscaler reads depth and motion every frame, so the glass joins them even while the rest is held
+    // The upscaler reads depth and motion every frame, so the glass joins them even while the rest is held.
     setGlassPasses([.glassUpscaleDepth], active: lens)
 
-    // what lies behind the glass changes with the frame even when the glass holds still
+    // What lies behind the glass changes with the frame, even when the glass holds still.
     setGlassPasses([.transparentBehind], active: lens)
     setGlassPasses([
       .glassNear,
@@ -335,10 +346,13 @@ extension Akari.LabFXEngine
     active: drawsMaps)
     setGlassPasses([.glassStore], active: !glassStore.pending.isEmpty || !glassStore.staged.isEmpty)
 
-    // the caustic passes only run on frames that clear, stream in, write out or add a sample to a tile. A settled view runs none of
-    // them.
+    // The caustic passes only run on frames that clear, stream in, write out or add a sample to a tile. A settled view
+    // runs none of them.
     setGlassPasses([.glassCausticStore],
-                   active: !work.fades.isEmpty || !causticStore.staged.isEmpty || !causticStore.pending.isEmpty)
+                   active: !work.fades.isEmpty
+                     || !work.reads.isEmpty
+                     || !causticStore.staged.isEmpty
+                     || !causticStore.pending.isEmpty)
     setGlassPasses([.glassSunTrace, .glassSunCaustics],
                    active: work.traces.contains { $0.tile == Atlas.sunTile })
     setGlassPasses([.glassLocalTrace, .glassLocalCaustics],
@@ -368,12 +382,12 @@ extension Akari.LabFXEngine
     transparency.glass = frames
     glassMaps.upload(frames)
 
-    // every other light shadows the glass through the shadow maps
+    // Every other light shadows the glass through the shadow maps.
     shadowAtlas.glassSun = hasSun
     shadowAtlas.glassSlots = slots
   }
 
-  /// forgets the glass views and caustics so the next frame draws them again after the buffers are rebuilt
+  /// Forgets the glass views and caustics, so the next frame draws them again after the buffers are rebuilt.
   func forgetGlassViews()
   {
     transparency.glassViewKey = 0
@@ -381,7 +395,8 @@ extension Akari.LabFXEngine
     forgetGlassCaustics()
   }
 
-  /// whether a local light's reach, past which its caustics fade to zero, touches the frustum the gbuffer was drawn with
+  /// Returns whether a local light's reach, past which its caustics fade to zero, touches the frustum the gbuffer was
+  /// drawn with.
   private func reachesView(_ frame: GlassFrame) -> Bool
   {
     guard frame.strength.w > 0 else { return true }
@@ -416,7 +431,8 @@ extension Akari.LabFXEngine
     return true
   }
 
-  /// a hash of everything the glass maps are drawn from, the glass, its materials and each light's tile and matrix
+  /// Returns a hash of everything the glass maps are drawn from: the glass, its materials, and each light's tile and
+  /// matrix.
   private func glassMapKey(_ frames: [GlassFrame]) -> UInt64
   {
     var hash: UInt64 = 0xCBF2_9CE4_8422_2325
@@ -453,17 +469,7 @@ extension Akari.LabFXEngine
     return hash
   }
 
-  /// a key for what the glass maps hold, which is the glass, its materials, the water's time and each light's tile and matrix. Unlike
-  /// the map key, it leaves out edits to the rest of the scene.
-  private func glassMapContent(_ frames: [GlassFrame]) -> UInt64
-  {
-    var words = glassStoreKeys(frames, scene: 0)
-    words.append(UInt64(truncatingIfNeeded: materialAtlas.uploads))
-    if water != nil { words.append(UInt64(Float(transparency.waterTime).bitPattern)) }
-    return Akari.ShadowAtlas.stableKey(words)
-  }
-
-  /// a hash of what the glass views are traced from: the glass, its lights and the camera.
+  /// Returns a hash of what the glass views are traced from: the glass, its lights and the camera.
   private func glassViewKey(_ frames: [GlassFrame]) -> UInt64
   {
     var hash: UInt64 = 0xCBF2_9CE4_8422_2325
@@ -532,8 +538,8 @@ extension Akari.LabFXEngine
     }
   }
 
-  /// uploads each glass light's map matrix, whether its map ran, its size and its light, followed by its caustic matrix and fill.
-  /// Each tile gets one row.
+  /// Uploads each glass light's map matrix, whether its map ran, its size, how near its glass comes, its disc and
+  /// its light, followed by its caustic matrix and fill. Each tile gets one row.
   private func uploadGlassLights(_ frames: [GlassFrame])
   {
     typealias Atlas = Akari.RenderGraph.GlassAtlas
@@ -574,13 +580,15 @@ extension Akari.LabFXEngine
       }
       texels[row + 16] = 1
       texels[row + 17] = frame.size
+      texels[row + 18] = frame.near
+      texels[row + 19] = frame.disc
       for i in 0 ..< 4
       {
         texels[row + 20 + i] = frame.light[i]
       }
 
-      // the caustic tile's wider matrix, the share of its samples it holds, which is 0 while it holds none, and how far the
-      // shading softens it.
+      // The caustic tile's wider matrix, the share of its samples it holds (which is 0 while it holds none), and how
+      // far the shading softens it.
       let caustic = row + Atlas.causticColumn * 4
       GlassCaustics.causticMatrix(frame.matrix).withUnsafeFloats
       { floats in for i in 0 ..< 16
@@ -593,7 +601,7 @@ extension Akari.LabFXEngine
         texels[row + Atlas.causticFillColumn * 4] = min(tile.count / tile.target, 1)
       }
 
-      // the softening is authored in meters, so the stage's own units decide how wide it is in the world.
+      // The softening is authored in meters, so the stage's own units decide how wide it is in the world.
       let softening = causticLightSample == nil ? Self.viewportCausticSofteningMeters : Self.finalCausticSofteningMeters
       texels[row + Atlas.causticFillColumn * 4 + 1] = softening / max(stageMetersPerUnit, 1e-6)
     }
@@ -611,30 +619,31 @@ extension Akari.LabFXEngine
     setSampler(.glassLights, transparency.glassLights)
   }
 
-  /// the squared distance a point light reaches before the lighting pass stops shading it
+  /// Returns the squared distance a point light reaches before the lighting pass stops shading it.
   private static func shadingReach(_ light: Akari.Lux.PointLight) -> Float
   {
     guard light.intensity > 0, light.color.max() > 0 else { return 0 }
     return light.radius * light.radius * light.intensity * light.color.max() * 1000
   }
 
-  /// the light area facing the glass, the same area the lighting pass uses
+  /// Returns the light area facing the glass, which is the same area the lighting pass uses.
   private static func crossSection(_ light: Akari.Lux.PointLight) -> Float
   {
-    if light.halfWidth != .zero { return 4 * simd_length(light.halfWidth) * simd_length(light.halfHeight) }
-    if light.halfAxis != .zero { return 4 * light.tubeRadius * simd_length(light.halfAxis) + .pi * light.tubeRadius * light.tubeRadius }
+    if light.halfWidth != .zero { return 4 * Akari.Math.length(light.halfWidth) * Akari.Math.length(light.halfHeight) }
+    if light.halfAxis != .zero { return 4 * light.tubeRadius * Akari.Math.length(light.halfAxis) + .pi * light.tubeRadius * light.tubeRadius }
     return .pi * light.radius * light.radius
   }
 
-  /// how far a light reaches from its center, it softens glass shadows and caustics like light size softens opaque shadows
+  /// Returns how far a light reaches from its center. It softens glass shadows and caustics, just like light size
+  /// softens opaque shadows.
   private static func extent(_ light: Akari.Lux.PointLight) -> Float
   {
-    let tube = simd_length(light.halfAxis) + light.tubeRadius
-    let rect = simd_length(light.halfWidth + light.halfHeight)
+    let tube = Akari.Math.length(light.halfAxis) + light.tubeRadius
+    let rect = Akari.Math.length(light.halfWidth + light.halfHeight)
     return max(light.radius, tube, rect)
   }
 
-  /// a light's emitting shape for its caustics, see `GlassFrame.shape`
+  /// Returns a light's emitting shape for its caustics. See `GlassFrame.shape`.
   private static func shape(_ light: Akari.Lux.PointLight) -> (x: SIMD4<Float>, y: SIMD4<Float>)
   {
     if light.halfWidth != .zero { return (SIMD4(light.halfWidth, 0), SIMD4(light.halfHeight, 0)) }
@@ -645,7 +654,8 @@ extension Akari.LabFXEngine
                   light.radius), .zero)
   }
 
-  /// a light's shaping for its caustics, the values the lighting pass reads from its row of the light texture
+  /// Returns a light's shaping for its caustics, using the values the lighting pass reads from its row of the light
+  /// texture.
   private static func emission(_ light: Akari.Lux.PointLight) -> GlassFrame.Emission
   {
     let flat = light.halfWidth != .zero && !light.twoSided
@@ -657,29 +667,29 @@ extension Akari.LabFXEngine
                                            0))
   }
 
-  /// returns how wide a box looks from a point as its half diagonal over its distance
+  /// Returns how wide a box looks from a point, as its half diagonal over its distance.
   private static func angularSize(_ box: (min: SIMD3<Float>, max: SIMD3<Float>),
                                   from point: SIMD3<Float>) -> Float
   {
-    simd_length(box.max - box.min) * 0.5 / max(simd_distance(point, (box.min + box.max) * 0.5), 1e-6)
+    Akari.Math.length(box.max - box.min) * 0.5 / max(Akari.Math.distance(point, (box.min + box.max) * 0.5), 1e-6)
   }
 
-  /// the squared distance from `point` to the nearest of `bounds`
+  /// Returns the squared distance from `point` to the nearest point of `bounds`.
   private static func distanceSquared(_ bounds: [(min: SIMD3<Float>, max: SIMD3<Float>)],
                                       to point: SIMD3<Float>) -> Float
   {
-    bounds.map { simd_distance_squared(point, simd_clamp(point, $0.min, $0.max)) }.min() ?? .greatestFiniteMagnitude
+    bounds.map { Akari.Math.distanceSquared(point, Akari.Math.clamp(point, $0.min, $0.max)) }.min() ?? .greatestFiniteMagnitude
   }
 
-  /// how far past the glass light bundles look for a surface, a few times the size of the glass
+  /// Returns how far past the glass light bundles look for a surface, which is a few times the size of the glass.
   private static func glassReach(_ glass: [(min: SIMD3<Float>, max: SIMD3<Float>)]) -> Float
   {
     let lo = glass.reduce(SIMD3<Float>(repeating: .greatestFiniteMagnitude)) { pointwiseMin($0, $1.min) }
     let hi = glass.reduce(-SIMD3<Float>(repeating: .greatestFiniteMagnitude)) { pointwiseMax($0, $1.max) }
-    return simd_length(hi - lo) * 4
+    return Akari.Math.length(hi - lo) * 4
   }
 
-  /// every corner of `bounds`
+  /// Returns every corner of `bounds`.
   private static func corners(_ bounds: [(min: SIMD3<Float>, max: SIMD3<Float>)]) -> [SIMD3<Float>]
   {
     bounds.flatMap
@@ -693,29 +703,30 @@ extension Akari.LabFXEngine
     }
   }
 
-  /// a basis whose z is `forward` with x and y across it
+  /// Returns a basis whose z is `forward`, with x and y across it.
   private static func basis(facing forward: SIMD3<Float>) -> (right: SIMD3<Float>, up: SIMD3<Float>)
   {
     let helper: SIMD3<Float> = abs(forward.y) < 0.99 ? [0, 1, 0] : [1, 0, 0]
-    let right = simd_normalize(simd_cross(helper, forward))
-    return (right, simd_cross(forward, right))
+    let right = Akari.Math.unit(Akari.Math.cross(helper, forward))
+    return (right, Akari.Math.cross(forward, right))
   }
 
-  /// an orthographic box around the glass facing the sun, nearest glass at depth 1 for the reversed depth test
+  /// Returns an orthographic box around the glass facing the sun, with the nearest glass at depth 1 for the reversed
+  /// depth test.
   static func sunGlassMatrix(_ glass: [(min: SIMD3<Float>, max: SIMD3<Float>)],
                              toSun sun: SIMD3<Float>) -> Akari.Matrix4?
   {
-    guard simd_length_squared(sun) > 0 else { return nil }
+    guard Akari.Math.lengthSquared(sun) > 0 else { return nil }
 
-    let toSun = simd_normalize(sun)
+    let toSun = Akari.Math.unit(sun)
     let (right, up) = basis(facing: toSun)
 
-    // x and y across the light, z is the distance along it away from the sun
+    // The x and y axes run across the light, and z is the distance along it away from the sun.
     var lo = SIMD3<Float>(repeating: .greatestFiniteMagnitude)
     var hi = -lo
     for corner in corners(glass)
     {
-      let local = SIMD3(simd_dot(corner, right), simd_dot(corner, up), -simd_dot(corner, toSun))
+      let local = SIMD3(Akari.Math.dot(corner, right), Akari.Math.dot(corner, up), -Akari.Math.dot(corner, toSun))
       lo = pointwiseMin(lo, local)
       hi = pointwiseMax(hi, local)
     }
@@ -727,7 +738,7 @@ extension Akari.LabFXEngine
     guard extent.x.isFinite, extent.y.isFinite, extent.z.isFinite else { return nil }
 
     let scale = SIMD3(2 / extent.x, 2 / extent.y, 1 / extent.z)
-    return Akari.Matrix4(simd_float4x4(rows: [
+    return Akari.Matrix4(Akari.Math.Float4x4(rows: [
       SIMD4(right * scale.x, -lo.x * scale.x - 1),
       SIMD4(up * scale.y, -lo.y * scale.y - 1),
       SIMD4(toSun * scale.z, 1 + lo.z * scale.z),
@@ -735,10 +746,11 @@ extension Akari.LabFXEngine
     ]))
   }
 
-  /// past about 75 degrees off axis the map would stretch the glass too thin to be worth drawing
+  /// Past about 75 degrees off axis, the map would stretch the glass too thin to be worth drawing.
   private static let maxGlassSpread: Float = 4
 
-  /// returns the near distance and spread a frustum needs to hold the points, or nil when one lies behind the light
+  /// Returns the near distance and spread a frustum needs to hold the points, or nil when one of them lies behind the
+  /// light.
   private static func glassFrustum(_ points: [SIMD3<Float>],
                                    from position: SIMD3<Float>,
                                    forward: SIMD3<Float>) -> (near: Float, spread: Float)?
@@ -749,15 +761,15 @@ extension Akari.LabFXEngine
     for point in points
     {
       let offset = point - position
-      let depth = simd_dot(offset, forward)
+      let depth = Akari.Math.dot(offset, forward)
       guard depth > 1e-4 else { return nil }
       near = min(near, depth)
-      spread = max(spread, max(abs(simd_dot(offset, right)), abs(simd_dot(offset, up))) / depth)
+      spread = max(spread, max(abs(Akari.Math.dot(offset, right)), abs(Akari.Math.dot(offset, up))) / depth)
     }
     return spread < maxGlassSpread ? (near, spread) : nil
   }
 
-  /// returns a reversed depth frustum from the light around the glass it reaches, or nil when it reaches none
+  /// Returns a reversed depth frustum from the light around the glass it reaches, or nil when it reaches none.
   static func localGlassMatrix(_ glass: [(min: SIMD3<Float>, max: SIMD3<Float>)],
                                from position: SIMD3<Float>,
                                reach: Float = .greatestFiniteMagnitude,
@@ -774,25 +786,26 @@ extension Akari.LabFXEngine
     var near: Float
     var spread: Float
     let firstCenter = (first.min + first.max) * 0.5
-    let fits = simd_distance_squared(firstCenter, position) > 1e-8
+    let fits = Akari.Math.distanceSquared(firstCenter, position) > 1e-8
       ? glassFrustum(corners(chosen),
                      from: position,
-                     forward: simd_normalize(firstCenter - position))
+                     forward: Akari.Math.unit(firstCenter - position))
       : nil
     if let fits
     {
-      forward = simd_normalize(firstCenter - position)
+      forward = Akari.Math.unit(firstCenter - position)
       (near, spread) = fits
 
-      // a lamp behind its own lens spends the whole map on that lens, the cut of it is what bends its light
+      // A lamp behind its own lens spends the whole map on that lens, since the cut of the lens is what bends its
+      // light.
       let enclosing = angularSize(first, from: position) > 1
       for box in ranked.dropFirst() where !enclosing
       {
         let points = corners(chosen + [box])
         let center = points.reduce(SIMD3<Float>.zero, +) / Float(points.count)
-        guard simd_distance_squared(center, position) > 1e-8 else { continue }
+        guard Akari.Math.distanceSquared(center, position) > 1e-8 else { continue }
 
-        let widened = simd_normalize(center - position)
+        let widened = Akari.Math.unit(center - position)
         guard let wider = glassFrustum(points,
                                        from: position,
                                        forward: widened) else { continue }
@@ -804,24 +817,25 @@ extension Akari.LabFXEngine
     }
     else
     {
-      // a lamp inside its own lens sees the glass all around, so the map looks where it shines, or across the lens, as wide as it can
-      let across = simd_distance_squared(firstCenter, position) > 1e-8 ? simd_normalize(firstCenter - position) : SIMD3<Float>(0, 0, 1)
-      forward = simd_length_squared(axis) > 1e-8 ? simd_normalize(axis) : across
+      // A lamp inside its own lens sees the glass all around it, so the map looks where the lamp shines, or across the
+      // lens, as wide as it can.
+      let across = Akari.Math.distanceSquared(firstCenter, position) > 1e-8 ? Akari.Math.unit(firstCenter - position) : SIMD3<Float>(0, 0, 1)
+      forward = Akari.Math.lengthSquared(axis) > 1e-8 ? Akari.Math.unit(axis) : across
       spread = maxGlassSpread
-      near = max(simd_length(first.max - first.min), 1e-3) * 1e-3
+      near = max(Akari.Math.length(first.max - first.min), 1e-3) * 1e-3
     }
 
     let (right, up) = basis(facing: forward)
     let tanHalf = spread * 1.05 + 1e-3
     near *= 0.9
 
-    let view = simd_float4x4(rows: [
-      SIMD4(right, -simd_dot(right, position)),
-      SIMD4(up, -simd_dot(up, position)),
-      SIMD4(-forward, simd_dot(forward, position)),
+    let view = Akari.Math.Float4x4(rows: [
+      SIMD4(right, -Akari.Math.dot(right, position)),
+      SIMD4(up, -Akari.Math.dot(up, position)),
+      SIMD4(-forward, Akari.Math.dot(forward, position)),
       SIMD4<Float>(0, 0, 0, 1),
     ])
-    let projection = simd_float4x4(rows: [
+    let projection = Akari.Math.Float4x4(rows: [
       SIMD4<Float>(1 / tanHalf,
                    0,
                    0,

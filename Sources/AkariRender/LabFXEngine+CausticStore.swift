@@ -44,21 +44,21 @@ import LabGL
 
 extension Akari.LabFXEngine
 {
-  /// keeps each glass light's finished caustic tile on disk once a still scene settles, and streams it back through staging buffers
-  /// instead of tracing it again. It uses the same capture and restore path as the glass maps.
+  /// Keeps each glass light's finished caustic tile on disk once a still scene settles, and streams it back through
+  /// staging buffers instead of tracing it again. It uses the same capture and restore path as the glass maps.
   final class CausticStore
   {
-    /// bumped whenever the caustics are traced or drawn differently, so that older files are never read.
-    static let version: UInt64 = 8
-    /// the most tile files a scene keeps. The ones used longest ago go first, so the tiles of lights and glass that have since moved
-    /// or changed don't pile up.
+    /// This is bumped whenever the caustics are traced or drawn differently, so that older files are never read.
+    static let version: UInt64 = 11
+    /// The most tile files a scene keeps. The ones used longest ago go first, so the tiles of lights and glass that
+    /// have since moved or changed don't pile up.
     static let filesPerScene = 64
-    /// the number of frames a tile must stay finished before it is written, so a tile that is traced again every frame never goes
-    /// to disk.
+    /// The number of frames a tile must stay finished before it is written, so a tile that is traced again every frame
+    /// never goes to disk.
     static let settleFrames = 2
-    /// the number of frames a capture waits for the gpu to finish before its buffer is read.
+    /// The number of frames a capture waits for the gpu to finish before its buffer is read.
     static let captureDelay = 3
-    /// the most tiles captured in one frame.
+    /// The most tiles captured in one frame.
     static let capturesPerFrame = 2
 
     static var texels: Int
@@ -66,7 +66,7 @@ extension Akari.LabFXEngine
       Akari.RenderGraph.GlassAtlas.tile * Akari.RenderGraph.GlassAtlas.tile
     }
 
-    /// the bytes each texel takes: the caustic as four floats, then its weighted distance from the light as one float.
+    /// The bytes each texel takes: the caustic as four floats, then its weighted distance from the light as one float.
     static let texelBytes = 20
 
     static var tileBytes: Int
@@ -100,7 +100,7 @@ extension Akari.LabFXEngine
       }
     }
 
-    /// a tile copied into a buffer that the cpu reads once the gpu is done with it.
+    /// A tile copied into a buffer that the cpu reads once the gpu is done with it.
     private final class Write: @unchecked Sendable
     {
       let key: UInt64
@@ -146,21 +146,22 @@ extension Akari.LabFXEngine
     private let queue = DispatchQueue(label: "foundation.wabi.akari.caustic-store",
                                       qos: .utility)
 
-    /// the static scene whose folder the files are written to.
+    /// The static scene whose folder the files are written to.
     private(set) var sceneKey: UInt64 = 0
-    /// the keys whose files are complete on disk. A write is only added once its file has been renamed into place.
+    /// The keys whose files are complete on disk. A write is only added once its file has been renamed into place.
     private var ready: Set<UInt64> = []
-    /// the keys captured once during this run, so a write that failed is not retried every frame.
+    /// The keys captured once during this run, so a write that failed is not retried every frame.
     private var attempted: Set<UInt64> = []
-    /// the keys whose files streamed in, but whose tiles were traced again over newer shadow pages. Their files are written over once
-    /// the new tiles settle.
+    /// The keys whose files streamed in, but whose tiles were traced again over newer shadow pages. Their files are
+    /// written over once the new tiles settle.
     private var stale: Set<UInt64> = []
     private var clears = 0
-    /// the tiles that this frame's store pass copies out of the atlas.
+    /// The tiles that this frame's store pass copies out of the atlas.
     private(set) var pending: [(key: UInt64, tile: Int)] = []
-    /// the tiles streamed into buffers this frame. The store pass copies them into the atlas before any sample adds to them.
+    /// The tiles streamed into buffers this frame. The store pass copies them into the atlas before any sample adds to
+    /// them.
     private(set) var staged: [(tile: Int, buffer: GLuint)] = []
-    /// the copied buffers, kept until the frames that read them are done.
+    /// The copied buffers, kept until the frames that read them are done.
     private var retired: [(buffer: GLuint, frame: Int)] = []
 
     private(set) var loadedTiles = 0
@@ -190,7 +191,7 @@ extension Akari.LabFXEngine
       return true
     }
 
-    /// every tile file starts with this, and the files of this version with `versionPrefix`.
+    /// Every tile file starts with this, and the files of this version start with `versionPrefix`.
     private static let filePrefix = "caustic-"
     private static var versionPrefix: String
     {
@@ -200,10 +201,11 @@ extension Akari.LabFXEngine
     static func url(_ key: UInt64,
                     scene: UInt64) -> URL
     {
-      Akari.ShadowAtlas.storeFolder(for: scene).appendingPathComponent(versionPrefix + String(format: "%016llx", key))
+      Akari.ShadowAtlas.storeFolder(for: scene).appendingPathComponent(versionPrefix + String(format: "%016llx",
+                                                                                              key))
     }
 
-    /// removes the scene's tile files that an older version wrote, and the ones used longest ago past `filesPerScene`.
+    /// Removes the scene's tile files that an older version wrote, and the ones used longest ago past `filesPerScene`.
     private static func prune(_ folder: URL)
     {
       Akari.CacheFolder.prune(folder,
@@ -212,7 +214,7 @@ extension Akari.LabFXEngine
                               count: filesPerScene)
     }
 
-    /// starts over for a different static scene, and trims what its folder holds off the render thread.
+    /// Starts over for a different static scene, and trims what its folder holds off the render thread.
     func open(scene: UInt64)
     {
       guard scene != sceneKey else { return }
@@ -225,7 +227,7 @@ extension Akari.LabFXEngine
       queue.async { Self.prune(folder) }
     }
 
-    /// clearing the cache in the preferences removes the open scene's caustic files as well.
+    /// Clearing the cache in the preferences removes the open scene's caustic files as well.
     func clear(requests: Int)
     {
       guard requests != clears else { return }
@@ -243,7 +245,7 @@ extension Akari.LabFXEngine
       }
     }
 
-    /// whether a key's file is complete on disk, written either during this run or an earlier one.
+    /// Returns whether a key's file is complete on disk, whether it was written during this run or an earlier one.
     func exists(_ key: UInt64) -> Bool
     {
       guard sceneKey != 0 else { return false }
@@ -253,7 +255,8 @@ extension Akari.LabFXEngine
       return true
     }
 
-    /// streams each tile's file into its own staging buffer. The store pass copies them into the atlas once the gpu has them.
+    /// Streams each tile's file into its own staging buffer. The store pass copies them into the atlas once the gpu has
+    /// them.
     func load(_ tiles: [(key: UInt64, tile: Int)]) -> Bool
     {
       guard !tiles.isEmpty, prepare() else { return false }
@@ -305,7 +308,8 @@ extension Akari.LabFXEngine
       return true
     }
 
-    /// copies the tiles streamed in this frame into the caustic atlas. The store pass runs this before any sample adds to them.
+    /// Copies the tiles streamed in this frame into the caustic atlas. The store pass runs this before any sample adds
+    /// to them.
     func restore(_ caustic: (color: GLuint, depth: GLuint))
     {
       defer { staged = [] }
@@ -338,8 +342,8 @@ extension Akari.LabFXEngine
       }
     }
 
-    /// marks a tile that streamed in from its file as traced again. Its file was traced over shadow pages that have changed since,
-    /// so the new tile replaces it once it settles.
+    /// Marks a tile that streamed in from its file as traced again. Its file was traced over shadow pages that have
+    /// changed since, so the new tile replaces it once it settles.
     func replace(_ key: UInt64)
     {
       guard key != 0 else { return }
@@ -347,7 +351,8 @@ extension Akari.LabFXEngine
       attempted.remove(key)
     }
 
-    /// picks the finished tiles that this frame's store pass copies out, which are the ones with no file yet or a stale one.
+    /// Picks the finished tiles that this frame's store pass copies out, which are the ones with no file yet or a stale
+    /// one.
     func queue(_ tiles: [(key: UInt64, tile: Int)])
     {
       pending = []
@@ -364,7 +369,7 @@ extension Akari.LabFXEngine
       }
     }
 
-    /// copies the pending tiles into buffers. The store pass runs this while the atlas still holds them finished.
+    /// Copies the pending tiles into buffers. The store pass runs this while the atlas still holds them finished.
     func capture(_ caustic: (color: GLuint, depth: GLuint))
     {
       defer { pending = [] }
@@ -395,7 +400,7 @@ extension Akari.LabFXEngine
       }
     }
 
-    /// hands the captures the gpu has finished to the disk, and frees the buffers that were already written.
+    /// Hands the captures the gpu has finished to the disk, and frees the buffers that were already written.
     func flush()
     {
       frame += 1
@@ -407,13 +412,13 @@ extension Akari.LabFXEngine
       }
       writes.removeAll
       { write in
-        // the file is only renamed into place once it is complete, so it streams in from the next frame on.
+        // The file is only renamed into place once it is complete, so it streams in from the next frame on.
         if write.done
         {
           gl.unmapBuffer(write.buffer)
           gl.deleteBuffer(write.buffer)
 
-          // the write may have replaced a stale file or removed it, so the disk is asked again.
+          // The write may have replaced a stale file or removed it, so the disk is asked again.
           ready.remove(write.key)
           if exists(write.key) { writtenTiles += 1 }
           return true
@@ -438,9 +443,9 @@ extension Akari.LabFXEngine
             writing.leave()
           }
 
-          // a tile that holds no light at all is never kept, and a stale file it would have replaced is removed. Its rays most likely
-          // landed on shadow pages that were not drawn yet, and a file would bring that empty tile back every time it streams in. A
-          // tile that truly holds nothing is cheap to trace again.
+          // A tile that holds no light at all is never kept, and a stale file it would have replaced is removed. Its
+          // rays most likely landed on shadow pages that were not drawn yet, and a file would bring that empty tile
+          // back every time it streams in. A tile that truly holds nothing is cheap to trace again.
           let colors = bytes.pointer.assumingMemoryBound(to: UInt32.self)
           let lit = (0 ..< Self.texels).contains
           { texel in
@@ -486,8 +491,8 @@ extension Akari.LabFXEngine
       kernels.release()
     }
 
-    /// copies one tile of the caustic atlas into a buffer, with the caustic's four floats first and then its distances, in tightly
-    /// packed rows.
+    /// Copies one tile of the caustic atlas into a buffer, with the caustic's four floats first and then its distances,
+    /// in tightly packed rows.
     private static let captureMSL = #"""
       #include <metal_stdlib>
       using namespace metal;
@@ -510,7 +515,7 @@ extension Akari.LabFXEngine
       }
       """#
 
-    /// writes one tile of the caustic atlas back from a buffer laid out the same way as a capture.
+    /// Writes one tile of the caustic atlas back from a buffer laid out the same way as a capture.
     private static let restoreMSL = #"""
       #include <metal_stdlib>
       using namespace metal;

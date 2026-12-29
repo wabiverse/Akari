@@ -44,10 +44,11 @@ import LabGL
 
 extension Akari.LabFXEngine
 {
-  /// keeps each glass light's maps on disk once a still scene settles, and streams them back instead of drawing them again
+  /// Keeps each glass light's maps on disk once a still scene settles, and streams them back instead of drawing them
+  /// again.
   final class GlassStore
   {
-    /// one of the glass atlases a tile is kept in, in the order a tile's file lays them out
+    /// One of the glass atlases a tile is kept in, in the order a tile's file lays them out.
     struct Plane
     {
       var texture: GLuint
@@ -56,16 +57,17 @@ extension Akari.LabFXEngine
       var type: GLenum
     }
 
-    /// bumped whenever the glass maps draw differently, so older files are never read
-    static let version: UInt64 = 1
-    /// the most map files a scene keeps. The ones used longest ago go first, so the maps of lights and glass that have since moved
-    /// or changed don't pile up.
+    /// This is bumped whenever the glass maps draw differently, so older files are never read.
+    static let version: UInt64 = 2
+    /// The most map files a scene keeps. The ones used longest ago go first, so the maps of lights and glass that have
+    /// since moved or changed don't pile up.
     static let filesPerScene = 32
-    /// frames the atlases hold the same maps before they are written, so maps redrawn every frame never go to disk
+    /// The frames the atlases must hold the same maps before they are written, so maps that are redrawn every frame
+    /// never go to disk.
     static let settleFrames = 2
-    /// frames a capture waits for the gpu to finish before its buffer is read
+    /// The frames a capture waits for the gpu to finish before its buffer is read.
     static let captureDelay = 3
-    /// tiles captured in one frame, so a scene with many glass lights spreads its copies out
+    /// The tiles captured in one frame, so a scene with many glass lights spreads its copies out.
     static let capturesPerFrame = 4
 
     static var texels: Int
@@ -73,7 +75,7 @@ extension Akari.LabFXEngine
       Akari.RenderGraph.GlassAtlas.tile * Akari.RenderGraph.GlassAtlas.tile
     }
 
-    /// bytes a texel takes across every plane, see `planes`
+    /// The bytes a texel takes across every plane. See `planes`.
     static let texelBytes = 88
 
     static var tileBytes: Int
@@ -81,7 +83,8 @@ extension Akari.LabFXEngine
       texels * texelBytes
     }
 
-    /// the atlases of one tile in file order, near and far of the nearest glass, of the glass behind it, then the light let through
+    /// The atlases of one tile in file order: the near and far sides of the nearest glass, then of the glass behind it,
+    /// then the light let through.
     static func planes(_ textures: GlassTextures) -> [Plane]
     {
       let wide: GLenum = GL_RGBA
@@ -158,7 +161,7 @@ extension Akari.LabFXEngine
       }
     }
 
-    /// a tile copied into a buffer the cpu reads once the gpu is done with it
+    /// A tile copied into a buffer that the cpu reads once the gpu is done with it.
     private final class Write: @unchecked Sendable
     {
       let key: UInt64
@@ -191,7 +194,7 @@ extension Akari.LabFXEngine
       }
     }
 
-    /// a tile waiting for this frame's capture pass
+    /// A tile waiting for this frame's capture pass.
     struct Capture
     {
       var key: UInt64
@@ -211,22 +214,23 @@ extension Akari.LabFXEngine
     private let queue = DispatchQueue(label: "foundation.wabi.akari.glass-store",
                                       qos: .utility)
 
-    /// the static scene whose folder the files go in
+    /// The static scene whose folder the files go in.
     private(set) var sceneKey: UInt64 = 0
-    /// each frame's file key of the maps the atlases hold, drawn or streamed, and the texture uploads they saw
+    /// Each frame's file key of the maps the atlases hold, whether drawn or streamed, and the texture uploads they saw.
     var residentKeys: [UInt64] = []
     var residentUploads = 0
-    /// how many frames the atlases have held the same maps
+    /// How many frames the atlases have held the same maps.
     private var steady = 0
-    /// the keys whose files are whole on disk, a write joins only once it is renamed into place
+    /// The keys whose files are whole on disk. A write joins only once it is renamed into place.
     private var ready: Set<UInt64> = []
-    /// keys captured once this run, a write that failed is not tried again every frame
+    /// The keys captured once during this run, so a write that failed is not tried again every frame.
     private var attempted: Set<UInt64> = []
     private var clears = 0
     private(set) var pending: [Capture] = []
-    /// tiles streamed into buffers this frame, copied into the atlases by the store pass before anything reads them
+    /// The tiles streamed into buffers this frame, which the store pass copies into the atlases before anything reads
+    /// them.
     private(set) var staged: [(tile: Int, buffer: GLuint)] = []
-    /// copied buffers kept until the frames that read them are done
+    /// The copied buffers, kept until the frames that read them are done.
     private var retired: [(buffer: GLuint, frame: Int)] = []
 
     private(set) var loadedTiles = 0
@@ -256,7 +260,7 @@ extension Akari.LabFXEngine
       return true
     }
 
-    /// every map file starts with this, and the files of this version with `versionPrefix`
+    /// Every map file starts with this, and the files of this version start with `versionPrefix`.
     private static let filePrefix = "glass-"
     private static var versionPrefix: String
     {
@@ -266,10 +270,11 @@ extension Akari.LabFXEngine
     static func url(_ key: UInt64,
                     scene: UInt64) -> URL
     {
-      Akari.ShadowAtlas.storeFolder(for: scene).appendingPathComponent(versionPrefix + String(format: "%016llx", key))
+      Akari.ShadowAtlas.storeFolder(for: scene).appendingPathComponent(versionPrefix + String(format: "%016llx",
+                                                                                              key))
     }
 
-    /// removes the scene's map files that an older version wrote, and the ones used longest ago past `filesPerScene`
+    /// Removes the scene's map files that an older version wrote, and the ones used longest ago past `filesPerScene`.
     private static func prune(_ folder: URL)
     {
       Akari.CacheFolder.prune(folder,
@@ -278,7 +283,7 @@ extension Akari.LabFXEngine
                               count: filesPerScene)
     }
 
-    /// starts over for another static scene, and trims what its folder holds off the render thread
+    /// Starts over for another static scene, and trims what its folder holds off the render thread.
     func open(scene: UInt64)
     {
       guard scene != sceneKey else { return }
@@ -292,7 +297,7 @@ extension Akari.LabFXEngine
       queue.async { Self.prune(folder) }
     }
 
-    /// marks the maps the atlases now hold, a change starts the count before they are written over
+    /// Marks the maps the atlases now hold. A change starts the count over before they are written.
     func hold(_ keys: [UInt64],
               uploads: Int)
     {
@@ -308,7 +313,7 @@ extension Akari.LabFXEngine
       }
     }
 
-    /// the atlases lost what they held, a rebuild or a frame with no glass
+    /// The atlases lost what they held, either through a rebuild or a frame with no glass.
     func forget()
     {
       residentKeys = []
@@ -320,7 +325,7 @@ extension Akari.LabFXEngine
       steady >= Self.settleFrames
     }
 
-    /// a clear in the preferences takes the open scene's glass files too
+    /// Clearing the cache in the preferences removes the open scene's glass files too.
     func clear(requests: Int)
     {
       guard requests != clears else { return }
@@ -337,7 +342,7 @@ extension Akari.LabFXEngine
       }
     }
 
-    /// whether a key's file is whole on disk, from this run's writes or an earlier run's
+    /// Returns whether a key's file is whole on disk, from this run's writes or an earlier run's.
     func exists(_ key: UInt64) -> Bool
     {
       if ready.contains(key) { return true }
@@ -346,7 +351,8 @@ extension Akari.LabFXEngine
       return true
     }
 
-    /// streams each tile's file into a buffer of its own, the store pass copies them into the atlases once the gpu has them
+    /// Streams each tile's file into a buffer of its own. The store pass copies them into the atlases once the gpu has
+    /// them.
     func load(_ tiles: [(key: UInt64, tile: Int)]) -> Bool
     {
       guard prepare() else { return false }
@@ -398,7 +404,7 @@ extension Akari.LabFXEngine
       return true
     }
 
-    /// copies the tiles streamed this frame into the atlases, run by the store pass before the maps are read
+    /// Copies the tiles streamed this frame into the atlases. The store pass runs this before the maps are read.
     func restore(_ textures: GlassTextures)
     {
       defer { staged = [] }
@@ -445,7 +451,7 @@ extension Akari.LabFXEngine
       }
     }
 
-    /// picks the tiles this frame's capture pass copies, those with no file yet
+    /// Picks the tiles this frame's capture pass copies, which are the ones with no file yet.
     func queue(_ tiles: [(key: UInt64, tile: Int)])
     {
       pending = []
@@ -460,7 +466,7 @@ extension Akari.LabFXEngine
       }
     }
 
-    /// copies the pending tiles into buffers, run by the capture pass after the maps are drawn
+    /// Copies the pending tiles into buffers. The capture pass runs this after the maps are drawn.
     func capture(_ textures: GlassTextures)
     {
       defer { pending = [] }
@@ -496,7 +502,7 @@ extension Akari.LabFXEngine
       }
     }
 
-    /// hands the captures the gpu is done with to the disk and frees the buffers already written
+    /// Hands the captures the gpu is done with to the disk, and frees the buffers that were already written.
     func flush()
     {
       frame += 1
@@ -508,7 +514,7 @@ extension Akari.LabFXEngine
       }
       writes.removeAll
       { write in
-        // the file is renamed into place only once whole, so it streams from the next frame on
+        // The file is renamed into place only once it is whole, so it streams in from the next frame on.
         if write.done
         {
           gl.unmapBuffer(write.buffer)
@@ -569,7 +575,7 @@ extension Akari.LabFXEngine
       kernels.release()
     }
 
-    /// copies one tile of every glass atlas into a buffer laid out plane after plane, rows packed
+    /// Copies one tile of every glass atlas into a buffer laid out plane after plane, with the rows packed.
     private static let captureMSL = #"""
       #include <metal_stdlib>
       using namespace metal;
@@ -608,7 +614,7 @@ extension Akari.LabFXEngine
       }
       """#
 
-    /// writes one tile of every glass atlas back from a buffer laid out like a capture
+    /// Writes one tile of every glass atlas back from a buffer laid out like a capture.
     private static let restoreMSL = #"""
       #include <metal_stdlib>
       using namespace metal;
@@ -651,7 +657,8 @@ extension Akari.LabFXEngine
 
 extension Akari.LabFXEngine
 {
-  /// the key a glass light's tile is filed under, everything its maps are drawn from that holds across launches
+  /// Returns the key a glass light's tile is filed under, made from everything its maps are drawn from that holds
+  /// across launches.
   func glassStoreKeys(_ frames: [GlassFrame],
                       scene: UInt64) -> [UInt64]
   {
@@ -677,7 +684,8 @@ extension Akari.LabFXEngine
         }
       }
 
-      // an edit syncs the mesh again, so edited glass never reads maps drawn before it while a reload counts the same
+      // An edit syncs the mesh again, so edited glass never reads maps drawn before the edit, while a reload counts as
+      // the same glass.
       if index < deformer.glassRevisions.count { content.append(deformer.glassRevisions[index]) }
     }
     let shared = Akari.ShadowAtlas.stableKey(content)
@@ -703,8 +711,9 @@ extension Akari.LabFXEngine
     }
   }
 
-  /// streams the glass maps off the disk whenever their files are ready instead of drawing them, and keeps the maps the
-  /// atlases hold while what they are drawn from holds. `redraws` draws them again even when the atlases or a file hold them.
+  /// Streams the glass maps off the disk whenever their files are ready instead of drawing them, and keeps the maps the
+  /// atlases hold while what they are drawn from stays the same. `redraws` draws them again even when the atlases or a
+  /// file hold them.
   func streamGlassMaps(_ frames: [GlassFrame],
                        drawsMaps: Bool,
                        redraws: Bool = false,
@@ -733,7 +742,7 @@ extension Akari.LabFXEngine
     let tiles = Array(zip(keys, frames.map(\.tile)))
     let uploads = Int(truncatingIfNeeded: materialAtlas.uploads)
 
-    // the atlases already hold these maps, so a change elsewhere in the scene draws nothing
+    // The atlases already hold these maps, so a change elsewhere in the scene draws nothing.
     if transparency.glassMapsDrawn,
        !assembling,
        !redraws,
@@ -745,7 +754,8 @@ extension Akari.LabFXEngine
       return (false, false)
     }
 
-    // maps a file already holds stream in instead of being drawn, written this run or an earlier one
+    // Maps that a file already holds stream in instead of being drawn, whether the file was written during this run or
+    // an earlier one.
     if drawsMaps,
        !assembling,
        !redraws,
@@ -759,7 +769,7 @@ extension Akari.LabFXEngine
       }
     }
 
-    // drawn this frame, written once the atlases have held them a moment
+    // These maps were drawn this frame, and they are written once the atlases have held them for a moment.
     if drawsMaps
     {
       store.hold(keys, uploads: uploads)
@@ -768,7 +778,8 @@ extension Akari.LabFXEngine
     return (drawsMaps, false)
   }
 
-  /// the store pass, copies the tiles streamed this frame into the atlases and the tiles picked this frame out of them
+  /// The store pass. It copies the tiles streamed this frame into the atlases, and copies the tiles picked this frame
+  /// out of them.
   fileprivate func storeGlass()
   {
     glassStore.restore(transparency.glassTextures)

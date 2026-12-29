@@ -38,31 +38,38 @@
  *  . x x x . o o o . x x x . : : : .    o  x  o    . : : : .
  * ----------------------------------------------------------------- */
 
-
 import AkariCore
 import Foundation
 import LabGL
 
 extension Akari.LabFXEngine
 {
-  /// the open sea's waves from a wind spectrum, three tiles of different sizes evolved and transformed on the gpu every frame
+  /// The open sea's waves from a wind spectrum, as three tiles of different sizes that are evolved and transformed on
+  /// the gpu every frame.
   final class Ocean
   {
-    /// texels per side of each tile
+    /// The texels per side of each tile.
     static let size = 256
-    /// each tile's width in meters, uneven ratios so their repeats never line up
+    /// Each tile's width in meters, with uneven ratios so their repeats never line up.
     static let lengths: [Float] = [250, 37, 5.3]
-    /// how much steeper each tile runs than the wind's spectrum, short chop is what focuses the sun on a shallow floor
+    /// How much steeper each tile runs than the wind's spectrum, since short chop is what focuses the sun on a shallow
+    /// floor.
     static let steepness: [Float] = [1, 1.5, 2.5]
-    /// the waves loop over an hour, the same as the water's clock
+    /// The waves loop over an hour, the same as the water's clock.
     static let period: Float = 3600
 
     fileprivate enum Kernel: Akari.ComputeKernelName
     {
-      case evolve, rows, columns
+      case evolve
+      case rows
+      case columns
 
       static let label = "ocean"
-      var glsl: String { "" }
+      var glsl: String
+      {
+        ""
+      }
+
       var msl: String
       {
         switch self
@@ -78,7 +85,8 @@ extension Akari.LabFXEngine
         switch self
         {
           case .evolve: SIMD3(8, 8, 1)
-          case .rows, .columns: SIMD3(Ocean.size / 2, 1, 1)
+          case .rows,
+               .columns: SIMD3(Ocean.size / 2, 1, 1)
         }
       }
     }
@@ -89,11 +97,11 @@ extension Akari.LabFXEngine
     private var spectrum: GLuint = 0
     private var wind: SIMD3<Float>?
 
-    /// each tile's slopes in x and y, mipped so a far pixel reads its waves averaged
+    /// Each tile's slopes in x and y, mipped so a far pixel reads its waves averaged.
     private(set) var tiles: [GLuint] = []
-    /// the slope variance of every wave, shorter than a pixel or not
+    /// The slope variance of every wave, whether it is shorter than a pixel or not.
     private(set) var variance: Float = 0
-    /// true once the tiles hold this frame's waves
+    /// True once the tiles hold this frame's waves.
     private(set) var isActive = false
 
     func precompileShaders()
@@ -120,15 +128,17 @@ extension Akari.LabFXEngine
       return ensureTiles()
     }
 
-    /// the wind over `fetch` meters of open water, its direction across the water and its speed in meters a second
+    /// The wind over `fetch` meters of open water, with its direction across the water and its speed in meters per
+    /// second.
     static func wind(fetch: Float) -> SIMD3<Float>
     {
       let speed = min(max(4 + fetch.squareRoot() / 10, 4), 12)
       return SIMD3(0.866, 0.5, speed)
     }
 
-    /// brings the tiles to `time` seconds for the wind over `fetch` meters
-    func update(time: Float, fetch: Float)
+    /// Brings the tiles to `time` seconds for the wind over `fetch` meters.
+    func update(time: Float,
+                fetch: Float)
     {
       isActive = false
       guard prepare() else { return }
@@ -142,7 +152,10 @@ extension Akari.LabFXEngine
 
       let n = Self.size
       let evolve = kernels[.evolve]
-      evolve.set(.params, SIMD4<Float>(time, Float(n), 2 * Float.pi / Self.period, 0))
+      evolve.set(.params, SIMD4<Float>(time,
+                                       Float(n),
+                                       2 * Float.pi / Self.period,
+                                       0))
       evolve.bind(seeds, spectrum)
       evolve.dispatch(n / 8, n / 8, Self.lengths.count)
 
@@ -154,7 +167,9 @@ extension Akari.LabFXEngine
       columns.bind(spectrum)
       for (index, tile) in tiles.enumerated()
       {
-        columns.image(tile, at: index, format: GLenum(GL_RGBA16F))
+        columns.image(tile,
+                      at: index,
+                      format: GLenum(GL_RGBA16F))
       }
       columns.dispatch(1, n, Self.lengths.count)
 
@@ -168,7 +183,8 @@ extension Akari.LabFXEngine
       isActive = true
     }
 
-    /// each wave's starting height and its mirror's, by the wind's spectrum with random phases, slopes held to the wind's roughness
+    /// Each wave's starting height and its mirror's, following the wind's spectrum with random phases, and with slopes
+    /// held to the wind's roughness.
     private func seed(_ wind: SIMD3<Float>)
     {
       let n = Self.size
@@ -177,8 +193,8 @@ extension Akari.LabFXEngine
       let longest = wind.z * wind.z / gravity
       var heights = [SIMD2<Float>](repeating: .zero, count: n * n * Self.lengths.count)
 
-      // a fixed seed so every run and every frame sees the same sea
-      var state: UInt64 = 0x9e37_79b9_7f4a_7c15
+      // A fixed seed, so every run and every frame sees the same sea.
+      var state: UInt64 = 0x9E37_79B9_7F4A_7C15
       func uniform() -> Float
       {
         state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
@@ -195,7 +211,8 @@ extension Akari.LabFXEngine
       var slopes = [Float](repeating: 0, count: Self.lengths.count)
       for (tile, length) in Self.lengths.enumerated()
       {
-        // each tile holds the waves from where the tile before stops, the last one down to its finest texels
+        // Each tile holds the waves from where the tile before it stops, and the last one goes down to its finest
+        // texels.
         let step = 2 * Float.pi / length
         let lo: Float = tile == 0 ? 0 : 2 * Float.pi * 6 / length
         let hi: Float = tile + 1 < Self.lengths.count ? 2 * Float.pi * 6 / Self.lengths[tile + 1] : step * Float(n / 2) * 0.9
@@ -211,7 +228,7 @@ extension Akari.LabFXEngine
             let magnitude = (k * k).sum().squareRoot()
             guard magnitude >= lo, magnitude < hi else { continue }
 
-            // waves along the wind, a little running against it, none longer than the wind can raise
+            // Waves run along the wind, a few run against it, and none are longer than the wind can raise.
             let along = (k * direction).sum() / magnitude
             let facing = along * along * (along < 0 ? 0.15 : 1)
             let damp = exp(-magnitude * magnitude * 0.0004)
@@ -223,14 +240,14 @@ extension Akari.LabFXEngine
         }
       }
 
-      // a clean sea's slopes from its wind, which is what sets how hard the caustics focus
-      // then the chop steepened on top
+      // A clean sea's slopes from its wind, which is what sets how hard the caustics focus. The chop is then steepened
+      // on top.
       let target: Float = 0.003 + 0.00512 * wind.z * 0.55
       let total = slopes.reduce(0, +)
       let scale = total > 0 ? (target / total).squareRoot() : 0
       variance = zip(slopes, Self.steepness).reduce(0) { $0 + $1.0 * $1.1 * $1.1 } * scale * scale
 
-      // each texel carries its wave and the conjugate of its mirror, which is what keeps the transformed slopes real
+      // Each texel carries its wave and the conjugate of its mirror, which is what keeps the transformed slopes real.
       var packed = [SIMD4<Float>](repeating: .zero, count: heights.count)
       for tile in 0 ..< Self.lengths.count
       {
@@ -241,7 +258,10 @@ extension Akari.LabFXEngine
             let mirror = heights[(tile * n + (n - y) % n) * n + (n - x) % n]
             let wave = heights[(tile * n + y) * n + x]
             let gain = scale * Self.steepness[tile]
-            packed[(tile * n + y) * n + x] = SIMD4(wave.x * gain, wave.y * gain, mirror.x * gain, -mirror.y * gain)
+            packed[(tile * n + y) * n + x] = SIMD4(wave.x * gain,
+                                                   wave.y * gain,
+                                                   mirror.x * gain,
+                                                   -mirror.y * gain)
           }
         }
       }
@@ -273,15 +293,32 @@ extension Akari.LabFXEngine
           var texture: GLuint = 0
           gl.genTextures(count: 1, textures: &texture)
           gl.bindTexture(target: GL_TEXTURE_2D, texture: texture)
-          gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_MIN_FILTER, param: GLint(GL_LINEAR_MIPMAP_LINEAR))
-          gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_MAG_FILTER, param: GLint(GL_LINEAR))
-          gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_WRAP_S, param: GLint(GL_REPEAT))
-          gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_WRAP_T, param: GLint(GL_REPEAT))
+          gl.texParameter(target: GL_TEXTURE_2D,
+                          pname: GL_TEXTURE_MIN_FILTER,
+                          param: GLint(GL_LINEAR_MIPMAP_LINEAR))
+          gl.texParameter(target: GL_TEXTURE_2D,
+                          pname: GL_TEXTURE_MAG_FILTER,
+                          param: GLint(GL_LINEAR))
+          gl.texParameter(target: GL_TEXTURE_2D,
+                          pname: GL_TEXTURE_WRAP_S,
+                          param: GLint(GL_REPEAT))
+          gl.texParameter(target: GL_TEXTURE_2D,
+                          pname: GL_TEXTURE_WRAP_T,
+                          param: GLint(GL_REPEAT))
 
-          // labgl sizes the mip chain from the max level set before the texture is allocated
-          gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_MAX_LEVEL, param: GLint(Int(log2(Double(n)))))
-          gl.texImage2D(target: GL_TEXTURE_2D, level: 0, internalFormat: GL_RGBA16F, width: GLsizei(n), height: GLsizei(n), border: 0,
-                        format: GL_RGBA, type: GLenum(GL_HALF_FLOAT), pixels: nil)
+          // Labgl sizes the mip chain from the max level set before the texture is allocated.
+          gl.texParameter(target: GL_TEXTURE_2D,
+                          pname: GL_TEXTURE_MAX_LEVEL,
+                          param: GLint(Int(log2(Double(n)))))
+          gl.texImage2D(target: GL_TEXTURE_2D,
+                        level: 0,
+                        internalFormat: GL_RGBA16F,
+                        width: GLsizei(n),
+                        height: GLsizei(n),
+                        border: 0,
+                        format: GL_RGBA,
+                        type: GLenum(GL_HALF_FLOAT),
+                        pixels: nil)
           gl.generateMipmap(GL_TEXTURE_2D)
           return texture
         }
@@ -294,8 +331,17 @@ extension Akari.LabFXEngine
     func release()
     {
       kernels.release()
-      for buffer in [seeds, spectrum] where buffer != 0 { gl.deleteBuffer(buffer) }
-      for var texture in tiles where texture != 0 { gl.deleteTextures(count: 1, textures: &texture) }
+      for buffer in [
+        seeds,
+        spectrum,
+      ] where buffer != 0
+      {
+        gl.deleteBuffer(buffer)
+      }
+      for var texture in tiles where texture != 0
+      {
+        gl.deleteTextures(count: 1, textures: &texture)
+      }
       seeds = 0
       spectrum = 0
       tiles = []
@@ -316,7 +362,8 @@ extension Akari.LabFXEngine
         return float2(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x);
       }
 
-      // an inverse transform of the 256 values in a, which arrive in bit reversed order, half a butterfly per thread a stage
+      // An inverse transform of the 256 values in a, which arrive in bit reversed order, with half a butterfly per
+      // thread at each stage.
       static void inverse256(threadgroup float2* a, uint t)
       {
         for (uint span = 1; span < 256; span <<= 1) {
@@ -339,7 +386,8 @@ extension Akari.LabFXEngine
       }
       """#
 
-    /// each wave at time t, turned into the slope spectrum, x slope in the real part and y in the imaginary
+    /// Each wave at time t, turned into the slope spectrum, with the x slope in the real part and the y slope in the
+    /// imaginary part.
     fileprivate static let evolveMSL = commonMSL + #"""
 
       struct U
@@ -358,7 +406,7 @@ extension Akari.LabFXEngine
         k = select(k, k - n, k >= n / 2);
         float2 kv = float2(k) * (6.2831853 / oceanLengths[id.z]);
 
-        // deep water's dispersion held to whole turns over the loop so the hour wraps without a seam
+        // Deep water's dispersion is held to whole turns over the loop, so the hour wraps without a seam.
         float step = u.params.z;
         float omega = floor(sqrt(9.81 * length(kv)) / step) * step;
         float phase = fmod(omega * u.params.x, 6.2831853);
@@ -369,7 +417,7 @@ extension Akari.LabFXEngine
       }
       """#
 
-    /// transforms every row of every tile in place
+    /// Transforms every row of every tile in place.
     fileprivate static let rowsMSL = commonMSL + #"""
 
       kernel void compute_main(device float2* spectrum [[buffer(1)]],
@@ -386,7 +434,7 @@ extension Akari.LabFXEngine
       }
       """#
 
-    /// transforms every column and writes the slopes into each tile's texture
+    /// Transforms every column and writes the slopes into each tile's texture.
     fileprivate static let columnsMSL = commonMSL + #"""
 
       kernel void compute_main(device float2* spectrum [[buffer(1)]],
