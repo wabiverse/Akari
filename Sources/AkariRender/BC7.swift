@@ -43,21 +43,42 @@ import Foundation
 
 public extension Akari
 {
-  /// bc7 compression, one rgba endpoint pair per block with 4 bit indices
+  /// BC7 compression, with one RGBA endpoint pair per block and 4 bit indices.
   enum BC7
   {
-    /// bytes a 4x4 block encodes to.
+    /// The number of bytes a 4x4 block encodes to.
     public static let blockBytes = 16
 
-    private static let weights: [Float] = [0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64]
+    private static let weights: [Float] = [
+      0,
+      4,
+      9,
+      13,
+      17,
+      21,
+      26,
+      30,
+      34,
+      38,
+      43,
+      47,
+      51,
+      55,
+      60,
+      64,
+    ]
 
-    /// encodes a region of bgra8 pixels as labgl's 8 bit textures hold them into a row of blocks, both sizes multiples of 4
+    /// Encodes a region of BGRA8 pixels, laid out the way LabGL's 8 bit textures hold them, into a row of blocks. Both
+    /// sizes must be multiples of 4.
     public static func encode(_ pixels: UnsafePointer<UInt8>,
-                              stride: Int, width: Int, height: Int,
+                              stride: Int,
+                              width: Int,
+                              height: Int,
                               into blocks: UnsafeMutablePointer<UInt8>)
     {
       let blocksWide = width / 4
-      nonisolated(unsafe) let pixels = pixels, blocks = blocks
+      nonisolated(unsafe) let pixels = pixels
+      nonisolated(unsafe) let blocks = blocks
       DispatchQueue.concurrentPerform(iterations: height / 4)
       { by in
         withUnsafeTemporaryAllocation(of: SIMD4<Float>.self, capacity: 32)
@@ -66,9 +87,12 @@ public extension Akari
           { ints in
             withUnsafeTemporaryAllocation(of: Float.self, capacity: 16)
             { floats in
-              let scratch = Scratch(texels: vectors.baseAddress!, palette: vectors.baseAddress! + 16,
-                                    indices: ints.baseAddress!, candidate: ints.baseAddress! + 16,
-                                    nearest: ints.baseAddress! + 32, weights: floats.baseAddress!)
+              let scratch = Scratch(texels: vectors.baseAddress!,
+                                    palette: vectors.baseAddress! + 16,
+                                    indices: ints.baseAddress!,
+                                    candidate: ints.baseAddress! + 16,
+                                    nearest: ints.baseAddress! + 32,
+                                    weights: floats.baseAddress!)
               for k in 0 ..< 16
               {
                 scratch.weights[k] = weights[k]
@@ -84,7 +108,10 @@ public extension Akari
                 for i in 0 ..< 16
                 {
                   let p = pixels + ((by * 4 + i / 4) * stride + bx * 4 + i % 4) * 4
-                  scratch.texels[i] = SIMD4(Float(p[2]), Float(p[1]), Float(p[0]), Float(p[3]))
+                  scratch.texels[i] = SIMD4(Float(p[2]),
+                                            Float(p[1]),
+                                            Float(p[0]),
+                                            Float(p[3]))
                 }
 
                 encodeBlock(scratch, into: blocks + (by * blocksWide + bx) * blockBytes)
@@ -95,20 +122,23 @@ public extension Akari
       }
     }
 
-    /// decodes blocks `encode` wrote back to bgra8 pixels
+    /// Decodes blocks that `encode` wrote back to BGRA8 pixels.
     public static func decode(_ blocks: UnsafePointer<UInt8>,
-                              width: Int, height: Int,
+                              width: Int,
+                              height: Int,
                               into pixels: UnsafeMutablePointer<UInt8>,
                               stride: Int)
     {
       let blocksWide = width / 4
-      nonisolated(unsafe) let blocks = blocks, pixels = pixels
+      nonisolated(unsafe) let blocks = blocks
+      nonisolated(unsafe) let pixels = pixels
       DispatchQueue.concurrentPerform(iterations: height / 4)
       { by in
         for bx in 0 ..< blocksWide
         {
           let b = blocks + (by * blocksWide + bx) * blockBytes
-          var lo: UInt64 = 0, hi: UInt64 = 0
+          var lo: UInt64 = 0
+          var hi: UInt64 = 0
           for i in 0 ..< 8
           {
             lo |= UInt64(b[i]) << UInt64(8 * i)
@@ -131,14 +161,16 @@ public extension Akari
           }
 
           let mode = take(7)
-          var q0 = SIMD4<Int>.zero, q1 = SIMD4<Int>.zero
+          var q0 = SIMD4<Int>.zero
+          var q1 = SIMD4<Int>.zero
           for c in 0 ..< 4
           {
             q0[c] = take(7)
             q1[c] = take(7)
           }
 
-          let e0 = q0 &* 2 &+ take(1), e1 = q1 &* 2 &+ take(1)
+          let e0 = q0 &* 2 &+ take(1)
+          let e1 = q1 &* 2 &+ take(1)
           for i in 0 ..< 16
           {
             let index = take(i == 0 ? 3 : 4)
@@ -164,7 +196,7 @@ public extension Akari
       let weights: UnsafeMutablePointer<Float>
     }
 
-    /// 7 bit endpoints and their p bits, each 8 bit endpoint is q times 2 plus p in every channel
+    /// The 7 bit endpoints and their p bits. In every channel, each 8 bit endpoint is q times 2 plus p.
     private struct Endpoints
     {
       var q0: SIMD4<Float>
@@ -183,10 +215,13 @@ public extension Akari
       }
     }
 
-    private static func encodeBlock(_ s: Scratch, into out: UnsafeMutablePointer<UInt8>)
+    private static func encodeBlock(_ s: Scratch,
+                                    into out: UnsafeMutablePointer<UInt8>)
     {
       let t = s.texels
-      var lo = t[0], hi = t[0], mean = SIMD4<Float>.zero
+      var lo = t[0]
+      var hi = t[0]
+      var mean = SIMD4<Float>.zero
       for i in 0 ..< 16
       {
         lo = pointwiseMin(lo, t[i])
@@ -204,12 +239,18 @@ public extension Akari
           s.indices[i] = 0
         }
 
-        write(Endpoints(q0: e.q, q1: e.q, p0: e.p, p1: e.p), s.indices, into: out)
+        write(Endpoints(q0: e.q,
+                        q1: e.q,
+                        p0: e.p,
+                        p1: e.p), s.indices, into: out)
         return
       }
 
-      let axis = principalAxis(t, mean: mean, fallback: hi - lo)
-      var tMin = Float.greatestFiniteMagnitude, tMax = -Float.greatestFiniteMagnitude
+      let axis = principalAxis(t,
+                               mean: mean,
+                               fallback: hi - lo)
+      var tMin = Float.greatestFiniteMagnitude
+      var tMax = -Float.greatestFiniteMagnitude
       for i in 0 ..< 16
       {
         let d = ((t[i] - mean) * axis).sum()
@@ -220,9 +261,12 @@ public extension Akari
       var best = endpoints(mean + axis * tMin, mean + axis * tMax)
       let bestError = assign(s, best, into: s.indices)
 
-      // solves for the endpoints that best fit each texel at its weight and keeps them if they beat the first pass
-      var aa: Float = 0, ab: Float = 0, bb: Float = 0
-      var ax = SIMD4<Float>.zero, bx = SIMD4<Float>.zero
+      // Solve for the endpoints that best fit each texel at its weight, and keep them if they beat the first pass.
+      var aa: Float = 0
+      var ab: Float = 0
+      var bb: Float = 0
+      var ax = SIMD4<Float>.zero
+      var bx = SIMD4<Float>.zero
       for i in 0 ..< 16
       {
         let w = s.weights[Int(s.indices[i])] / 64
@@ -248,10 +292,13 @@ public extension Akari
         }
       }
 
-      // the first index's top bit isn't stored, it must be clear.
+      // The top bit of the first index isn't stored, so it must be clear.
       if s.indices[0] >= 8
       {
-        best = Endpoints(q0: best.q1, q1: best.q0, p0: best.p1, p1: best.p0)
+        best = Endpoints(q0: best.q1,
+                         q1: best.q0,
+                         p0: best.p1,
+                         p1: best.p0)
         for i in 0 ..< 16
         {
           s.indices[i] = 15 - s.indices[i]
@@ -261,10 +308,14 @@ public extension Akari
       write(best, s.indices, into: out)
     }
 
-    private static func principalAxis(_ t: UnsafeMutablePointer<SIMD4<Float>>, mean: SIMD4<Float>,
+    private static func principalAxis(_ t: UnsafeMutablePointer<SIMD4<Float>>,
+                                      mean: SIMD4<Float>,
                                       fallback: SIMD4<Float>) -> SIMD4<Float>
     {
-      var c0 = SIMD4<Float>.zero, c1 = SIMD4<Float>.zero, c2 = SIMD4<Float>.zero, c3 = SIMD4<Float>.zero
+      var c0 = SIMD4<Float>.zero
+      var c1 = SIMD4<Float>.zero
+      var c2 = SIMD4<Float>.zero
+      var c3 = SIMD4<Float>.zero
       for i in 0 ..< 16
       {
         let d = t[i] - mean
@@ -287,7 +338,7 @@ public extension Akari
       return length > 1e-6 ? v / length : .zero
     }
 
-    /// the nearest 7 bit endpoint, and the p bit shared across its channels.
+    /// Returns the nearest 7 bit endpoint and the p bit shared across its channels.
     private static func quantize(_ c: SIMD4<Float>) -> (q: SIMD4<Float>, p: Float)
     {
       let clamped = c.clamped(lowerBound: .zero, upperBound: SIMD4(repeating: 255))
@@ -299,26 +350,35 @@ public extension Akari
         return (q, (r * r).sum())
       }
 
-      let even = fit(0), odd = fit(1)
+      let even = fit(0)
+      let odd = fit(1)
       return even.error <= odd.error ? (even.q, 0) : (odd.q, 1)
     }
 
-    private static func endpoints(_ a: SIMD4<Float>, _ b: SIMD4<Float>) -> Endpoints
+    private static func endpoints(_ a: SIMD4<Float>,
+                                  _ b: SIMD4<Float>) -> Endpoints
     {
-      let qa = quantize(a), qb = quantize(b)
-      return Endpoints(q0: qa.q, q1: qb.q, p0: qa.p, p1: qb.p)
+      let qa = quantize(a)
+      let qb = quantize(b)
+      return Endpoints(q0: qa.q,
+                       q1: qb.q,
+                       p0: qa.p,
+                       p1: qb.p)
     }
 
-    /// the weight index nearest each of 0...64, for a projection to start its search at.
+    /// The weight index nearest to each of 0...64, where a projection starts its search.
     private static let nearestWeight: [Int] = (0 ... 64).map
     { v in
       weights.indices.min { abs(weights[$0] - Float(v)) < abs(weights[$1] - Float(v)) }!
     }
 
-    /// picks each texel's nearest of the 16 colors the endpoints decode to and returns the squared error
-    private static func assign(_ s: Scratch, _ e: Endpoints, into indices: UnsafeMutablePointer<Int32>) -> Float
+    /// Picks the nearest of the 16 colors the endpoints decode to for each texel, and returns the squared error.
+    private static func assign(_ s: Scratch,
+                               _ e: Endpoints,
+                               into indices: UnsafeMutablePointer<Int32>) -> Float
     {
-      let a = e.e0, b = e.e1
+      let a = e.e0
+      let b = e.e1
       for k in 0 ..< 16
       {
         let w = s.weights[k]
@@ -333,7 +393,8 @@ public extension Akari
       {
         let projected = Int((((s.texels[i] - a) * axis).sum() * scale).rounded())
         let start = Int(s.nearest[min(max(projected, 0), 64)])
-        var best = start, bestError = Float.greatestFiniteMagnitude
+        var best = start
+        var bestError = Float.greatestFiniteMagnitude
         for k in max(start - 1, 0) ... min(start + 1, 15)
         {
           let d = s.texels[i] - s.palette[k]
@@ -352,7 +413,8 @@ public extension Akari
       return total
     }
 
-    private static func write(_ e: Endpoints, _ indices: UnsafeMutablePointer<Int32>,
+    private static func write(_ e: Endpoints,
+                              _ indices: UnsafeMutablePointer<Int32>,
                               into out: UnsafeMutablePointer<UInt8>)
     {
       var bits = BitWriter()
@@ -383,7 +445,8 @@ public extension Akari
       var hi: UInt64 = 0
       var position = 0
 
-      mutating func put(_ value: UInt64, _ count: Int)
+      mutating func put(_ value: UInt64,
+                        _ count: Int)
       {
         let v = value & ((1 << UInt64(count)) - 1)
         if position < 64

@@ -46,7 +46,7 @@ import OpenUSDKit
 
 public extension Akari
 {
-  /// uploads the shared material, color, normal and emissive texture atlases to the gpu.
+  /// Uploads the shared material, color, normal and emissive texture atlases to the gpu.
   final class MaterialAtlas
   {
     private var materialTexture: GLuint = 0
@@ -54,44 +54,51 @@ public extension Akari
     private var normalTexture: GLuint = 0
     private var emissiveTexture: GLuint = 0
 
-    /// the normal maps, zero until the first upload
+    /// The normal maps. This is zero until the first upload.
     var normals: GLuint
     {
       normalTexture
     }
 
-    /// the block format each compressed texture uploads as, a quarter of rgba8's memory, their mips built here
+    /// The block format each compressed texture uploads as, which takes a quarter of rgba8's memory. Their mips are
+    /// built here.
     private var compressedTextures: [GLuint: Akari.GPU.Capabilities.TextureCompression] = [:]
-    /// each atlas texture's storage size, so a resized atlas gets new storage.
+    /// Each atlas texture's storage size, so a resized atlas gets new storage.
     private var storageSize: [GLuint: SIMD2<Int>] = [:]
-    /// untextured materials constants, `HdAkariConstantTexels()` RGBA32F texels a row.
+    /// The untextured materials' constants, with `HdAkariConstantTexels()` RGBA32F texels per row.
     private var constantsTexture: GLuint = 0
-    /// counts the uploads of new texels or constant rows, which change how materials look
+    /// Counts the uploads of new texels or constant rows, which change how materials look.
     public private(set) var uploads: UInt64 = 0
+    /// Counts only the uploads of new texels, which textured materials read.
+    private(set) var texelUploads: UInt64 = 0
+    /// The constant rows as they were last uploaded.
+    private var constants: [Float] = []
     private var constantsRows = 0
-    /// small stand ins until a textured material bakes a cell, so everything binding the atlas has a texture
+    /// Small stand ins until a textured material bakes a cell, so everything binding the atlas has a texture.
     private var placeholders = Set<GLuint>()
 
-    /// constant rows whose glow already lights the scene as a mesh light, so light gathering leaves it out
+    /// The constant rows whose glow already lights the scene as a mesh light, so light gathering leaves it out.
     public var directRows: Set<Int> = []
     private var uploadedDirectRows: Set<Int> = []
 
-    /// packs material rows across a texture line to stay far under metal's texture height limit however many materials there are
+    /// Packs material rows across a texture line to stay far under metal's texture height limit, however many materials
+    /// there are.
     static let constantsRowsPerLine = 128
 
-    /// mips sampled, as `GL_TEXTURE_MAX_LEVEL` 3 had them.
+    /// The mips that are sampled, matching what `GL_TEXTURE_MAX_LEVEL` 3 gave.
     private static let levels = 4
 
     public init() {}
 
-    /// uploads when the atlas is dirty and returns every texture name, 0 until the first upload
+    /// Uploads when the atlas is dirty and returns every texture name, which is 0 until the first upload.
     public func uploadIfNeeded(_ atlas: Pixar.HdAkariTextureAtlas) -> (material: GLuint, color: GLuint, normal: GLuint, emissive: GLuint)
     {
       if atlas.ConsumeDirty()
       {
+        // An atlas that grew bakes what it held again as its regions are taken, since new storage starts empty.
+        let count = Int(atlas.TakeBakedRegions())
         let width = Int(atlas.Width())
         let height = Int(atlas.Height())
-        let count = Int(atlas.TakeBakedRegions())
         if count > 0
         {
           for (index, texture) in [
@@ -113,7 +120,8 @@ public extension Akari
                      region: region)
             }
 
-            // labgl only writes level 0 of an uncompressed texture, so its mips are built on the gpu from the uploaded level
+            // Labgl only writes level 0 of an uncompressed texture, so its mips are built on the gpu from the uploaded
+            // level.
             let name = self[keyPath: texture]
             if compressedTextures[name] == nil
             {
@@ -122,16 +130,18 @@ public extension Akari
             }
           }
 
-          // only what was taken lives on the cpu, and only until it's on the gpu.
+          // Only what was taken lives on the cpu, and only until it's on the gpu.
           atlas.ReleaseUploaded()
           uploads &+= 1
+          texelUploads &+= 1
         }
       }
 
-      // roughness 1, metallic 0, opaque, white without a coat, a flat normal and no emission, in the bgra order labgl lays out
+      // Roughness 1, metallic 0, opaque, white without a coat, a flat normal and no emission, in the bgra order labgl
+      // lays out.
       if materialTexture == 0 { materialTexture = placeholder([255, 0, 255, 0]) }
       if colorTexture == 0 { colorTexture = placeholder([255, 255, 255, 0]) }
-      // blue carries the film code, the shaders rebuild the normal's own blue from red and green
+      // Blue carries the film code, and the shaders rebuild the normal's own blue from red and green.
       if normalTexture == 0 { normalTexture = placeholder([0, 128, 128, 255]) }
       if emissiveTexture == 0 { emissiveTexture = placeholder([0, 0, 0, 255]) }
       return (materialTexture, colorTexture, normalTexture, emissiveTexture)
@@ -161,14 +171,15 @@ public extension Akari
       return texture
     }
 
-    /// each thin film's thickness in nanometers and index, a row a film with row zero for none
+    /// Each thin film, cloth and set of PxrSurface lobes, with one column for each and column zero for none.
     private var filmTexture: GLuint = 0
     private var filmRevision: Int32 = -1
 
-    /// the most films the table holds plus its empty first row
-    static let filmRows = Int(Pixar.HdAkariMaxFilms()) + 1
+    /// The most films the table holds, plus its empty first column.
+    static let filmColumns = Int(Pixar.HdAkariMaxFilms()) + 1
+    static let filmRows = Int(Pixar.HdAkariFilmRows())
 
-    /// uploads the film table when a film joined it since the last call
+    /// Uploads the film table when a film joined it since the last call.
     public func uploadFilms(_ atlas: Pixar.HdAkariTextureAtlas) -> GLuint
     {
       if filmTexture == 0
@@ -184,34 +195,48 @@ public extension Akari
         gl.texImage2D(target: GL_TEXTURE_2D,
                       level: 0,
                       internalFormat: GL_RGBA32F,
-                      width: GLsizei(Self.filmRows),
-                      height: 1,
+                      width: GLsizei(Self.filmColumns),
+                      height: GLsizei(Self.filmRows),
                       border: 0,
                       format: GL_RGBA,
                       type: GL_FLOAT,
-                      pixels: [Float](repeating: 0, count: Self.filmRows * 4))
+                      pixels: [Float](repeating: 0, count: Self.filmColumns * Self.filmRows * 4))
       }
 
       let revision = atlas.FilmRevision()
       guard revision != filmRevision else { return filmTexture }
 
       filmRevision = revision
-      var rows = [Float](repeating: 0, count: Self.filmRows * 4)
-      rows.withUnsafeMutableBufferPointer { atlas.CopyFilms($0.baseAddress!, Int32(Self.filmRows)) }
+      var films = [Float](repeating: 0, count: Self.filmColumns * Self.filmRows * 4)
+      films.withUnsafeMutableBufferPointer { atlas.CopyFilms($0.baseAddress!, Int32(Self.filmColumns)) }
       gl.bindTexture(target: GL_TEXTURE_2D, texture: filmTexture)
       gl.texSubImage2D(target: GL_TEXTURE_2D,
                        level: 0,
                        xOffset: 0,
                        yOffset: 0,
-                       width: GLsizei(Self.filmRows),
-                       height: 1,
+                       width: GLsizei(Self.filmColumns),
+                       height: GLsizei(Self.filmRows),
                        format: GL_RGBA,
                        type: GL_FLOAT,
-                       pixels: rows)
+                       pixels: films)
       return filmTexture
     }
 
-    /// uploads the constant rows written since the last call, every row when the table outgrew the texture, 0 until there's a row
+    /// Returns a key for how these constant rows look, which other materials never change.
+    func look(ofRows rows: Set<Int>) -> UInt64
+    {
+      let floats = Int(Pixar.HdAkariConstantTexels()) * 4
+      var words: [UInt64] = []
+      for row in rows.sorted() where (row + 1) * floats <= constants.count
+      {
+        words.append(UInt64(row))
+        words += constants[row * floats ..< (row + 1) * floats].map { UInt64($0.bitPattern) }
+      }
+      return Akari.ShadowAtlas.stableKey(words)
+    }
+
+    /// Uploads the constant rows written since the last call, or every row when the table outgrew the texture. Returns
+    /// 0 until there's a row.
     public func uploadConstants(_ atlas: Pixar.HdAkariTextureAtlas) -> GLuint
     {
       let texels = Int(Pixar.HdAkariConstantTexels())
@@ -251,7 +276,7 @@ public extension Akari
         range.count = Int32(count)
       }
 
-      // a row starting or stopping to light the scene goes up again with its mark
+      // A row starting or stopping to light the scene goes up again with its mark.
       if directRows != uploadedDirectRows
       {
         let changed = directRows.symmetricDifference(uploadedDirectRows).filter { $0 < count }
@@ -268,7 +293,7 @@ public extension Akari
       guard range.count > 0 else { return constantsTexture }
       uploads &+= 1
 
-      // upload full rows if any part changed, pad any extra space with zeros.
+      // Upload full rows if any part changed, and pad any extra space with zeros.
       let first = Int(range.first)
       let firstLine = first / perLine
       let lastLine = (first + Int(range.count) - 1) / perLine
@@ -281,7 +306,16 @@ public extension Akari
         atlas.CopyConstants(Int32(lineFirst), Int32(lineRows), $0.baseAddress!)
       }
 
-      // the last texel's alpha holds the film code in steps of eight and gains one for a glow that lights the scene directly
+      let start = lineFirst * texels * 4
+      let end = (lineFirst + lineRows) * texels * 4
+      if constants.count < count * texels * 4
+      {
+        constants += [Float](repeating: 0, count: count * texels * 4 - constants.count)
+      }
+      constants.replaceSubrange(start ..< end, with: rows.prefix(end - start))
+
+      // The last texel's alpha holds the film code in steps of eight, and gains one for a glow that lights the scene
+      // directly.
       for row in directRows where row >= lineFirst && row < lineFirst + lineRows
       {
         rows[(row - lineFirst) * texels * 4 + texels * 4 - 1] += 1
@@ -300,7 +334,7 @@ public extension Akari
       return constantsTexture
     }
 
-    /// gives `texture` empty storage for the whole atlas, in the best block format this device samples
+    /// Gives `texture` empty storage for the whole atlas, in the best block format this device samples.
     private func ensureStorage(_ texture: ReferenceWritableKeyPath<MaterialAtlas, GLuint>,
                                width: Int,
                                height: Int)
@@ -370,7 +404,8 @@ public extension Akari
       }
     }
 
-    /// uploads one baked region, with its mips when block compressed, whole cells keep every level on whole 4x4 blocks
+    /// Uploads one baked region, with its mips when it is block compressed. Whole cells keep every level on whole 4x4
+    /// blocks.
     private func upload(_ texture: GLuint,
                         pixels: UnsafePointer<UInt8>,
                         region: Pixar.HdAkariAtlasRegion)
@@ -410,7 +445,7 @@ public extension Akari
         { (source: UnsafePointer<UInt8>) in
           if let format
           {
-            // both formats pack a 4x4 block into 16 bytes, so the blocks take a byte per texel
+            // Both formats pack a 4x4 block into 16 bytes, so the blocks take a byte per texel.
             blocks = [UInt8](repeating: 0, count: w * h)
             blocks.withUnsafeMutableBufferPointer
             {
@@ -474,7 +509,7 @@ public extension Akari
       }
     }
 
-    /// the box filtered mip `level` of a region, straight from level 0.
+    /// Returns the box filtered mip `level` of a region, built straight from level 0.
     private static func downsample(_ pixels: UnsafePointer<UInt8>,
                                    width: Int,
                                    height: Int,

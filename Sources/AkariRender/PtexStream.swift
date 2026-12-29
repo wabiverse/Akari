@@ -46,30 +46,41 @@ import OpenUSDKit
 
 public extension Akari.Geom
 {
-  /// streamed ptex faces for each recorded draw's triangles, one region per draw that its base instance points the gbuffer at
+  /// What each recorded draw's triangles look up, with one region per draw that its base instance points the gbuffer at.
+  /// A triangle has either its streamed ptex face or the edges that a wireframe leaves out.
   final class PtexFaces
   {
-    /// the first entry stands for draws without ptex at base instance 0
+    /// The first entry stands for draws without any, at base instance 0.
     public private(set) var entries: [UInt32] = [.max]
     public private(set) var count = 1
     public private(set) var revision = 0
+    /// Whether any triangle has a ptex face.
+    public private(set) var streams = false
 
     public init() {}
+
+    /// Whether an entry is a ptex face, since the others all have a top byte of ones.
+    static func isStreamed(_ entry: UInt32) -> Bool
+    {
+      entry >> 24 != 0xFF
+    }
 
     public func reset()
     {
       entries = [.max]
       count = 1
       revision += 1
+      streams = false
     }
 
-    /// adds a draw's faces and returns the base instance it draws with
+    /// Adds a draw's faces and returns the base instance it draws with.
     public func add(_ faces: ArraySlice<UInt32>) -> UInt32
     {
       let base = UInt32(count)
       entries += faces
       count += faces.count
       revision += 1
+      streams = streams || faces.contains(where: Self.isStreamed)
       return base
     }
 
@@ -82,12 +93,13 @@ public extension Akari.Geom
 
 extension Akari
 {
-  /// streams ptex color tiles into a fixed gpu cache as frames ask for them, after lee, zeichner and li's texture streaming pipeline from siggraph 2025
+  /// Streams ptex color tiles into a fixed gpu cache as frames ask for them, following the texture streaming pipeline
+  /// Lee, Zeichner and Li presented at siggraph 2025.
   final class PtexStream
   {
     let faces = Geom.PtexFaces()
 
-    /// atlas size in bytes, 512 mb on a 16 gb machine and scaling with memory
+    /// The atlas size in bytes, which is 512 mb on a 16 gb machine and scales with memory.
     static var cacheBytes: Int
     {
       min(max(Int(Akari.GPU.Capabilities.current.memory / 32), 256 << 20), 4 << 30)
@@ -151,23 +163,25 @@ extension Akari
       atlas == 0 ? 0 : Self.cacheBytes + hashA.count * 16
     }
 
-    /// whether the frame still waits on tiles, a final render keeps drawing until this is false
+    /// Whether the frame is still waiting on tiles. A final render keeps drawing until this is false.
     var isStreaming: Bool
     {
       atlas != 0 && (Pixar.HdAkariPtexPendingTiles() > 0 || quiet < stride * stride + 2)
     }
 
-    /// loads what the last frames asked for and returns what the gbuffer binds
-    func update(keys: (GLuint, GLuint), width: Int, height: Int)
+    /// Loads what the last frames asked for, and returns what the gbuffer binds.
+    func update(keys: (GLuint, GLuint),
+                width: Int,
+                height: Int)
       -> (table: GLuint, atlas: GLuint, hash: GLuint, params: SIMD4<Int32>)
     {
       if kernels.isEmpty { kernels = .precompile() }
 
-      guard faces.count > 1, kernels[.copy].isBuilt, atlas != 0 || allocate()
+      guard faces.streams, kernels[.copy].isBuilt, atlas != 0 || allocate()
       else
       {
-        if placeholder == 0 { placeholder = gl.createTextureArray(width: 4, height: 1, layers: 1, format: GLenum(GL_R32UI)) }
-        return (placeholder, placeholder, placeholder, .zero)
+        let empty = emptyTexture()
+        return (empty, empty, empty, .zero)
       }
 
       frame += 1
@@ -177,20 +191,65 @@ extension Akari
 
       let r = Int(frame) % Self.ring
       let placed = takeTiles(into: r)
-      if placed > 0 { dispatch(kernels[.copy], count: placed, buffers: [copies[r], staging[r]], image: atlas, groups: placed) }
+      if placed > 0
+      {
+        dispatch(kernels[.copy],
+                 count: placed,
+                 buffers: [
+                   copies[r],
+                   staging[r],
+                 ],
+                 image: atlas,
+                 groups: placed)
+      }
       if !dirty.isEmpty { dispatchHashUpdates(into: r) }
-      if keys.0 != 0, keys.1 != 0 { gather(keys, width: width, height: height) }
+      if keys.0 != 0, keys.1 != 0
+      {
+        gather(keys,
+               width: width,
+               height: height)
+      }
 
-      return (table, atlas, hash, SIMD4(Int32(bitPattern: mask), Int32(probes), 0, 1))
+      return (table, atlas, hash, SIMD4(Int32(bitPattern: mask),
+                                        Int32(probes),
+                                        0,
+                                        1))
+    }
+
+    /// Returns what the gbuffer binds for a wireframe, which looks up each triangle's edges and streams nothing.
+    func wireframe() -> (table: GLuint, atlas: GLuint, hash: GLuint, params: SIMD4<Int32>)
+    {
+      if kernels.isEmpty { kernels = .precompile() }
+      if faces.count > 1, kernels[.table].isBuilt, tableRevision != faces.revision { uploadTable() }
+
+      let empty = emptyTexture()
+      return (table != 0 ? table : empty, empty, empty, SIMD4(0, 0, 0, 2))
+    }
+
+    private func emptyTexture() -> GLuint
+    {
+      if placeholder == 0
+      {
+        placeholder = gl.createTextureArray(width: 4,
+                                            height: 1,
+                                            layers: 1,
+                                            format: GLenum(GL_R32UI))
+      }
+      return placeholder
     }
 
     private func allocate() -> Bool
     {
       let layers = max(Self.cacheBytes / (Self.layerSize * Self.layerSize * 4), 1)
       let entries = max(1 << 18, 1 << (Int.bitWidth - (Self.cacheBytes / 512 - 1).leadingZeroBitCount))
-      atlas = gl.createTextureArray(width: GLsizei(Self.layerSize), height: GLsizei(Self.layerSize), layers: GLsizei(layers),
+      atlas = gl.createTextureArray(width: GLsizei(Self.layerSize),
+                                    height: GLsizei(Self.layerSize),
+                                    layers: GLsizei(layers),
                                     format: GLenum(GL_R32UI))
-      hash = gl.createTextureArray(width: 4096, height: GLsizei(entries / 1024), layers: 1, format: GLenum(GL_R32UI))
+      hash = gl.createTextureArray(width: 4096,
+                                   height: GLsizei(entries / 1024),
+                                   layers: 1,
+                                   format: GLenum(GL_R32UI))
       guard atlas != 0, hash != 0 else { return false }
 
       mask = UInt32(entries - 1)
@@ -201,20 +260,28 @@ extension Akari
       freeSlabs = Array((0 ..< slabs.count).reversed())
 
       let usage = GLuint(LGL_BUFFER_COMPUTE_READ | LGL_BUFFER_MAP_WRITE)
-      staging = (0 ..< Self.ring).map { _ in gl.createBuffer(usage: usage, sizeBytes: GLsizei(Self.stagingTexels * 4)) }
-      copies = (0 ..< Self.ring).map { _ in gl.createBuffer(usage: usage, sizeBytes: GLsizei(Self.maxTiles * 16)) }
-      updates = (0 ..< Self.ring).map { _ in gl.createBuffer(usage: usage, sizeBytes: GLsizei(Self.maxUpdates * 16)) }
+      staging = (0 ..< Self.ring).map { _ in gl.createBuffer(usage: usage,
+                                                             sizeBytes: GLsizei(Self.stagingTexels * 4)) }
+      copies = (0 ..< Self.ring).map { _ in gl.createBuffer(usage: usage,
+                                                            sizeBytes: GLsizei(Self.maxTiles * 16)) }
+      updates = (0 ..< Self.ring).map { _ in gl.createBuffer(usage: usage,
+                                                             sizeBytes: GLsizei(Self.maxUpdates * 16)) }
       updateCapacity = [Int](repeating: Self.maxUpdates, count: Self.ring)
       readback = gl.createComputeReadback(sizeBytes: GLsizei(Self.maxSamples * 8), ringSize: 3)
 
-      // clear the hash table since a new texture holds whatever its memory had
-      kernels[.clear].set(.params, SIMD4<Int32>(4096, Int32(entries / 1024), 0, 0))
-      kernels[.clear].layeredImage(hash, at: 0, format: GLenum(GL_R32UI))
+      // Clear the hash table, since a new texture holds whatever its memory had.
+      kernels[.clear].set(.params, SIMD4<Int32>(4096,
+                                                Int32(entries / 1024),
+                                                0,
+                                                0))
+      kernels[.clear].layeredImage(hash,
+                                   at: 0,
+                                   format: GLenum(GL_R32UI))
       kernels[.clear].dispatch(4096 / 16, entries / 1024 / 16)
       return true
     }
 
-    /// copies the face table on the gpu from a file mapped buffer into a texture with 8192 entries per row
+    /// Copies the face table on the gpu from a file mapped buffer into a texture with 8192 entries per row.
     private func uploadTable()
     {
       tableRevision = faces.revision
@@ -225,21 +292,28 @@ extension Akari
       if table != 0 { gl.deleteTextures(count: 1, textures: &table) }
       if tableBuffer != 0 { gl.deleteBuffer(tableBuffer) }
 
-      table = gl.createTextureArray(width: 8192, height: GLsizei(min(rows, 8192)), layers: GLsizei((rows + 8191) / 8192),
+      table = gl.createTextureArray(width: 8192,
+                                    height: GLsizei(min(rows, 8192)),
+                                    layers: GLsizei((rows + 8191) / 8192),
                                     format: GLenum(GL_R32UI))
 
       tableBuffer = entries.withUnsafeBytes
       { bytes in
         let mapped = Geom.GeometryCache.shared.mappedBuffer(usage: GLuint(LGL_BUFFER_COMPUTE_READ), [bytes])
         if mapped != 0 { return mapped }
-        let buffer = gl.createBuffer(usage: GLuint(LGL_BUFFER_COMPUTE_READ | LGL_BUFFER_MAP_WRITE), sizeBytes: GLsizei(bytes.count))
+        let buffer = gl.createBuffer(usage: GLuint(LGL_BUFFER_COMPUTE_READ | LGL_BUFFER_MAP_WRITE),
+                                     sizeBytes: GLsizei(bytes.count))
         gl.mapBuffer(buffer)?.copyMemory(from: bytes.baseAddress!, byteCount: bytes.count)
         return buffer
       }
 
       if table != 0, tableBuffer != 0
       {
-        dispatch(kernels[.table], count: entries.count, buffers: [tableBuffer], image: table, groups: (entries.count + 63) / 64)
+        dispatch(kernels[.table],
+                 count: entries.count,
+                 buffers: [tableBuffer],
+                 image: table,
+                 groups: (entries.count + 63) / 64)
       }
     }
 
@@ -252,7 +326,8 @@ extension Akari
       var wanted = Set<UInt64>()
       for i in 0 ..< Int(size) / 8
       {
-        let a = samples[i * 2], b = samples[i * 2 + 1]
+        let a = samples[i * 2]
+        let b = samples[i * 2 + 1]
         guard a != 0 else { continue }
 
         let key = UInt64(a) << 32 | UInt64(b & 0x7FFF_FFFF)
@@ -279,7 +354,12 @@ extension Akari
       var keys = [UInt64](repeating: 0, count: Self.maxTiles)
       var sizes = [UInt32](repeating: 0, count: Self.maxTiles)
       var offsets = [UInt32](repeating: 0, count: Self.maxTiles)
-      let taken = Int(Pixar.HdAkariPtexTakeTiles(&keys, &sizes, &offsets, texels, Int32(Self.maxTiles), Int32(Self.stagingTexels)))
+      let taken = Int(Pixar.HdAkariPtexTakeTiles(&keys,
+                                                 &sizes,
+                                                 &offsets,
+                                                 texels,
+                                                 Int32(Self.maxTiles),
+                                                 Int32(Self.stagingTexels)))
       gl.unmapBuffer(staging[r])
 
       guard taken > 0, let commands = gl.mapBuffer(copies[r])?.assumingMemoryBound(to: SIMD4<UInt32>.self) else { return 0 }
@@ -287,10 +367,16 @@ extension Akari
       var placed = 0
       for i in 0 ..< taken where resident[keys[i]] == nil && dirty.count < Self.maxUpdates - 8192
       {
-        let width = Int(sizes[i] & 0xFFFF), height = Int(sizes[i] >> 16)
-        guard let slot = place(keys[i], width: width, height: height) else { continue }
+        let width = Int(sizes[i] & 0xFFFF)
+        let height = Int(sizes[i] >> 16)
+        guard let slot = place(keys[i],
+                               width: width,
+                               height: height) else { continue }
 
-        commands[placed] = SIMD4(offsets[i], origin(slot), UInt32(width + 2) | UInt32(height + 2) << 16, 0)
+        commands[placed] = SIMD4(offsets[i],
+                                 origin(slot),
+                                 UInt32(width + 2) | UInt32(height + 2) << 16,
+                                 0)
         placed += 1
       }
 
@@ -300,7 +386,7 @@ extension Akari
 
     private func dispatchHashUpdates(into r: Int)
     {
-      // a slab worth of evictions can shift more entries than one frame's buffer holds
+      // A slab's worth of evictions can shift more entries than one frame's buffer holds.
       if dirty.count > updateCapacity[r]
       {
         gl.deleteBuffer(updates[r])
@@ -314,23 +400,36 @@ extension Akari
       var count = 0
       for index in dirty
       {
-        out[count] = SIMD4(UInt32(index), hashA[index], hashB[index], hashSlot[index])
+        out[count] = SIMD4(UInt32(index),
+                           hashA[index],
+                           hashB[index],
+                           hashSlot[index])
         count += 1
       }
 
       gl.unmapBuffer(updates[r])
       dirty.removeAll(keepingCapacity: true)
-      dispatch(kernels[.hash], count: count, buffers: [updates[r]], image: hash, groups: (count + 63) / 64)
+      dispatch(kernels[.hash],
+               count: count,
+               buffers: [updates[r]],
+               image: hash,
+               groups: (count + 63) / 64)
     }
 
-    /// samples one pixel per `stride` square, a different one each frame
-    private func gather(_ keys: (GLuint, GLuint), width: Int, height: Int)
+    /// Samples one pixel per `stride` square, a different one each frame.
+    private func gather(_ keys: (GLuint, GLuint),
+                        width: Int,
+                        height: Int)
     {
       stride = max(4, Int((Double(width * height) / Double(Self.maxSamples)).squareRoot().rounded(.up)))
-      let columns = (width + stride - 1) / stride, rows = (height + stride - 1) / stride
+      let columns = (width + stride - 1) / stride
+      let rows = (height + stride - 1) / stride
       let step = Int(frame) % (stride * stride)
 
-      kernels[.gather].set(.params, SIMD4(Int32(stride), Int32(step % stride | (step / stride) << 8), Int32(columns), Int32(rows)))
+      kernels[.gather].set(.params, SIMD4(Int32(stride),
+                                          Int32(step % stride | (step / stride) << 8),
+                                          Int32(columns),
+                                          Int32(rows)))
       kernels[.gather].sample(keys.0, at: 0)
       kernels[.gather].sample(keys.1, at: 1)
       kernels[.gather].bind(gl.computeReadbackCurrentBuffer(readback))
@@ -338,15 +437,25 @@ extension Akari
       kernels[.gather].dispatch(Self.maxSamples / 64)
     }
 
-    private func dispatch(_ kernel: Akari.ComputeKernel, count: Int, buffers: [GLuint], image: GLuint, groups: Int)
+    private func dispatch(_ kernel: Akari.ComputeKernel,
+                          count: Int,
+                          buffers: [GLuint],
+                          image: GLuint,
+                          groups: Int)
     {
-      kernel.set(.params, SIMD4(Int32(count), 0, 0, 0))
+      kernel.set(.params, SIMD4(Int32(count),
+                                0,
+                                0,
+                                0))
       kernel.bind(buffers)
-      kernel.layeredImage(image, at: 0, format: GLenum(GL_R32UI))
+      kernel.layeredImage(image,
+                          at: 0,
+                          format: GLenum(GL_R32UI))
       kernel.dispatch(groups)
     }
 
-    private static func sizeClass(_ width: Int, _ height: Int) -> Int
+    private static func sizeClass(_ width: Int,
+                                  _ height: Int) -> Int
     {
       (max(width, 4).trailingZeroBitCount - 2) * 5 + max(height, 4).trailingZeroBitCount - 2
     }
@@ -358,7 +467,8 @@ extension Akari
 
     private func origin(_ slot: UInt32) -> UInt32
     {
-      let s = Int(slot >> 12), local = Int(slot & 0xFFF)
+      let s = Int(slot >> 12)
+      let local = Int(slot & 0xFFF)
       let slab = slabs[s]
       let (w, h) = Self.slotSize(slab.size)
 
@@ -375,11 +485,13 @@ extension Akari
       slabs[s].newest = frame
     }
 
-    private func place(_ key: UInt64, width: Int, height: Int) -> UInt32?
+    private func place(_ key: UInt64,
+                       width: Int,
+                       height: Int) -> UInt32?
     {
       let size = Self.sizeClass(width, height)
 
-      // past half full the hash table probes get long
+      // Past half full, the hash table probes get long.
       if resident.count >= Int(mask / 2), let victim = oldest(size) ?? residents.lazy.compactMap({ self.oldest(in: $0) }).first
       {
         evict(victim)
@@ -387,7 +499,8 @@ extension Akari
 
       guard let slot = freeSlot(size) else { return nil }
 
-      let s = Int(slot >> 12), local = Int(slot & 0xFFF)
+      let s = Int(slot >> 12)
+      let local = Int(slot & 0xFFF)
       slabs[s].keys[local] = key
       slabs[s].used[local] = frame
       slabs[s].newest = frame
@@ -424,7 +537,7 @@ extension Akari
         return freeSlot(size)
       }
 
-      // no tile of this size is old enough so recycle a whole slab of another size
+      // No tile of this size is old enough, so recycle a whole slab of another size.
       if stale == nil
       {
         stale = slabs.indices.filter { slabs[$0].size >= 0 && slabs[$0].newest + Self.inFlight < frame }
@@ -448,14 +561,20 @@ extension Akari
       return nil
     }
 
-    private func assign(_ s: Int, _ size: Int)
+    private func assign(_ s: Int,
+                        _ size: Int)
     {
       let (w, h) = Self.slotSize(size)
-      let across = Self.slabSize / w, count = across * (Self.slabSize / h)
+      let across = Self.slabSize / w
+      let count = across * (Self.slabSize / h)
 
-      slabs[s] = Slab(size: size, across: across, keys: [UInt64](repeating: 0, count: count),
-                      used: [UInt32](repeating: 0, count: count), free: Array((0 ..< UInt16(count)).reversed()),
-                      places: [Int32](repeating: -1, count: count), newest: frame)
+      slabs[s] = Slab(size: size,
+                      across: across,
+                      keys: [UInt64](repeating: 0, count: count),
+                      used: [UInt32](repeating: 0, count: count),
+                      free: Array((0 ..< UInt16(count)).reversed()),
+                      places: [Int32](repeating: -1, count: count),
+                      newest: frame)
       open[size].append(s)
     }
 
@@ -486,7 +605,8 @@ extension Akari
 
     private func evict(_ slot: UInt32)
     {
-      let s = Int(slot >> 12), local = Int(slot & 0xFFF)
+      let s = Int(slot >> 12)
+      let local = Int(slot & 0xFFF)
       let size = slabs[s].size
       let key = slabs[s].keys[local]
       resident[key] = nil
@@ -506,8 +626,9 @@ extension Akari
       if slabs[s].free.count == 1 { open[size].append(s) }
     }
 
-    /// must match the hash in the shader's `ptexSlot`
-    private static func hashOf(_ a: UInt32, _ b: UInt32) -> UInt32
+    /// This must match the hash in the shader's `ptexSlot`.
+    private static func hashOf(_ a: UInt32,
+                               _ b: UInt32) -> UInt32
     {
       var h = (a &* 0x9E37_79B1) ^ ((b &+ 0x7F4A_7C15) &* 0x85EB_CA77)
       h ^= h >> 15
@@ -516,9 +637,11 @@ extension Akari
       return h
     }
 
-    private func insert(_ key: UInt64, slot: UInt32)
+    private func insert(_ key: UInt64,
+                        slot: UInt32)
     {
-      let a = UInt32(key >> 32), b = UInt32(truncatingIfNeeded: key)
+      let a = UInt32(key >> 32)
+      let b = UInt32(truncatingIfNeeded: key)
       var i = Self.hashOf(a, b) & mask
       var distance: UInt32 = 0
 
@@ -537,7 +660,8 @@ extension Akari
 
     private func remove(_ key: UInt64)
     {
-      let a = UInt32(key >> 32), b = UInt32(truncatingIfNeeded: key)
+      let a = UInt32(key >> 32)
+      let b = UInt32(truncatingIfNeeded: key)
       var i = Self.hashOf(a, b) & mask
 
       while hashA[Int(i)] != a || hashB[Int(i)] != b
@@ -554,7 +678,7 @@ extension Akari
 
         let home = Self.hashOf(hashA[Int(j)], hashB[Int(j)]) & mask
 
-        // an entry stays put when its home lies cyclically between i exclusive and j inclusive
+        // An entry stays put when its home lies cyclically between i, exclusive, and j, inclusive.
         if i <= j ? (home > i && home <= j) : (home > i || home <= j) { continue }
 
         hashA[Int(i)] = hashA[Int(j)]
@@ -572,7 +696,11 @@ extension Akari
 
     private enum Kernel: Akari.ComputeKernelName
     {
-      case table, copy, hash, clear, gather
+      case table
+      case copy
+      case hash
+      case clear
+      case gather
 
       static let label = "ptex"
 
@@ -617,7 +745,8 @@ extension Akari
       }
       """
 
-    /// one threadgroup per tile, each command holds the staged texel offset, the slot and the bordered size
+    /// There is one threadgroup per tile, and each command holds the staged texel offset, the slot and the bordered
+    /// size.
     private static let copyMSL = """
       kernel void compute_main(constant U& u [[buffer(0)]],
                                device const uint4* tiles [[buffer(1)]],
@@ -635,7 +764,7 @@ extension Akari
       }
       """
 
-    /// each entry takes four texels holding its two key halves and its slot
+    /// Each entry takes four texels holding its two key halves and its slot.
     private static let hashMSL = """
       kernel void compute_main(constant U& u [[buffer(0)]],
                                device const uint4* updates [[buffer(1)]],
@@ -680,12 +809,34 @@ extension Akari
 
 extension Akari.LabFXEngine
 {
-  /// streams the ptex tiles the last frames asked for and binds the cache for the gbuffer
+  /// Streams the ptex tiles the last frames asked for, and binds the cache for the gbuffer.
   func syncPtex()
   {
-    let bound = ptex.update(keys: (runtime.texture(.gbuffer, named: .ptexA), runtime.texture(.gbuffer, named: .ptexB)),
-                            width: sizes.render.width, height: sizes.render.height)
+    guard !isWireframe else { return }
+    bindPtex(ptex.update(keys: (runtime.texture(.gbuffer,
+                                                named: .ptexA), runtime.texture(.gbuffer,
+                                                                                named: .ptexB)),
+                         width: sizes.render.width,
+                         height: sizes.render.height))
+  }
 
+  /// Binds the edges that a wireframe leaves out, before the gbuffer draws the meshes that were just recorded.
+  func syncWireframe()
+  {
+    if isWireframe
+    {
+      bindPtex((source ?? self).ptex.wireframe())
+    }
+    else if drewWireframe
+    {
+      runtime.setUniform(.ptexParams, SIMD4<Int32>.zero)
+    }
+
+    drewWireframe = isWireframe
+  }
+
+  private func bindPtex(_ bound: (table: GLuint, atlas: GLuint, hash: GLuint, params: SIMD4<Int32>))
+  {
     setSampler(.ptexTable, bound.table)
     setSampler(.ptexAtlas, bound.atlas)
     setSampler(.ptexHash, bound.hash)

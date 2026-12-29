@@ -44,19 +44,20 @@ import HdAkari
 import HydraKit
 import LabFX
 import LabGL
-import simd
 
 extension Akari.LabFXEngine
 {
-  /// what `choose` reads, snapshotted on the render thread.
+  /// What `choose` reads, snapshotted on the render thread.
   struct ChooseInputs: @unchecked Sendable
   {
     var meshes: [Akari.Geom.Recorder.RawMesh]
     var camera: RecordCamera?
     var budget: (regular: Int, prototypes: Int)
     var details: [UInt64: Detail]
+    /// The triangles each static mesh already draws with while a game runs, or nil outside of one.
+    var held: [UInt64: Int]?
     var staticKey: UInt64
-    /// nil when there is no instanced capture yet.
+    /// This is nil when there is no instanced capture yet.
     var instancedKey: UInt64?
     var faces: Int
     var expands: Bool
@@ -66,12 +67,16 @@ extension Akari.LabFXEngine
     var ptexFaces: Akari.Geom.PtexFaces
   }
 
-  /// what the static captures are chosen to draw, built ready to record, nil for a capture that keeps what it has.
+  /// What the static captures are chosen to draw, built ready to record. It is nil for a capture that keeps what it
+  /// has.
   struct Chosen: @unchecked Sendable
   {
     var details: [UInt64: Detail]
+    var levels: [UInt64: Int]
     var recordBudget: Int
     var recordedTriangles: Int
+    /// Whether meshes were simplified past what the view asks for, since there was no room for them.
+    var isShort: Bool
     var staticKey: UInt64
     var instancedKey: UInt64
     var resetsFaces: Bool
@@ -79,18 +84,18 @@ extension Akari.LabFXEngine
     var instanceDetail: Float
     var regular: BuiltBatch?
     var instanced: BuiltBatch?
-    /// the static meshes with cages in place of refined faces, drawn by the shadows and probes.
+    /// The static meshes with cages in place of refined faces, which the shadows and probes draw.
     var shadow: BuiltBatch?
   }
 
-  /// a reframe that chooses and builds off the render thread.
+  /// A reframe that chooses and builds off the render thread.
   final class Reframing: @unchecked Sendable
   {
     let done = DispatchGroup()
     var chosen: Chosen?
   }
 
-  /// the chunks of a batch sealed ready to record, each between its own capture start and stop.
+  /// The chunks of a batch, sealed ready to record, each between its own capture start and stop.
   struct BuiltBatch: @unchecked Sendable
   {
     var chunks: [[Akari.Geom.Batch.Flush]] = []
@@ -98,21 +103,35 @@ extension Akari.LabFXEngine
     var summary = BatchSummary()
   }
 
-  /// picks the static meshes and prototypes the budget keeps for the camera and builds the captures that changed, off the gl thread
+  /// Picks the static meshes and prototypes the budget keeps for the camera, and builds the captures that changed off
+  /// the gl thread.
   static func choose(_ inputs: ChooseInputs) -> Chosen
   {
     let (unique, duplicates) = instanceDuplicates(inputs.meshes.filter(\.instances.isEmpty))
+    let instancedPrototypes = inputs.meshes.filter { !$0.instances.isEmpty } + duplicates
+    var inputs = inputs
+    inputs.budget = shared(inputs.budget, prototypes: instancedPrototypes.reduce(0) { $0 + $1.tris.size() })
     let budget = inputs.budget
     let screen = unique.map { screenPixels($0, camera: inputs.camera) }
-    let regular = budgetGeometry(unique,
-                                 budget: budget.regular,
-                                 area: screen)
-    var details: [UInt64: Detail] = [:]
+    let regular = holdLevels(budgetGeometry(unique,
+                                            budget: budget.regular,
+                                            area: screen),
+                             of: unique,
+                             area: screen,
+                             inputs: inputs)
+
+    // What the view would draw if there were room for all of it.
+    let wanted = budgetGeometry(unique,
+                                budget: Int.max / 4,
+                                area: screen).reduce(0) { $0 + $1.triangles }
+    let isShort = regular.reduce(0) { $0 + $1.triangles } < wanted
+
+    // A game or a playing shot moves through the world, so it keeps their simplified meshes for when they come back.
+    var details = inputs.held == nil ? [:] : inputs.details
     let regularMeshes = applyDetail(regular,
                                     cache: inputs.details,
                                     into: &details)
 
-    let instancedPrototypes = inputs.meshes.filter { !$0.instances.isEmpty } + duplicates
     let (binned, instanceDetail) = binInstances(instancedPrototypes,
                                                 budget: budget.prototypes,
                                                 camera: inputs.camera)
@@ -121,13 +140,13 @@ extension Akari.LabFXEngine
                                       into: &details)
     let recordedTriangles = (regularMeshes + instancedMeshes).reduce(0) { $0 + $1.tris.size() }
 
-    // camera moves rarely change what is chosen, so a capture that chooses the same is not rebuilt.
+    // Camera moves rarely change what is chosen, so a capture that chooses the same meshes is not rebuilt.
     let staticKey = recordKey(regularMeshes)
     let instancedKey = recordKey(instancedMeshes)
     var recordsStatic = staticKey != inputs.staticKey
     var recordsInstanced = inputs.instancedKey.map { instancedKey != $0 } ?? true
 
-    // the face table only grows while one capture rebuilds alone, rebuilding both starts it over.
+    // The face table only grows while one capture rebuilds alone. Rebuilding both captures starts it over.
     if recordsStatic != recordsInstanced, inputs.faces > 4 * (recordedTriangles + 1)
     {
       recordsStatic = true
@@ -136,7 +155,7 @@ extension Akari.LabFXEngine
 
     if recordsStatic || recordsInstanced { Akari.Geom.GeometryCache.shared.beginRecord() }
 
-    // only a heavy scene gets coarser shadows, otherwise this can cause strange shadowing.
+    // Only a heavy scene gets coarser shadows, since otherwise this can cause strange shadowing.
     let castsCoarse = castsCoarseShadows
       && inputs.expands
       && recordedTriangles > unweldedShadowTriangles
@@ -149,8 +168,10 @@ extension Akari.LabFXEngine
       : nil
 
     return Chosen(details: details,
+                  levels: Dictionary(regular.map { ($0.mesh.key, $0.triangles) }, uniquingKeysWith: max),
                   recordBudget: budget.regular + budget.prototypes,
                   recordedTriangles: recordedTriangles,
+                  isShort: isShort,
                   staticKey: staticKey,
                   instancedKey: instancedKey,
                   resetsFaces: recordsStatic && recordsInstanced,
@@ -169,16 +190,29 @@ extension Akari.LabFXEngine
                   shadow: shadow)
   }
 
-  /// records what `choose` built into the static captures.
+  /// Records what `choose` built into the static captures.
   func apply(_ chosen: Chosen)
   {
     guard let staticCapture = geometry.staticCapture else { return }
 
-    geometry.record.rebuilds += 1
-    geometry.record.rebuiltAt = Date()
+    // A choice that keeps every mesh as it was records nothing, so nothing drawn from the captures is out of date.
+    if chosen.regular != nil || chosen.instanced != nil
+    {
+      geometry.record.rebuilds += 1
+      geometry.record.statics += 1
+    }
+
     geometry.details = chosen.details
+    geometry.record.levels = keepsLevels
+      ? geometry.record.levels.merging(chosen.levels) { _, new in new }
+      : chosen.levels
     geometry.record.budget = chosen.recordBudget
     geometry.record.triangles = chosen.recordedTriangles
+    if chosen.isShort, !geometry.record.isShort
+    {
+      print("[akari/triangles] short of memory and disk space, so meshes are simplified until some is free")
+    }
+    geometry.record.isShort = chosen.isShort
     if chosen.resetsFaces { ptex.faces.reset() }
 
     if let regular = chosen.regular
@@ -189,16 +223,19 @@ extension Akari.LabFXEngine
 
       if let shadow = chosen.shadow, let shadowCapture = geometry.staticShadowCapture
       {
-        geometry.staticBatch = emitBatch(regular, into: staticCapture)
-        _ = emitBatch(shadow,
-                      into: shadowCapture,
-                      streamsPtex: false)
+        geometry.staticBatch = emitBatch(regular,
+                                         into: staticCapture,
+                                         listsVisible: true)
+        geometry.staticBatch.shadowPrims = emitBatch(shadow,
+                                                     into: shadowCapture,
+                                                     streamsPtex: false).shadowPrims
       }
       else
       {
         geometry.staticBatch = emitBatch(regular,
                                          into: staticCapture,
-                                         expandedInto: geometry.staticShadowShared ? nil : geometry.staticShadowCapture)
+                                         expandedInto: geometry.staticShadowShared ? nil : geometry.staticShadowCapture,
+                                         listsVisible: true)
       }
     }
 
@@ -206,7 +243,7 @@ extension Akari.LabFXEngine
     {
       geometry.record.instancedKey = chosen.instancedKey
 
-      // a record fit only moves the base the frame budget scale works from, the drawn detail stays put.
+      // A record fit only moves the base the frame budget scale works from, and the drawn detail stays put.
       let previous = geometry.instanceLOD.detail
       geometry.instanceLOD.detail = chosen.instanceDetail
 
@@ -243,7 +280,7 @@ extension Akari.LabFXEngine
                      instanced: instanced)
   }
 
-  /// builds and seals the chunks of a batch without touching gl.
+  /// Builds and seals the chunks of a batch without touching gl.
   private static func buildBatch(_ meshes: [Akari.Geom.Recorder.RawMesh],
                                  recorder: Akari.Geom.Recorder,
                                  reusing others: [Akari.Geom.Recorder] = [],
@@ -251,7 +288,7 @@ extension Akari.LabFXEngine
                                  instanced: Bool = false,
                                  ptexFaces: Akari.Geom.PtexFaces?) -> BuiltBatch
   {
-    // instanced prototypes in the same set sit next to each other so their draws merge into one per run.
+    // Instanced prototypes in the same set sit next to each other, so their draws merge into one per run.
     let keyed: [(mesh: Akari.Geom.Recorder.RawMesh, set: UInt64, level: Float, cluster: UInt64, morton: UInt64)] = meshes.map
     { mesh in
       let draw = mesh.instanceDraws.first
@@ -267,7 +304,8 @@ extension Akari.LabFXEngine
     var built = BuiltBatch()
     recorder.record(sorted, reusing: others)
     { items in
-      // instanced captures keep vertices in object space for their matrices, so they can't be unwelded like static ones
+      // Instanced captures keep their vertices in object space for their matrices, so they can't be unwelded like the
+      // static ones.
       if expands
       {
         built.expanded.append(build(items,
@@ -288,20 +326,23 @@ extension Akari.LabFXEngine
 
       built.summary.casterBounds += chunk.summary.casterBounds
       built.summary.casterKeys += chunk.summary.casterKeys
+      built.summary.triangles += chunk.summary.triangles
     }
 
     return built
   }
 
-  /// records a built batch into `capture` and its unwelded copy into `expanded`.
+  /// Records a built batch into `capture`, and its unwelded copy into `expanded`.
   private func emitBatch(_ built: BuiltBatch,
                          into capture: LabGLCaptureBuffer,
                          expandedInto expanded: LabGLCaptureBuffer? = nil,
                          instanced: Bool = false,
-                         streamsPtex: Bool = true) -> BatchSummary
+                         streamsPtex: Bool = true,
+                         listsVisible: Bool = false) -> BatchSummary
   {
     labgl.captureClear(capture)
     if let expanded { labgl.captureClear(expanded) }
+    var recorded: [Akari.Geom.Batch.Recorded] = []
 
     for (index, flushes) in built.chunks.enumerated()
     {
@@ -314,17 +355,21 @@ extension Akari.LabFXEngine
              ptexFaces: nil)
       }
 
-      emit(flushes,
-           into: capture,
-           instanced: instanced,
-           preamble: index == 0,
-           ptexFaces: streamsPtex ? ptex.faces : nil)
+      recorded += emit(flushes,
+                       into: capture,
+                       instanced: instanced,
+                       preamble: index == 0,
+                       ptexFaces: streamsPtex ? ptex.faces : nil)
     }
 
-    return built.summary
+    if listsVisible { layOutVisibleTriangles(recorded) }
+
+    var summary = built.summary
+    summary.shadowPrims = (expanded == nil ? built.chunks : built.expanded).joined().flatMap(\.drawPrims)
+    return summary
   }
 
-  /// builds one chunk of a batch into sealed flushes.
+  /// Builds one chunk of a batch into sealed flushes.
   private static func build(_ items: [Akari.Geom.Recorder.Item],
                             expands: Bool,
                             instanced: Bool = false,
@@ -371,17 +416,26 @@ extension Akari.LabFXEngine
 
     batch.draw()
 
+    let triangles = items.reduce(0)
+    { total, item in
+      let copies = instanced ? item.instanceDraws.reduce(0) { $0 + $1.count } : 1
+      return total + item.indices.count / 3 * copies
+    }
+
     return (batch.flushes, BatchSummary(bounds: batch.worldBounds,
                                         casterBounds: batch.casterBounds,
-                                        casterKeys: batch.casterKeys))
+                                        casterKeys: batch.casterKeys,
+                                        triangles: triangles))
   }
 
-  /// records one chunk of a batch, with draw state only before the first, so the capture stays a run of draws to replay
+  /// Records one chunk of a batch, with draw state only before the first draw, so the capture stays a run of draws to
+  /// replay.
+  @discardableResult
   private func emit(_ flushes: [Akari.Geom.Batch.Flush],
                     into capture: LabGLCaptureBuffer,
                     instanced: Bool,
                     preamble: Bool,
-                    ptexFaces: Akari.Geom.PtexFaces?)
+                    ptexFaces: Akari.Geom.PtexFaces?) -> [Akari.Geom.Batch.Recorded]
   {
     gl.bindTexture(target: GL_TEXTURE_2D, texture: 0)
     labgl.captureStart(capture)
@@ -395,13 +449,13 @@ extension Akari.LabFXEngine
       gl.frontFace(GL_CCW)
     }
 
-    for flush in flushes
+    defer { labgl.captureStop() }
+
+    return flushes.map
     {
-      Akari.Geom.Batch.record(flush,
+      Akari.Geom.Batch.record($0,
                               instanced: instanced,
                               ptexFaces: ptexFaces)
     }
-
-    labgl.captureStop()
   }
 }

@@ -44,7 +44,8 @@ import LabGL
 
 public extension Akari.Geom
 {
-  /// a built mesh's vertices, indices and streamed ptex faces, read straight from the cache's mapped pack when it is there
+  /// A built mesh's vertices, indices and streamed Ptex faces, read straight from the cache's mapped pack when it is
+  /// there.
   final class Built: @unchecked Sendable
   {
     public let verts: UnsafeBufferPointer<Float>
@@ -53,7 +54,9 @@ public extension Akari.Geom
     private let base: UnsafeMutableRawPointer?
     private let pack: Pack?
 
-    init(copying verts: [Float], _ indices: [Int32], _ ptexFaces: [UInt32])
+    init(copying verts: [Float],
+         _ indices: [Int32],
+         _ ptexFaces: [UInt32])
     {
       let vertBytes = verts.count * MemoryLayout<Float>.stride
       let indexBytes = indices.count * MemoryLayout<Int32>.stride
@@ -72,7 +75,11 @@ public extension Akari.Geom
       self.ptexFaces = UnsafeBufferPointer(start: faceStart, count: ptexFaces.count)
     }
 
-    init(_ pack: Pack, at offset: Int, vertCount: Int, indexCount: Int, faceCount: Int)
+    init(_ pack: Pack,
+         at offset: Int,
+         vertCount: Int,
+         indexCount: Int,
+         faceCount: Int)
     {
       let start = pack.base + offset
       let indicesAt = vertCount * MemoryLayout<Float>.stride
@@ -80,8 +87,10 @@ public extension Akari.Geom
       base = nil
       self.pack = pack
       verts = UnsafeBufferPointer(start: start.assumingMemoryBound(to: Float.self), count: vertCount)
-      indices = UnsafeBufferPointer(start: (start + indicesAt).assumingMemoryBound(to: Int32.self), count: indexCount)
-      ptexFaces = UnsafeBufferPointer(start: (start + facesAt).assumingMemoryBound(to: UInt32.self), count: faceCount)
+      indices = UnsafeBufferPointer(start: (start + indicesAt).assumingMemoryBound(to: Int32.self),
+                                    count: indexCount)
+      ptexFaces = UnsafeBufferPointer(start: (start + facesAt).assumingMemoryBound(to: UInt32.self),
+                                      count: faceCount)
     }
 
     deinit
@@ -94,14 +103,14 @@ public extension Akari.Geom
       verts.isEmpty || indices.isEmpty
     }
 
-    /// read from the cache's file, so the system can drop its pages, not held in memory.
+    /// Whether the mesh is read from the cache's file rather than held in memory, so the system can drop its pages.
     public var isMapped: Bool
     {
       pack != nil
     }
   }
 
-  /// an append only file, unlinked once open and mapped read only over a reservation far past what it grows to
+  /// An append only file. It is unlinked once open, and mapped read only over a reservation far past what it grows to.
   final class Pack: @unchecked Sendable
   {
     public let base: UnsafeMutableRawPointer
@@ -110,13 +119,20 @@ public extension Akari.Geom
     private let lock = NSLock()
     private var end = 0
 
-    init?(in directory: String, capacity: Int = 1 << 38)
+    init?(in directory: String,
+          capacity: Int = 1 << 38)
     {
       let path = "\(directory)/pack-\(UInt64.random(in: 1 ... .max))"
       let fd = open(path, O_CREAT | O_RDWR | O_TRUNC, 0o600)
       guard fd >= 0 else { return nil }
       unlink(path)
-      guard let base = mmap(nil, capacity, PROT_READ, MAP_SHARED, fd, 0), base != MAP_FAILED
+      guard let base = mmap(nil,
+                            capacity,
+                            PROT_READ,
+                            MAP_SHARED,
+                            fd,
+                            0),
+        base != MAP_FAILED
       else
       {
         close(fd)
@@ -134,13 +150,13 @@ public extension Akari.Geom
       close(fd)
     }
 
-    /// appends `parts` one after another at a page aligned offset, nil when it can't.
+    /// Appends `parts` one after another at a page aligned offset, or returns nil when it can't.
     func append(_ parts: [UnsafeRawBufferPointer]) -> (offset: Int, length: Int)?
     {
       let page = Int(getpagesize())
       let length = (parts.reduce(0) { $0 + $1.count } + page - 1) / page * page
 
-      // writing past the end grows the file, the lock only hands out the room.
+      // Writing past the end grows the file, so the lock only hands out the room.
       lock.lock()
       let offset = end
       guard length > 0, offset + length <= capacity
@@ -158,7 +174,10 @@ public extension Akari.Geom
         var written = 0
         while written < part.count
         {
-          let count = pwrite(fd, part.baseAddress! + written, part.count - written, off_t(at + written))
+          let count = pwrite(fd,
+                             part.baseAddress! + written,
+                             part.count - written,
+                             off_t(at + written))
           guard count > 0 else { return nil }
           written += count
         }
@@ -170,7 +189,8 @@ public extension Akari.Geom
     }
   }
 
-  /// built meshes kept on disk by content and mapped back, so a rerecord maps instead of rebuilding, off with `AKARI_GEOMETRY_CACHE=0`
+  /// Built meshes kept on disk by content and mapped back, so a rerecord maps them instead of rebuilding. Turn it off
+  /// with `AKARI_GEOMETRY_CACHE=0`.
   final class GeometryCache: @unchecked Sendable
   {
     public static let shared = GeometryCache()
@@ -185,7 +205,7 @@ public extension Akari.Geom
     private var buffers: [Pack] = []
     private var next = 0
 
-    /// appends to one file serialize on it, so they spread over several.
+    /// Appends to one file serialize on it, so they are spread over several files.
     private static let shards = 8
 
     private init()
@@ -226,15 +246,15 @@ public extension Akari.Geom
       (0 ..< shards).compactMap { _ in Pack(in: root, capacity: 1 << 36) }
     }
 
-    /// removes this session's folder, its packs are already unlinked.
+    /// Removes this session's folder. Its packs are already unlinked.
     public func removeAll()
     {
       guard let root else { return }
       try? FileManager.default.removeItem(atPath: root)
     }
 
-    /// removes the folders an older version left behind. Each session removes its own folder when it exits, so these only remain
-    /// after a crash, and no session of this version ever opens them again.
+    /// Removes the folders that an older version left behind. Each session removes its own folder when it exits, so
+    /// these only remain after a crash, and no session of this version ever opens them again.
     private static func sweepVersions(_ caches: String)
     {
       let current = "geometry-v\(version)"
@@ -245,7 +265,7 @@ public extension Akari.Geom
       }
     }
 
-    /// removes the caches of sessions that are no longer running.
+    /// Removes the caches of sessions that are no longer running.
     private static func sweep(_ parent: String)
     {
       for name in (try? FileManager.default.contentsOfDirectory(atPath: parent)) ?? []
@@ -260,12 +280,23 @@ public extension Akari.Geom
       root != nil
     }
 
-    /// the cache key of a mesh's build, zero when it has no content key.
-    public static func key(contentKey: UInt64, flipWinding: Bool, points: Int, triangles: Int, uvs: Int) -> UInt64
+    /// Returns the cache key of a mesh's build, or zero when it has no content key.
+    public static func key(contentKey: UInt64,
+                           flipWinding: Bool,
+                           points: Int,
+                           triangles: Int,
+                           uvs: Int) -> UInt64
     {
       guard contentKey != 0 else { return 0 }
       var key: UInt64 = 14_695_981_039_346_656_037
-      for value in [contentKey, flipWinding ? 1 : 0, UInt64(points), UInt64(triangles), UInt64(uvs), UInt64(version)]
+      for value in [
+        contentKey,
+        flipWinding ? 1 : 0,
+        UInt64(points),
+        UInt64(triangles),
+        UInt64(uvs),
+        UInt64(version),
+      ]
       {
         key = (key ^ value) &* 1_099_511_628_211
       }
@@ -278,11 +309,18 @@ public extension Akari.Geom
       lock.lock()
       defer { lock.unlock() }
       guard key != 0, let found = index[key] else { return nil }
-      return Built(builds[found.pack], at: found.offset, vertCount: found.verts, indexCount: found.indices, faceCount: found.faces)
+      return Built(builds[found.pack],
+                   at: found.offset,
+                   vertCount: found.verts,
+                   indexCount: found.indices,
+                   faceCount: found.faces)
     }
 
-    /// appends a build under `key` and maps it back, or keeps a copy in memory when it can't be stored.
-    public func store(_ key: UInt64, verts: [Float], indices: [Int32], ptexFaces: [UInt32]) -> Built
+    /// Appends a build under `key` and maps it back, or keeps a copy in memory when it can't be stored.
+    public func store(_ key: UInt64,
+                      verts: [Float],
+                      indices: [Int32],
+                      ptexFaces: [UInt32]) -> Built
     {
       let bytes = Int64(verts.count * 4 + indices.count * 4 + ptexFaces.count * 4)
       lock.lock()
@@ -292,18 +330,28 @@ public extension Akari.Geom
       next &+= 1
       lock.unlock()
       guard
-        key != 0, fits, !builds.isEmpty,
+        key != 0,
+        fits,
+        !builds.isEmpty,
         let stored = verts.withUnsafeBytes({ v in
-          indices.withUnsafeBytes { i in ptexFaces.withUnsafeBytes { f in builds[shard].append([v, i, f]) } }
+          indices.withUnsafeBytes { i in ptexFaces.withUnsafeBytes { f in builds[shard].append([
+            v,
+            i,
+            f,
+          ]) } }
         })
       else { return Built(copying: verts, indices, ptexFaces) }
       lock.lock()
       index[key] = (shard, stored.offset, verts.count, indices.count, ptexFaces.count)
       lock.unlock()
-      return Built(builds[shard], at: stored.offset, vertCount: verts.count, indexCount: indices.count, faceCount: ptexFaces.count)
+      return Built(builds[shard],
+                   at: stored.offset,
+                   vertCount: verts.count,
+                   indexCount: indices.count,
+                   faceCount: ptexFaces.count)
     }
 
-    /// starts a record's gpu buffers in a pack of their own, freed with the buffers made from it
+    /// Starts a record's GPU buffers in a pack of their own, which is freed with the buffers made from it.
     public func beginRecord()
     {
       lock.lock()
@@ -311,10 +359,10 @@ public extension Akari.Geom
       lock.unlock()
     }
 
-    /// leaves this much of the disk free.
+    /// Leaves this much of the disk free.
     private static let diskReserve: Int64 = 2 << 30
 
-    /// the disk's room past the reserve, nil when there's none or no cache.
+    /// The disk's room past the reserve, or nil when there is none or no cache.
     public var freeDisk: Int64?
     {
       var disk = statfs()
@@ -323,13 +371,15 @@ public extension Akari.Geom
       return free > 0 ? free : nil
     }
 
-    /// a read only gpu buffer of `parts` mapped from the record's pack so the system can drop its pages, 0 when the disk is short
-    public func mappedBuffer(usage: GLuint, _ parts: [UnsafeRawBufferPointer]) -> GLuint
+    /// Returns a read only GPU buffer of `parts` mapped from the record's pack, so the system can drop its pages.
+    /// Returns 0 when the disk is short of room.
+    public func mappedBuffer(usage: GLuint,
+                             _ parts: [UnsafeRawBufferPointer]) -> GLuint
     {
       pack(parts).map { buffer(usage: usage, $0) } ?? 0
     }
 
-    /// where `pack` wrote, which holds its file open.
+    /// Where `pack` wrote. It holds its file open.
     public struct Slice: @unchecked Sendable
     {
       let pack: Pack
@@ -337,7 +387,7 @@ public extension Akari.Geom
       let length: Int
     }
 
-    /// `mappedBuffer`'s write, from any thread, nil when the disk is short of room.
+    /// The write half of `mappedBuffer`, callable from any thread. Returns nil when the disk is short of room.
     public func pack(_ parts: [UnsafeRawBufferPointer]) -> Slice?
     {
       let bytes = parts.reduce(0) { $0 + $1.count }
@@ -348,14 +398,19 @@ public extension Akari.Geom
       next &+= 1
       lock.unlock()
       guard let pack, let slice = pack.append(parts) else { return nil }
-      return Slice(pack: pack, offset: slice.offset, length: slice.length)
+      return Slice(pack: pack,
+                   offset: slice.offset,
+                   length: slice.length)
     }
 
-    /// `mappedBuffer`'s gpu buffer, from the render thread.
-    public func buffer(usage: GLuint, _ slice: Slice) -> GLuint
+    /// The GPU buffer half of `mappedBuffer`, called from the render thread.
+    public func buffer(usage: GLuint,
+                       _ slice: Slice) -> GLuint
     {
-      // each buffer holds the pack, which unmaps after the last of them.
-      gl.createBuffer(usage: usage, noCopy: slice.pack.base + slice.offset, length: GLsizei(slice.length),
+      // Each buffer holds the pack, which unmaps after the last of them is gone.
+      gl.createBuffer(usage: usage,
+                      noCopy: slice.pack.base + slice.offset,
+                      length: GLsizei(slice.length),
                       release: { Unmanaged<Pack>.fromOpaque($0!).release() },
                       context: Unmanaged.passRetained(slice.pack).toOpaque())
     }

@@ -44,76 +44,91 @@ import LabGL
 
 public extension Akari.Geom
 {
-  /// gathers meshes into one vertex and index buffer pair and draws it whenever either would overflow or on the last `draw`
+  /// Gathers meshes into one vertex and index buffer pair, and draws it whenever either buffer would overflow or on the
+  /// last `draw`.
   final class Batch
   {
-    /// labgl's vertex, position, color, uv, normal and its spare slot, then the tangent frame that carries the triangle
+    /// LabGL's vertex, position, color, UV and normal, and its spare slot, followed by the tangent frame that carries
+    /// the triangle.
     public static let vertexFloats = 18
     public static let vertexStride = vertexFloats * MemoryLayout<Float>.stride // 72
 
     private let maxVerts: Int
     private let maxIndices: Int
-    /// caps one mapped buffer pair so a batch of hundreds of thousands of meshes doesn't grow to gigabytes, appending past it flushes first
+    /// Caps one mapped buffer pair, so a batch of hundreds of thousands of meshes doesn't grow to gigabytes. Appending
+    /// past the cap flushes first.
     private static let batchVertexCap = 1 << 20
     private static let batchIndexCap = 3 << 20
-    /// where appending writes, the buffers `draw` hands the capture, mapped from a file or in memory when the disk is full
+    /// Where appending writes. These are the buffers that `draw` hands the capture, mapped from a file, or held in
+    /// memory when the disk is full.
     private var vertBuf: UnsafeMutablePointer<Float>?
     private var idxBuf: UnsafeMutablePointer<Int32>?
     private var vOff = 0
     private var iOff = 0
-    /// index ranges drawn separately so the shadow pass can cull by chunk.
-    private static let chunkIndices = 6000
+    /// The index ranges that are drawn separately so the shadow pass can cull by chunk.
+    static let chunkIndices = 6000
     private var chunkStarts: [Int] = [0]
-    /// world bounds per chunk, min then max.
+    /// The world bounds of each chunk, min then max.
     private var chunkBounds: [Float] = Batch.emptyBounds
-    private static let emptyBounds: [Float] = [.greatestFiniteMagnitude, .greatestFiniteMagnitude,
-                                               .greatestFiniteMagnitude, -.greatestFiniteMagnitude,
-                                               -.greatestFiniteMagnitude, -.greatestFiniteMagnitude]
+    /// The prims in each chunk.
+    private var chunkPrims: [Set<Int32>] = [[]]
+    private static let emptyBounds: [Float] = [
+      .greatestFiniteMagnitude,
+      .greatestFiniteMagnitude,
+      .greatestFiniteMagnitude,
+      -.greatestFiniteMagnitude,
+      -.greatestFiniteMagnitude,
+      -.greatestFiniteMagnitude,
+    ]
     private var boundsMin = SIMD3<Float>(repeating: .greatestFiniteMagnitude)
     private var boundsMax = SIMD3<Float>(repeating: -.greatestFiniteMagnitude)
-    /// one world aabb per appended mesh, min then max, six floats each.
+    /// One world AABB per appended mesh, min then max, six floats each.
     public private(set) var casterBounds: [Float] = []
-    /// per caster, a key that changes whenever it moves or deforms.
+    /// A key for each caster that changes whenever it moves or deforms.
     public private(set) var casterKeys: [UInt64] = []
 
-    /// one prototype's index range, the instance set it draws with and how many of it.
+    /// One prototype's index range, the instance set it draws with, and how many instances it draws.
     fileprivate struct InstanceGroup
     {
       var indexStart: Int
       var indexCount: Int
       var set: UInt64
       var count: Int
-      /// before each instance's transform, the culls.
+      /// The bounds before each instance's transform is applied, which the culls use.
       var bounds: [Float]
       var lod: SIMD2<Float>
     }
 
     private var instanceGroups: [InstanceGroup] = []
-    /// how many of a prototype's own size across an instance caster cell is.
+    /// How many times a prototype's own size an instance caster cell measures across.
     private static let instancesPerCasterCell: Float = 8
-    /// the instance sets this flush draws with, each uploaded once up to the most any group draws
+    /// The instance sets this flush draws with. Each one is uploaded once, up to the most instances any group draws.
     private var instanceSets: [UInt64: Akari.Geom.Matrices] = [:]
     private var liveSets: [UInt64: String] = [:]
     private var drawnInstances: [UInt64: Int] = [:]
-    /// each set's group still open to the next prototype's indices, per level of detail.
+    /// The group of each set that is still open to the next prototype's indices, per level of detail.
     private var openRuns: [SIMD4<UInt64>: Int] = [:]
 
     private let expands: Bool
-    /// prototype vertices stay in object space and each group draws once per transform.
+    /// Prototype vertices stay in object space, and each group draws once per transform.
     private let instanced: Bool
-    /// where each draw's triangles' ptex faces go, and this flush's, a triangle each.
+    /// Where the Ptex faces of each draw's triangles go, along with this flush's faces, one per triangle.
     private let ptexFaces: PtexFaces?
     private var triangleFaces: [UInt32] = []
 
-    public init(vertexCount: Int, indexCount: Int,
-                largestVertexCount: Int = 0, largestIndexCount: Int = 0,
-                expands: Bool = false, instanced: Bool = false, ptexFaces: PtexFaces? = nil)
+    public init(vertexCount: Int,
+                indexCount: Int,
+                largestVertexCount: Int = 0,
+                largestIndexCount: Int = 0,
+                expands: Bool = false,
+                instanced: Bool = false,
+                ptexFaces: PtexFaces? = nil)
     {
       self.expands = expands
       self.instanced = instanced
       self.ptexFaces = ptexFaces
 
-      // a single mesh larger than the cap still has to fit in its batch.
+      // A single mesh larger than the cap still has to fit in its batch.
       maxVerts = min(max(expands ? indexCount : vertexCount, largestVertexCount, 1),
                      max(Self.batchVertexCap, largestVertexCount, 1),
                      Int(Int32.max) / Self.vertexStride)
@@ -138,7 +153,7 @@ public extension Akari.Geom
       iOff
     }
 
-    /// the world bounds of everything appended so far, nil until the first vertex
+    /// The world bounds of everything appended so far, or nil until the first vertex.
     public var worldBounds: (min: SIMD3<Float>, max: SIMD3<Float>)?
     {
       boundsMin.x <= boundsMax.x ? (boundsMin, boundsMax) : nil
@@ -152,16 +167,180 @@ public extension Akari.Geom
       return true
     }
 
-    /// appends one mesh's vertices and indices, moving positions and normals into world space as it writes into the gpu buffers
-    public func append(localVerts: UnsafeBufferPointer<Float>, localIndices: UnsafeBufferPointer<Int32>,
-                       worldMatrix m: UnsafePointer<Float>,
-                       normalMatrix n: [Float],
+    /// A large mesh's triangles, regrouped into pieces that each cover one small part of it, so the culls can skip the
+    /// parts out of view.
+    struct Pieces
+    {
+      var indices: [Int32]
+      var faces: [UInt32] = []
+      /// Where each piece starts in the indices.
+      var starts: [Int]
+
+      /// Returns nil for a mesh that is small enough to stay in one piece.
+      init?(of indices: UnsafeBufferPointer<Int32>,
+            verts: UnsafeBufferPointer<Float>,
+            faces: UnsafeBufferPointer<UInt32>)
+      {
+        let triangles = indices.count / 3
+        let count = Int((Double(indices.count) / Double(Batch.chunkIndices)).rounded())
+        guard count > 1 else { return nil }
+
+        let order = Self.nearbyFirst(triangles)
+        { index in
+          let v = Int(indices[index]) * 8
+          return SIMD3(verts[v], verts[v + 1], verts[v + 2])
+        }
+
+        // Triangles keep their own order inside a piece, which is the order the vertices are stored in.
+        starts = (0 ..< count).map { $0 * triangles / count * 3 }
+        var pieceOf = [Int32](repeating: 0, count: triangles)
+        for piece in 0 ..< count
+        {
+          let end = piece + 1 < count ? starts[piece + 1] / 3 : triangles
+          for place in starts[piece] / 3 ..< end
+          {
+            pieceOf[Int(order[place])] = Int32(piece)
+          }
+        }
+
+        var next = starts
+        self.indices = [Int32](repeating: 0, count: triangles * 3)
+        if faces.count == triangles { self.faces = [UInt32](repeating: 0, count: triangles) }
+
+        for triangle in 0 ..< triangles
+        {
+          let piece = Int(pieceOf[triangle])
+          let place = next[piece]
+          next[piece] += 3
+
+          for corner in 0 ..< 3
+          {
+            self.indices[place + corner] = indices[triangle * 3 + corner]
+          }
+
+          if !self.faces.isEmpty { self.faces[place / 3] = faces[triangle] }
+        }
+      }
+
+      /// Returns the triangles in an order that keeps neighbors together, by the morton code of each one's center.
+      static func nearbyFirst(_ triangles: Int,
+                              corner: (Int) -> SIMD3<Float>) -> [Int32]
+      {
+        var lo = SIMD3<Float>(repeating: .greatestFiniteMagnitude)
+        var hi = -lo
+        for index in 0 ..< triangles * 3
+        {
+          lo = pointwiseMin(lo, corner(index))
+          hi = pointwiseMax(hi, corner(index))
+        }
+
+        // Ten bits an axis, over cells that are the same size every way.
+        let scale = 1023 / max((hi - lo).max(), 1e-12) / 3
+        let codes = (0 ..< triangles).map
+        { triangle -> UInt32 in
+          let sum = corner(triangle * 3) + corner(triangle * 3 + 1) + corner(triangle * 3 + 2)
+          let cell = ((sum - lo * 3) * scale).clamped(lowerBound: .zero, upperBound: SIMD3(repeating: 1023))
+          return spread(UInt32(cell.x)) | spread(UInt32(cell.y)) << 1 | spread(UInt32(cell.z)) << 2
+        }
+
+        // A radix sort, ten bits at a time from the lowest.
+        var order = (0 ..< Int32(triangles)).map(\.self)
+        var sorted = order
+        for shift in stride(from: UInt32(0),
+                            to: 30,
+                            by: 10)
+        {
+          var place = [Int](repeating: 0, count: 1025)
+          for code in codes
+          {
+            place[Int((code >> shift) & 1023) + 1] += 1
+          }
+
+          for digit in 1 ..< 1025
+          {
+            place[digit] += place[digit - 1]
+          }
+
+          for triangle in order
+          {
+            let digit = Int((codes[Int(triangle)] >> shift) & 1023)
+            sorted[place[digit]] = triangle
+            place[digit] += 1
+          }
+
+          swap(&order, &sorted)
+        }
+
+        return order
+      }
+
+      /// Moves ten bits apart, so two other axes fit between them.
+      private static func spread(_ value: UInt32) -> UInt32
+      {
+        var x = value & 0x3FF
+        x = (x | (x << 16)) & 0x0300_00FF
+        x = (x | (x << 8)) & 0x0300_F00F
+        x = (x | (x << 4)) & 0x030C_30C3
+        x = (x | (x << 2)) & 0x0924_9249
+        return x
+      }
+    }
+
+    /// Appends one mesh's vertices and indices, moving positions and normals into world space as it writes them into
+    /// the GPU buffers.
+    public func append(localVerts: UnsafeBufferPointer<Float>,
+                       localIndices: UnsafeBufferPointer<Int32>,
+                       worldMatrix: UnsafePointer<Float>,
+                       normalMatrix: [Float],
                        primId: Int32,
                        key: UInt64,
-                       ptexFaces faces: UnsafeBufferPointer<UInt32> = .init(start: nil, count: 0))
+                       ptexFaces: UnsafeBufferPointer<UInt32> = .init(start: nil, count: 0))
+    {
+      guard let pieces = Pieces(of: localIndices,
+                                verts: localVerts,
+                                faces: ptexFaces)
+      else
+      {
+        return append(localVerts: localVerts,
+                      localIndices: localIndices,
+                      starts: [0],
+                      worldMatrix: worldMatrix,
+                      normalMatrix: normalMatrix,
+                      primId: primId,
+                      key: key,
+                      ptexFaces: ptexFaces)
+      }
+
+      pieces.indices.withUnsafeBufferPointer
+      { indices in
+        pieces.faces.withUnsafeBufferPointer
+        { faces in
+          append(localVerts: localVerts,
+                 localIndices: indices,
+                 starts: pieces.starts,
+                 worldMatrix: worldMatrix,
+                 normalMatrix: normalMatrix,
+                 primId: primId,
+                 key: key,
+                 ptexFaces: faces)
+        }
+      }
+    }
+
+    /// Appends one mesh whose pieces start at `starts` in its indices. A mesh in one piece shares its chunk with the
+    /// meshes around it.
+    private func append(localVerts: UnsafeBufferPointer<Float>,
+                        localIndices: UnsafeBufferPointer<Int32>,
+                        starts: [Int],
+                        worldMatrix m: UnsafePointer<Float>,
+                        normalMatrix n: [Float],
+                        primId: Int32,
+                        key: UInt64,
+                        ptexFaces faces: UnsafeBufferPointer<UInt32>)
     {
       let vertCount = expands ? localIndices.count : localVerts.count / 8
-      if vOff + vertCount * Self.vertexFloats > maxVerts * Self.vertexFloats || iOff + localIndices.count > maxIndices
+      if vOff + vertCount * Self.vertexFloats > maxVerts * Self.vertexFloats
+        || iOff + localIndices.count > maxIndices
       {
         draw()
       }
@@ -173,11 +352,15 @@ public extension Akari.Geom
       let (m8, m9, m10, m12, m13, m14) = (m[8], m[9], m[10], m[12], m[13], m[14])
       let (n0, n1, n2, n3, n4, n5, n6, n7, n8) = (n[0], n[1], n[2], n[3], n[4], n[5], n[6], n[7], n[8])
 
-      // materials come from the atlas, so the color slot carries the prim id.
+      // Materials come from the atlas, so the color slot carries the prim id.
       let id = Float(primId)
 
-      var minX = Float.greatestFiniteMagnitude, minY = minX, minZ = minX
-      var maxX = -Float.greatestFiniteMagnitude, maxY = maxX, maxZ = maxX
+      var minX = Float.greatestFiniteMagnitude
+      var minY = minX
+      var minZ = minX
+      var maxX = -Float.greatestFiniteMagnitude
+      var maxY = maxX
+      var maxZ = maxX
       do
       {
         let src = localVerts
@@ -185,22 +368,29 @@ public extension Akari.Geom
         for v in 0 ..< vertCount
         {
           let s = (expands ? Int(localIndices[v]) : v) * 8
-          let px = src[s + 0], py = src[s + 1], pz = src[s + 2]
-          let nx = src[s + 3], ny = src[s + 4], nz = src[s + 5]
+          let px = src[s + 0]
+          let py = src[s + 1]
+          let pz = src[s + 2]
+          let nx = src[s + 3]
+          let ny = src[s + 4]
+          let nz = src[s + 5]
 
           let wx = m0 * px + m4 * py + m8 * pz + m12
           let wy = m1 * px + m5 * py + m9 * pz + m13
           let wz = m2 * px + m6 * py + m10 * pz + m14
-          minX = wx < minX ? wx : minX; maxX = wx > maxX ? wx : maxX
-          minY = wy < minY ? wy : minY; maxY = wy > maxY ? wy : maxY
-          minZ = wz < minZ ? wz : minZ; maxZ = wz > maxZ ? wz : maxZ
+          minX = wx < minX ? wx : minX
+          maxX = wx > maxX ? wx : maxX
+          minY = wy < minY ? wy : minY
+          maxY = wy > maxY ? wy : maxY
+          minZ = wz < minZ ? wz : minZ
+          maxZ = wz > maxZ ? wz : maxZ
 
           d[0] = wx
           d[1] = wy
           d[2] = wz
           d[3] = 1
 
-          // a static vertex's previous position is where it is.
+          // A static vertex's previous position is where it is now.
           d[4] = id
           d[5] = wx
           d[6] = wy
@@ -229,7 +419,14 @@ public extension Akari.Geom
       {
         boundsMin = pointwiseMin(boundsMin, SIMD3(minX, minY, minZ))
         boundsMax = pointwiseMax(boundsMax, SIMD3(maxX, maxY, maxZ))
-        casterBounds += [minX, minY, minZ, maxX, maxY, maxZ]
+        casterBounds += [
+          minX,
+          minY,
+          minZ,
+          maxX,
+          maxY,
+          maxZ,
+        ]
         casterKeys.append(key)
       }
 
@@ -243,38 +440,78 @@ public extension Akari.Geom
         }
       }
 
-      if iOff - chunkStarts[chunkStarts.count - 1] >= Self.chunkIndices
+      let open = iOff - chunkStarts[chunkStarts.count - 1]
+      if open >= Self.chunkIndices || (starts.count > 1 && open > 0)
       {
-        chunkStarts.append(iOff)
-        chunkBounds += Self.emptyBounds
+        openChunk(at: iOff)
       }
 
-      if hasBounds
+      if starts.count > 1
       {
-        let o = chunkBounds.count - 6
-        chunkBounds[o + 0] = min(chunkBounds[o + 0], minX)
-        chunkBounds[o + 1] = min(chunkBounds[o + 1], minY)
-        chunkBounds[o + 2] = min(chunkBounds[o + 2], minZ)
-        chunkBounds[o + 3] = max(chunkBounds[o + 3], maxX)
-        chunkBounds[o + 4] = max(chunkBounds[o + 4], maxY)
-        chunkBounds[o + 5] = max(chunkBounds[o + 5], maxZ)
+        for (piece, start) in starts.enumerated()
+        {
+          if piece > 0 { openChunk(at: iOff + start) }
+          chunkPrims[chunkPrims.count - 1].insert(primId)
+
+          let end = piece + 1 < starts.count ? starts[piece + 1] : localIndices.count
+          var lo = SIMD3<Float>(repeating: .greatestFiniteMagnitude)
+          var hi = -lo
+          for j in iOff + start ..< iOff + end
+          {
+            let vertex = vertBuf + Int(idxBuf[j]) * Self.vertexFloats
+            let point = SIMD3(vertex[0], vertex[1], vertex[2])
+            lo = pointwiseMin(lo, point)
+            hi = pointwiseMax(hi, point)
+          }
+
+          if lo.x <= hi.x { growChunk(lo, hi) }
+        }
+      }
+      else
+      {
+        chunkPrims[chunkPrims.count - 1].insert(primId)
+        if hasBounds { growChunk(SIMD3(minX, minY, minZ), SIMD3(maxX, maxY, maxZ)) }
       }
 
       appendFaces(faces, triangles: localIndices.count / 3)
       iOff += localIndices.count
     }
 
-    /// appends an instanced prototype's vertices once in its instancer's space with the instance sets that each draw it once
-    public func appendInstanced(localVerts: UnsafeBufferPointer<Float>, localIndices: UnsafeBufferPointer<Int32>,
-                                worldMatrix m: [Float], normalMatrix n: [Float],
+    private func openChunk(at index: Int)
+    {
+      chunkStarts.append(index)
+      chunkBounds += Self.emptyBounds
+      chunkPrims.append([])
+    }
+
+    /// Grows the last chunk's bounds around a box.
+    private func growChunk(_ lo: SIMD3<Float>,
+                           _ hi: SIMD3<Float>)
+    {
+      let o = chunkBounds.count - 6
+      for axis in 0 ..< 3
+      {
+        chunkBounds[o + axis] = min(chunkBounds[o + axis], lo[axis])
+        chunkBounds[o + 3 + axis] = max(chunkBounds[o + 3 + axis], hi[axis])
+      }
+    }
+
+    /// Appends an instanced prototype's vertices once in its instancer's space, along with the instance sets that each
+    /// draw it once.
+    public func appendInstanced(localVerts: UnsafeBufferPointer<Float>,
+                                localIndices: UnsafeBufferPointer<Int32>,
+                                worldMatrix m: [Float],
+                                normalMatrix n: [Float],
                                 draws: [Akari.Geom.Recorder.InstanceDraw],
-                                primId: Int32, key: UInt64,
+                                primId: Int32,
+                                key: UInt64,
                                 ptexFaces faces: UnsafeBufferPointer<UInt32> = .init(start: nil, count: 0))
     {
       let draws = draws.filter { $0.count > 0 && $0.transforms.count >= $0.count * 16 }
       guard !draws.isEmpty else { return }
       let vertCount = localVerts.count / 8
-      if vOff + vertCount * Self.vertexFloats > maxVerts * Self.vertexFloats || iOff + localIndices.count > maxIndices
+      if vOff + vertCount * Self.vertexFloats > maxVerts * Self.vertexFloats
+        || iOff + localIndices.count > maxIndices
       {
         draw()
       }
@@ -282,8 +519,12 @@ public extension Akari.Geom
       guard ensureBuffers(), let vertBuf, let idxBuf else { return }
 
       let baseVertex = Int32(vertexCount)
-      let (lo, hi) = writeInstancedVertices(localVerts, count: vertCount, worldMatrix: m, normalMatrix: n,
-                                            primId: primId, into: vertBuf + vOff)
+      let (lo, hi) = writeInstancedVertices(localVerts,
+                                            count: vertCount,
+                                            worldMatrix: m,
+                                            normalMatrix: n,
+                                            primId: primId,
+                                            into: vertBuf + vOff)
       let (minX, minY, minZ, maxX, maxY, maxZ) = (lo.x, lo.y, lo.z, hi.x, hi.y, hi.z)
       vOff += vertCount * Self.vertexFloats
 
@@ -297,22 +538,35 @@ public extension Akari.Geom
         }
       }
 
-      // each draw's world bounds over its instances, a cell of instances apiece, so changing how many a set keeps only redraws shadows nearby
+      // Each draw's world bounds are taken over its instances, one cell of instances apiece, so changing how many
+      // instances a set keeps only redraws shadows nearby.
       var protoMin = SIMD3<Float>(repeating: .greatestFiniteMagnitude)
       var protoMax = SIMD3<Float>(repeating: -.greatestFiniteMagnitude)
-      let cellSize = max(maxX - minX, maxY - minY, maxZ - minZ, 1e-6) * Self.instancesPerCasterCell
+      let cellSize = max(maxX - minX,
+                         maxY - minY,
+                         maxZ - minZ,
+                         1e-6) * Self.instancesPerCasterCell
       var cells: [SIMD3<Int32>: (min: SIMD3<Float>, max: SIMD3<Float>, key: UInt64)] = [:]
 
-      // a coarser level casts where its finest does.
+      // A coarser level casts shadows where its finest level does.
       let casts = draws.contains { $0.lod.y == .infinity }
       for draw in draws
       {
         if minX <= maxX, casts
         {
-          addCasterCells(draw, lo: lo, hi: hi, cellSize: cellSize, into: &cells, protoMin: &protoMin, protoMax: &protoMax)
+          addCasterCells(draw,
+                         lo: lo,
+                         hi: hi,
+                         cellSize: cellSize,
+                         into: &cells,
+                         protoMin: &protoMin,
+                         protoMax: &protoMax)
         }
 
-        addInstanceGroup(draw, indexCount: localIndices.count, lo: lo, hi: hi)
+        addInstanceGroup(draw,
+                         indexCount: localIndices.count,
+                         lo: lo,
+                         hi: hi)
       }
 
       if protoMin.x <= protoMax.x
@@ -323,7 +577,14 @@ public extension Akari.Geom
 
       for (cell, entry) in cells
       {
-        casterBounds += [entry.min.x, entry.min.y, entry.min.z, entry.max.x, entry.max.y, entry.max.z]
+        casterBounds += [
+          entry.min.x,
+          entry.min.y,
+          entry.min.z,
+          entry.max.x,
+          entry.max.y,
+          entry.max.z,
+        ]
         var cellKey = (key ^ entry.key) &* 1_099_511_628_211
         cellKey = (cellKey ^ UInt64(UInt32(bitPattern: cell.x))) &* 1_099_511_628_211
         cellKey = (cellKey ^ UInt64(UInt32(bitPattern: cell.y))) &* 1_099_511_628_211
@@ -335,9 +596,12 @@ public extension Akari.Geom
       iOff += localIndices.count
     }
 
-    /// writes a prototype's vertices moved into its instancer's space, returning their bounds there.
-    private func writeInstancedVertices(_ localVerts: UnsafeBufferPointer<Float>, count vertCount: Int,
-                                        worldMatrix m: [Float], normalMatrix n: [Float], primId: Int32,
+    /// Writes a prototype's vertices moved into its instancer's space, and returns their bounds there.
+    private func writeInstancedVertices(_ localVerts: UnsafeBufferPointer<Float>,
+                                        count vertCount: Int,
+                                        worldMatrix m: [Float],
+                                        normalMatrix n: [Float],
+                                        primId: Int32,
                                         into destination: UnsafeMutablePointer<Float>) -> (SIMD3<Float>, SIMD3<Float>)
     {
       let id = Float(primId)
@@ -345,8 +609,12 @@ public extension Akari.Geom
       let (m8, m9, m10, m12, m13, m14) = (m[8], m[9], m[10], m[12], m[13], m[14])
       let (n0, n1, n2, n3, n4, n5, n6, n7, n8) = (n[0], n[1], n[2], n[3], n[4], n[5], n[6], n[7], n[8])
 
-      var minX = Float.greatestFiniteMagnitude, minY = minX, minZ = minX
-      var maxX = -Float.greatestFiniteMagnitude, maxY = maxX, maxZ = maxX
+      var minX = Float.greatestFiniteMagnitude
+      var minY = minX
+      var minZ = minX
+      var maxX = -Float.greatestFiniteMagnitude
+      var maxY = maxX
+      var maxZ = maxX
       do
       {
         let src = localVerts
@@ -354,21 +622,28 @@ public extension Akari.Geom
         for v in 0 ..< vertCount
         {
           let s = v * 8
-          let px = src[s + 0], py = src[s + 1], pz = src[s + 2]
-          let nx = src[s + 3], ny = src[s + 4], nz = src[s + 5]
+          let px = src[s + 0]
+          let py = src[s + 1]
+          let pz = src[s + 2]
+          let nx = src[s + 3]
+          let ny = src[s + 4]
+          let nz = src[s + 5]
           let wx = m0 * px + m4 * py + m8 * pz + m12
           let wy = m1 * px + m5 * py + m9 * pz + m13
           let wz = m2 * px + m6 * py + m10 * pz + m14
-          minX = wx < minX ? wx : minX; maxX = wx > maxX ? wx : maxX
-          minY = wy < minY ? wy : minY; maxY = wy > maxY ? wy : maxY
-          minZ = wz < minZ ? wz : minZ; maxZ = wz > maxZ ? wz : maxZ
+          minX = wx < minX ? wx : minX
+          maxX = wx > maxX ? wx : maxX
+          minY = wy < minY ? wy : minY
+          maxY = wy > maxY ? wy : maxY
+          minZ = wz < minZ ? wz : minZ
+          maxZ = wz > maxZ ? wz : maxZ
 
           d[0] = wx
           d[1] = wy
           d[2] = wz
           d[3] = 1
 
-          // previous position stays in the instancer's space too, the shader applies the instance.
+          // The previous position stays in the instancer's space too, since the shader applies the instance.
           d[4] = id
           d[5] = wx
           d[6] = wy
@@ -393,10 +668,14 @@ public extension Akari.Geom
       return (SIMD3(minX, minY, minZ), SIMD3(maxX, maxY, maxZ))
     }
 
-    /// bins each instance's bounds into caster cells, keyed by the sum of the instances' matrix hashes.
-    private func addCasterCells(_ draw: Akari.Geom.Recorder.InstanceDraw, lo: SIMD3<Float>, hi: SIMD3<Float>, cellSize: Float,
+    /// Bins each instance's bounds into caster cells, keyed by the sum of the instances' matrix hashes.
+    private func addCasterCells(_ draw: Akari.Geom.Recorder.InstanceDraw,
+                                lo: SIMD3<Float>,
+                                hi: SIMD3<Float>,
+                                cellSize: Float,
                                 into cells: inout [SIMD3<Int32>: (min: SIMD3<Float>, max: SIMD3<Float>, key: UInt64)],
-                                protoMin: inout SIMD3<Float>, protoMax: inout SIMD3<Float>)
+                                protoMin: inout SIMD3<Float>,
+                                protoMax: inout SIMD3<Float>)
     {
       let (minX, minY, minZ, maxX, maxY, maxZ) = (lo.x, lo.y, lo.z, hi.x, hi.y, hi.z)
       draw.transforms.withUnsafeBufferPointer
@@ -404,9 +683,18 @@ public extension Akari.Geom
         for i in 0 ..< draw.count
         {
           let o = i * 16
-          let m0 = m[o], m1 = m[o + 1], m2 = m[o + 2], m4 = m[o + 4]
-          let m5 = m[o + 5], m6 = m[o + 6], m8 = m[o + 8], m9 = m[o + 9]
-          let m10 = m[o + 10], m12 = m[o + 12], m13 = m[o + 13], m14 = m[o + 14]
+          let m0 = m[o]
+          let m1 = m[o + 1]
+          let m2 = m[o + 2]
+          let m4 = m[o + 4]
+          let m5 = m[o + 5]
+          let m6 = m[o + 6]
+          let m8 = m[o + 8]
+          let m9 = m[o + 9]
+          let m10 = m[o + 10]
+          let m12 = m[o + 12]
+          let m13 = m[o + 13]
+          let m14 = m[o + 14]
           var instanceMin = SIMD3<Float>(repeating: .greatestFiniteMagnitude)
           var instanceMax = SIMD3<Float>(repeating: -.greatestFiniteMagnitude)
           for corner in 0 ..< 8
@@ -428,12 +716,14 @@ public extension Akari.Geom
           }
 
           let center = ((instanceMin + instanceMax) * 0.5 / cellSize).rounded(.down)
-          let cell = center.x.isFinite && center.y.isFinite && center.z.isFinite
+          let cell = center.x.isFinite
+            && center.y.isFinite
+            && center.z.isFinite
             ? SIMD3<Int32>(pointwiseMax(pointwiseMin(center, SIMD3(repeating: 1e9)), SIMD3(repeating: -1e9)))
             : .zero
           let entry = cells[cell] ?? (instanceMin, instanceMax, 0)
 
-          // summed, the order a set keeps its instances in doesn't change the key.
+          // Because the hashes are summed, the order a set keeps its instances in doesn't change the key.
           cells[cell] = (pointwiseMin(entry.min, instanceMin), pointwiseMax(entry.max, instanceMax), entry.key &+ instanceKey)
           protoMin = pointwiseMin(protoMin, instanceMin)
           protoMax = pointwiseMax(protoMax, instanceMax)
@@ -441,26 +731,37 @@ public extension Akari.Geom
       }
     }
 
-    /// records the draw's instance set, extending the open run it continues or starting a new one.
-    private func addInstanceGroup(_ draw: Akari.Geom.Recorder.InstanceDraw, indexCount: Int, lo: SIMD3<Float>, hi: SIMD3<Float>)
+    /// Records the draw's instance set, extending the open run it continues or starting a new one.
+    private func addInstanceGroup(_ draw: Akari.Geom.Recorder.InstanceDraw,
+                                  indexCount: Int,
+                                  lo: SIMD3<Float>,
+                                  hi: SIMD3<Float>)
     {
       let (minX, minY, minZ, maxX, maxY, maxZ) = (lo.x, lo.y, lo.z, hi.x, hi.y, hi.z)
       if instanceSets[draw.key] == nil { instanceSets[draw.key] = draw.transforms }
       if let live = draw.livePrototype { liveSets[draw.key] = live }
       drawnInstances[draw.key] = max(drawnInstances[draw.key] ?? 0, draw.count)
 
-      // a run of prototypes drawing the same instances at the same level is one draw.
-      let run = SIMD4(draw.key, UInt64(draw.lod.x.bitPattern), UInt64(draw.lod.y.bitPattern),
+      // A run of prototypes that draw the same instances at the same level is one draw.
+      let run = SIMD4(draw.key,
+                      UInt64(draw.lod.x.bitPattern),
+                      UInt64(draw.lod.y.bitPattern),
                       draw.bounds.map { $0.reduce(14_695_981_039_346_656_037) { ($0 ^ UInt64($1.bitPattern)) &* 1_099_511_628_211 } } ?? 0)
-      if let open = openRuns[run], instanceGroups[open].count == draw.count,
+      if let open = openRuns[run],
+         instanceGroups[open].count == draw.count,
          instanceGroups[open].indexStart + instanceGroups[open].indexCount == iOff
       {
         let last = instanceGroups[open]
         instanceGroups[open].indexCount += indexCount
         if draw.bounds != nil { return }
-        instanceGroups[open].bounds = [min(last.bounds[0], minX), min(last.bounds[1], minY),
-                                       min(last.bounds[2], minZ), max(last.bounds[3], maxX),
-                                       max(last.bounds[4], maxY), max(last.bounds[5], maxZ)]
+        instanceGroups[open].bounds = [
+          min(last.bounds[0], minX),
+          min(last.bounds[1], minY),
+          min(last.bounds[2], minZ),
+          max(last.bounds[3], maxX),
+          max(last.bounds[4], maxY),
+          max(last.bounds[5], maxZ),
+        ]
         return
       }
 
@@ -469,17 +770,29 @@ public extension Akari.Geom
                                           indexCount: indexCount,
                                           set: draw.key,
                                           count: draw.count,
-                                          bounds: draw.bounds ?? [minX, minY, minZ, maxX, maxY, maxZ],
+                                          bounds: draw.bounds ?? [
+                                            minX,
+                                            minY,
+                                            minZ,
+                                            maxX,
+                                            maxY,
+                                            maxZ,
+                                          ],
                                           lod: draw.lod))
     }
 
-    private func appendFaces(_ faces: UnsafeBufferPointer<UInt32>, triangles: Int)
+    private func appendFaces(_ faces: UnsafeBufferPointer<UInt32>,
+                             triangles: Int)
     {
       guard ptexFaces != nil else { return }
-      if faces.count == triangles { triangleFaces += faces } else { triangleFaces += repeatElement(.max, count: triangles) }
+      if faces.count == triangles { triangleFaces += faces } else
+      {
+        triangleFaces += repeatElement(.max,
+                                       count: triangles)
+      }
     }
 
-    /// a flush's bytes, written to the geometry cache where it has room, else kept in memory.
+    /// A flush's bytes, written to the geometry cache where it has room, and otherwise kept in memory.
     fileprivate enum Bytes
     {
       case packed(Akari.Geom.GeometryCache.Slice)
@@ -490,6 +803,16 @@ public extension Akari.Geom
         if let slice = Akari.Geom.GeometryCache.shared.pack([bytes]) { self = .packed(slice) } else { self = .memory(Array(bytes)) }
       }
 
+      /// The size in bytes, which a file rounds up to whole pages.
+      var count: Int
+      {
+        switch self
+        {
+          case let .packed(slice): slice.length
+          case let .memory(bytes): bytes.count
+        }
+      }
+
       func buffer(_ usage: GLuint) -> GLuint
       {
         switch self
@@ -497,53 +820,69 @@ public extension Akari.Geom
           case let .packed(slice):
             return Akari.Geom.GeometryCache.shared.buffer(usage: usage | LGL_BUFFER_CAPTURE_ADOPT, slice)
           case let .memory(bytes):
-            let buffer = gl.createBuffer(usage: usage | LGL_BUFFER_MAP_WRITE | LGL_BUFFER_CAPTURE_ADOPT, sizeBytes: GLsizei(bytes.count))
-            bytes.withUnsafeBytes { gl.mapBuffer(buffer)?.copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
+            let buffer = gl.createBuffer(usage: usage | LGL_BUFFER_MAP_WRITE | LGL_BUFFER_CAPTURE_ADOPT,
+                                         sizeBytes: GLsizei(bytes.count))
+            bytes.withUnsafeBytes
+            {
+              gl.mapBuffer(buffer)?.copyMemory(from: $0.baseAddress!,
+                                               byteCount: $0.count)
+            }
             return buffer
         }
       }
     }
 
-    /// one filled buffer pair and its draws, sealed on any thread and recorded on the render thread.
+    /// One filled buffer pair and its draws, sealed on any thread and recorded on the render thread.
     public struct Flush: @unchecked Sendable
     {
       fileprivate var vertices: Bytes
       fileprivate var indices: Bytes
-      fileprivate var chunks: [(range: Range<Int>, bounds: ArraySlice<Float>)]
+      fileprivate var chunks: [(range: Range<Int>, bounds: ArraySlice<Float>, prims: Set<Int32>)]
       fileprivate var groups: [InstanceGroup]
       fileprivate var sets: [(key: UInt64, transforms: Bytes?, live: (path: String, transforms: Akari.Geom.Matrices)?)]
       fileprivate var triangleFaces: [UInt32]
+
+      /// The prims in each draw. An instanced flush gives none.
+      var drawPrims: [Set<Int32>]
+      {
+        chunks.map(\.prims)
+      }
     }
 
-    /// what a batch made with `defers` set leaves for `record`, rather than drawing as it fills.
+    /// What a batch made with `defers` set leaves for `record`, rather than drawing as it fills.
     public private(set) var flushes: [Flush] = []
     private var defers = false
 
-    /// keeps each flush in `flushes` for a later `record`, so filling the batch makes no gl calls.
+    /// Keeps each flush in `flushes` for a later `record`, so filling the batch makes no GL calls.
     public func deferDraws()
     {
       defers = true
     }
 
-    /// hands the filled buffers to the capture with one draw per chunk and resets for the next batch
+    /// Hands the filled buffers to the capture with one draw per chunk, and resets for the next batch.
     public func draw()
     {
       guard let flush = seal() else { return }
-      if defers { flushes.append(flush) } else { Self.record(flush, instanced: instanced, ptexFaces: ptexFaces) }
+      if defers { flushes.append(flush) } else
+      {
+        Self.record(flush,
+                    instanced: instanced,
+                    ptexFaces: ptexFaces)
+      }
     }
 
-    /// takes the filled buffers and their draws, writing the bytes out, and resets for the next batch.
+    /// Takes the filled buffers and their draws, writes the bytes out, and resets for the next batch.
     private func seal() -> Flush?
     {
       guard vOff > 0, let vertBuf, let idxBuf else { return nil }
 
-      var chunks: [(range: Range<Int>, bounds: ArraySlice<Float>)] = []
+      var chunks: [(range: Range<Int>, bounds: ArraySlice<Float>, prims: Set<Int32>)] = []
       if !instanced
       {
         for (c, start) in chunkStarts.enumerated()
         {
           let end = c + 1 < chunkStarts.count ? chunkStarts[c + 1] : iOff
-          if end > start { chunks.append((start ..< end, chunkBounds[c * 6 ..< c * 6 + 6])) }
+          if end > start { chunks.append((start ..< end, chunkBounds[c * 6 ..< c * 6 + 6], chunkPrims[c])) }
         }
       }
 
@@ -554,14 +893,20 @@ public extension Akari.Geom
         return (key, transforms.withUnsafeBytes { Bytes(UnsafeRawBufferPointer(rebasing: $0[0 ..< floats * MemoryLayout<Float>.stride])) }, nil)
       }
 
-      let flush = Flush(vertices: Bytes(UnsafeRawBufferPointer(start: vertBuf, count: vOff * MemoryLayout<Float>.stride)),
-                        indices: Bytes(UnsafeRawBufferPointer(start: idxBuf, count: iOff * MemoryLayout<Int32>.stride)),
-                        chunks: chunks, groups: instanceGroups, sets: sets, triangleFaces: triangleFaces)
+      let flush = Flush(vertices: Bytes(UnsafeRawBufferPointer(start: vertBuf,
+                                                               count: vOff * MemoryLayout<Float>.stride)),
+                        indices: Bytes(UnsafeRawBufferPointer(start: idxBuf,
+                                                              count: iOff * MemoryLayout<Int32>.stride)),
+                        chunks: chunks,
+                        groups: instanceGroups,
+                        sets: sets,
+                        triangleFaces: triangleFaces)
 
       vOff = 0
       iOff = 0
       chunkStarts = [0]
       chunkBounds = Self.emptyBounds
+      chunkPrims = [[]]
       triangleFaces.removeAll(keepingCapacity: true)
       instanceGroups.removeAll(keepingCapacity: true)
       instanceSets.removeAll(keepingCapacity: true)
@@ -571,8 +916,10 @@ public extension Akari.Geom
       return flush
     }
 
-    /// points the next draw at its triangles faces, when any of them stream.
-    private static func drawFaces(_ indices: Range<Int>, _ flush: Flush, _ ptexFaces: PtexFaces?)
+    /// Points the next draw at its triangles' faces, when any of them stream or have edges to leave out.
+    private static func drawFaces(_ indices: Range<Int>,
+                                  _ flush: Flush,
+                                  _ ptexFaces: PtexFaces?)
     {
       guard let ptexFaces, indices.upperBound / 3 <= flush.triangleFaces.count else { return }
       let faces = flush.triangleFaces[indices.lowerBound / 3 ..< indices.upperBound / 3]
@@ -580,13 +927,44 @@ public extension Akari.Geom
       labgl.captureNextDrawBase(ptexFaces.add(faces))
     }
 
-    /// records a sealed flush's buffers and draws into the recording capture.
-    public static func record(_ flush: Flush, instanced: Bool, ptexFaces: PtexFaces?)
+    /// The buffers a flush was recorded with, and the indices each of its draws covers.
+    struct Recorded
     {
-      let vb = flush.vertices.buffer(LGL_BUFFER_VERTEX)
-      let ib = flush.indices.buffer(LGL_BUFFER_INDEX)
+      var vertices: GLuint
+      var vertexCount: Int
+      var indices: GLuint
+      var chunks: [Range<Int>]
+      var streamsFaces: Bool
 
-      // unmapping is where the recording capture takes the buffers over.
+      var triangles: Int
+      {
+        chunks.reduce(0) { $0 + $1.count } / 3
+      }
+    }
+
+    /// Records draws of `triangles`, whose indices are in `indices`, into the recording capture.
+    static func record(_ triangles: [Range<Int>],
+                       of indices: GLuint,
+                       vertices: GLuint)
+    {
+      bind(vertices: vertices, indices: indices)
+
+      for range in triangles
+      {
+        gl.drawElements(mode: GL_TRIANGLES,
+                        count: Int32(range.count * 3),
+                        type: GL_UNSIGNED_INT,
+                        indices: .init(bitPattern: range.lowerBound * 3 * MemoryLayout<Int32>.stride))
+      }
+
+      unbind()
+    }
+
+    /// Hands a buffer pair to the recording capture and points the vertex arrays at it.
+    private static func bind(vertices vb: GLuint,
+                             indices ib: GLuint)
+    {
+      // Unmapping is where the recording capture takes the buffers over.
       gl.unmapBuffer(vb)
       gl.unmapBuffer(ib)
 
@@ -598,13 +976,46 @@ public extension Akari.Geom
       gl.enableClientState(GL_TEXTURE_COORD_ARRAY)
       gl.enableClientState(GL_NORMAL_ARRAY)
 
-      // float offsets into the interleaved vertex `append` writes.
+      // These are float offsets into the interleaved vertex that `append` writes.
       let stride = GLsizei(Self.vertexStride)
       let floatBytes = MemoryLayout<Float>.stride
-      gl.vertexPointer(size: 4, type: GL_FLOAT, stride: stride, pointer: .init(bitPattern: 0 * floatBytes))
-      gl.colorPointer(size: 4, type: GL_FLOAT, stride: stride, pointer: .init(bitPattern: 4 * floatBytes))
-      gl.texCoordPointer(size: 2, type: GL_FLOAT, stride: stride, pointer: .init(bitPattern: 8 * floatBytes))
-      gl.normalPointer(type: GL_FLOAT, stride: stride, pointer: .init(bitPattern: 10 * floatBytes))
+      gl.vertexPointer(size: 4,
+                       type: GL_FLOAT,
+                       stride: stride,
+                       pointer: .init(bitPattern: 0 * floatBytes))
+      gl.colorPointer(size: 4,
+                      type: GL_FLOAT,
+                      stride: stride,
+                      pointer: .init(bitPattern: 4 * floatBytes))
+      gl.texCoordPointer(size: 2,
+                         type: GL_FLOAT,
+                         stride: stride,
+                         pointer: .init(bitPattern: 8 * floatBytes))
+      gl.normalPointer(type: GL_FLOAT,
+                       stride: stride,
+                       pointer: .init(bitPattern: 10 * floatBytes))
+    }
+
+    private static func unbind()
+    {
+      gl.disableClientState(GL_NORMAL_ARRAY)
+      gl.disableClientState(GL_TEXTURE_COORD_ARRAY)
+      gl.disableClientState(GL_COLOR_ARRAY)
+      gl.disableClientState(GL_VERTEX_ARRAY)
+
+      gl.bindBuffer(target: GL_ARRAY_BUFFER, buffer: 0)
+      gl.bindBuffer(target: GL_ELEMENT_ARRAY_BUFFER, buffer: 0)
+    }
+
+    /// Records a sealed flush's buffers and draws into the recording capture.
+    @discardableResult
+    static func record(_ flush: Flush,
+                       instanced: Bool,
+                       ptexFaces: PtexFaces?) -> Recorded
+    {
+      let vb = flush.vertices.buffer(LGL_BUFFER_VERTEX)
+      let ib = flush.indices.buffer(LGL_BUFFER_INDEX)
+      bind(vertices: vb, indices: ib)
 
       if instanced
       {
@@ -615,7 +1026,7 @@ public extension Akari.Geom
           guard handle != 0 else { continue }
           if let live = set.live
           {
-            // shared and mapped, the capture adopts it and its writer moves the instances in place.
+            // The buffer is shared and mapped, so the capture adopts it and its writer moves the instances in place.
             let bytes = live.transforms.count * MemoryLayout<Float>.stride
             let buffer = gl.createBuffer(usage: LGL_BUFFER_COMPUTE_READ | LGL_BUFFER_MAP_WRITE | LGL_BUFFER_CAPTURE_ADOPT,
                                          sizeBytes: GLsizei(bytes))
@@ -630,8 +1041,11 @@ public extension Akari.Geom
             {
               live.transforms.withUnsafeBufferPointer
               {
-                gl.instanceTransformsData(handle: handle, size: GLsizei(bytes), transforms: $0.baseAddress,
-                                          cullRadius: 0, usage: GL_STATIC_DRAW)
+                gl.instanceTransformsData(handle: handle,
+                                          size: GLsizei(bytes),
+                                          transforms: $0.baseAddress,
+                                          cullRadius: 0,
+                                          usage: GL_STATIC_DRAW)
               }
             }
 
@@ -642,16 +1056,19 @@ public extension Akari.Geom
           switch set.transforms
           {
             case let .packed(slice):
-              // read in place from a file, the capture keeps the buffer instead of a copy.
-              let file = Akari.Geom.GeometryCache.shared.buffer(usage: LGL_BUFFER_COMPUTE_READ | LGL_BUFFER_CAPTURE_ADOPT, slice)
+              // The buffer is read in place from a file, so the capture keeps the buffer instead of a copy.
+              let file = Akari.Geom.GeometryCache.shared.buffer(usage: LGL_BUFFER_COMPUTE_READ | LGL_BUFFER_CAPTURE_ADOPT,
+                                                                slice)
               gl.unmapBuffer(file)
               gl.instanceTransformsBuffer(handle, buffer: file)
             case let .memory(bytes):
               bytes.withUnsafeBytes
               {
-                gl.instanceTransformsData(handle: handle, size: GLsizei($0.count),
+                gl.instanceTransformsData(handle: handle,
+                                          size: GLsizei($0.count),
                                           transforms: $0.baseAddress?.assumingMemoryBound(to: Float.self),
-                                          cullRadius: 0, usage: GL_STATIC_DRAW)
+                                          cullRadius: 0,
+                                          usage: GL_STATIC_DRAW)
               }
             case nil:
               continue
@@ -692,13 +1109,14 @@ public extension Akari.Geom
         }
       }
 
-      gl.disableClientState(GL_NORMAL_ARRAY)
-      gl.disableClientState(GL_TEXTURE_COORD_ARRAY)
-      gl.disableClientState(GL_COLOR_ARRAY)
-      gl.disableClientState(GL_VERTEX_ARRAY)
+      unbind()
 
-      gl.bindBuffer(target: GL_ARRAY_BUFFER, buffer: 0)
-      gl.bindBuffer(target: GL_ELEMENT_ARRAY_BUFFER, buffer: 0)
+      return Recorded(vertices: vb,
+                      vertexCount: flush.vertices.count / Self.vertexStride,
+                      indices: ib,
+                      chunks: flush.chunks.map(\.range),
+                      streamsFaces: ptexFaces != nil
+                        && flush.triangleFaces.contains(where: PtexFaces.isStreamed))
     }
   }
 }

@@ -47,7 +47,8 @@ import LatticeUSD
 
 public extension Akari.Geom
 {
-  /// deforms animated meshes on the gpu, laid out once so each frame only points and matrices upload and compute rebuilds the vertices
+  /// Deforms animated meshes on the GPU. They are laid out once, so each frame only the points and matrices upload and
+  /// compute rebuilds the vertices.
   final class Deformer
   {
     struct Mesh
@@ -59,21 +60,27 @@ public extension Akari.Geom
       var pointBase: Int
       var cornerBase: Int
       var cornerCount: Int
+      /// Where its vertices start, which its corners index into.
+      var vertexBase: Int
       var dataRevision: UInt64 = .max
       var worldMatrix: [Float] = []
       var jointBase = 0
       var jointCount = 0
-      /// where its cage sits in the cage buffer, for a mesh refined on the gpu.
+      /// Where its cage sits in the cage buffer, for a mesh refined on the GPU.
       var cageBase = 0
       var cageCount = 0
+      /// How many vertices it writes, and the stencil rows that build its refined points.
+      var vertexCount = 0
+      var stencilBase = 0
+      var stencilRows = 0
     }
 
-    /// the per mesh world matrix, normal matrix and prim id, padded
+    /// The world matrix, normal matrix and prim id of each mesh, padded.
     static let xfStride = 40
     static let ring = 3
 
     var meshes: [Mesh] = []
-    /// every mesh the layout was built from, empty ones too, by what a rebuild keys on.
+    /// Every mesh the layout was built from, including empty ones, keyed by what a rebuild keys on.
     private var inputs: [UInt64: Input] = [:]
 
     struct Input
@@ -88,7 +95,8 @@ public extension Akari.Geom
       var jointCount: Int
       var cagePointCount: Int
       var stencilCount: Int
-      var authoredNormals: Bool
+      var shading: Float
+      var shares: Bool
 
       func same(as other: Input) -> Bool
       {
@@ -100,36 +108,53 @@ public extension Akari.Geom
           && jointCount == other.jointCount
           && cagePointCount == other.cagePointCount
           && stencilCount == other.stencilCount
-          && authoredNormals == other.authoredNormals
+          && shading == other.shading
+          && shares == other.shares
       }
     }
 
     var topologies: [UInt64: (revision: UInt64, topology: Akari.Geom.Topology)] = [:]
 
-    /// a mesh's part of the layout, its indices from 0, kept until its triangles, winding or wire spacing change.
+    /// A mesh's part of the layout, with its indices starting from 0. It is kept until its triangles, winding or wire
+    /// spacing change.
     struct Block
     {
       var topologyRevision: UInt64
       var flipWinding: Bool
+      /// How wide the cells are whose edges it keeps, zero to keep every edge, or `ownEdges` to keep the mesh's own.
       var spacing: Float
+      var skinRevision: UInt64
+      var shading: Float
+      /// Whether corners that come out the same share one vertex.
+      var shares: Bool
       var pointCount: Int
       var triCount: Int
-      /// per triangle its three points, -1 when out of range, and a slot for the mesh index.
+      /// The three points of each triangle, -1 when out of range, plus a slot for the mesh index.
       var faces: [Int32]
-      /// per corner its point and its face with the hidden edge bits.
+      /// The point of each vertex, and its face with the hidden edge bits.
       var corners: [Int32]
       var uvs: [Float]
-      /// each point's faces, from `starts[p]` to `starts[p + 1]`.
+      /// The vertex that each corner draws.
+      var indices: [Int32] = []
+      /// Each point's faces, from `starts[p]` to `starts[p + 1]`.
       var starts: [Int32]
       var list: [Int32]
-      /// a polygon mesh's authored normals per corner and the smooth normal of each point under them, empty for other meshes
+      /// A polygon mesh's authored normals per vertex, and the smooth normal of each point under them. A skinned mesh
+      /// without authored normals keeps the faces each vertex averages in their place, and other meshes keep nothing.
       var cornerNormals: [Float] = []
       var restNormals: [Float] = []
+      /// The triangles with neighbors together, for cutting a large mesh into shadow pieces. It is empty for a small one.
+      var nearbyFirst: [Int32] = []
+
+      var vertexCount: Int
+      {
+        corners.count / 2
+      }
     }
 
     private var blocks: [UInt64: Block] = [:]
 
-    /// the layout's contents, kept to append to.
+    /// The layout's contents, kept so more can be appended.
     struct Arrays
     {
       var faces: [Int32] = []
@@ -137,16 +162,19 @@ public extension Akari.Geom
       var uvs: [Float] = []
       var starts: [Int32] = [0]
       var list: [Int32] = []
-      /// authored normals per corner and the smooth normals they turn against per point, zero for the rest.
+      /// The authored normals per vertex and the smooth normals per point that they turn against, or zero for the rest.
       var cornerNormals: [Float] = []
       var restNormals: [Float] = []
+      /// The vertex each corner draws, across the whole layout.
+      var indices: [Int32] = []
       var meshOfPoint: [Int32] = []
       var rest: [Float] = []
       var ranges: [Int32] = []
       var weights: [Float] = []
-      /// per triangle its three points, for the shadow capture.
+      /// The three points of each triangle, for the shadow capture.
       var shadow: [Int32] = []
-      /// refined points built from cages on the gpu, each stencil's target, its weight range and each term's cage point and weight
+      /// The refined points built from cages on the GPU: each stencil's target, its weight range, and each term's cage
+      /// point and weight.
       var stencilTargets: [Int32] = []
       var stencilStarts: [Int32] = [0]
       var stencilIndices: [Int32] = []
@@ -154,25 +182,34 @@ public extension Akari.Geom
     }
 
     var arrays = Arrays()
-    /// the capture the layout draws into, and the laid out meshes it leaves undrawn while they're hidden.
+    var shadowPieces = ShadowPieces()
+    /// The capture that the layout draws into, and the laid out meshes it leaves undrawn while they're hidden.
     var capture: OpaquePointer?
     var undrawn: Set<UInt64> = []
     var capacities: [GLuint: Int] = [:]
     var pointCount = 0
     var faceCount = 0
     var cornerCount = 0
+    var vertexCount = 0
 
     var jointCount = 0
     var cagePointCount = 0
     var cursor = 0
-    /// one world vertex per point drawn through the triangles' own indices, for the shadows that only need positions
+    /// One world vertex per point, drawn through the triangles' own indices, for the shadows that only need positions.
     public private(set) var shadowCapture: OpaquePointer?
-    /// each shown transparent mesh's world bounds as of the last update, what the glass shadow map fits.
+    /// Whether each caster of the last update casts a shadow. A flame moves on every frame but is never drawn into the
+    /// shadow maps, so its moves must not redraw them.
+    public internal(set) var castsShadow: [Bool] = []
+    /// The world bounds of each shown transparent mesh as of the last update, which the glass shadow map fits.
     public internal(set) var glassBounds: [(min: SIMD3<Float>, max: SIMD3<Float>)] = []
-    /// the constant color and opacity of each glass mesh, in the same order as their bounds
+    /// The constant color and opacity of each glass mesh, in the same order as their bounds.
     public internal(set) var glassTints: [SIMD4<Float>] = []
-    /// how many times each glass mesh was synced, so an edit names its maps afresh while a reload starts from the same count
+    /// How many times each glass mesh was synced, so an edit names its maps afresh while a reload starts from the same
+    /// count.
     public internal(set) var glassRevisions: [UInt64] = []
+    /// The material constants rows the untextured glass reads, and whether any glass is textured.
+    var glassRows: Set<Int> = []
+    var hasTexturedGlass = false
     public var hasGlass: Bool
     {
       !glassBounds.isEmpty
@@ -181,24 +218,29 @@ public extension Akari.Geom
     var kernels = Akari.ComputeKernels<Kernel>()
     var buffers = Buffers()
 
-    /// per prim id, how assembled it is, the center of the triangle it collapses to and that triangle's size, negative to center on the mesh
+    /// For each prim id, how assembled it is, the center of the triangle it collapses to, and that triangle's size,
+    /// which is negative to center on the mesh.
     public var assembly: [Int32: SIMD4<Float>] = [:]
     public var assemblySize: [Int32: Float] = [:]
-    /// each prim's wire spacing in world units, its mesh drawing only the edges between cells that wide.
+    /// Each prim's wire spacing in world units. Its mesh draws only the edges between cells that wide.
     public var wireSpacing: [Int32: Float] = [:]
-    /// set when the wire spacing changed, or a skinned mesh's skin wasn't whole yet, the next `needsRebuild` relays out.
+    /// Whether each corner carries the edges that aren't the mesh's own, for a wireframe to leave out. They take the
+    /// place of the ones that the wire spacing hides.
+    public var keepsEdges = false
+    /// Set when the edges or the wire spacing changed, or when a skinned mesh's skin wasn't whole yet, so the next
+    /// `needsRebuild` relays out.
     public var relayout = false
-    /// relayouts left for skins still arriving, so one that never completes doesn't relay out every frame.
+    /// The relayouts left for skins that are still arriving, so one that never completes doesn't relay out every frame.
     private var skinRetries = 8
-    /// where the camera is, the collapsed triangle faces it.
+    /// Where the camera is, since the collapsed triangle faces it.
     public var eye = SIMD3<Float>(repeating: 0)
     public var zUp = false
-    /// the vertices hold last frame's positions, which become this frame's previous ones.
+    /// The vertices hold last frame's positions, which become this frame's previous ones.
     var hasHistory = false
-    /// the previous positions already match the current ones.
+    /// The previous positions already match the current ones.
     var settled = true
 
-    /// the layout's gpu buffers.
+    /// The layout's GPU buffers.
     struct Buffers
     {
       var faces: GLuint = 0
@@ -213,44 +255,56 @@ public extension Akari.Geom
       var restNormals: GLuint = 0
       var points: [GLuint] = []
       var transforms: [GLuint] = []
-      /// gpu skinning buffers, the rest points, each point's influence range, the influences and this frame's joint palette
+      /// The GPU skinning buffers: the rest points, each point's influence range, the influences, and this frame's
+      /// joint palette.
       var restPoints: GLuint = 0
       var skinRanges: GLuint = 0
       var skinWeights: GLuint = 0
       var palettes: [GLuint] = []
-      /// gpu subdivision: the stencils, read only once laid out, and this frame's cage points, ringed.
+      /// The GPU subdivision buffers: the stencils, which are read only once laid out, and this frame's cage points,
+      /// which are ringed.
       var stencilTargets: GLuint = 0
       var stencilStarts: GLuint = 0
       var stencilIndices: GLuint = 0
       var stencilWeights: GLuint = 0
       var cages: [GLuint] = []
-      /// the vertex buffer compute writes, owned by the capture once recorded.
+      /// The vertex buffer that compute writes, which the capture owns once it is recorded.
       var vertices: GLuint = 0
-      /// one world space vertex per point, for the shadows.
+      /// One world space vertex per point, for the shadows.
       var shadowVertices: GLuint = 0
-      /// one uint per draw, nonzero for glass, so the glass maps encode only glass draws, ringed.
+      /// One uint per draw, nonzero for glass, so the glass maps encode only glass draws. These are ringed.
       var glassDraws: [GLuint] = []
-      /// one value per draw, nonzero where its bounds reach into the camera, ringed apart from the points since the camera moves on its own
+      /// One value per draw, nonzero where its bounds reach into the camera, then one more per draw, nonzero only for
+      /// the glass among them. These are ringed apart from the points, since the camera moves on its own.
       var cameraDraws: [GLuint] = []
     }
 
-    /// which revision of each mesh's points each ring slot holds and its bounds then, so unchanged points aren't copied or scanned again
+    /// Which revision of each mesh's points each ring slot holds, and its bounds at that time, so unchanged points
+    /// aren't copied or scanned again.
     var written: [UInt64] = []
     var pointBounds: [Float] = []
-    /// this frame's glass draw mask, see `Buffers.glassDraws`.
+    /// For each laid out mesh, a hash of everything its vertices are made from, and how many updates in a row it came
+    /// out the same.
+    var deformKeys: [UInt64] = []
+    var unchanged: [Int] = []
+    /// This frame's glass draw mask. See `Buffers.glassDraws`.
     public internal(set) var glassDraws: GLuint = 0
-    /// world bounds per recorded draw with hidden ones far outside every view, so shadow culling lines up with the draws, and which are glass
+    /// The world bounds of each recorded draw, with hidden ones placed far outside every view so shadow culling lines
+    /// up with the draws, and which draws are glass.
     public internal(set) var drawBounds: [Float] = []
     public internal(set) var glassDrawIndices: [Int] = []
-    /// per recorded draw, whether its bounds hold all it draws, false while assembling pulls its vertices toward a triangle outside them
+    /// The prim of each recorded draw.
+    var drawPrims: [Int32] = []
+    /// For each recorded draw, whether its bounds hold everything it draws. It is false while assembling pulls its
+    /// vertices toward a triangle outside them.
     var drawBounded: [Bool] = []
-    /// the ring slot of `Buffers.cameraDraws` written last and how many draws each slot holds room for
+    /// The ring slot of `Buffers.cameraDraws` that was written last, and how many draws each slot holds room for.
     var cameraCursor = 0
     var cameraCapacity = 0
-    /// where a draw that shouldn't land in any view is put.
+    /// Where a draw that shouldn't land in any view is put.
     public static let nowhere: [Float] = [1e30, 1e30, 1e30, 1e30, 1e30, 1e30]
 
-    /// the compute kernels that deform, skin and settle the meshes, and write their vertices.
+    /// The compute kernels that deform, skin and settle the meshes, and write their vertices.
     enum Kernel: Akari.ComputeKernelName
     {
       case face
@@ -304,9 +358,10 @@ public extension Akari.Geom
       if let shadowCapture { labgl.captureDestroy(shadowCapture) }
       releaseBuffers()
       kernels.release()
+      shadowPieces.kernels.release()
     }
 
-    /// whether `meshes` need laying out again, other meshes or changed triangles
+    /// Whether `meshes` need laying out again, because they are other meshes or their triangles changed.
     public func needsRebuild(_ meshes: [Recorder.RawMesh]) -> Bool
     {
       if relayout { return true }
@@ -322,11 +377,13 @@ public extension Akari.Geom
           old.skinInfluencesPerPoint == meshes[i].skinInfluencesPerPoint,
           old.jointCount == meshes[i].skinPalette.count / 12,
           old.cagePointCount == Self.cagePointCount(meshes[i]),
-          old.stencilCount == Self.stencilCount(meshes[i])
+          old.stencilCount == Self.stencilCount(meshes[i]),
+          old.shading == Self.shading(meshes[i]),
+          old.shares == shares(meshes[i])
         else { return true }
         guard old.topologyRevision != meshes[i].topologyRevision else { continue }
 
-        // a resync can bump the revision with the same triangles, only a real change relays out.
+        // A resync can bump the revision with the same triangles, so only a real change relays out.
         guard Pixar.HdAkariSameTopology(old.tris,
                                         meshes[i].tris,
                                         old.uvs,
@@ -338,7 +395,7 @@ public extension Akari.Geom
       return seen.count != inputs.count
     }
 
-    /// lays `meshes` out and records their draws into `capture`, keeping the place of meshes already laid out
+    /// Lays `meshes` out and records their draws into `capture`, keeping the place of meshes that are already laid out.
     public func rebuild(_ meshes: [Recorder.RawMesh],
                         into capture: OpaquePointer)
     {
@@ -349,12 +406,12 @@ public extension Akari.Geom
       let order = Dictionary(self.meshes.indices.map { (self.meshes[$0].key, $0) },
                              uniquingKeysWith: { a, _ in a })
       let meshes = Self.unique(meshes).sorted { (order[$0.key] ?? .max) < (order[$1.key] ?? .max) }
-      let next = Dictionary(meshes.map { ($0.key, Self.input($0)) }, uniquingKeysWith: { a, _ in a })
+      let next = Dictionary(meshes.map { ($0.key, input($0)) }, uniquingKeysWith: { a, _ in a })
       let byKey = Dictionary(meshes.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
       let appending = !self.meshes.isEmpty && inputs.allSatisfy
       { key, old in
         guard let new = next[key], let mesh = byKey[key] else { return false }
-        return old.same(as: new) && (blocks[key].map { $0.spacing == wireSpacing[mesh.primId] ?? 0 } ?? true)
+        return old.same(as: new) && (blocks[key].map { $0.spacing == spacing(of: mesh) } ?? true)
       }
 
       if !appending
@@ -382,30 +439,32 @@ public extension Akari.Geom
       for mesh in meshes where !laidOut.contains(mesh.key)
       {
         let count = mesh.points.size()
-        let spacing = wireSpacing[mesh.primId] ?? 0
+        let spacing = spacing(of: mesh)
+        let shares = self.shares(mesh)
         let block: Block
         if let cached = blocks[mesh.key],
            cached.topologyRevision == mesh.topologyRevision,
            cached.flipWinding == mesh.flipWinding,
            cached.spacing == spacing,
-           cached.pointCount == count,
-           cached.cornerNormals.isEmpty != Self.authoredNormals(mesh)
+           cached.skinRevision == mesh.skinRevision,
+           cached.shading == Self.shading(mesh),
+           cached.shares == shares,
+           cached.pointCount == count
         {
           block = cached
         }
         else
         {
-          block = layOut(mesh, spacing: spacing)
+          block = layOut(mesh,
+                         spacing: spacing,
+                         shares: shares)
           blocks[mesh.key] = block
         }
 
         guard count > 0, block.triCount > 0 else { continue }
-        let joints = mesh.skinPalette.count / 12
-        let skinned = mesh.skinInfluencesPerPoint > 0
-          && joints > 0
-          && mesh.skinInfluences.size() == count * mesh.skinInfluencesPerPoint
+        let skinned = Self.isSkinned(mesh)
 
-        // a skin whose palette or weights lag its points is laid out unskinned and tried again next frame
+        // A skin whose palette or weights lag behind its points is laid out unskinned and tried again next frame.
         if mesh.skinInfluencesPerPoint > 0, !skinned, skinRetries > 0 { incomplete = true }
         append(block, mesh, skinned: skinned)
       }
@@ -512,8 +571,9 @@ public extension Akari.Geom
       if buffers.transforms.isEmpty { buffers.transforms = [GLuint](repeating: 0, count: Self.ring) }
       if buffers.glassDraws.isEmpty { buffers.glassDraws = [GLuint](repeating: 0, count: Self.ring) }
 
-      // a relaid out ring holds no mesh's points yet.
+      // A relaid out ring holds no mesh's points yet.
       written = []
+      deformKeys = []
       for i in 0 ..< Self.ring
       {
         reserve(&buffers.glassDraws[i],
@@ -528,19 +588,14 @@ public extension Akari.Geom
       }
 
       buffers.vertices = record(into: capture,
-                                vertexCount: cornerCount,
-                                indices: Array(0 ..< Int32(cornerCount)))
+                                vertexCount: vertexCount,
+                                indices: arrays.indices)
       hasHistory = false
       settled = true
-      if let shadowCapture
-      {
-        buffers.shadowVertices = record(into: shadowCapture,
-                                        vertexCount: pointCount,
-                                        indices: arrays.shadow)
-      }
+      if let shadowCapture { recordShadow(into: shadowCapture) }
     }
 
-    /// adds `block` for `mesh` to the end of the layout.
+    /// Adds `block` for `mesh` to the end of the layout.
     func append(_ block: Block,
                 _ mesh: Recorder.RawMesh,
                 skinned: Bool)
@@ -551,7 +606,7 @@ public extension Akari.Geom
       let cornerBase = cornerCount
       let meshIndex = Int32(meshes.count)
       arrays.faces.reserveCapacity(arrays.faces.count + block.faces.count)
-      arrays.shadow.reserveCapacity(arrays.shadow.count + block.triCount * 3)
+      appendShadow(block, pointBase: pointBase)
       for f in stride(from: 0,
                       to: block.faces.count,
                       by: 4)
@@ -560,7 +615,6 @@ public extension Akari.Geom
         for k in 0 ..< 3
         {
           arrays.faces.append(valid ? block.faces[f + k] + pointBase : -1)
-          arrays.shadow.append(valid ? block.faces[f + k] + pointBase : 0)
         }
 
         arrays.faces.append(meshIndex)
@@ -576,14 +630,22 @@ public extension Akari.Geom
       }
 
       arrays.uvs.append(contentsOf: block.uvs)
-      if block.cornerNormals.count == block.triCount * 12, block.restNormals.count == count * 4
+
+      let vertexBase = vertexCount
+      arrays.indices.reserveCapacity(arrays.indices.count + block.indices.count)
+      for vertex in block.indices
+      {
+        arrays.indices.append(vertex + Int32(vertexBase))
+      }
+
+      if block.cornerNormals.count == block.vertexCount * 4, block.restNormals.count == count * 4
       {
         arrays.cornerNormals += block.cornerNormals
         arrays.restNormals += block.restNormals
       }
       else
       {
-        arrays.cornerNormals.append(contentsOf: repeatElement(0, count: block.triCount * 12))
+        arrays.cornerNormals.append(contentsOf: repeatElement(0, count: block.vertexCount * 4))
         arrays.restNormals.append(contentsOf: repeatElement(0, count: count * 4))
       }
 
@@ -626,6 +688,7 @@ public extension Akari.Geom
       }
 
       let cageBase = cagePointCount
+      let stencilBase = arrays.stencilTargets.count
       let cageCount = mesh.refinesOnGPU ? appendStencils(mesh, pointBase: pointBase) : 0
 
       meshes.append(Mesh(key: mesh.key,
@@ -635,17 +698,22 @@ public extension Akari.Geom
                          pointBase: Int(pointBase),
                          cornerBase: cornerBase,
                          cornerCount: block.triCount * 3,
+                         vertexBase: vertexBase,
                          jointBase: k > 0 ? jointCount : 0,
                          jointCount: k > 0 ? joints : 0,
                          cageBase: cageCount > 0 ? cageBase : 0,
-                         cageCount: cageCount))
+                         cageCount: cageCount,
+                         vertexCount: block.vertexCount,
+                         stencilBase: stencilBase,
+                         stencilRows: arrays.stencilTargets.count - stencilBase))
       if k > 0 { jointCount += joints }
       pointCount += count
       faceCount += block.triCount
       cornerCount += block.triCount * 3
+      vertexCount += block.vertexCount
     }
 
-    /// adds a refined mesh's stencils, its rows writing its points from `pointBase` on. returns its cage point count.
+    /// Adds a refined mesh's stencils, whose rows write its points from `pointBase` on. Returns its cage point count.
     private func appendStencils(_ mesh: Recorder.RawMesh,
                                 pointBase: Int32) -> Int
     {
@@ -678,7 +746,36 @@ public extension Akari.Geom
       mesh.refinesOnGPU ? mesh.stencilIndices.size() : 0
     }
 
-    private static func input(_ mesh: Recorder.RawMesh) -> Input
+    /// Whether corners at one point can share a vertex. A mesh that finds its creases every frame or shades flat needs
+    /// a normal per corner, and a styled prim or a wireframe tells its edges apart from each corner.
+    private func shares(_ mesh: Recorder.RawMesh) -> Bool
+    {
+      [
+        1,
+        3,
+        4,
+      ].contains(Self.shading(mesh))
+        && assembly[mesh.primId] == nil
+        && !keepsEdges
+    }
+
+    /// The spacing of a block that keeps the mesh's own edges.
+    static let ownEdges: Float = -1
+
+    private func spacing(of mesh: Recorder.RawMesh) -> Float
+    {
+      keepsEdges ? Self.ownEdges : wireSpacing[mesh.primId] ?? 0
+    }
+
+    /// Whether the mesh came with a whole skin, so its points are its rest pose and the GPU bends them.
+    static func isSkinned(_ mesh: Recorder.RawMesh) -> Bool
+    {
+      mesh.skinInfluencesPerPoint > 0
+        && mesh.skinPalette.count >= 12
+        && mesh.skinInfluences.size() == mesh.points.size() * mesh.skinInfluencesPerPoint
+    }
+
+    private func input(_ mesh: Recorder.RawMesh) -> Input
     {
       Input(topologyRevision: mesh.topologyRevision,
             flipWinding: mesh.flipWinding,
@@ -688,12 +785,13 @@ public extension Akari.Geom
             skinRevision: mesh.skinRevision,
             skinInfluencesPerPoint: mesh.skinInfluencesPerPoint,
             jointCount: mesh.skinPalette.count / 12,
-            cagePointCount: cagePointCount(mesh),
-            stencilCount: stencilCount(mesh),
-            authoredNormals: authoredNormals(mesh))
+            cagePointCount: Self.cagePointCount(mesh),
+            stencilCount: Self.stencilCount(mesh),
+            shading: Self.shading(mesh),
+            shares: shares(mesh))
     }
 
-    /// whether the mesh shades with its own normals, one per triangle corner.
+    /// Whether the mesh shades with its own normals, one per triangle corner.
     static func authoredNormals(_ mesh: Recorder.RawMesh) -> Bool
     {
       !mesh.smooth
@@ -701,15 +799,18 @@ public extension Akari.Geom
         && mesh.normals.size() == mesh.tris.size() * 3
     }
 
-    /// how the emit kernel shades a mesh, kept in its transform slot 38.
+    /// How the emit kernel shades a mesh, which is kept in its transform slot 38.
     static func shading(_ mesh: Recorder.RawMesh) -> Float
     {
       if mesh.smooth { return 1 }
       if authoredNormals(mesh) { return 3 }
-      return mesh.faceted ? 2 : 0
+      if mesh.faceted { return 2 }
+
+      // A skinned mesh creases where its rest pose does, so its creases are found once instead of every frame.
+      return isSkinned(mesh) ? 4 : 0
     }
 
-    /// writes `values` from `start` on into `buffer`, which grows by half again once they no longer fit.
+    /// Writes `values` into `buffer` from `start` on. The buffer grows by half again once they no longer fit.
     private func store<T>(_ buffer: inout GLuint,
                           _ values: [T],
                           from start: Int,
@@ -734,7 +835,7 @@ public extension Akari.Geom
       gl.unmapBuffer(buffer)
     }
 
-    /// makes `buffer` hold at least `bytes`, half again more when it has to grow, its contents lost.
+    /// Makes `buffer` hold at least `bytes`, growing by half again when it has to grow. Its contents are lost.
     private func reserve(_ buffer: inout GLuint,
                          bytes: Int,
                          usage: GLuint)
@@ -745,7 +846,17 @@ public extension Akari.Geom
         gl.deleteBuffer(buffer)
         capacities[buffer] = nil
       }
-      let capacity = max(bytes + bytes / 2, 16)
+      // A buffer's size is a 32 bit number, so past that the meshes go undrawn instead of taking the app down.
+      let limit = Int(GLsizei.max)
+      guard bytes <= limit
+      else
+      {
+        Akari.Log.error("geometry", "the moving meshes need a \(bytes >> 20) mb buffer, more than one can hold")
+        buffer = 0
+        return
+      }
+
+      let capacity = min(max(bytes + bytes / 2, 16), limit)
       buffer = gl.createBuffer(usage: usage, sizeBytes: GLsizei(capacity))
       capacities[buffer] = capacity
     }

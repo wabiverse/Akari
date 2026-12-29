@@ -43,17 +43,20 @@ import Foundation
 import HdAkari
 import HydraKit
 import LabGL
-import simd
 
 extension Akari.Geom.Deformer
 {
-  /// uploads this frame's points and matrices and deforms them on the gpu, returning the bounds and each mesh's caster bounds and keys
+  /// Uploads this frame's points and matrices and deforms them on the GPU. Returns the bounds, along with each mesh's
+  /// caster bounds and keys.
   public func update(_ meshes: [Akari.Geom.Recorder.RawMesh]) -> (bounds: (min: SIMD3<Float>, max: SIMD3<Float>)?,
                                                                   casterBounds: [Float], casterKeys: [UInt64])
   {
+    castsShadow = []
     glassBounds = []
     glassTints = []
     glassRevisions = []
+    glassRows = []
+    hasTexturedGlass = false
     guard
       cornerCount > 0,
       !buffers.points.isEmpty
@@ -66,14 +69,12 @@ extension Akari.Geom.Deformer
       undrawn = hidden
       labgl.captureClear(capture)
       buffers.vertices = record(into: capture,
-                                vertexCount: cornerCount,
-                                indices: Array(0 ..< Int32(cornerCount)))
+                                vertexCount: vertexCount,
+                                indices: arrays.indices)
       if let shadowCapture
       {
         labgl.captureClear(shadowCapture)
-        buffers.shadowVertices = record(into: shadowCapture,
-                                        vertexCount: pointCount,
-                                        indices: arrays.shadow)
+        recordShadow(into: shadowCapture)
       }
 
       hasHistory = false
@@ -100,14 +101,39 @@ extension Akari.Geom.Deformer
       pointBounds = [Float](repeating: 0, count: laidOutCount * 6)
     }
 
+    // Fresh vertices or a new layout hold nothing yet, so every mesh deforms.
+    if deformKeys.count != laidOutCount || !hasHistory
+    {
+      deformKeys = [UInt64](repeating: 0, count: laidOutCount)
+      unchanged = [Int](repeating: 0, count: laidOutCount)
+    }
+
+    let isFresh = deformKeys.allSatisfy { $0 == 0 }
+    var deforms = [Bool](repeating: true, count: laidOutCount)
+
+    // A mesh deforms when what its vertices come from changed in this update or the one before. The second pass sets
+    // its previous positions to its current ones, and after that it would only write the same vertices again.
+    let note =
+    { (index: Int, key: UInt64) in
+      if isFresh || self.deformKeys[index] != key
+      {
+        self.deformKeys[index] = key
+        self.unchanged[index] = 0
+      }
+      else { self.unchanged[index] += 1 }
+
+      deforms[index] = self.unchanged[index] < 2
+    }
+
     let glassPtr = buffers.glassDraws.isEmpty ? nil : gl.mapBuffer(buffers.glassDraws[cursor])?.assumingMemoryBound(to: UInt32.self)
     var draw = 0
     drawBounds.removeAll(keepingCapacity: true)
     drawBounded.removeAll(keepingCapacity: true)
     glassDrawIndices.removeAll(keepingCapacity: true)
+    drawPrims.removeAll(keepingCapacity: true)
     var local = [Float](repeating: 0, count: 6)
 
-    // copies a mesh's points into this ring slot only when it holds an older revision of them.
+    // Copies a mesh's points into this ring slot only when the slot holds an older revision of them.
     let upload =
     { (index: Int, revision: UInt64, copy: (UnsafeMutablePointer<Float>) -> Void) in
       let slot = self.cursor * laidOutCount + index
@@ -128,22 +154,24 @@ extension Akari.Geom.Deformer
     {
       let drawn = !undrawn.contains(laidOut.key)
 
-      // a mesh laid out but not given this frame collapses to a point, so it draws nothing.
+      // A mesh that was laid out but not given this frame collapses to a point, so it draws nothing.
       guard let i = indexOf[laidOut.key]
       else
       {
         if drawn
         {
           glassPtr?[draw] = 0
+          drawPrims.append(-1)
           drawBounds += Self.nowhere
 
-          // collapsed to a point it draws nothing anywhere
+          // Collapsed to a point, it draws nothing anywhere.
           drawBounded.append(true)
           draw += 1
         }
 
         (xfPtr + index * Self.xfStride).update(repeating: 0, count: Self.xfStride)
         xfPtr[index * Self.xfStride + 37] = 1
+        note(index, Self.vertexKey(xfPtr + index * Self.xfStride, seed: 1))
         continue
       }
 
@@ -152,6 +180,7 @@ extension Akari.Geom.Deformer
       {
         glassPtr?[draw] = meshes[i].transparent ? 1 : 0
         if meshes[i].transparent { glassDrawIndices.append(draw) }
+        drawPrims.append(meshes[i].primId)
         draw += 1
       }
 
@@ -166,13 +195,13 @@ extension Akari.Geom.Deformer
       }
       else if laidOut.cageCount > 0, let cagePtr, meshes[i].cagePoints.size() == laidOut.cageCount
       {
-        // a refined mesh uploads only its cage, the subdivide kernel builds its points from it.
+        // A refined mesh uploads only its cage, and the subdivide kernel builds its points from it.
         upload(index, meshes[i].dataRevision)
         { Pixar.HdAkariCopyPoints(meshes[i].cagePoints, cagePtr + laidOut.cageBase * 3, $0) }
       }
       else
       {
-        // its palette changed size since the layout, relay out rather than skin with the old one.
+        // Its palette changed size since the layout, so relay out rather than skin with the old one.
         if laidOut.jointCount > 0 { relayout = true }
         upload(index, meshes[i].dataRevision)
         { Pixar.HdAkariCopyPoints(meshes[i].points, pointPtr + laidOut.pointBase * 3, $0) }
@@ -222,6 +251,20 @@ extension Akari.Geom.Deformer
       xf[36] = Float(laidOut.cornerCount / 3)
       xf[37] = 0
       xf[38] = Self.shading(meshes[i])
+
+      // A mesh that keeps a vertex per corner counts each triangle's corners from here.
+      xf[39] = Float(laidOut.vertexBase % 3)
+
+      var seed = meshes[i].dataRevision &+ 2
+      if laidOut.jointCount > 0
+      {
+        for value in meshes[i].skinPalette
+        {
+          seed = (seed ^ UInt64(value.bitPattern)) &* 1_099_511_628_211
+        }
+      }
+
+      note(index, Self.vertexKey(xf, seed: seed))
       casterBounds += [
         wlo.x,
         wlo.y,
@@ -243,12 +286,18 @@ extension Akari.Geom.Deformer
         drawBounded.append(assemble.x >= 0.9999)
       }
 
-      // read from this frame's mesh since a material edit can make it glass, a glowing shell is light and casts no tinted light
+      // Read this from this frame's mesh, since a material edit can make it glass. A glowing shell is a light and casts
+      // no tinted light.
       if meshes[i].transparent, !meshes[i].emitter
       {
         glassBounds.append((wlo, whi))
         glassTints.append(SIMD4(meshes[i].color, meshes[i].opacity))
         glassRevisions.append(meshes[i].dataRevision)
+
+        // An untextured material's uv is minus one past its constants row.
+        let u = meshes[i].uvs.size() > 0 ? meshes[i].uvs[0][0] : 0
+        if u < 0 { glassRows.insert(Int(-u + 0.5) - 1) }
+        else { hasTexturedGlass = true }
       }
       lo = pointwiseMin(lo, wlo)
       hi = pointwiseMax(hi, whi)
@@ -260,6 +309,7 @@ extension Akari.Geom.Deformer
       }
 
       casterKeys.append(key)
+      castsShadow.append(!meshes[i].emitter)
     }
 
     gl.unmapBuffer(buffers.points[cursor])
@@ -272,12 +322,50 @@ extension Akari.Geom.Deformer
     if palettePtr != nil { gl.unmapBuffer(buffers.palettes[cursor]) }
     if cagePtr != nil { gl.unmapBuffer(buffers.cages[cursor]) }
 
-    dispatch()
+    dispatch(runs(of: deforms))
     return (lo.x <= hi.x ? (lo, hi) : nil, casterBounds, casterKeys)
   }
 
-  /// marks the draws whose bounds reach into the camera's slightly widened frustum, nil when there are none, so replays draw exactly as before
-  public func cameraVisibility(_ viewProjection: Akari.Matrix4) -> GLuint?
+  /// Hashes the transform row that a mesh deforms with on top of `seed`. The eye is included only while the mesh
+  /// assembles, since only then does it turn toward the eye.
+  static func vertexKey(_ xf: UnsafeMutablePointer<Float>,
+                        seed: UInt64) -> UInt64
+  {
+    var key = (14_695_981_039_346_656_037 ^ seed) &* 1_099_511_628_211
+    let assembles = xf[26] < 0.9999
+    for k in 0 ..< xfStride where assembles
+      || k < 32
+      || k > 34
+    {
+      key = (key ^ UInt64(xf[k].bitPattern)) &* 1_099_511_628_211
+    }
+
+    return key
+  }
+
+  /// Groups the laid out meshes that deform into runs of neighbors, since each run is one range in every buffer.
+  func runs(of deforms: [Bool]) -> [Range<Int>]
+  {
+    var runs: [Range<Int>] = []
+    var start: Int?
+    for (index, deforms) in deforms.enumerated()
+    {
+      if deforms, start == nil { start = index }
+      if !deforms, let first = start
+      {
+        runs.append(first ..< index)
+        start = nil
+      }
+    }
+
+    if let first = start { runs.append(first ..< deforms.count) }
+    return runs
+  }
+
+  /// Marks the draws whose bounds reach into the camera's slightly widened frustum, followed by the same marks for only
+  /// the draws that are glass, which start `glassOffset` bytes in. Returns nil when there are none, so replays draw
+  /// exactly as before.
+  public func cameraVisibility(_ viewProjection: Akari.Matrix4) -> (buffer: GLuint, glassOffset: Int)?
   {
     let count = drawBounds.count / 6
     guard count > 0, drawBounded.count == count else { return nil }
@@ -289,7 +377,7 @@ extension Akari.Geom.Deformer
       {
         if buffers.cameraDraws[i] != 0 { gl.deleteBuffer(buffers.cameraDraws[i]) }
         buffers.cameraDraws[i] = gl.createBuffer(usage: LGL_BUFFER_COMPUTE_READ | LGL_BUFFER_MAP_WRITE,
-                                                 sizeBytes: GLsizei(count * MemoryLayout<UInt32>.size))
+                                                 sizeBytes: GLsizei(2 * count * MemoryLayout<UInt32>.size))
       }
 
       cameraCapacity = count
@@ -307,7 +395,7 @@ extension Akari.Geom.Deformer
       let lo = SIMD3(drawBounds[b], drawBounds[b + 1], drawBounds[b + 2])
       let hi = SIMD3(drawBounds[b + 3], drawBounds[b + 4], drawBounds[b + 5])
 
-      // a box is outside when all eight of its corners are past the same plane
+      // A box is outside when all eight of its corners are past the same plane.
       var outside = [Int](repeating: 0, count: 6)
       for corner in 0 ..< 8
       {
@@ -327,52 +415,77 @@ extension Akari.Geom.Deformer
 
       let culled = drawBounded[draw] && outside.contains(8)
       mask[draw] = culled ? 0 : 1
+      mask[count + draw] = 0
+    }
+
+    for draw in glassDrawIndices where draw < count
+    {
+      mask[count + draw] = mask[draw]
     }
 
     gl.unmapBuffer(buffer)
-    return buffer
+    return (buffer, count * MemoryLayout<UInt32>.size)
   }
 
-  private func dispatch()
+  /// Deforms only the meshes in `runs`, running each kernel over the slice of its buffer that those meshes own.
+  private func dispatch(_ runs: [Range<Int>])
   {
-    let stencilRows = arrays.stencilTargets.count
-    if stencilRows > 0, !buffers.cages.isEmpty
+    guard !runs.isEmpty else { return }
+
+    let spans = runs.map
+    { run in
+      let first = meshes[run.lowerBound]
+      let last = meshes[run.upperBound - 1]
+      return (points: first.pointBase ..< last.pointBase + last.pointCount,
+              faces: first.cornerBase / 3 ..< (last.cornerBase + last.cornerCount) / 3,
+              vertices: first.vertexBase ..< last.vertexBase + last.vertexCount,
+              stencils: first.stencilBase ..< last.stencilBase + last.stencilRows)
+    }
+
+    if !arrays.stencilTargets.isEmpty, !buffers.cages.isEmpty
     {
-      setCount(kernels[.subdivide], stencilRows)
       kernels[.subdivide].bind(buffers.stencilTargets,
                                buffers.stencilStarts,
                                buffers.stencilIndices,
                                buffers.stencilWeights,
                                buffers.cages[cursor],
                                buffers.points[cursor])
-      kernels[.subdivide].dispatch((stencilRows + 63) / 64)
+      for span in spans
+      {
+        run(kernels[.subdivide], over: span.stencils)
+      }
     }
 
     if jointCount > 0
     {
-      setCount(kernels[.skin], pointCount)
       kernels[.skin].bind(buffers.skinRanges,
                           buffers.skinWeights,
                           buffers.palettes[cursor],
                           buffers.restPoints,
                           buffers.points[cursor])
-      kernels[.skin].dispatch((pointCount + 63) / 64)
+      for span in spans
+      {
+        run(kernels[.skin], over: span.points)
+      }
     }
 
-    setCount(kernels[.face], faceCount)
     kernels[.face].bind(buffers.faces, buffers.points[cursor], buffers.faceNormals)
-    kernels[.face].dispatch((faceCount + 63) / 64)
+    for span in spans
+    {
+      run(kernels[.face], over: span.faces)
+    }
 
-    setCount(kernels[.point], pointCount)
     kernels[.point].bind(buffers.faceStart,
                          buffers.faceList,
                          buffers.faceNormals,
-                         buffers.pointNormals)
-    kernels[.point].dispatch((pointCount + 63) / 64)
+                         buffers.pointNormals,
+                         buffers.pointMesh,
+                         buffers.transforms[cursor])
+    for span in spans
+    {
+      run(kernels[.point], over: span.points)
+    }
 
-    setCount(kernels[.emit], cornerCount, flag: hasHistory)
-    hasHistory = true
-    settled = false
     kernels[.emit].bind(buffers.corners,
                         buffers.uvs,
                         buffers.points[cursor],
@@ -385,21 +498,49 @@ extension Akari.Geom.Deformer
                         buffers.restNormals,
                         buffers.faceStart,
                         buffers.faceList)
-    kernels[.emit].dispatch((cornerCount + 63) / 64)
+    for span in spans
+    {
+      run(kernels[.emit],
+          over: span.vertices,
+          flag: hasHistory)
+    }
+
+    hasHistory = true
+    settled = false
 
     guard buffers.shadowVertices != 0 else { return }
-    setCount(kernels[.shadow], pointCount)
     kernels[.shadow].bind(buffers.points[cursor],
                           buffers.pointMesh,
                           buffers.transforms[cursor],
                           buffers.shadowVertices)
-    kernels[.shadow].dispatch((pointCount + 63) / 64)
+    for span in spans
+    {
+      run(kernels[.shadow], over: span.points)
+    }
+
+    shadowPieces.isStale = true
   }
 
-  /// records one draw per mesh against a vertex buffer compute fills and returns that buffer, the capture takes both at their unmap
+  /// Runs `kernel` once for each index in `range`.
+  private func run(_ kernel: Akari.ComputeKernel,
+                   over range: Range<Int>,
+                   flag: Bool = false)
+  {
+    guard !range.isEmpty else { return }
+
+    kernel.set(.params, SIMD4<Int32>(Int32(range.upperBound),
+                                     flag ? 1 : 0,
+                                     Int32(range.lowerBound),
+                                     0))
+    kernel.dispatch((range.count + 63) / 64)
+  }
+
+  /// Records one draw per mesh, or the given draws, against a vertex buffer that compute fills, and returns that
+  /// buffer. The capture takes it and the index buffer when they are unmapped.
   func record(into capture: OpaquePointer,
               vertexCount: Int,
-              indices indexData: [Int32]) -> GLuint
+              indices indexData: [Int32],
+              draws: [Range<Int>]? = nil) -> GLuint
   {
     let stride = Akari.Geom.Batch.vertexStride
     let vertices = gl.createBuffer(usage: LGL_BUFFER_VERTEX | LGL_BUFFER_COMPUTE_WRITE | LGL_BUFFER_MAP_WRITE
@@ -447,15 +588,18 @@ extension Akari.Geom.Deformer
                      stride: GLsizei(stride),
                      pointer: .init(bitPattern: 10 * floatBytes))
 
-    // the real bounds arrive per frame, these only keep the capture from scanning.
+    // The real bounds arrive each frame. These only keep the capture from scanning.
     let unbounded: [Float] = [-1e30, -1e30, -1e30, 1e30, 1e30, 1e30]
-    for mesh in meshes where !undrawn.contains(mesh.key)
+    let whole = meshes.lazy
+      .filter { !self.undrawn.contains($0.key) }
+      .map { $0.cornerBase ..< $0.cornerBase + $0.cornerCount }
+    for corners in draws ?? Array(whole)
     {
       unbounded.withUnsafeBufferPointer { labgl.captureNextDrawBounds($0.baseAddress!) }
       gl.drawElements(mode: GL_TRIANGLES,
-                      count: Int32(mesh.cornerCount),
+                      count: Int32(corners.count),
                       type: GL_UNSIGNED_INT,
-                      indices: .init(bitPattern: mesh.cornerBase * 4))
+                      indices: .init(bitPattern: corners.lowerBound * 4))
     }
 
     gl.disableClientState(GL_NORMAL_ARRAY)
@@ -468,21 +612,21 @@ extension Akari.Geom.Deformer
     return vertices
   }
 
-  /// the first of any meshes sharing an id.
+  /// Returns the first of any meshes that share an id.
   static func unique(_ meshes: [Akari.Geom.Recorder.RawMesh]) -> [Akari.Geom.Recorder.RawMesh]
   {
     var seen = Set<UInt64>()
     return meshes.filter { seen.insert($0.key).inserted }
   }
 
-  /// zeroes the motion of a frame nothing deformed in, once.
+  /// Zeroes the motion once for a frame in which nothing deformed.
   public func settle()
   {
-    guard !settled, hasHistory, kernels[.settle].isBuilt, buffers.vertices != 0, cornerCount > 0 else { return }
+    guard !settled, hasHistory, kernels[.settle].isBuilt, buffers.vertices != 0, vertexCount > 0 else { return }
     settled = true
-    setCount(kernels[.settle], cornerCount)
+    setCount(kernels[.settle], vertexCount)
     kernels[.settle].bind(buffers.vertices)
-    kernels[.settle].dispatch((cornerCount + 63) / 64)
+    kernels[.settle].dispatch((vertexCount + 63) / 64)
   }
 
   private func setCount(_ kernel: Akari.ComputeKernel,
@@ -495,7 +639,7 @@ extension Akari.Geom.Deformer
                                      0))
   }
 
-  /// everything but `vertices`, which the capture owns and frees on its clear.
+  /// Releases everything except `vertices`, which the capture owns and frees when it is cleared.
   func releaseBuffers()
   {
     for buffer in [
@@ -536,6 +680,7 @@ extension Akari.Geom.Deformer
     buffers.transforms = []
     buffers.vertices = 0
     buffers.shadowVertices = 0
+    shadowPieces.releaseBuffers()
     buffers.restPoints = 0
     buffers.skinRanges = 0
     buffers.skinWeights = 0
@@ -548,11 +693,13 @@ extension Akari.Geom.Deformer
     buffers.glassDraws = []
     glassDraws = 0
     written = []
+    deformKeys = []
     buffers.cameraDraws = []
     cameraCapacity = 0
     pointCount = 0
     faceCount = 0
     cornerCount = 0
+    vertexCount = 0
     jointCount = 0
     cagePointCount = 0
     capacities = [:]

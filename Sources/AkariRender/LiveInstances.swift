@@ -43,30 +43,48 @@ import Foundation
 
 public extension Akari
 {
-  /// instance matrices something else writes every frame, like a gpu simulation, drawn from its buffer rather than recorded
+  /// Instance matrices that something else writes every frame, like a gpu simulation, which are drawn from its buffer
+  /// rather than recorded.
   enum LiveInstances
   {
     public struct Slot
     {
-      /// row major 4x4 float matrices, `count` of them.
+      /// Row major 4x4 float matrices, `count` of them.
       public var base: UnsafeMutableRawPointer?
       public var count: Int
-      /// bumped whenever a recording allocates a new buffer.
+      /// This is bumped whenever a recording allocates a new buffer.
       public var version: Int
     }
 
     private static let lock = NSLock()
     private nonisolated(unsafe) static var slots: [String: Slot] = [:]
+    /// What writes each prototype's matrices into a buffer that was just made.
+    private nonisolated(unsafe) static var fills: [String: @Sendable (UnsafeMutableRawPointer) -> Void] = [:]
 
-    /// claims a prototype's instances, before the stage is first drawn.
-    public static func register(prototype path: String, count: Int)
+    /// Claims a prototype's instances before the stage is first drawn. A writer that only runs now and then passes
+    /// `fill`, so that a new buffer starts with the newest matrices instead of the recorded ones.
+    public static func register(prototype path: String,
+                                count: Int,
+                                fill: (@Sendable (UnsafeMutableRawPointer) -> Void)? = nil)
     {
       lock.lock()
-      slots[path] = Slot(base: nil, count: count, version: 0)
+      slots[path] = Slot(base: nil,
+                         count: count,
+                         version: 0)
+      fills[path] = fill
       lock.unlock()
     }
 
-    /// whether any prototype's instances move without a rerecord.
+    /// Gives a prototype back to the stage.
+    public static func unregister(prototype path: String)
+    {
+      lock.lock()
+      slots[path] = nil
+      fills[path] = nil
+      lock.unlock()
+    }
+
+    /// Returns whether any prototype's instances move without a rerecord.
     static var isEmpty: Bool
     {
       lock.lock()
@@ -81,7 +99,7 @@ public extension Akari
       return slots[path]
     }
 
-    /// the prototype a rprim draws, hydra names it under the prototype's path.
+    /// Returns the prototype a rprim draws. Hydra names the rprim under the prototype's path.
     static func prototype(of rprim: String) -> (path: String, slot: Slot)?
     {
       lock.lock()
@@ -89,7 +107,8 @@ public extension Akari
       return slots.first { rprim == $0.key || rprim.hasPrefix($0.key + "/") }.map { ($0.key, $0.value) }
     }
 
-    static func publish(_ path: String, base: UnsafeMutableRawPointer)
+    static func publish(_ path: String,
+                        base: UnsafeMutableRawPointer)
     {
       lock.lock()
       if var slot = slots[path]
@@ -99,7 +118,10 @@ public extension Akari
         slots[path] = slot
       }
 
+      let fill = fills[path]
       lock.unlock()
+
+      fill?(base)
     }
   }
 }

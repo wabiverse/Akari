@@ -47,7 +47,7 @@ import LabGL
 
 extension Akari.LabFXEngine
 {
-  /// deforms the dynamic meshes on the gpu and rerecords the static ones only when which meshes are static changes
+  /// Deforms the dynamic meshes on the gpu, and rerecords the static ones only when the set of static meshes changes.
   func recordCaptures(changed: [Akari.Geom.Recorder.RawMesh],
                       removed: [UInt64],
                       camera: RecordCamera)
@@ -57,12 +57,10 @@ extension Akari.LabFXEngine
       let dynamicCapture = geometry.dynamicCapture
     else { return }
 
-    let reframes = geometry.view.reframe
-      && changed.isEmpty
-      && removed.isEmpty
-      && !geometry.record.restyled
+    let cameraMoved = geometry.view.reframe
+    let restyled = geometry.record.restyled
 
-    // only looking in on a reframe building in the background isn't a record.
+    // Only looking in on a reframe that is building in the background isn't a record.
     if geometry.view.reframing == nil
       || geometry.view.reframe
       || !changed.isEmpty
@@ -73,11 +71,12 @@ extension Akari.LabFXEngine
       geometry.record.at = Date()
     }
 
-    // starting or ending a final render chooses the static meshes again, since a final render keeps every mesh whole
+    // Starting or ending a final render chooses the static meshes again, since a final render keeps every mesh whole.
     let modeChanged = geometry.record.finalRender != isFinalRender
+    let edgesAdded = keepEdges()
     var dirty = Dirty(statics: geometry.record.count == 1
-      || geometry.view.reframe
-      || modeChanged,
+      || modeChanged
+      || edgesAdded,
       dynamics: geometry.deformer.relayout)
     geometry.view.reframe = false
     geometry.record.finalRender = isFinalRender
@@ -93,25 +92,83 @@ extension Akari.LabFXEngine
     applyRestyle(dirty: &dirty)
     applyChanges(changed, dirty: &dirty)
 
+    // A camera that only moved builds its new static choice in the background, even while animated meshes change every
+    // frame, so orbiting a playing character never waits on the whole scene being chosen again.
+    // A game that shows or hides an area does the same, and the still world it draws changes over in one frame once the
+    // new one is built. Anything that waits for another choice to finish would hold the frame too, so it is chosen
+    // right after that one instead.
+    let inBackground = !dirty.statics
+      && !restyled
+      && !isFinalRender
+      && geometry.record.count > 1
+    let streams = dirty.streams
+      && storm.game.isRunning
+      && inBackground
+    let reframes = cameraMoved && inBackground
+    dirty.statics = dirty.statics
+      || (cameraMoved && !reframes)
+      || (dirty.streams && !streams)
+
+    let rebuilds = geometry.record.rebuilds
+    let reframing = geometry.view.reframing != nil
     chooseStatic(statics: dirty.statics,
                  camera: camera,
-                 reframes: reframes)
+                 inBackground: reframes || streams)
+    if streams { storm.game.stream(true) }
+    else if geometry.view.reframing == nil, !geometry.view.reframesAgain { storm.game.stream(false) }
     deformDynamic(dynamics: dirty.dynamics, into: dynamicCapture)
-    updateSceneBounds()
+
+    // Only choosing the static meshes, taking a finished reframe, or rebuilding the deformer leaves scratch memory
+    // behind. A frame that only moves meshes builds nothing and must not walk the whole heap.
+    let built = dirty.statics
+      || reframes
+      || geometry.record.rebuilds != rebuilds
+      || (reframing && geometry.view.reframing == nil)
+    updateSceneBounds(releasesScratch: built)
   }
 
-  /// what a record has to rebuild, the static captures and the deformer.
+  /// Whether a wireframe of these meshes is on screen, here or in a viewport that looks at them from this engine.
+  private var showsEdges: Bool
+  {
+    isWireframe || Date().timeIntervalSince(wireframeAsked) < 1
+  }
+
+  /// Whether the captures have to start or stop carrying the edges that a wireframe leaves out.
+  var edgesChanged: Bool
+  {
+    (showsEdges && !geometry.record.keepsEdges) || geometry.deformer.keepsEdges != showsEdges
+  }
+
+  /// Has the captures carry the edges that a wireframe leaves out, and tells whether the static ones are missing them.
+  /// The deformer lets them go afterwards, since it can't share vertices while it has them.
+  private func keepEdges() -> Bool
+  {
+    if geometry.deformer.keepsEdges != showsEdges
+    {
+      geometry.deformer.keepsEdges = showsEdges
+      geometry.deformer.relayout = true
+    }
+
+    guard showsEdges, !geometry.record.keepsEdges else { return false }
+    geometry.record.keepsEdges = true
+    return true
+  }
+
+  /// What a record has to rebuild: the static captures and the deformer.
   struct Dirty
   {
     var statics: Bool
     var dynamics: Bool
+    /// Whether still meshes only came or went, which a running game builds in the background.
+    var streams = false
   }
 
-  /// the removed keys plus the per instance fallbacks of every mesh that changed or left.
+  /// The removed keys, plus the per instance fallbacks of every mesh that changed or left.
   private func releaseExpansions(changed: [Akari.Geom.Recorder.RawMesh],
                                  removed: [UInt64]) -> [UInt64]
   {
-    // a mesh's old per instance copies go when it changes or leaves, fresh ones are added below if still needed
+    // A mesh's old per instance copies go when it changes or leaves, and fresh ones are added below if they are still
+    // needed.
     var removed = removed
     for key in Array(removed)
     {
@@ -129,7 +186,8 @@ extension Akari.LabFXEngine
   private func expandFallbackInstances(_ changed: [Akari.Geom.Recorder.RawMesh],
                                        dirty: inout Dirty) -> [Akari.Geom.Recorder.RawMesh]
   {
-    // an instanced mesh the deformer has to draw falls back to one raw mesh per instance, the rest draw as one prototype
+    // An instanced mesh the deformer has to draw falls back to one raw mesh per instance, while the rest draw as one
+    // prototype.
     changed.flatMap
     { mesh -> [Akari.Geom.Recorder.RawMesh] in
       guard !mesh.instances.isEmpty else { return [mesh] }
@@ -142,7 +200,7 @@ extension Akari.LabFXEngine
         || animates
       guard instancedFallback else { return [mesh] }
 
-      // the prototype itself must not also draw at its root transform.
+      // The prototype itself must not also draw at its root transform.
       if geometry.meshes.removeValue(forKey: mesh.key) != nil
       {
         geometry.primIds[mesh.key] = nil
@@ -154,7 +212,8 @@ extension Akari.LabFXEngine
       let copies = Self.expandInstances(mesh)
       geometry.expansions[mesh.key] = copies.map(\.key)
 
-      // an animating prototype and its copies stay deformed, so it doesn't flip back to gpu instancing every other frame.
+      // An animating prototype and its copies stay deformed, so it doesn't flip back to gpu instancing every other
+      // frame.
       if animates
       {
         geometry.animated.insert(mesh.key)
@@ -173,7 +232,7 @@ extension Akari.LabFXEngine
                          removed: [UInt64])
     -> ([Akari.Geom.Recorder.RawMesh], [UInt64])
   {
-    // a large flat transparent sheet is water, which the composite shades as a plane.
+    // A large, flat, transparent sheet is water, which the composite shades as a plane.
     for key in removed
     {
       waterSheets[key] = nil
@@ -185,15 +244,18 @@ extension Akari.LabFXEngine
     {
       waterSheets[mesh.key] = waterSheet(mesh)
 
+      // A skinned mesh holds its rest points, which say nothing about where it stands, and scanning them on every frame
+      // it moves costs a pass over all of its points.
       let ground = mesh.instances.isEmpty
         && !mesh.transparent
         && !mesh.emitter
+        && mesh.skinInfluencesPerPoint == 0
       let bounds = ground ? worldBounds(mesh) : nil
       let wide = bounds.map { max($0.hi.x - $0.lo.x, $0.hi.y - $0.lo.y) >= bedWidth } ?? false
       waterBeds[mesh.key] = wide ? bounds : nil
     }
 
-    // the plane is one level, so only sheets meeting the biggest one at its height join it.
+    // The plane is one level, so only sheets meeting the biggest one at its height join it.
     let sheets = waterSheets.filter { !$0.value.needsBed || hasBed($0.value.plane, except: $0.key) }
     var chosen = Set<UInt64>()
     var merged: WaterPlane?
@@ -209,7 +271,7 @@ extension Akari.LabFXEngine
         grew = false
         for (other, sheet) in sheets where !chosen.contains(other)
         {
-          // only sheets turned the same way share the rectangle
+          // Only sheets turned the same way share the rectangle.
           let level = abs(sheet.plane.level - plane.level) <= tolerance
           let aligned = (sheet.plane.turn * plane.turn).sum() > 0.9999
           let touches = all(sheet.plane.lo .<= plane.hi + tolerance)
@@ -226,7 +288,7 @@ extension Akari.LabFXEngine
       merged = plane
     }
 
-    // sheets leaving the plane are drawn again, sheets joining it stop being drawn
+    // Sheets leaving the plane are drawn again, and sheets joining it stop being drawn.
     let changedKeys = Set(changed.map(\.key))
     var meshes = changed.filter { !chosen.contains($0.key) }
     for key in waterKeys.subtracting(chosen) where !changedKeys.contains(key)
@@ -243,7 +305,7 @@ extension Akari.LabFXEngine
 
   private func decimateTransparent(_ changed: [Akari.Geom.Recorder.RawMesh]) -> [Akari.Geom.Recorder.RawMesh]
   {
-    // the transparency pass draws every triangle its given, which we can cheat for water.
+    // The transparency pass draws every triangle it is given, which we can cheat for water.
     changed.map
     { mesh in
       guard mesh.transparent, mesh.tris.size() > Self.maxTransparentTriangles else { return mesh }
@@ -282,11 +344,11 @@ extension Akari.LabFXEngine
       guard geometry.meshes.removeValue(forKey: key) != nil else { continue }
       geometry.primIds[key] = nil
       geometry.changes[key] = nil
-      dirty.statics = true
+      dirty.streams = true
     }
   }
 
-  /// styled meshes only ever exist deformed.
+  /// Styled meshes only ever exist deformed.
   private func applyRestyle(dirty: inout Dirty)
   {
     if geometry.record.restyled
@@ -310,6 +372,8 @@ extension Akari.LabFXEngine
       if mesh.transparent { geometry.flags.transparent.insert(mesh.primId) } else { geometry.flags.transparent.remove(mesh.primId) }
       if mesh.emitter { geometry.flags.emitters.insert(mesh.primId) } else { geometry.flags.emitters.remove(mesh.primId) }
       if mesh.singleSided { geometry.flags.singleSided.insert(mesh.primId) } else { geometry.flags.singleSided.remove(mesh.primId) }
+      if mesh.closed { geometry.flags.closed.insert(mesh.primId) } else { geometry.flags.closed.remove(mesh.primId) }
+      placeBox(mesh)
       geometry.flags.opacity[mesh.primId] = mesh.transparent ? mesh.opacity : nil
       if !mesh.transparent && !mesh.shadowCutout { geometry.flags.solidShadow.insert(mesh.primId) }
       else { geometry.flags.solidShadow.remove(mesh.primId) }
@@ -325,16 +389,20 @@ extension Akari.LabFXEngine
       else if mesh.skinInfluencesPerPoint > 0
         || geometry.flags.styled.contains(mesh.primId)
         || mesh.transparent
+        || (isNew
+          && mesh.instances.isEmpty
+          && Pixar.HdAkariIsMover(std.string(mesh.id)))
       {
-        // gpu skinned meshes only ever exist deformed.
+        // Gpu skinned meshes only ever exist deformed, and what the stage moves later on is kept apart from the start,
+        // since taking it out of the still scene would build all of that again.
         geometry.animated.insert(mesh.key)
         dirty.dynamics = true
         if !isNew { dirty.statics = true }
       }
       else if isNew
       {
-        // new meshes start static so loading a scene isn't one long animation
-        dirty.statics = true
+        // New meshes start static, so loading a scene isn't one long animation.
+        dirty.streams = true
       }
       else if last != key
       {
@@ -345,65 +413,72 @@ extension Akari.LabFXEngine
     }
   }
 
-  /// picks up a finished background reframe, and chooses the static geometry again when it changed.
+  /// Picks up a finished background reframe, and chooses the static geometry again when it changed.
   private func chooseStatic(statics: Bool,
                             camera: RecordCamera,
-                            reframes: Bool)
+                            inBackground: Bool)
   {
-    if let job = geometry.view.reframing, !statics, job.done.wait(timeout: .now()) == .success
-    {
-      geometry.view.reframing = nil
-      if let chosen = job.chosen
-      {
-        apply(chosen)
-      }
-    }
-
     if statics
     {
-      // what the meshes are changed under a reframe still choosing, so it's chosen again here.
+      // The meshes changed in a way that can't wait for the choice still in the background, so it is made again here.
       if let job = geometry.view.reframing
       {
         job.done.wait()
         geometry.view.reframing = nil
       }
 
-      geometry.view.camera = camera
-      let staticMeshes = geometry.meshes.values.filter { !geometry.animated.contains($0.key) }
-      let inUse = Set(geometry.meshes.values.map(\.instancesKey))
-      geometry.instanceSets = geometry.instanceSets.filter { inUse.contains($0.key) }
-      // a final render chooses with no camera and no budget, so no mesh is culled, simplified or swapped for its cage
-      let whole = Int.max / 4
-      let inputs = ChooseInputs(meshes: staticMeshes,
-                                camera: isFinalRender ? nil : camera,
-                                budget: isFinalRender ? (regular: whole, prototypes: whole) : uniqueTriangleBudget(),
-                                details: geometry.details,
-                                staticKey: geometry.record.staticKey,
-                                instancedKey: geometry.staticInstancedCapture == nil ? nil : geometry.record.instancedKey,
-                                faces: ptex.faces.count,
-                                expands: geometry.staticShadowCapture != nil,
-                                staticRecorder: geometry.staticRecorder,
-                                instancedRecorder: geometry.instancedRecorder,
-                                shadowRecorder: geometry.shadowRecorder,
-                                ptexFaces: ptex.faces)
-      // a final render waits for its own choice instead of drawing the last one while it builds
-      if reframes, geometry.record.count > 1, !isFinalRender
-      {
-        // the captures keep drawing what they were chosen for while a camera's reframe chooses and builds.
-        let job = Reframing()
-        geometry.view.reframing = job
-        job.done.enter()
-        DispatchQueue.global(qos: .userInitiated).async
-        {
-          job.chosen = Self.choose(inputs)
-          job.done.leave()
-        }
-      }
-      else
-      {
-        apply(Self.choose(inputs))
-      }
+      geometry.view.reframesAgain = false
+      apply(Self.choose(staticInputs(camera)))
+      return
     }
+
+    geometry.view.reframesAgain = geometry.view.reframesAgain || inBackground
+    if let job = geometry.view.reframing
+    {
+      guard job.done.wait(timeout: .now()) == .success else { return }
+
+      geometry.view.reframing = nil
+      if let chosen = job.chosen { apply(chosen) }
+    }
+    guard geometry.view.reframesAgain else { return }
+
+    // The captures keep drawing what they were chosen for while this one is chosen and built.
+    geometry.view.reframesAgain = false
+    let inputs = staticInputs(camera)
+    let job = Reframing()
+    geometry.view.reframing = job
+    job.done.enter()
+    DispatchQueue.global(qos: .userInitiated).async
+    {
+      job.chosen = Self.choose(inputs)
+      job.done.leave()
+    }
+  }
+
+  /// Gathers the still meshes and what they are chosen for.
+  private func staticInputs(_ camera: RecordCamera) -> ChooseInputs
+  {
+    geometry.view.camera = camera
+    var staticMeshes = geometry.meshes.values.filter { !geometry.animated.contains($0.key) }
+    if geometry.record.keepsEdges { staticMeshes = staticMeshes.map(\.withEdges) }
+    let inUse = Set(geometry.meshes.values.map(\.instancesKey))
+    geometry.instanceSets = geometry.instanceSets.filter { inUse.contains($0.key) }
+
+    // A final render chooses with no camera and no budget, so no mesh is culled, simplified or swapped for its cage.
+    let whole = Int.max / 4
+    return ChooseInputs(meshes: staticMeshes,
+                        camera: isFinalRender ? nil : camera,
+                        budget: isFinalRender ? (regular: whole, prototypes: whole) : uniqueTriangleBudget(),
+                        details: geometry.details,
+                        held: keepsLevels ? geometry.record.levels : nil,
+                        staticKey: geometry.record.staticKey,
+                        instancedKey: geometry.staticInstancedCapture == nil ? nil : geometry.record.instancedKey,
+                        faces: ptex.faces.count,
+                        expands: geometry.staticShadowCapture != nil,
+                        staticRecorder: geometry.staticRecorder,
+                        instancedRecorder: geometry.instancedRecorder,
+                        shadowRecorder: geometry.shadowRecorder,
+                        ptexFaces: ptex.faces)
   }
 
   private func deformDynamic(dynamics: Bool,
@@ -421,7 +496,6 @@ extension Akari.LabFXEngine
       {
         geometry.deformer.rebuild(dynamicMeshes, into: dynamicCapture)
         geometry.record.rebuilds += 1
-        geometry.record.rebuiltAt = Date()
       }
 
       let deformed = geometry.deformer.update(shownMeshes)
@@ -429,7 +503,7 @@ extension Akari.LabFXEngine
                                            casterBounds: deformed.casterBounds,
                                            casterKeys: deformed.casterKeys)
 
-      // the glass maps draw only the glass, not every animated mesh with its fragments thrown away.
+      // The glass maps draw only the glass, rather than every animated mesh with its fragments thrown away.
       if geometry.deformer.hasGlass, geometry.deformer.glassDraws != 0
       {
         _ = labgl.captureEncodeCulled(dynamicCapture,
@@ -441,7 +515,7 @@ extension Akari.LabFXEngine
     }
   }
 
-  private func updateSceneBounds()
+  private func updateSceneBounds(releasesScratch: Bool)
   {
     let batches = [
       geometry.staticBatch,
@@ -454,13 +528,58 @@ extension Akari.LabFXEngine
       bounds = bounds.map { (min: pointwiseMin($0.min, next.min), max: pointwiseMax($0.max, next.max)) } ?? next
     }
 
-    // building and simplifying leave gigabytes of freed scratch the allocator would otherwise keep.
-    malloc_zone_pressure_relief(nil, 0)
+    // Building and simplifying leave gigabytes of freed scratch memory that the allocator would otherwise keep.
+    if releasesScratch { Self.relieveMemoryPressure() }
     sceneBounds = bounds
     shadows.staticCasters = [
       (geometry.staticBatch.casterBounds, geometry.staticBatch.casterKeys),
       (geometry.instancedBatch.casterBounds, geometry.instancedBatch.casterKeys),
     ]
-    shadows.dynamicCasters = [(geometry.dynamicBatch.casterBounds, geometry.dynamicBatch.casterKeys)]
+    shadows.dynamicCasters = [movingCasters()]
+  }
+
+  /// The moving meshes the shadow maps draw, which leaves out the flames and everything else that only glows.
+  private func movingCasters() -> Akari.ShadowAtlas.Casters
+  {
+    let batch = geometry.dynamicBatch
+    let casts = geometry.deformer.castsShadow
+    guard casts.count == batch.casterKeys.count, casts.contains(false) else { return (batch.casterBounds, batch.casterKeys) }
+
+    let kept = casts.indices.filter { casts[$0] }
+    return (kept.flatMap { batch.casterBounds[$0 * 6 ..< $0 * 6 + 6] }, kept.map { batch.casterKeys[$0] })
+  }
+
+  /// Gives the allocator's freed scratch memory back on a background queue, since walking the whole heap on the render
+  /// thread held the frame for as long as the walk took. A walk that is still waiting to run covers every request made
+  /// before it starts.
+  static func relieveMemoryPressure()
+  {
+    PressureRelief.shared.ask()
+  }
+
+  /// Only one heap walk runs at a time, off the render thread.
+  final class PressureRelief: @unchecked Sendable
+  {
+    static let shared = PressureRelief()
+
+    private let lock = NSLock()
+    private var waiting = false
+    private let queue = DispatchQueue(label: "akari.pressure-relief", qos: .utility)
+
+    func ask()
+    {
+      let starts = lock.withLock
+      {
+        defer { waiting = true }
+        return !waiting
+      }
+      guard starts else { return }
+
+      queue.async
+      {
+        self.lock.withLock { self.waiting = false }
+        malloc_zone_pressure_relief(nil, 0)
+      }
+    }
   }
 }

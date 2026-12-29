@@ -44,28 +44,32 @@ import HydraKit
 
 public extension Akari.Geom
 {
-  /// triangulates meshes into draw buffers, cached by id and data revision so unchanged meshes are reused
+  /// Triangulates meshes into draw buffers, cached by id and data revision, so unchanged meshes are reused.
   final class Recorder
   {
-    /// one mesh, straight off the scene's usd arrays.
+    /// One mesh, taken straight from the scene's USD arrays.
     public struct RawMesh
     {
       public var id: String
-      /// the path's hash, what per frame keys on.
+      /// The path's hash, which per frame data keys on.
       public var key: UInt64
       public var primId: Int32
       public var dataRevision: UInt64
       public var topologyRevision: UInt64
       public var flipWinding: Bool
-      /// a subdivision surface, shaded without hard edges.
+      /// A subdivision surface, shaded without hard edges.
       public var smooth = false
-      /// a polygon mesh without authored normals, shaded flat per face.
+      /// A polygon mesh without authored normals, shaded flat per face.
       public var faceted = false
-      /// a polygon mesh's authored normals, one per triangle corner, empty when it authors none.
+      /// A polygon mesh's authored normals, one per triangle corner, or empty when it authors none.
       public var normals = Pixar.VtVec3fArray()
-      /// each triangle's ptex face, what its streamed tiles key on.
+      /// The edges of each triangle that aren't the mesh's own, where a face was split or refined.
+      public var innerEdges = Pixar.VtUCharArray()
+      /// Whether the draws carry `innerEdges`, for a wireframe to leave out.
+      public private(set) var keepsEdges = false
+      /// Each triangle's Ptex face, which its streamed tiles key on.
       public var triangleFaces = Pixar.VtIntArray()
-      /// the face resolutions and the map they stream from, -1 when they don't.
+      /// The face resolutions and the map they stream from, or -1 when they don't stream.
       public var faceRes = Pixar.VtIntArray()
       public var ptexMap: Int32 = -1
       public var points: Pixar.VtVec3fArray
@@ -73,68 +77,76 @@ public extension Akari.Geom
       public var uvs: Pixar.VtVec2fArray
       public var worldMatrix: [Float]
       public var normalMatrix: [Float]
-      /// the matrices taking `worldMatrix` to world space, shared by every mesh under a prototype, empty when it draws once
+      /// The matrices that take `worldMatrix` to world space, shared by every mesh under a prototype. It is empty when
+      /// the mesh draws once.
       public var instances: Akari.Geom.Matrices = []
-      /// hashes `instances`, equal sets share it.
+      /// A hash of `instances`, which equal sets share.
       public var instancesKey: UInt64 = 0
-      /// set when live instances draws this prototype's instances
+      /// One instance drawn as a mesh of its own, which shares its prim id with the other instances.
+      public var isCopy = false
+      /// Set when live instances draw this prototype's instances.
       public var livePrototype: String?
-      /// a binned prototype's draws, one per each instance set.
+      /// A binned prototype's draws, one for each instance set.
       public var instanceDraws: [InstanceDraw] = []
-      /// a hash of the object space geometry and material, so identical prototypes under different instancers share a draw
+      /// A hash of the object space geometry and material, so identical prototypes under different instancers share a
+      /// draw.
       public var contentKey: UInt64 = 0
-      /// gpu skinned meshes, `points` are the rest points, each skinned by this many joint and weight pairs
+      /// For GPU skinned meshes, `points` are the rest points, and each is skinned by this many joint and weight pairs.
       public var skinInfluencesPerPoint = 0
       public var skinInfluences = Pixar.VtVec2fArray()
       public var skinPalette: [Float] = []
       public var skinBounds: [Float] = []
       public var skinRevision: UInt64 = 0
-      /// drawn by the transparency pass instead of the gbuffer.
+      /// Drawn by the transparency pass instead of the gbuffer.
       public var transparent = false
-      /// no material is bound, so it shows only its display color.
+      /// No material is bound, so it shows only its display color.
       public var unbound = false
-      /// black and emissive, casts no shadow.
+      /// Black and emissive, and casts no shadow.
       public var emitter = false
-      /// an emitter's constant radiance, what it lights the scene with, zero when it doesn't.
+      /// An emitter's constant radiance, which it lights the scene with, or zero when it doesn't emit.
       public var emission = SIMD3<Float>.zero
-      /// how much of its diffuse and specular lighting an emitter gives, usdlux's multipliers.
+      /// How much of its diffuse and specular lighting an emitter gives, from UsdLux's multipliers.
       public var lightLobes = SIMD2<Float>(1, 1)
-      /// drawn only from the side its winding faces, as the mesh authors.
+      /// Drawn only from the side its winding faces, as the mesh authors.
       public var singleSided = false
-      /// whether the material can cut holes in the shadow.
+      /// Every edge joins two faces, so the surface encloses a solid.
+      public var closed = false
+      /// Whether the material can cut holes in the shadow.
       public var shadowCutout = true
-      /// the bound material's constant opacity.
+      /// The bound material's constant opacity.
       public var opacity: Float = 1
-      /// the bound material's constant color and roughness.
+      /// The bound material's constant color and roughness.
       public var color = SIMD3<Float>(repeating: 0.8)
       public var roughness: Float = 0.5
 
-      /// the limit surface cage of a refined subdivision surface, empty for other meshes.
+      /// The limit surface cage of a refined subdivision surface, or empty for other meshes.
       public var coarsePoints = Pixar.VtVec3fArray()
       public var coarseTris = Pixar.VtVec3iArray()
       public var coarseUvs = Pixar.VtVec2fArray()
       public var coarseTriangleFaces = Pixar.VtIntArray()
+      public var coarseInnerEdges = Pixar.VtUCharArray()
 
-      /// a moving refined mesh's cage, and the stencils that build its refined points from it on the gpu.
+      /// A moving refined mesh's cage, and the stencils that build its refined points from it on the GPU.
       public var cagePoints = Pixar.VtVec3fArray()
       public var stencilOffsets = Pixar.VtIntArray()
       public var stencilIndices = Pixar.VtIntArray()
       public var stencilWeights = Pixar.VtFloatArray()
 
-      /// whether the deformer builds this mesh's points from its cage instead of uploading them.
+      /// Whether the deformer builds this mesh's points from its cage instead of uploading them.
       public var refinesOnGPU: Bool
       {
-        !cagePoints.empty() && stencilOffsets.size() == points.size() + 1
+        !cagePoints.empty()
+          && stencilOffsets.size() == points.size() + 1
           && stencilIndices.size() == stencilWeights.size()
       }
 
-      /// whether this mesh has a coarse cage to draw in place of its refined faces.
+      /// Whether this mesh has a coarse cage to draw in place of its refined faces.
       public var hasCoarse: Bool
       {
         !coarseTris.empty() && !coarsePoints.empty()
       }
 
-      /// the coarse cage as a mesh of its own, keyed apart from the refined one.
+      /// The coarse cage as a mesh of its own, keyed apart from the refined one.
       public var coarse: RawMesh?
       {
         guard hasCoarse else { return nil }
@@ -149,16 +161,36 @@ public extension Akari.Geom
         mesh.coarseTris = Pixar.VtVec3iArray()
         mesh.coarseUvs = Pixar.VtVec2fArray()
         mesh.coarseTriangleFaces = Pixar.VtIntArray()
+        mesh.innerEdges = coarseInnerEdges
+        mesh.coarseInnerEdges = Pixar.VtUCharArray()
         if mesh.contentKey != 0 { mesh.contentKey = (mesh.contentKey ^ salt) &* 1_099_511_628_211 }
         mesh.dataRevision ^= salt
         mesh.topologyRevision ^= salt
         return mesh
       }
 
-      public init(id: String, key: UInt64, primId: Int32, dataRevision: UInt64, topologyRevision: UInt64,
+      /// The mesh with its inner edges in its draws, keyed apart from the one without them.
+      public var withEdges: RawMesh
+      {
+        var mesh = self
+        mesh.keepsEdges = true
+        mesh.dataRevision ^= 0xED6E_5000_ED6E_5000
+        if mesh.contentKey != 0 { mesh.contentKey = Pixar.HdAkariEdgesKey(mesh.contentKey, mesh.innerEdges) }
+        return mesh
+      }
+
+      public init(id: String,
+                  key: UInt64,
+                  primId: Int32,
+                  dataRevision: UInt64,
+                  topologyRevision: UInt64,
                   flipWinding: Bool,
-                  points: Pixar.VtVec3fArray, tris: Pixar.VtVec3iArray, uvs: Pixar.VtVec2fArray,
-                  worldMatrix: [Float], normalMatrix: [Float], contentKey: UInt64 = 0)
+                  points: Pixar.VtVec3fArray,
+                  tris: Pixar.VtVec3iArray,
+                  uvs: Pixar.VtVec2fArray,
+                  worldMatrix: [Float],
+                  normalMatrix: [Float],
+                  contentKey: UInt64 = 0)
       {
         self.id = id
         self.key = key
@@ -175,19 +207,24 @@ public extension Akari.Geom
       }
     }
 
-    /// one instance set a prototype draws with, its first `count` matrices, ordered so any prefix is an even sample
+    /// One instance set that a prototype draws with, using its first `count` matrices, ordered so that any prefix is an
+    /// even sample.
     public struct InstanceDraw
     {
       public var key: UInt64
       public var transforms: Akari.Geom.Matrices
       public var count: Int
       public var livePrototype: String?
-      /// the level of detail band the prototype draws in, in pixels per unit of each instance's size.
+      /// The level of detail band the prototype draws in, in pixels per unit of each instance's size.
       public var lod = SIMD2<Float>(0, .infinity)
-      /// the bounds its level of detail and culling take, before each instance's transform, when not its own.
+      /// The bounds that its level of detail and culling use before each instance's transform, when they aren't its
+      /// own.
       public var bounds: [Float]?
 
-      public init(key: UInt64, transforms: Akari.Geom.Matrices, count: Int, livePrototype: String? = nil)
+      public init(key: UInt64,
+                  transforms: Akari.Geom.Matrices,
+                  count: Int,
+                  livePrototype: String? = nil)
       {
         self.key = key
         self.transforms = transforms
@@ -196,7 +233,7 @@ public extension Akari.Geom
       }
     }
 
-    /// one mesh ready to append into a `Batch`.
+    /// One mesh, ready to append into a `Batch`.
     public struct Item
     {
       public var primId: Int32
@@ -219,11 +256,11 @@ public extension Akari.Geom
 
       public var worldMatrix: [Float]
       public var normalMatrix: [Float]
-      /// nonempty for a gpu instanced prototype.
+      /// Nonempty for a GPU instanced prototype.
       public var instanceDraws: [InstanceDraw] = []
     }
 
-    /// a built mesh, with what the cache keys on.
+    /// A built mesh, along with what the cache keys on.
     private struct BuiltMesh
     {
       var id: String
@@ -234,7 +271,7 @@ public extension Akari.Geom
       var instanceDraws: [InstanceDraw]
     }
 
-    /// what building one mesh needs, `topology` when only its points changed
+    /// What building one mesh needs, with `topology` set when only its points changed.
     private struct BuildInput
     {
       var id: String
@@ -249,9 +286,11 @@ public extension Akari.Geom
       var points: Pixar.VtVec3fArray
       var tris: Pixar.VtVec3iArray
       var uvs: Pixar.VtVec2fArray
-      /// empty unless its ptex streams.
+      /// Empty unless its Ptex streams.
       var triangleFaces: Pixar.VtIntArray
       var faceRes: Pixar.VtIntArray
+      /// Nil unless the draws carry them.
+      var innerEdges: Pixar.VtUCharArray?
       var topology: Akari.Geom.Topology?
       var worldMatrix: [Float]
       var normalMatrix: [Float]
@@ -268,7 +307,8 @@ public extension Akari.Geom
     }
 
     private var cache: [String: CachedMesh] = [:]
-    /// keeps each mesh's triangulation for when only its points move, off for meshes that rarely move since it costs about 50 bytes a triangle
+    /// Keeps each mesh's triangulation for when only its points move. It is off for meshes that rarely move, since it
+    /// costs about 50 bytes per triangle.
     private let keepsTopology: Bool
 
     public init(keepsTopology: Bool = true)
@@ -276,14 +316,17 @@ public extension Akari.Geom
       self.keepsTopology = keepsTopology
     }
 
-    /// the most triangles one record keeps built in memory for the next, past that a scene would be held twice, mapped builds are kept anyway
+    /// The most triangles that one record keeps built in memory for the next. Past that, a scene would be held twice.
+    /// Mapped builds are kept anyway.
     private static let cacheTriangles = 8_000_000
-    /// how much one chunk builds before its handed on.
+    /// How much one chunk builds before it is handed on.
     private static let chunkTriangles = 2_000_000
     private static let chunkMeshes = 4096
 
-    /// reuses what's cached, builds the rest a chunk at a time in parallel and hands each chunk to `body` in order
-    public func record(_ meshes: [RawMesh], reusing others: [Recorder] = [], body: ([Item]) -> Void)
+    /// Reuses what's cached, builds the rest a chunk at a time in parallel, and hands each chunk to `body` in order.
+    public func record(_ meshes: [RawMesh],
+                       reusing others: [Recorder] = [],
+                       body: ([Item]) -> Void)
     {
       let small = meshes.reduce(0) { $0 + $1.tris.size() } <= Self.cacheTriangles
       var newCache: [String: CachedMesh] = [:]
@@ -292,7 +335,9 @@ public extension Akari.Geom
       {
         var end = start
         var triangles = 0
-        while end < meshes.count, end == start || (triangles < Self.chunkTriangles && end - start < Self.chunkMeshes)
+        while end < meshes.count,
+              end == start
+              || (triangles < Self.chunkTriangles && end - start < Self.chunkMeshes)
         {
           triangles += meshes[end].tris.size()
           end += 1
@@ -307,25 +352,41 @@ public extension Akari.Geom
           if let cached = candidates.first(where: { $0.dataRevision == mesh.dataRevision && $0.flipWinding == mesh.flipWinding })
           {
             if cached.built.isEmpty { continue }
-            readyItems.append(BuiltMesh(id: mesh.id, primId: mesh.primId, cached: cached,
-                                        worldMatrix: mesh.worldMatrix, normalMatrix: mesh.normalMatrix,
+            readyItems.append(BuiltMesh(id: mesh.id,
+                                        primId: mesh.primId,
+                                        cached: cached,
+                                        worldMatrix: mesh.worldMatrix,
+                                        normalMatrix: mesh.normalMatrix,
                                         instanceDraws: mesh.instanceDraws))
             continue
           }
 
           let topology = candidates.first(where: { $0.topologyRevision == mesh.topologyRevision })?.topology
           let streams = mesh.ptexMap >= 0 && mesh.triangleFaces.size() == mesh.tris.size()
-          let cacheKey = Akari.Geom.GeometryCache.key(contentKey: mesh.contentKey, flipWinding: mesh.flipWinding,
-                                                      points: mesh.points.size(), triangles: mesh.tris.size(),
+          let cacheKey = Akari.Geom.GeometryCache.key(contentKey: mesh.contentKey,
+                                                      flipWinding: mesh.flipWinding,
+                                                      points: mesh.points.size(),
+                                                      triangles: mesh.tris.size(),
                                                       uvs: mesh.uvs.size())
-          pendingInputs.append(BuildInput(id: mesh.id, primId: mesh.primId, dataRevision: mesh.dataRevision,
-                                          topologyRevision: mesh.topologyRevision, flipWinding: mesh.flipWinding,
-                                          cacheKey: cacheKey, smooth: mesh.smooth, faceted: mesh.faceted,
-                                          normals: mesh.normals, points: mesh.points, tris: mesh.tris, uvs: mesh.uvs,
+          pendingInputs.append(BuildInput(id: mesh.id,
+                                          primId: mesh.primId,
+                                          dataRevision: mesh.dataRevision,
+                                          topologyRevision: mesh.topologyRevision,
+                                          flipWinding: mesh.flipWinding,
+                                          cacheKey: cacheKey,
+                                          smooth: mesh.smooth,
+                                          faceted: mesh.faceted,
+                                          normals: mesh.normals,
+                                          points: mesh.points,
+                                          tris: mesh.tris,
+                                          uvs: mesh.uvs,
                                           triangleFaces: streams ? mesh.triangleFaces : Pixar.VtIntArray(),
                                           faceRes: streams ? mesh.faceRes : Pixar.VtIntArray(),
-                                          topology: topology, worldMatrix: mesh.worldMatrix,
-                                          normalMatrix: mesh.normalMatrix, instanceDraws: mesh.instanceDraws))
+                                          innerEdges: mesh.keepsEdges ? mesh.innerEdges : nil,
+                                          topology: topology,
+                                          worldMatrix: mesh.worldMatrix,
+                                          normalMatrix: mesh.normalMatrix,
+                                          instanceDraws: mesh.instanceDraws))
         }
 
         let builtItems = Self.buildInParallel(pendingInputs, keepsTopology: keepsTopology)
@@ -341,9 +402,11 @@ public extension Akari.Geom
           }
 
           if item.cached.built.isEmpty { continue }
-          items.append(Item(primId: item.primId, dataRevision: item.cached.dataRevision,
+          items.append(Item(primId: item.primId,
+                            dataRevision: item.cached.dataRevision,
                             built: item.cached.built,
-                            worldMatrix: item.worldMatrix, normalMatrix: item.normalMatrix,
+                            worldMatrix: item.worldMatrix,
+                            normalMatrix: item.normalMatrix,
                             instanceDraws: item.instanceDraws))
         }
 
@@ -354,18 +417,19 @@ public extension Akari.Geom
       cache = newCache
     }
 
-    /// hands the results buffer into the concurrent loop, each iteration writes its own index
+    /// Hands the results buffer into the concurrent loop, where each iteration writes its own index.
     private struct UnsafeSendableBuffer: @unchecked Sendable
     {
       let buffer: UnsafeMutableBufferPointer<BuiltMesh?>
       let inputs: [BuildInput]
     }
 
-    /// meshes past this build one at a time.
+    /// Meshes past this size build one at a time.
     private static let largeTriangles = 1_000_000
 
-    /// triangulates the cache misses in parallel, the large ones after the rest and one by one.
-    private static func buildInParallel(_ inputs: [BuildInput], keepsTopology: Bool) -> [BuiltMesh]
+    /// Triangulates the cache misses in parallel, with the large ones built after the rest and one by one.
+    private static func buildInParallel(_ inputs: [BuildInput],
+                                        keepsTopology: Bool) -> [BuiltMesh]
     {
       guard !inputs.isEmpty else { return [] }
 
@@ -389,14 +453,20 @@ public extension Akari.Geom
       return results.compactMap(\.self)
     }
 
-    private static func build(_ input: BuildInput, keepsTopology: Bool) -> BuiltMesh
+    private static func build(_ input: BuildInput,
+                              keepsTopology: Bool) -> BuiltMesh
     {
       if !keepsTopology, let built = Akari.Geom.GeometryCache.shared.load(input.cacheKey)
       {
-        return BuiltMesh(id: input.id, primId: input.primId,
-                         cached: CachedMesh(dataRevision: input.dataRevision, topologyRevision: input.topologyRevision,
-                                            flipWinding: input.flipWinding, topology: nil, built: built),
-                         worldMatrix: input.worldMatrix, normalMatrix: input.normalMatrix,
+        return BuiltMesh(id: input.id,
+                         primId: input.primId,
+                         cached: CachedMesh(dataRevision: input.dataRevision,
+                                            topologyRevision: input.topologyRevision,
+                                            flipWinding: input.flipWinding,
+                                            topology: nil,
+                                            built: built),
+                         worldMatrix: input.worldMatrix,
+                         normalMatrix: input.normalMatrix,
                          instanceDraws: input.instanceDraws)
       }
 
@@ -409,17 +479,28 @@ public extension Akari.Geom
       }
       else
       {
-        let flat = Akari.Geom.flatten(points: input.points, tris: input.tris, uvs: input.uvs, expandsConstantUv: false)
-        topology = Akari.Geom.topology(trisFlat: flat.tris, uvsFlat: flat.uvs, pointCount: flat.points.count / 3)
+        let flat = Akari.Geom.flatten(points: input.points,
+                                      tris: input.tris,
+                                      uvs: input.uvs,
+                                      expandsConstantUv: false)
+        topology = Akari.Geom.topology(trisFlat: flat.tris,
+                                       uvsFlat: flat.uvs,
+                                       pointCount: flat.points.count / 3)
         pointsFlat = flat.points
       }
 
       var verts: [Float] = []
       var indices: [Int32] = []
       var sources: [Int32] = []
-      Akari.Geom.buildMesh(pointsFlat: pointsFlat, topology: topology, verts: &verts,
-                           indices: &indices, sources: &sources, flipWinding: input.flipWinding, subdivided: input.smooth,
-                           faceted: input.faceted, normals: Akari.Geom.flatten(points: input.normals))
+      Akari.Geom.buildMesh(pointsFlat: pointsFlat,
+                           topology: topology,
+                           verts: &verts,
+                           indices: &indices,
+                           sources: &sources,
+                           flipWinding: input.flipWinding,
+                           subdivided: input.smooth,
+                           faceted: input.faceted,
+                           normals: Akari.Geom.flatten(points: input.normals))
       var ptexFaces: [UInt32] = []
       if !input.triangleFaces.empty()
       {
@@ -428,17 +509,36 @@ public extension Akari.Geom
         { src in
           ptexFaces.withUnsafeMutableBufferPointer
           {
-            Pixar.HdAkariPtexTriangleEntries(input.triangleFaces, input.faceRes, src.baseAddress, src.count, $0.baseAddress)
+            Pixar.HdAkariPtexTriangleEntries(input.triangleFaces,
+                                             input.faceRes,
+                                             src.baseAddress,
+                                             src.count,
+                                             $0.baseAddress)
           }
         }
       }
+      else if let edges = input.innerEdges, !edges.empty()
+      {
+        ptexFaces = [UInt32](repeating: 0, count: sources.count)
+        Pixar.HdAkariEdgeEntries(edges,
+                                 sources,
+                                 sources.count,
+                                 &ptexFaces)
+      }
 
-      let cached = CachedMesh(dataRevision: input.dataRevision, topologyRevision: input.topologyRevision,
-                              flipWinding: input.flipWinding, topology: keepsTopology ? topology : nil,
-                              built: Akari.Geom.GeometryCache.shared.store(input.cacheKey, verts: verts, indices: indices,
+      let cached = CachedMesh(dataRevision: input.dataRevision,
+                              topologyRevision: input.topologyRevision,
+                              flipWinding: input.flipWinding,
+                              topology: keepsTopology ? topology : nil,
+                              built: Akari.Geom.GeometryCache.shared.store(input.cacheKey,
+                                                                           verts: verts,
+                                                                           indices: indices,
                                                                            ptexFaces: ptexFaces))
-      return BuiltMesh(id: input.id, primId: input.primId, cached: cached,
-                       worldMatrix: input.worldMatrix, normalMatrix: input.normalMatrix,
+      return BuiltMesh(id: input.id,
+                       primId: input.primId,
+                       cached: cached,
+                       worldMatrix: input.worldMatrix,
+                       normalMatrix: input.normalMatrix,
                        instanceDraws: input.instanceDraws)
     }
   }

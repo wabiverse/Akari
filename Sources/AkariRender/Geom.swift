@@ -41,13 +41,12 @@
 import AkariCore
 import Foundation
 import HydraKit
-import simd
 
 public extension Akari
 {
   enum Geom
   {
-    /// builds a mesh straight from the usd arrays
+    /// Builds a mesh straight from the USD arrays.
     public static func buildMesh(points: Pixar.VtVec3fArray,
                                  tris: Pixar.VtVec3iArray,
                                  uvs: Pixar.VtVec2fArray,
@@ -55,12 +54,18 @@ public extension Akari
                                  indices: inout [Int32],
                                  flipWinding: Bool = false)
     {
-      let (pointsFlat, trisFlat, uvsFlat) = flatten(points: points, tris: tris, uvs: uvs)
-      buildMesh(pointsFlat: pointsFlat, trisFlat: trisFlat, uvsFlat: uvsFlat,
-                verts: &verts, indices: &indices, flipWinding: flipWinding)
+      let (pointsFlat, trisFlat, uvsFlat) = flatten(points: points,
+                                                    tris: tris,
+                                                    uvs: uvs)
+      buildMesh(pointsFlat: pointsFlat,
+                trisFlat: trisFlat,
+                uvsFlat: uvsFlat,
+                verts: &verts,
+                indices: &indices,
+                flipWinding: flipWinding)
     }
 
-    /// copies the usd points into a plain swift array
+    /// Copies the USD points into a plain Swift array.
     public static func flatten(points: Pixar.VtVec3fArray) -> [Float]
     {
       let ptCount = points.size()
@@ -76,7 +81,7 @@ public extension Akari
       return pointsFlat
     }
 
-    /// copies the usd point, triangle and uv arrays into plain swift arrays
+    /// Copies the USD point, triangle and UV arrays into plain Swift arrays.
     public static func flatten(points: Pixar.VtVec3fArray,
                                tris: Pixar.VtVec3iArray,
                                uvs: Pixar.VtVec2fArray,
@@ -102,7 +107,8 @@ public extension Akari
         }
       }
 
-      // two floats of uv per corner, a constant uv comes as one value so dense generated geometry doesn't copy it per corner
+      // There are two floats of UV per corner. A constant UV comes as one value, so dense generated geometry doesn't
+      // copy it for every corner.
       let corners = !expandsConstantUv && uvs.size() == 1 ? 1 : triCount * 3
       var uvsFlat = [Float](repeating: 0, count: corners * 2)
       if corners > 0
@@ -116,25 +122,27 @@ public extension Akari
       return (pointsFlat, trisFlat, uvsFlat)
     }
 
-    /// what a mesh build needs from its triangles alone, reused while only its points move
+    /// What a mesh build needs from its triangles alone, which is reused while only its points move.
     public struct Topology: Sendable
     {
-      /// triangle corners into the points, with the winding repaired
+      /// The triangle corners as indices into the points, with the winding repaired.
       var triIndices: [Int32]
-      /// two floats per corner, swapped along with the winding
+      /// Two floats per corner, swapped along with the winding.
       var triUvs: [Float]
-      /// the triangles around each point, `vertexFaces[vertexFaceStart[p] ..< vertexFaceStart[p + 1]]`
+      /// The triangles around each point, which are `vertexFaces[vertexFaceStart[p] ..< vertexFaceStart[p + 1]]`.
       var vertexFaceStart: [Int32]
       var vertexFaces: [Int32]
-      /// the triangles the repair turned over, empty when it turned none
+      /// The triangles that the repair turned over, or empty when it turned none.
       var flipped: [Bool]
     }
 
-    public static func topology(trisFlat: [Int32], uvsFlat: [Float], pointCount: Int) -> Topology
+    public static func topology(trisFlat: [Int32],
+                                uvsFlat: [Float],
+                                pointCount: Int) -> Topology
     {
       var triIndices = trisFlat
 
-      // two floats per corner or one constant pair
+      // The UVs are either two floats per corner or one constant pair.
       var triUvs = uvsFlat.count == trisFlat.count * 2 || uvsFlat.count == 2 && !trisFlat.isEmpty
         ? uvsFlat : [Float](repeating: 0, count: trisFlat.count * 2)
       let flipped = repairWinding(&triIndices, &triUvs)
@@ -171,10 +179,14 @@ public extension Akari
         }
       }
 
-      return Topology(triIndices: triIndices, triUvs: triUvs, vertexFaceStart: start, vertexFaces: faces, flipped: flipped)
+      return Topology(triIndices: triIndices,
+                      triUvs: triUvs,
+                      vertexFaceStart: start,
+                      vertexFaces: faces,
+                      flipped: flipped)
     }
 
-    /// builds the indexed triangle stream with auto smooth normals, splitting vertices at hard edges
+    /// Builds the indexed triangle stream with auto smooth normals, splitting vertices at hard edges.
     public static func buildMesh(pointsFlat: [Float],
                                  trisFlat: [Int32],
                                  uvsFlat: [Float],
@@ -184,11 +196,17 @@ public extension Akari
     {
       var sources: [Int32] = []
       buildMesh(pointsFlat: pointsFlat,
-                topology: topology(trisFlat: trisFlat, uvsFlat: uvsFlat, pointCount: pointsFlat.count / 3),
-                verts: &verts, indices: &indices, sources: &sources, flipWinding: flipWinding)
+                topology: topology(trisFlat: trisFlat,
+                                   uvsFlat: uvsFlat,
+                                   pointCount: pointsFlat.count / 3),
+                verts: &verts,
+                indices: &indices,
+                sources: &sources,
+                flipWinding: flipWinding)
     }
 
-    /// builds the triangles with their normals, flat for faceted meshes, authored when given, and records each triangle's source in `sources`
+    /// Builds the triangles with their normals, which are flat for faceted meshes and authored when given, and records
+    /// each triangle's source in `sources`.
     public static func buildMesh(pointsFlat: [Float],
                                  topology: Topology,
                                  verts: inout [Float],
@@ -207,9 +225,13 @@ public extension Akari
       verts.reserveCapacity(verts.count + ptCount * 8)
       indices.reserveCapacity(indices.count + triCount * 3)
 
-      let (smooth, faceNormals, faceValid, faceAreas) = Self.normals(pointsFlat, triIndices: triIndices, pointCount: ptCount)
+      let (smooth, faceNormals, faceValid, faceAreas) = Self.normals(pointsFlat,
+                                                                     triIndices: triIndices,
+                                                                     pointCount: ptCount)
       let authored = !subdivided && normals.count == triCount * 9
-      let autoSmooth = !subdivided && !faceted && !authored
+      let autoSmooth = !subdivided
+        && !faceted
+        && !authored
       let vertexIsSmooth: [Bool] = if subdivided
       {
         [Bool](repeating: true, count: ptCount)
@@ -220,11 +242,16 @@ public extension Akari
       }
       else
       {
-        smoothVertices(topology, pointCount: ptCount, smooth: smooth, faceNormals: faceNormals, faceValid: faceValid)
+        smoothVertices(topology,
+                       pointCount: ptCount,
+                       smooth: smooth,
+                       faceNormals: faceNormals,
+                       faceValid: faceValid)
       }
 
-      /// the authored normal of a corner, which follows the corner when the winding repair swapped it
-      func authoredNormal(_ idx: Int, _ c: Int) -> SIMD3<Float>
+      /// Returns the authored normal of a corner, which follows the corner when the winding repair swapped it.
+      func authoredNormal(_ idx: Int,
+                          _ c: Int) -> SIMD3<Float>
       {
         let repaired = !topology.flipped.isEmpty && topology.flipped[idx]
         let original = repaired && c != 0 ? 3 - c : c
@@ -232,22 +259,23 @@ public extension Akari
         return SIMD3(normals[o], normals[o + 1], normals[o + 2])
       }
 
-      /// a corner at a creased point averages the faces around it within the crease angle of its own face
-      func creaseNormal(_ p: Int, _ idx: Int) -> SIMD3<Float>
+      /// A corner at a creased point averages the faces around it that are within the crease angle of its own face.
+      func creaseNormal(_ p: Int,
+                        _ idx: Int) -> SIMD3<Float>
       {
         let own = faceNormals[idx]
         var sum = SIMD3<Float>(repeating: 0)
         for a in Int(topology.vertexFaceStart[p]) ..< Int(topology.vertexFaceStart[p + 1])
         {
           let f = Int(topology.vertexFaces[a])
-          if faceValid[f], dot(faceNormals[f], own) > Self.creaseCos { sum += faceNormals[f] * faceAreas[f] }
+          if faceValid[f], Akari.Math.dot(faceNormals[f], own) > Self.creaseCos { sum += faceNormals[f] * faceAreas[f] }
         }
 
-        let length = simd_length(sum)
+        let length = Akari.Math.length(sum)
         return length > 1e-8 ? sum / length : own
       }
 
-      // corners sharing a point, uv and normal weld into one vertex
+      // Corners that share a point, UV and normal weld into one vertex.
       let base = Int32(verts.count / 8)
       var head = [Int32](repeating: -1, count: ptCount)
       var next: [Int32] = []
@@ -255,13 +283,14 @@ public extension Akari
       next.reserveCapacity(ptCount)
       owner.reserveCapacity(ptCount)
 
-      func emitCorner(_ idx: Int, _ c: Int)
+      func emitCorner(_ idx: Int,
+                      _ c: Int)
       {
         let p = Int(triIndices[idx * 3 + c])
         let uo = triUvs.count == 2 ? 0 : (idx * 3 + c) * 2
         let uv = SIMD2<Float>(triUvs[uo], triUvs[uo + 1])
 
-        // authored and creased normals weld wherever the corners of a point agree on them
+        // Authored and creased normals weld wherever the corners of a point agree on them.
         let given: SIMD3<Float>? = if authored
         {
           authoredNormal(idx, c)
@@ -277,7 +306,7 @@ public extension Akari
 
         let face = vertexIsSmooth[p] || given != nil ? -1 : Int32(idx)
 
-        // a face owned corner is the only one of its face at this point
+        // A face owned corner is the only corner of its face at this point.
         var slot = face < 0 ? head[p] : -1
         while slot >= 0
         {
@@ -293,7 +322,11 @@ public extension Akari
         }
 
         let n = given ?? (face < 0 ? smooth[p] : faceNormals[idx])
-        indices.append(appendVertex(p, n, uv, pointsFlat, &verts))
+        indices.append(appendVertex(p,
+                                    n,
+                                    uv,
+                                    pointsFlat,
+                                    &verts))
         next.append(head[p])
         owner.append(face)
         head[p] = Int32(next.count - 1)
@@ -321,8 +354,10 @@ public extension Akari
       }
     }
 
-    /// the unit normal and area of each triangle and the area weighted smooth normal of each point
-    private static func normals(_ pointsFlat: [Float], triIndices: [Int32], pointCount ptCount: Int)
+    /// Computes the unit normal and area of each triangle, and the area weighted smooth normal of each point.
+    private static func normals(_ pointsFlat: [Float],
+                                triIndices: [Int32],
+                                pointCount ptCount: Int)
       -> (smooth: [SIMD3<Float>], faces: [SIMD3<Float>], valid: [Bool], areas: [Float])
     {
       let triCount = triIndices.count / 3
@@ -348,8 +383,8 @@ public extension Akari
         let p0 = point(i0)
         let p1 = point(i1)
         let p2 = point(i2)
-        let fn = cross(p1 - p0, p2 - p0)
-        let fnLen = length(fn)
+        let fn = Akari.Math.cross(p1 - p0, p2 - p0)
+        let fnLen = Akari.Math.length(fn)
         guard fnLen > 1e-8 else { continue }
 
         faceNormals[idx] = fn / fnLen
@@ -362,7 +397,7 @@ public extension Akari
 
       for i in smooth.indices
       {
-        let smoothLen = length(smooth[i])
+        let smoothLen = Akari.Math.length(smooth[i])
         smooth[i] = smoothLen > 1e-8
           ? smooth[i] / smoothLen
           : SIMD3<Float>(0, 1, 0)
@@ -371,18 +406,21 @@ public extension Akari
       return (smooth, faceNormals, faceValid, faceAreas)
     }
 
-    /// faces meeting within 30 degrees shade smooth across their edge, sharper edges stay crisp
+    /// Faces that meet within 30 degrees shade smoothly across their edge, while sharper edges stay crisp.
     static let creaseCos: Float = 0.8660254
 
-    /// the points whose faces all meet within the crease angle and so share one smooth normal
-    private static func smoothVertices(_ topology: Topology, pointCount ptCount: Int, smooth: [SIMD3<Float>],
-                                       faceNormals: [SIMD3<Float>], faceValid: [Bool]) -> [Bool]
+    /// Returns the points whose faces all meet within the crease angle, and so share one smooth normal.
+    private static func smoothVertices(_ topology: Topology,
+                                       pointCount ptCount: Int,
+                                       smooth: [SIMD3<Float>],
+                                       faceNormals: [SIMD3<Float>],
+                                       faceValid: [Bool]) -> [Bool]
     {
       let faceStart = topology.vertexFaceStart
       let vertexFaces = topology.vertexFaces
       var vertexIsSmooth = [Bool](repeating: true, count: ptCount)
 
-      // a point is still smooth when every face is within half the crease of its normal
+      // A point is still smooth when every face is within half the crease angle of its normal.
       let halfCreaseCos: Float = 0.9659258 // cos of 15 degrees
 
       for v in 0 ..< ptCount
@@ -394,7 +432,8 @@ public extension Akari
         {
           vertexIsSmooth[v] = faces.allSatisfy
           { a in
-            !faceValid[Int(vertexFaces[a])] || dot(faceNormals[Int(vertexFaces[a])], smooth[v]) > halfCreaseCos
+            !faceValid[Int(vertexFaces[a])]
+              || Akari.Math.dot(faceNormals[Int(vertexFaces[a])], smooth[v]) > halfCreaseCos
           }
 
           continue
@@ -404,7 +443,7 @@ public extension Akari
         {
           for b in (a + 1) ..< faces.upperBound where faceValid[Int(vertexFaces[b])]
           {
-            if dot(faceNormals[Int(vertexFaces[a])], faceNormals[Int(vertexFaces[b])]) <= creaseCos
+            if Akari.Math.dot(faceNormals[Int(vertexFaces[a])], faceNormals[Int(vertexFaces[b])]) <= creaseCos
             {
               vertexIsSmooth[v] = false
               break outer
@@ -416,20 +455,22 @@ public extension Akari
       return vertexIsSmooth
     }
 
-    /// flips triangles so each connected piece of the mesh winds the same way
-    private static func repairWinding(_ indices: inout [Int32], _ uvs: inout [Float]) -> [Bool]
+    /// Flips triangles so that each connected piece of the mesh winds the same way.
+    private static func repairWinding(_ indices: inout [Int32],
+                                      _ uvs: inout [Float]) -> [Bool]
     {
       let triCount = indices.count / 3
       guard triCount > 1, triCount <= 2_000_000 else { return [] }
 
-      func edgeKey(_ a: Int32, _ b: Int32) -> UInt64
+      func edgeKey(_ a: Int32,
+                   _ b: Int32) -> UInt64
       {
         let ua = UInt64(bitPattern: Int64(a))
         let ub = UInt64(bitPattern: Int64(b))
         return ua < ub ? (ua << 32) | ub : (ub << 32) | ua
       }
 
-      // flat linked lists over the triangles
+      // These are flat linked lists over the triangles.
       var adjacencyHead = [Int32](repeating: -1, count: triCount)
       var adjacencyTri: [Int32] = []
       var adjacencyNext: [Int32] = []
@@ -438,7 +479,9 @@ public extension Akari
       adjacencyNext.reserveCapacity(triCount * 2)
       adjacencySame.reserveCapacity(triCount * 2)
 
-      func connect(_ from: Int, _ to: Int, sameDirection: Bool)
+      func connect(_ from: Int,
+                   _ to: Int,
+                   sameDirection: Bool)
       {
         adjacencyNext.append(adjacencyHead[from])
         adjacencyTri.append(Int32(to))
@@ -446,11 +489,14 @@ public extension Akari
         adjacencyHead[from] = Int32(adjacencyTri.count - 1)
       }
 
-      // packs the owner triangle and its edge direction in one int so the table stays small for millions of triangles
+      // Packs the owner triangle and its edge direction into one int, so the table stays small for millions of
+      // triangles.
       var edgeFirstOwner: [UInt64: Int64] = [:]
       edgeFirstOwner.reserveCapacity(triCount * 3)
 
-      func processEdge(_ a: Int32, _ b: Int32, _ t: Int)
+      func processEdge(_ a: Int32,
+                       _ b: Int32,
+                       _ t: Int)
       {
         let key = edgeKey(a, b)
         let forward = a < b
@@ -489,6 +535,8 @@ public extension Akari
         visited[seed] = true
         var component = [seed]
         var queue = [seed]
+        var pairs = 0
+        var mismatched = 0
 
         while let t = queue.popLast()
         {
@@ -497,6 +545,8 @@ public extension Akari
           {
             let next = Int(adjacencyNext[Int(edge)])
             let nbr = Int(adjacencyTri[Int(edge)])
+            pairs += 1
+            if adjacencySame[Int(edge)] { mismatched += 1 }
             if !visited[nbr]
             {
               visited[nbr] = true
@@ -507,6 +557,28 @@ public extension Akari
 
             edge = Int32(next)
           }
+        }
+
+        // A piece that already winds the same way almost everywhere only flips the triangles that its neighbors
+        // outvote. A flood from one seed would carry each bad or non manifold edge across everything past it.
+        if mismatched * 10 < pairs
+        {
+          for t in component
+          {
+            var sides = 0
+            var against = 0
+            var edge = adjacencyHead[t]
+            while edge >= 0
+            {
+              sides += 1
+              if adjacencySame[Int(edge)] { against += 1 }
+              edge = adjacencyNext[Int(edge)]
+            }
+
+            flip[t] = against * 2 > sides
+          }
+
+          continue
         }
 
         let flippedCount = component.count { flip[$0] }
@@ -557,7 +629,7 @@ public extension Akari
 
 public extension Swift.Array where Element == Float
 {
-  /// a packed column major matrix as a `GfMatrix4d`, for the transforms in labgl's immediate mode capture
+  /// A packed column major matrix as a `GfMatrix4d`, for the transforms in LabGL's immediate mode capture.
   var toMatrix4d: Pixar.GfMatrix4d
   {
     precondition(count == 16, "expected a packed 4x4 matrix (16 floats)")

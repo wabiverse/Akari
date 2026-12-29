@@ -44,11 +44,10 @@ import HdAkari
 import HydraKit
 import LabFX
 import LabGL
-import simd
 
 extension Akari.LabFXEngine
 {
-  /// changes whenever the item moves or deforms, for the shadows' moved caster test.
+  /// This changes whenever the item moves or deforms, for the shadows' moved caster test.
   static func casterKey(_ item: Akari.Geom.Recorder.Item) -> UInt64
   {
     var key = (14_695_981_039_346_656_037 ^ item.dataRevision) &* 1_099_511_628_211
@@ -57,7 +56,7 @@ extension Akari.LabFXEngine
       key = (key ^ UInt64(value.bitPattern)) &* 1_099_511_628_211
     }
 
-    // which instances a set keeps is in each instance cell's key instead.
+    // Which instances a set keeps is stored in each instance cell's key instead.
     for draw in item.instanceDraws
     {
       key = (key ^ draw.key) &* 1_099_511_628_211
@@ -66,7 +65,7 @@ extension Akari.LabFXEngine
     return key
   }
 
-  /// hash of what a mesh looks like in the world, changes whenever it animates.
+  /// A hash of what a mesh looks like in the world, which changes whenever it animates.
   static func changeKey(_ mesh: Akari.Geom.Recorder.RawMesh) -> UInt64
   {
     var key: UInt64 = 14_695_981_039_346_656_037
@@ -86,17 +85,21 @@ extension Akari.LabFXEngine
     return key
   }
 
-  /// merges instanced prototypes with the same geometry, material and transform into one prototype drawn once per instance set
-  static func binInstances(_ meshes: [Akari.Geom.Recorder.RawMesh], budget: Int,
-                                   camera: RecordCamera?)
+  /// Merges instanced prototypes with the same geometry, material and transform into one prototype that is drawn once
+  /// per instance set.
+  static func binInstances(_ meshes: [Akari.Geom.Recorder.RawMesh],
+                           budget: Int,
+                           camera: RecordCamera?)
     -> (meshes: [(mesh: Akari.Geom.Recorder.RawMesh, triangles: Int)], detail: Float)
   {
     var slots: [UInt64: Int] = [:]
     var binned: [Akari.Geom.Recorder.RawMesh] = []
     for mesh in meshes.sorted(by: { $0.key < $1.key })
     {
-      let draw = Akari.Geom.Recorder.InstanceDraw(key: mesh.instancesKey, transforms: mesh.instances,
-                                                  count: mesh.instances.count / 16, livePrototype: mesh.livePrototype)
+      let draw = Akari.Geom.Recorder.InstanceDraw(key: mesh.instancesKey,
+                                                  transforms: mesh.instances,
+                                                  count: mesh.instances.count / 16,
+                                                  livePrototype: mesh.livePrototype)
       let key = mesh.contentKey == 0 ? mesh.key : geometryKey(mesh)
       if let slot = slots[key]
       {
@@ -107,7 +110,7 @@ extension Akari.LabFXEngine
       var prototype = mesh
       if mesh.contentKey != 0
       {
-        // named by its content, so its cached build survives whichever mesh represents it.
+        // It is named by its content, so its cached build survives whichever mesh represents it.
         prototype.id = "content:\(key)"
         prototype.dataRevision = key
         prototype.topologyRevision = key
@@ -121,14 +124,18 @@ extension Akari.LabFXEngine
     guard let camera
     else
     {
-      return (instanceLevels(budgetGeometry(binned, budget: budget, area: binned.map { screenPixels($0, camera: nil) })).meshes, 1)
+      return (instanceLevels(budgetGeometry(binned,
+                                            budget: budget,
+                                            area: binned.map { screenPixels($0, camera: nil) })).meshes, 1)
     }
 
     let (visible, area) = cullInstances(binned, camera: camera)
-    return instanceLevels(budgetGeometry(visible, budget: budget, area: area), camera: camera)
+    return instanceLevels(budgetGeometry(visible,
+                                         budget: budget,
+                                         area: area), camera: camera)
   }
 
-  /// a meshes bounding sphere, under its own transform.
+  /// A mesh's bounding sphere, under its own transform.
   static func boundingSphere(_ mesh: Akari.Geom.Recorder.RawMesh) -> (center: SIMD3<Float>, radius: Float)
   {
     var b = [Float](repeating: 0, count: 6)
@@ -138,18 +145,21 @@ extension Akari.LabFXEngine
     let center = SIMD3(m[0] * local.x + m[4] * local.y + m[8] * local.z + m[12],
                        m[1] * local.x + m[5] * local.y + m[9] * local.z + m[13],
                        m[2] * local.x + m[6] * local.y + m[10] * local.z + m[14])
-    return (center, simd_length(SIMD3(b[3] - b[0], b[4] - b[1], b[5] - b[2])) * 0.5 * maxScale(m, 0))
+    return (center, Akari.Math.length(SIMD3(b[3] - b[0], b[4] - b[1], b[5] - b[2])) * 0.5 * maxScale(m, 0))
   }
 
-  static func maxScale<M: RandomAccessCollection>(_ m: M, _ o: Int) -> Float where M.Element == Float, M.Index == Int
+  static func maxScale<M: RandomAccessCollection>(_ m: M,
+                                                  _ o: Int) -> Float where M.Element == Float, M.Index == Int
   {
     max((m[o] * m[o] + m[o + 1] * m[o + 1] + m[o + 2] * m[o + 2]).squareRoot(),
         (m[o + 4] * m[o + 4] + m[o + 5] * m[o + 5] + m[o + 6] * m[o + 6]).squareRoot(),
         (m[o + 8] * m[o + 8] + m[o + 9] * m[o + 9] + m[o + 10] * m[o + 10]).squareRoot())
   }
 
-  /// the pixels a mesh drawn once covers and the most any one instance covers, its plain size without a camera
-  static func screenPixels(_ mesh: Akari.Geom.Recorder.RawMesh, camera: RecordCamera?)
+  /// The pixels a mesh covers when drawn once, and the most any one instance covers, at its plain size without a
+  /// camera.
+  static func screenPixels(_ mesh: Akari.Geom.Recorder.RawMesh,
+                           camera: RecordCamera?)
     -> (total: Double, largest: Double?)
   {
     let sphere = boundingSphere(mesh)
@@ -158,8 +168,10 @@ extension Akari.LabFXEngine
     return (Double.pi * px * px, Double.pi * px * px)
   }
 
-  /// keeps each set's instances the camera sees, largest on screen first, so a draw taking part of a set keeps what matters most
-  private static func cullInstances(_ meshes: [Akari.Geom.Recorder.RawMesh], camera: RecordCamera)
+  /// Keeps the instances of each set that the camera sees, largest on screen first, so a draw that takes part of a set
+  /// keeps what matters most.
+  private static func cullInstances(_ meshes: [Akari.Geom.Recorder.RawMesh],
+                                    camera: RecordCamera)
     -> (meshes: [Akari.Geom.Recorder.RawMesh], area: [(total: Double, largest: Double?)])
   {
     let spheres = meshes.map(boundingSphere)
@@ -169,9 +181,10 @@ extension Akari.LabFXEngine
     {
       for draw in mesh.instanceDraws where draw.livePrototype == nil
       {
-        let lo = sphere.center - sphere.radius, hi = sphere.center + sphere.radius
+        let lo = sphere.center - sphere.radius
+        let hi = sphere.center + sphere.radius
         let entry = bounds[draw.key] ?? (lo, hi)
-        bounds[draw.key] = (simd_min(entry.lo, lo), simd_max(entry.hi, hi))
+        bounds[draw.key] = (Akari.Math.min(entry.lo, lo), Akari.Math.max(entry.hi, hi))
         transforms[draw.key] = draw.transforms
       }
     }
@@ -181,7 +194,8 @@ extension Akari.LabFXEngine
     for (key, box) in bounds
     {
       guard let xf = transforms[key] else { continue }
-      let center = (box.lo + box.hi) * 0.5, radius = simd_length(box.hi - box.lo) * 0.5
+      let center = (box.lo + box.hi) * 0.5
+      let radius = Akari.Math.length(box.hi - box.lo) * 0.5
       var seen: [(index: Int, pixels: Float)] = []
       for i in 0 ..< xf.count / 16
       {
@@ -205,7 +219,8 @@ extension Akari.LabFXEngine
       }
 
       culled[key] = Akari.Geom.Recorder.InstanceDraw(key: (key ^ 0x9E37_79B9_7F4A_7C15) &* 1_099_511_628_211,
-                                                     transforms: Akari.Geom.Matrices(kept), count: seen.count)
+                                                     transforms: Akari.Geom.Matrices(kept),
+                                                     count: seen.count)
       area[key] = (seen.reduce(0) { $0 + Double.pi * Double($1.pixels * $1.pixels) },
                    Double.pi * Double(seen[0].pixels * seen[0].pixels), radius)
     }
@@ -215,7 +230,8 @@ extension Akari.LabFXEngine
     for (mesh, sphere) in zip(meshes, spheres)
     {
       var mesh = mesh
-      var total = 0.0, largest = 0.0
+      var total = 0.0
+      var largest = 0.0
       mesh.instanceDraws = mesh.instanceDraws.compactMap
       { draw in
         if draw.livePrototype != nil
@@ -239,12 +255,15 @@ extension Akari.LabFXEngine
           return kept
         }
 
-        // a mesh small against its set's bounds covers what its own sphere does through each instance, not a share of the set
-        let xf = kept.transforms, counted = min(kept.count, maxMeasuredInstances)
+        // A mesh that is small against its set's bounds covers what its own sphere covers through each instance, not a
+        // share of the set.
+        let xf = kept.transforms
+        let counted = min(kept.count, maxMeasuredInstances)
         var own = 0.0
         for i in 0 ..< counted
         {
-          let o = i * 16, l = sphere.center
+          let o = i * 16
+          let l = sphere.center
           let c = SIMD3(xf[o] * l.x + xf[o + 4] * l.y + xf[o + 8] * l.z + xf[o + 12],
                         xf[o + 1] * l.x + xf[o + 5] * l.y + xf[o + 9] * l.z + xf[o + 13],
                         xf[o + 2] * l.x + xf[o + 6] * l.y + xf[o + 10] * l.z + xf[o + 14])
@@ -265,7 +284,7 @@ extension Akari.LabFXEngine
     return (visible, screen)
   }
 
-  /// a prototype's content and the transform its vertices are recorded under.
+  /// A prototype's content and the transform its vertices are recorded under.
   private static func geometryKey(_ mesh: Akari.Geom.Recorder.RawMesh) -> UInt64
   {
     var key = mesh.contentKey
@@ -288,7 +307,8 @@ extension Akari.LabFXEngine
     return key
   }
 
-  static func environmentBudget(_ name: String, _ fallback: Int) -> Int
+  static func environmentBudget(_ name: String,
+                                _ fallback: Int) -> Int
   {
     if let value = ProcessInfo.processInfo.environment[name], let budget = Int(value), budget > 0
     {

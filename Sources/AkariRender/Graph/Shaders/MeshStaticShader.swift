@@ -42,7 +42,7 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// drawn by the `geometry` and `geometry instanced` passes, and by their back layer counterparts
+  /// The shader drawn by the `geometry` and `geometry instanced` passes, and by their back layer counterparts.
   struct MeshStaticShader: ShaderProgram
   {
     var layer: MeshLayer = .front
@@ -121,7 +121,8 @@ extension Akari.RenderGraph
     let vertexMSL = #"""
       //@main
       {
-        // static and instanced geometry is never assembled or styled, so what the fragment can rebuild from the eye position stays off the outputs
+        // Static and instanced geometry is never assembled or styled, so whatever the fragment can rebuild from the eye
+        // position stays off the outputs.
         float4 objPos = float4(a_position.xyz, 1.0);
         var.posEye = (u_modelview * objPos).xyz;
         var.normalEye = normalize(u_normalMatrix * a_normal);
@@ -151,7 +152,7 @@ extension Akari.RenderGraph
         vec2 duv1 = dFdx(var.uv);
         vec2 duv2 = dFdy(var.uv);
 
-        // samples the atlas with the packed uv derivatives so mip levels stay smooth across texture seams
+        // Sample the atlas with the packed UV derivatives, so mip levels stay smooth across texture seams.
         vec2 atlasScale;
         vec2 auv = atlasPlace(var.uv, atlasScale);
         vec2 adx = duv1 * atlasScale;
@@ -159,24 +160,25 @@ extension Akari.RenderGraph
 
         vec4 mat = textureGrad(u_material_atlas, auv, adx, ady);
 
-        // an untextured material keeps its constants row in the uv and reads that instead of the atlas
+        // An untextured material keeps its constants row in the UV and reads that instead of the atlas.
         int row = int(-var.uv.x + 0.5) - 1;
 
-        // a textured material keeps its facing reflectance in the normal map's alpha, a constant one in its row
+        // A textured material keeps its facing reflectance in the normal map's alpha, and a constant material keeps it
+        // in its row.
         vec4 normalTexel = textureGrad(u_normal_atlas, auv, adx, ady);
         vec3 specular = vec3(normalTexel.a);
 
-        // the color map alpha holds the coat code
+        // The color map's alpha holds the coat code.
         vec4 colorTexel = textureGrad(u_color_atlas, auv, adx, ady);
         float coat = colorTexel.a;
 
-        // the normal map blue holds the film code in steps of eight
+        // The normal map's blue channel holds the film code in steps of eight.
         vec3 tc = normalTexel.rgb;
         float filmCode = tc.z * 255.0;
         vec4 c0 = vec4(0.0), c2 = vec4(0.0);
         if (row >= 0)
         {
-          // 128 material rows share a scanline, see `MaterialAtlas.constantsRowsPerLine`
+          // 128 material rows share a scanline. See `MaterialAtlas.constantsRowsPerLine`.
           int line = row >> 7;
           int base = (row & 127) * 4;
           c0 = texelFetch(u_materialConstants, ivec2(base, line), 0);
@@ -188,24 +190,24 @@ extension Akari.RenderGraph
           specular = c3.rgb;
           filmCode = c3.a;
         }
-        float film = min(floor(filmCode / 8.0 + 0.4), 31.0);
+        float film = min(floor(filmCode / 8.0 + 0.4), 254.0);
 
-        // a threshold cuts out, without one opacity dithers and the temporal resolve blends it
+        // A threshold cuts out. Without one, opacity dithers and the temporal resolve blends it.
         float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * float(frameIndex % 64)
                                                     + var.primId * vec2(17.31, 11.87), vec2(0.06711056, 0.00583715))));
-        if (mat.a > 0.0 ? mat.b < mat.a : mat.b < 0.98 && mat.b <= dither) discard;
+        if (mat.a > 0.01 ? mat.b < mat.a : mat.b < 0.98 && mat.b <= dither) discard;
 
         vec3 albedo = colorTexel.rgb;
         if (row >= 0) albedo = c0.rgb;
 
         vec3 N = normalize(var.normalEye);
 
-        // both sides render and a back face shades with its normal turned toward the eye
+        // Both sides render, and a back face shades with its normal turned toward the eye.
         vec3 Ng = cross(dp1, dp2);
         if (dot(Ng, var.posEye) > 0.0) Ng = -Ng;
         if (dot(N, Ng) < 0.0) N = -N;
 
-        // rebuilds the normal from its red and green tilt since blue holds the film code
+        // Rebuild the normal from its red and green tilt, since blue holds the film code.
         vec2 tilt = clamp((tc.xy * 255.0 - 128.0) / 127.0, -1.0, 1.0);
         vec3 tn = vec3(tilt, sqrt(max(1.0 - dot(tilt, tilt), 1e-6)));
         if (row >= 0) tn = vec3(0.0, 0.0, 1.0);
@@ -214,7 +216,7 @@ extension Akari.RenderGraph
         vec3 B = (dp2 * duv1.x - dp1 * duv2.x) * handedness;
         T -= N * dot(N, T);
         B -= N * dot(N, B);
-        // normalizes each axis separately because the atlas can stretch u and v by different amounts
+        // Normalize each axis separately, because the atlas can stretch u and v by different amounts.
         float tt = dot(T, T), bb = dot(B, B);
         vec3 normalEye = min(tt, bb) > 1e-30 ? normalize(T * (tn.x * inversesqrt(tt)) + B * (tn.y * inversesqrt(bb)) + N * tn.z) : N;
 
@@ -223,7 +225,9 @@ extension Akari.RenderGraph
 
         o_diffuse_texture = vec4(albedo, emission.b);
         o_position_texture = vec4(var.posEye, var.primId);
-        o_normal_texture = vec4(normalEye, 1.0 + film);
+        // The alpha counts the film code from one, a cutout a quarter below it and a partly present surface a little less
+        // again, so passes can tell thin strands and dithered pixels apart.
+        o_normal_texture = vec4(normalEye, (mat.a > 0.01 ? 0.75 : mat.b < 0.98 ? 0.625 : 1.0) + film);
         o_material_texture = vec4(mat.r, mat.g, emission.r, emission.g);
         o_specular_texture = vec4(specular, coat);
 
@@ -238,8 +242,10 @@ extension Akari.RenderGraph
       \#(ShaderLibrary.cameraMSL)
       \#(ShaderLibrary.styleMSL)
       \#(ShaderLibrary.atlasPlaceMSL)
+      \#(ShaderLibrary.grainMSL)
+      \#(ShaderLibrary.wireframeMSL)
 
-      /// atlas slot of the streamed tile keyed by a and b, all ones when it is not resident
+      /// Returns the atlas slot of the streamed tile keyed by a and b, or all ones when it is not resident.
       inline uint ptexSlot(texture2d_array<uint> hash, uint a, uint b, int4 params)
       {
         uint h = a * 0x9E3779B1u ^ (b + 0x7F4A7C15u) * 0x85EBCA77u;
@@ -264,7 +270,7 @@ extension Akari.RenderGraph
         return select(pow((c + 0.055) / 1.055, 2.4), c / 12.92, c <= 0.04045);
       }
 
-      /// the corners of a ptex quad in order around the unit square
+      /// Returns the corners of a Ptex quad in order around the unit square.
       inline float2 ptexCorner(uint k)
       {
         return float2(k == 1u || k == 2u ? 1.0 : 0.0, k >= 2u ? 1.0 : 0.0);
@@ -280,43 +286,52 @@ extension Akari.RenderGraph
         float2 duv1 = dfdx(var.uv);
         float2 duv2 = dfdy(var.uv);
 
-        // each triangle's ptex face, its place on that face, and the derivatives used to pick a level
+        // Find each triangle's Ptex face, its place on that face, and the derivatives used to pick a level.
         uint ptexIndex = uint(var.ptexBase) + gl_PrimitiveID;
         uint ptexEntry = var.ptexBase != 0 && u_ptexParams.w != 0
           ? u_ptexTable.read(uint2(ptexIndex & 8191u, (ptexIndex >> 13) & 8191u), ptexIndex >> 26).x : 0xFFFFFFFFu;
+
+        // A wireframe draws only the mesh's own edges, and its lines take no color from Ptex.
+        if (u_ptexParams.w == 2)
+        {
+          if (isInnerEdge(gl_BaryCoord, innerEdges(ptexEntry))) discard_fragment();
+          ptexEntry = 0xFFFFFFFFu;
+        }
+
         uint ptexCode = (ptexEntry >> 18) & 63u;
         float2 ptexUv = saturate(gl_BaryCoord.x * ptexCorner(ptexCode & 3u) + gl_BaryCoord.y * ptexCorner((ptexCode >> 2) & 3u)
                                  + gl_BaryCoord.z * ptexCorner((ptexCode >> 4) & 3u));
         float2 ptexDx = dfdx(ptexUv);
         float2 ptexDy = dfdy(ptexUv);
 
-        \#(layer.keeps("o_ptexA_texture = int4(0);\n        o_ptexB_texture = int4(0);"))
+        \#(layer.noPtexMSL)
 
-        // samples the atlas with the packed uv derivatives so mip levels stay smooth across texture seams
+        // Sample the atlas with the packed UV derivatives, so mip levels stay smooth across texture seams.
         float2 atlasScale;
         float2 auv = atlasPlace(var.uv, u_materialConstants, atlasScale);
         gradient2d atlasGrad = gradient2d(duv1 * atlasScale, duv2 * atlasScale);
 
         float4 mat = u_material_atlas.sample(u_material_atlas_smp, auv, atlasGrad);
 
-        // an untextured material keeps its constants row in the uv and reads that instead of the atlas
+        // An untextured material keeps its constants row in the UV and reads that instead of the atlas.
         int row = int(-var.uv.x + 0.5) - 1;
 
-        // a textured material keeps its facing reflectance in the normal map's alpha, a constant one in its row
+        // A textured material keeps its facing reflectance in the normal map's alpha, and a constant material keeps it
+        // in its row.
         float4 normalTexel = u_normal_atlas.sample(u_normal_atlas_smp, auv, atlasGrad);
         float3 specular = float3(normalTexel.a);
 
-        // the color map alpha holds the coat code
+        // The color map's alpha holds the coat code.
         float4 colorTexel = u_color_atlas.sample(u_color_atlas_smp, auv, atlasGrad);
         float coat = colorTexel.a;
 
-        // the normal map blue holds the film code in steps of eight
+        // The normal map's blue channel holds the film code in steps of eight.
         float3 tc = normalTexel.rgb;
         float filmCode = tc.z * 255.0;
         float4 c0 = float4(0.0), c2 = float4(0.0);
         if (row >= 0)
         {
-          // 128 material rows share a scanline, see `MaterialAtlas.constantsRowsPerLine`
+          // 128 material rows share a scanline. See `MaterialAtlas.constantsRowsPerLine`.
           uint line = uint(row) >> 7u;
           uint base = uint(row & 127) * 4u;
           c0 = u_materialConstants.read(uint2(base, line));
@@ -328,13 +343,13 @@ extension Akari.RenderGraph
           specular = c3.rgb;
           filmCode = c3.a;
         }
-        float film = min(floor(filmCode / 8.0 + 0.4), 31.0);
+        float film = min(floor(filmCode / 8.0 + 0.4), 254.0);
 
-        // a threshold cuts out, without one opacity dithers and the temporal resolve blends it
+        // A threshold cuts out. Without one, opacity dithers and the temporal resolve blends it.
         float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * float(frameIndex % 64)
                                                     + var.primId * float2(17.31, 11.87), float2(0.06711056, 0.00583715))));
         float see = styleTexel(u_primStyle, var.primId, 4).y;
-        if (mat.a > 0.0 ? mat.b < mat.a : mat.b < 0.98 && (see > 0.5 || mat.b <= dither)) discard_fragment();
+        if (mat.a > 0.01 ? mat.b < mat.a : mat.b < 0.98 && (see > 0.5 || mat.b <= dither)) discard_fragment();
 
         float3 albedo = colorTexel.rgb;
         if (row >= 0) albedo = c0.rgb;
@@ -342,7 +357,7 @@ extension Akari.RenderGraph
         float3 N = normalize(var.normalEye);
         \#(layer.facingMSL)
 
-        // rebuilds the normal from its red and green tilt since blue holds the film code
+        // Rebuild the normal from its red and green tilt, since blue holds the film code.
         float2 tilt = clamp((tc.xy * 255.0 - 128.0) / 127.0, -1.0, 1.0);
         float3 tn = float3(tilt, sqrt(max(1.0 - dot(tilt, tilt), 1e-6)));
         if (row >= 0) tn = float3(0.0, 0.0, 1.0);
@@ -351,7 +366,7 @@ extension Akari.RenderGraph
         float3 B = (dp2 * duv1.x - dp1 * duv2.x) * handedness;
         T -= N * dot(N, T);
         B -= N * dot(N, B);
-        // normalizes each axis separately because the atlas can stretch u and v by different amounts
+        // Normalize each axis separately, because the atlas can stretch u and v by different amounts.
         float tt = dot(T, T), bb = dot(B, B);
         float3 normalEye = min(tt, bb) > 1e-30 ? normalize(T * (tn.x * rsqrt(tt)) + B * (tn.y * rsqrt(bb)) + N * tn.z) : N;
 
@@ -363,19 +378,19 @@ extension Akari.RenderGraph
         float shadingModel = styleShadingModel(style0, style1, posWorld);
 
         int map = row >= 0 ? int(c2.w + 0.5) : 0;
-        if (ptexEntry != 0xFFFFFFFFu && map > 0) {
+        if ((ptexEntry >> 24) != 255u && map > 0) {
           int ulog = int((ptexEntry >> 24) & 15u), vlog = int(ptexEntry >> 28);
           int coarsest = max(ulog, vlog);
           float2 full = float2(float(1 << ulog), float(1 << vlog));
           float lod = 0.5 * log2(max(max(length_squared(ptexDx * full), length_squared(ptexDy * full)), 1e-12));
 
-          // dither between the levels either side of the footprint and let the temporal resolve blend them
+          // Dither between the levels on either side of the footprint, and let the temporal resolve blend them.
           int level = min(max(int(floor(lod + dither)), 0), coarsest);
 
           uint keyA = uint(map) << 18 | (ptexEntry & 0x3FFFFu);
           uint wanted = 0u, used = 0u, single = 0u;
 
-          // try the levels around the wanted one, then the face's single texel
+          // Try the levels around the wanted one, then the face's single texel.
           for (int step = 0; step < 5; ++step) {
             int l = step < 4 ? level + step : coarsest;
             if (l > coarsest || (step == 4 && level + 3 >= coarsest)) break;
@@ -390,7 +405,7 @@ extension Akari.RenderGraph
             uint slot = ptexSlot(u_ptexHash, keyA, keyB, u_ptexParams);
             if (slot == 0xFFFFFFFFu) continue;
 
-            // bilinear filter across the tile's one texel border, which holds its neighbors' texels
+            // Bilinear filter across the tile's one texel border, which holds its neighbors' texels.
             float2 local = p - float2(float(tx * tw), float(ty * th)) - 0.5;
             float2 i0 = floor(local), f = local - i0;
             uint layer = slot >> 28;
@@ -402,9 +417,10 @@ extension Akari.RenderGraph
             break;
           }
 
-          // half the pixels request the level they want and half keep the cached one, the single texel when nothing is resident
+          // Half the pixels request the level they want and half keep the cached one, falling back to the single texel
+          // when nothing is resident.
           bool other = ((int(gl_FragCoord.x) + int(gl_FragCoord.y) + frameIndex) & 1) != 0;
-          \#(layer.keeps("o_ptexA_texture = int4(int(keyA));\n          o_ptexB_texture = int4(as_type<int>(!other ? wanted : used != 0u ? used : single));"))
+          \#(layer.ptexMSL)
         }
 
         if (var.vcolor.x >= 0.0) {
@@ -445,47 +461,66 @@ extension Akari.RenderGraph
     }
   }
 
-  /// which surfaces a mesh pass keeps, the nearest of either side for the gbuffer or only back faces for the reflection back layer
+  /// Which surfaces a mesh pass keeps: the nearest of either side for the gbuffer, or only back faces for the
+  /// reflection back layer.
   enum MeshLayer
   {
     case front
     case back
 
-    /// a line the gbuffer writes and the back layer leaves out
-    func keeps(_ line: String) -> String
+    /// Clears the ptex keys, which only the gbuffer writes.
+    var noPtexMSL: String
     {
-      self == .front ? line : ""
+      guard self == .front else { return "" }
+
+      return """
+        o_ptexA_texture = int4(0);
+        o_ptexB_texture = int4(0);
+        """
     }
 
-    /// how the shading normal is oriented, and for the back layer which faces are dropped
+    /// Writes the ptex tile that a pixel wants or uses, which only the gbuffer does.
+    var ptexMSL: String
+    {
+      guard self == .front else { return "" }
+
+      return """
+        o_ptexA_texture = int4(int(keyA));
+        o_ptexB_texture = int4(as_type<int>(!other ? wanted : used != 0u ? used : single));
+        """
+    }
+
+    /// How the shading normal is oriented, and, for the back layer, which faces are dropped.
     var facingMSL: String
     {
       switch self
       {
         case .front:
           """
-          // a mesh authored single sided shows only its front, both sides of the rest render
-                  if (!gl_FrontFacing && styleTexel(u_primStyle, var.primId, 5).x > 0.5) discard_fragment();
+          // A mesh authored single sided shows only its front, while both sides of the rest render. A wireframe has no
+          // surface to hide its far side, so every edge shows.
+          if (u_ptexParams.w != 2 && !gl_FrontFacing && styleTexel(u_primStyle, var.primId, 5).x > 0.5) discard_fragment();
 
-                  // a back face shades with its normal turned toward the eye
-                  float3 Ng = cross(dp1, dp2);
-                  if (dot(Ng, var.posEye) > 0.0) Ng = -Ng;
-                  if (dot(N, Ng) < 0.0) N = -N;
+          // A back face shades with its normal turned toward the eye.
+          float3 Ng = cross(dp1, dp2);
+          if (dot(Ng, var.posEye) > 0.0) Ng = -Ng;
+          if (dot(N, Ng) < 0.0) N = -N;
           """
         case .back:
           """
-          // only faces the rasterizer sees from behind stay, the vertex normals cannot tell since they are turned toward the eye
-                  if (gl_FrontFacing) discard_fragment();
+          // Only faces that the rasterizer sees from behind stay. The vertex normals cannot tell, since they are turned
+          // toward the eye.
+          if (gl_FrontFacing) discard_fragment();
 
-                  // facing out of their object, away from the eye, so they can be lit as its hidden side
-                  float3 Ng = cross(dp1, dp2);
-                  if (dot(Ng, var.posEye) < 0.0) Ng = -Ng;
-                  if (dot(N, Ng) < 0.0) N = -N;
+          // The faces point out of their object, away from the eye, so they can be lit as its hidden side.
+          float3 Ng = cross(dp1, dp2);
+          if (dot(Ng, var.posEye) < 0.0) Ng = -Ng;
+          if (dot(N, Ng) < 0.0) N = -N;
           """
       }
     }
 
-    /// the surface written out, with motion for the gbuffer only
+    /// The surface that is written out, with motion for the gbuffer only.
     func outputsMSL(currentClip clip: String) -> String
     {
       switch self
@@ -493,23 +528,31 @@ extension Akari.RenderGraph
         case .front:
           """
           o_diffuse_texture = float4(albedo, emission.b);
-                  o_position_texture = float4(var.posEye, var.primId);
-                  o_normal_texture = float4(normalEye, 1.0 + film);
-                  o_material_texture = float4(mat.r, mat.g, emission.r, emission.g);
-                  o_specular_texture = float4(specular, coat);
+          o_position_texture = float4(var.posEye, var.primId + (film > 0.0 ? grainCode(normalEye, T) : 0.0));
 
-                  float2 motion = (var.prevClip.xy / var.prevClip.w - \(clip).xy / \(clip).w) * 0.5;
+          // The alpha counts the film code from one, a cutout a quarter below it and a partly present surface a little
+          // less again, so passes can tell thin strands and dithered pixels apart.
+          o_normal_texture = float4(normalEye, (mat.a > 0.01 ? 0.75 : mat.b < 0.98 ? 0.625 : 1.0) + film);
+          o_material_texture = float4(mat.r, mat.g, emission.r, emission.g);
+          o_specular_texture = float4(specular, coat);
 
-                  // a vertex that was behind the eye or unset last frame gives no motion, and motion stops at one screen
-                  bool usable = var.prevClip.w > 1e-6 && all(isfinite(motion));
-                  o_velocity_texture = float4(usable ? clamp(motion, float2(-1.0), float2(1.0)) : float2(0.0), 0.0, 0.0);
+          float2 motion = (var.prevClip.xy / var.prevClip.w - \(clip).xy / \(clip).w) * 0.5;
+
+          // A vertex that was behind the eye or unset last frame gives no motion, and motion stops at one screen.
+          bool usable = var.prevClip.w > 1e-6 && all(isfinite(motion));
+          o_velocity_texture = float4(usable ? clamp(motion, float2(-1.0), float2(1.0)) : float2(0.0), 0.0, 0.0);
           """
         case .back:
           """
           o_backDiffuse_texture = float4(albedo, emission.b);
-                  o_backPosition_texture = float4(var.posEye, var.primId);
-                  o_backNormal_texture = float4(normalEye, 1.0);
-                  o_backMaterial_texture = float4(mat.r, mat.g, emission.r, emission.g);
+          o_backPosition_texture = float4(var.posEye, var.primId);
+
+          // An open sheet, drawn from both sides, has no inside, so its far face is marked apart from a solid's. A
+          // closed surface is a solid even when it was authored double sided.
+          float2 sided = styleTexel(u_primStyle, var.primId, 5).xy;
+          float sheet = sided.x > 0.5 || sided.y > 0.5 ? 1.0 : 2.0;
+          o_backNormal_texture = float4(normalEye, sheet);
+          o_backMaterial_texture = float4(mat.r, mat.g, emission.r, emission.g);
           """
       }
     }

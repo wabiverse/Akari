@@ -42,7 +42,8 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// drawn by the hiz pass, every level in one go, each texel the closest depth under it for the reflection trace
+  /// The shader drawn by the HiZ pass. It builds every level in one go, and each texel holds the closest depth under it
+  /// for the reflection trace.
   struct HizShader: FullscreenShader
   {
     let name = "hiz"
@@ -76,7 +77,7 @@ extension Akari.RenderGraph
           }
         }
 
-        // a cell the atlas has no level for holds nothing, which the trace reads as empty
+        // A cell that the atlas has no level for holds nothing, which the trace reads as empty.
         float closest = 1e30;
         int span = level == 0 ? 0 : 1 << level;
         ivec2 base = p * span;
@@ -116,7 +117,7 @@ extension Akari.RenderGraph
           }
         }
 
-        // a cell the atlas has no level for holds nothing, which the trace reads as empty
+        // A cell that the atlas has no level for holds nothing, which the trace reads as empty.
         float closest = 1e30;
         int span = level == 0 ? 0 : 1 << level;
         int2 base = p * span;

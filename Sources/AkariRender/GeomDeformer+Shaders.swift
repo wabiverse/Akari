@@ -46,7 +46,7 @@ import LabGL
 
 extension Akari.Geom.Deformer
 {
-  /// each point of a gpu skinned mesh blended by its joints' matrices into the points the deform reads
+  /// Blends each point of a GPU skinned mesh by its joints' matrices into the points that the deform reads.
   static let skinBody = """
       if (int(gid) >= PARAMS.x) return;
       INT2 r = skin_ranges[gid];
@@ -73,7 +73,7 @@ extension Akari.Geom.Deformer
     layout(std430, binding = 4) buffer Points { float points[]; };
     void main()
     {
-      uint gid = gl_GlobalInvocationID.x;
+      uint gid = gl_GlobalInvocationID.x + uint(PARAMS.z);
       \(skinBody)
     }
     """
@@ -85,13 +85,14 @@ extension Akari.Geom.Deformer
                              device const float4* palette [[buffer(3)]],
                              device const float* rest [[buffer(4)]],
                              device float* points [[buffer(5)]],
-                             uint gid [[thread_position_in_grid]])
+                             uint index [[thread_position_in_grid]])
     {
+      uint gid = index + uint(PARAMS.z);
       \(skinBody)
     }
     """
 
-  /// per refined point of a subdivision surface, its stencil's weighted sum of this frame's cage points.
+  /// For each refined point of a subdivision surface, computes its stencil's weighted sum of this frame's cage points.
   static let subdivideBody = """
       if (int(gid) >= PARAMS.x) return;
       int s = stencil_starts[gid], e = stencil_starts[gid + 1];
@@ -116,7 +117,7 @@ extension Akari.Geom.Deformer
     layout(std430, binding = 5) buffer Points { float points[]; };
     void main()
     {
-      uint gid = gl_GlobalInvocationID.x;
+      uint gid = gl_GlobalInvocationID.x + uint(PARAMS.z);
       \(subdivideBody)
     }
     """
@@ -129,13 +130,14 @@ extension Akari.Geom.Deformer
                              device const float* stencil_weights [[buffer(4)]],
                              device const float* cage [[buffer(5)]],
                              device float* points [[buffer(6)]],
-                             uint gid [[thread_position_in_grid]])
+                             uint index [[thread_position_in_grid]])
     {
+      uint gid = index + uint(PARAMS.z);
       \(subdivideBody)
     }
     """
 
-  /// per triangle: its unit normal, and its doubled area for the smooth weighting.
+  /// For each triangle, computes its unit normal and its doubled area for the smooth weighting.
   static let faceBody = """
       if (int(gid) >= PARAMS.x) return;
       INT4 f = faces[gid];
@@ -148,7 +150,7 @@ extension Akari.Geom.Deformer
       face_normals[gid] = l > 1e-8 ? VEC4(n / l, l) : VEC4(0.0);
     """
 
-  /// per point: the area weighted smooth normal, and whether its faces meet within 30°.
+  /// For each point, computes the area weighted smooth normal and whether its faces meet within 30°.
   static let pointBody = """
       if (int(gid) >= PARAMS.x) return;
       int s = face_start[gid], e = face_start[gid + 1];
@@ -156,8 +158,11 @@ extension Akari.Geom.Deformer
       for (int i = s; i < e; ++i) { VEC4 fn = face_normals[face_list[i]]; sum += fn.xyz * fn.w; }
       float sl = length(sum);
       VEC3 smooth_n = sl > 1e-8 ? sum / sl : VEC3(0.0, 1.0, 0.0);
+
+      // Only a mesh that shades smooth up to 30 degrees reads the crease flag, so the others skip the face pairs.
       bool is_smooth = true;
-      for (int a = s; a < e && is_smooth; ++a)
+      bool creases = xf[point_mesh[gid] * 40 + 38] < 0.5;
+      for (int a = s; a < e && is_smooth && creases; ++a)
       {
         VEC4 na = face_normals[face_list[a]];
         if (na.w <= 0.0) continue;
@@ -171,7 +176,7 @@ extension Akari.Geom.Deformer
       point_normals[gid] = VEC4(smooth_n, is_smooth ? 1.0 : 0.0);
     """
 
-  /// per triangle corner: the world space vertex `Batch` lays out.
+  /// For each vertex, writes the world space vertex that `Batch` lays out.
   static let emitBody = """
       if (int(gid) >= PARAMS.x) return;
       INT2 c = corners[gid];
@@ -182,12 +187,40 @@ extension Akari.Geom.Deformer
       VEC4 pn = point_normals[p];
       VEC4 fn = face_normals[face];
 
-      // slot 38 is how the mesh shades: 1 smooth, 2 flat per face, 3 its own normals, 0 smooth up to 30 degrees
+      // Slot 38 is how the mesh shades: 1 is smooth, 2 is flat per face, 3 uses its own normals, 4 is creased where its
+      // rest pose is, and 0 is smooth up to 30 degrees.
       float shading = xf[base + 38];
+      int o = int(gid) * 18;
+      VEC3 wp = VEC3(xf[base + 0] * lp.x + xf[base + 4] * lp.y + xf[base + 8] * lp.z + xf[base + 12],
+                     xf[base + 1] * lp.x + xf[base + 5] * lp.y + xf[base + 9] * lp.z + xf[base + 13],
+                     xf[base + 2] * lp.x + xf[base + 6] * lp.y + xf[base + 10] * lp.z + xf[base + 14]);
+
       VEC3 n = (pn.w > 0.5 || fn.w <= 0.0) ? pn.xyz : fn.xyz;
-      if (shading > 2.5)
+      if (shading > 3.5)
       {
-        // an authored normal turns the way the surface around its point turned since it was laid out
+        // The layout picked the faces that this vertex averages. A value of -1 means all of them, and -2 means the
+        // layout left a crowded point to compare them here.
+        VEC4 picks = corner_normals[gid];
+        n = pn.xyz;
+        if (picks.x > -0.5 || (picks.x < -1.5 && fn.w > 0.0))
+        {
+          int fs = face_start[p], fe = face_start[p + 1];
+          VEC3 sum = VEC3(0.0);
+          for (int i = fs; i < fe; ++i)
+          {
+            int at = i - fs;
+            VEC4 f = face_normals[face_list[i]];
+            bool picked = picks.x < -0.5 ? dot(f.xyz, fn.xyz) > 0.8660254
+                                         : ((int(picks[at / 24]) >> (at % 24)) & 1) != 0;
+            if (picked) sum += f.xyz * f.w;
+          }
+          float sl = length(sum);
+          n = sl > 1e-8 ? sum / sl : pn.xyz;
+        }
+      }
+      else if (shading > 2.5)
+      {
+        // An authored normal turns the way the surface around its point has turned since it was laid out.
         VEC3 given = corner_normals[gid].xyz;
         VEC3 was = rest_normals[p].xyz;
         VEC3 axis = cross(was, pn.xyz);
@@ -206,7 +239,7 @@ extension Akari.Geom.Deformer
       }
       else if (pn.w <= 0.5 && fn.w > 0.0)
       {
-        // a corner at a creased point averages the faces around it within 30 degrees of its own
+        // A corner at a creased point averages the faces around it that are within 30 degrees of its own face.
         int fs = face_start[p], fe = face_start[p + 1];
         VEC3 sum = VEC3(0.0);
         for (int i = fs; i < fe; ++i)
@@ -217,14 +250,13 @@ extension Akari.Geom.Deformer
         float sl = length(sum);
         n = sl > 1e-8 ? sum / sl : fn.xyz;
       }
-      int o = int(gid) * 18;
-      VEC3 wp = VEC3(xf[base + 0] * lp.x + xf[base + 4] * lp.y + xf[base + 8] * lp.z + xf[base + 12],
-                     xf[base + 1] * lp.x + xf[base + 5] * lp.y + xf[base + 9] * lp.z + xf[base + 13],
-                     xf[base + 2] * lp.x + xf[base + 6] * lp.y + xf[base + 10] * lp.z + xf[base + 14]);
+
       VEC3 nw = VEC3(xf[base + 16] * n.x + xf[base + 17] * n.y + xf[base + 18] * n.z,
                      xf[base + 19] * n.x + xf[base + 20] * n.y + xf[base + 21] * n.z,
                      xf[base + 22] * n.x + xf[base + 23] * n.y + xf[base + 24] * n.z);
-      int k = int(gid) % 3;
+
+      // A styled mesh keeps a vertex per corner, so its vertices count off each triangle's corners.
+      int k = (int(gid) - int(xf[base + 39])) % 3;
       float s = 1.0;
       if (xf[base + 26] < 0.9999)
       {
@@ -238,16 +270,15 @@ extension Akari.Geom.Deformer
         VEC3 lift = cross(fwd, side);
         float angle = 1.5707963 + float(k) * 2.0943951;
         VEC3 target = center + (side * cos(angle) + lift * sin(angle)) * size;
-        float hash = fract(sin(float(int(gid) / 3) * 12.9898) * 43758.5453);
+        float hash = fract(sin(float(face) * 12.9898) * 43758.5453);
 
-        // ensures that a dense mesh isn't drawn a few hundred thousand times over the same pixels.
-        int local = int(gid) / 3 - int(xf[base + 35]);
-        bool spare = local != 0;
+        // This ensures that a dense mesh isn't drawn a few hundred thousand times over the same pixels.
+        bool spare = face != int(xf[base + 35]);
         VEC3 slot = center;
         if (spare)
         {
-          float a = fract(sin(float(int(gid) / 3) * 78.233) * 24634.6345);
-          float b = fract(sin(float(int(gid) / 3) * 39.3468) * 11789.5523);
+          float a = fract(sin(float(face) * 78.233) * 24634.6345);
+          float b = fract(sin(float(face) * 39.3468) * 11789.5523);
           if (a + b > 1.0) { a = 1.0 - a; b = 1.0 - b; }
           VEC3 c0 = center + (side * cos(1.5707963) + lift * sin(1.5707963)) * size;
           VEC3 c1 = center + (side * cos(3.6651914) + lift * sin(3.6651914)) * size;
@@ -260,12 +291,12 @@ extension Akari.Geom.Deformer
         s = t * t * (3.0 - 2.0 * t);
         wp = mix(target, wp, s) + fwd * (sin(3.14159265 * s) * size * 0.5);
 
-        // still in its slot, under the collapsed triangle: nothing to draw.
+        // A spare face still in its slot sits under the collapsed triangle, so there is nothing to draw.
         if (spare && s < 0.02) wp = slot;
         nw = mix(fwd, nw, s);
       }
 
-      // hidden meshes points are never written, it collapses to the origin.
+      // The points of hidden meshes are never written, so the mesh collapses to the origin.
       if (xf[base + 37] > 0.5) { wp = VEC3(0.0); nw = VEC3(0.0, 0.0, 1.0); }
       VEC3 prev = PARAMS.y != 0 && xf[base + 37] < 0.5 ? VEC3(out_verts[o + 0], out_verts[o + 1], out_verts[o + 2]) : wp;
       out_verts[o + 0] = wp.x;
@@ -282,13 +313,13 @@ extension Akari.Geom.Deformer
       out_verts[o + 11] = nw.y;
       out_verts[o + 12] = nw.z;
       out_verts[o + 13] = 0.0;
-      out_verts[o + 14] = float(int(gid) / 3);
+      out_verts[o + 14] = float(face);
       out_verts[o + 15] = 0.0;
       out_verts[o + 16] = 0.0;
       out_verts[o + 17] = 0.0;
     """
 
-  /// per point, its world position once, for the shadows indexed draws.
+  /// For each point, writes its world position once for the shadows' indexed draws.
   static let shadowBody = """
       if (int(gid) >= PARAMS.x) return;
       int p = int(gid);
@@ -312,7 +343,7 @@ extension Akari.Geom.Deformer
     layout(std430, binding = 3) buffer OutVerts { float out_verts[]; };
     void main()
     {
-      uint gid = gl_GlobalInvocationID.x;
+      uint gid = gl_GlobalInvocationID.x + uint(PARAMS.z);
       \(shadowBody)
     }
     """
@@ -323,8 +354,9 @@ extension Akari.Geom.Deformer
                              device const int* point_mesh [[buffer(2)]],
                              device const float* xf [[buffer(3)]],
                              device float* out_verts [[buffer(4)]],
-                             uint gid [[thread_position_in_grid]])
+                             uint index [[thread_position_in_grid]])
     {
+      uint gid = index + uint(PARAMS.z);
       \(shadowBody)
     }
     """
@@ -361,7 +393,7 @@ extension Akari.Geom.Deformer
     layout(std430, binding = 2) buffer FaceNormals { vec4 face_normals[]; };
     void main()
     {
-      uint gid = gl_GlobalInvocationID.x;
+      uint gid = gl_GlobalInvocationID.x + uint(PARAMS.z);
       \(faceBody)
     }
     """
@@ -371,8 +403,9 @@ extension Akari.Geom.Deformer
                              device const int4* faces [[buffer(1)]],
                              device const float* points [[buffer(2)]],
                              device float4* face_normals [[buffer(3)]],
-                             uint gid [[thread_position_in_grid]])
+                             uint index [[thread_position_in_grid]])
     {
+      uint gid = index + uint(PARAMS.z);
       \(faceBody)
     }
     """
@@ -382,9 +415,11 @@ extension Akari.Geom.Deformer
     layout(std430, binding = 1) buffer FaceList { int face_list[]; };
     layout(std430, binding = 2) buffer FaceNormals { vec4 face_normals[]; };
     layout(std430, binding = 3) buffer PointNormals { vec4 point_normals[]; };
+    layout(std430, binding = 4) buffer PointMesh { int point_mesh[]; };
+    layout(std430, binding = 5) buffer Xf { float xf[]; };
     void main()
     {
-      uint gid = gl_GlobalInvocationID.x;
+      uint gid = gl_GlobalInvocationID.x + uint(PARAMS.z);
       \(pointBody)
     }
     """
@@ -395,8 +430,11 @@ extension Akari.Geom.Deformer
                              device const int* face_list [[buffer(2)]],
                              device const float4* face_normals [[buffer(3)]],
                              device float4* point_normals [[buffer(4)]],
-                             uint gid [[thread_position_in_grid]])
+                             device const int* point_mesh [[buffer(5)]],
+                             device const float* xf [[buffer(6)]],
+                             uint index [[thread_position_in_grid]])
     {
+      uint gid = index + uint(PARAMS.z);
       \(pointBody)
     }
     """
@@ -416,7 +454,7 @@ extension Akari.Geom.Deformer
     layout(std430, binding = 11) buffer FaceList { int face_list[]; };
     void main()
     {
-      uint gid = gl_GlobalInvocationID.x;
+      uint gid = gl_GlobalInvocationID.x + uint(PARAMS.z);
       \(emitBody)
     }
     """
@@ -433,7 +471,7 @@ extension Akari.Geom.Deformer
     layout(std430, binding = 0) buffer OutVerts { float out_verts[]; };
     void main()
     {
-      uint gid = gl_GlobalInvocationID.x;
+      uint gid = gl_GlobalInvocationID.x + uint(PARAMS.z);
       \(settleBody)
     }
     """
@@ -441,8 +479,9 @@ extension Akari.Geom.Deformer
   static let settleMSL = mslPrelude + """
     kernel void compute_main(constant U& u [[buffer(0)]],
                              device float* out_verts [[buffer(1)]],
-                             uint gid [[thread_position_in_grid]])
+                             uint index [[thread_position_in_grid]])
     {
+      uint gid = index + uint(PARAMS.z);
       \(settleBody)
     }
     """
@@ -461,8 +500,9 @@ extension Akari.Geom.Deformer
                              device const float4* rest_normals [[buffer(10)]],
                              device const int* face_start [[buffer(11)]],
                              device const int* face_list [[buffer(12)]],
-                             uint gid [[thread_position_in_grid]])
+                             uint index [[thread_position_in_grid]])
     {
+      uint gid = index + uint(PARAMS.z);
       \(emitBody)
     }
     """
