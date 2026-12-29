@@ -91,10 +91,15 @@ struct MaterialSyncTests
   /// Where the preview is, which sits on top of the panel.
   private func preview(_ app: KrakenApp) throws -> CGRect
   {
-    let places = try app.places()
-    guard let frame = places.frame(places.all["preview"]) else { throw Failure("the material panel has no preview") }
+    // the panel opens a moment before its preview is there
+    let found = try app.wait(10)
+    { () -> CGRect? in
+      let places = try app.places()
+      return places.frame(places.all["preview"])
+    }
+    guard let found else { throw app.missing("material preview") }
 
-    return frame
+    return found
   }
 
   private func isResting(_ app: KrakenApp) throws -> Bool

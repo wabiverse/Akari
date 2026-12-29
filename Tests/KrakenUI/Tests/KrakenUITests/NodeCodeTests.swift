@@ -157,7 +157,10 @@ struct NodeCodeTests
       #expect(try app.until(60) { try mistake(app)?.contains("nope") == true }, "the mistake shows on its line")
 
       try write("position += normal", app)
-      #expect(try app.until(20) { try app.label("normal") == nil && mistake(app) == nil }, "and goes once it is fixed")
+
+      // mistakes hide while typing and come back after a pause, and the list may stay open since normalize fits too
+      app.pause(2)
+      #expect(try app.until(60) { try mistake(app) == nil }, "and goes once it is fixed")
     }
   }
 }

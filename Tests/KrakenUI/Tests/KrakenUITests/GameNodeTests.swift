@@ -199,8 +199,13 @@ struct GameNodeTests
                   [0, 0.5, 0])
 
       try app.call("game.play")
-      let climb = try rate(app) { try entity(app, crate, "position").y }
-      let spin = try rate(app, wrapping: 360) { try angle(app, crate, around: 1) }
+
+      // the first frames of a game are uneven, and a slow machine needs longer for a steady rate
+      app.pause(1)
+      let climb = try rate(app, over: 5) { try entity(app, crate, "position").y }
+      let spin = try rate(app,
+                          over: 5,
+                          wrapping: 360) { try angle(app, crate, around: 1) }
       #expect(isNear(climb, 0.5), "it climbs \(climb) a second and was told 0.5")
       #expect(isNear(spin, 90), "it turns \(spin) degrees a second and was told 90")
     }

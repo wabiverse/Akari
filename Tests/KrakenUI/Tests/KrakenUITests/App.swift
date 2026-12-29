@@ -536,7 +536,7 @@ final class KrakenApp
 
   /// Says what isn't showing and how large the window is, since a small screen cuts panels off, and keeps a picture of
   /// the window in the folder that KRAKEN_PICTURES names.
-  private func missing(_ what: String) -> Failure
+  func missing(_ what: String) -> Failure
   {
     let frame = (try? places())?.all["window"] as? [Double] ?? []
     let size = frame.count >= 4 ? "\(Int(frame[2])) by \(Int(frame[3]))" : "unknown size"

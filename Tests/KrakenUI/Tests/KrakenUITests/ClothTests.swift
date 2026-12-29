@@ -84,6 +84,20 @@ struct ClothTests
     }
   }
 
+  /// Where the button is that takes a name off its list.
+  private func minus(_ app: KrakenApp,
+                     beside name: String) throws -> CGRect?
+  {
+    let places = try app.places()
+    let labels = places.all["labels"] as? [[String: Any]] ?? []
+    let rows = labels.filter { $0["text"] as? String == name }.compactMap { places.frame($0["frame"]) }
+
+    let tips = places.all["tips"] as? [[String: Any]] ?? []
+    return tips.filter { $0["name"] as? String == "Remove" }
+      .compactMap { places.frame($0["frame"]) }
+      .first { button in rows.contains { abs($0.midY - button.midY) < 12 } }
+  }
+
   /// Cuts a sheet over the ball from the panel, by hand.
   private func drapeSheet(_ app: KrakenApp) throws
   {
@@ -178,12 +192,13 @@ struct ClothTests
         ]
       }, "the clicked mesh is a collider")
 
-      // the minus beside the ball takes it off the list
-      _ = try? app.call("ui.reveal", ["label": "Ball"])
-      let row = try #require(try app.label("Ball"))
-      let removes = try (app.places().all["tips"] as? [[String: Any]] ?? []).filter { $0["name"] as? String == "Remove" }
-      let places = try app.places()
-      let button = try #require(removes.compactMap { places.frame($0["frame"]) }.first { abs($0.midY - row.midY) < 12 })
+      // the list is just above this button, and the outliner names the ball too
+      _ = try? app.call("ui.reveal", ["label": "Pick Collider"])
+      guard let button = try app.wait(for: {
+        try minus(app,
+                  beside: "Ball")
+      }) else { throw app.missing("minus beside the ball") }
+
       try app.click(CGPoint(x: button.midX, y: button.midY))
       #expect(try app.until { try (cloth(app)["colliders"] as? [String]) == ["/World/Block"] }, "it comes off the list")
 
