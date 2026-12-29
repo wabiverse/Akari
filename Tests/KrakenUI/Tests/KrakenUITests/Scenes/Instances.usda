@@ -1,0 +1,94 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1
+)
+
+def Xform "World"
+{
+    def Xform "Left" (
+        instanceable = true
+        prepend references = </Statue>
+    )
+    {
+        double3 xformOp:translate = (-4, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Xform "Middle" (
+        instanceable = true
+        prepend references = </Statue>
+    )
+    {
+        double3 xformOp:translate = (0, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Xform "Right" (
+        instanceable = true
+        prepend references = </Statue>
+    )
+    {
+        double3 xformOp:translate = (4, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Xform "HiddenOne" (
+        instanceable = true
+        prepend references = </Ghost>
+    )
+    {
+        token visibility = "invisible"
+    }
+
+    def Xform "HiddenTwo" (
+        instanceable = true
+        prepend references = </Ghost>
+    )
+    {
+        token visibility = "invisible"
+    }
+
+    def Cube "Box"
+    {
+        double size = 1
+        double3 xformOp:translate = (0, 3.5, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def DomeLight "Sky"
+    {
+        float inputs:intensity = 0.8
+    }
+
+    def Camera "Camera"
+    {
+        float2 clippingRange = (0.05, 200)
+        float focalLength = 24
+        double3 xformOp:translate = (0, 1, 14)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+}
+
+class Xform "Statue"
+{
+    def Mesh "Body"
+    {
+        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+        int[] faceVertexIndices = [0, 1, 3, 2, 2, 3, 5, 4, 4, 5, 7, 6, 6, 7, 1, 0, 1, 7, 5, 3, 6, 0, 2, 4]
+        point3f[] points = [(-1, -1, 1), (1, -1, 1), (-1, 1, 1), (1, 1, 1), (-1, 1, -1), (1, 1, -1), (-1, -1, -1), (1, -1, -1)]
+        uniform token subdivisionScheme = "none"
+    }
+}
+
+class Xform "Ghost"
+{
+    def Mesh "Shroud"
+    {
+        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+        int[] faceVertexIndices = [0, 1, 3, 2, 2, 3, 5, 4, 4, 5, 7, 6, 6, 7, 1, 0, 1, 7, 5, 3, 6, 0, 2, 4]
+        point3f[] points = [(-1, -1, 1), (1, -1, 1), (-1, 2, 1), (1, 2, 1), (-1, 2, -1), (1, 2, -1), (-1, -1, -1), (1, -1, -1)]
+        uniform token subdivisionScheme = "none"
+    }
+}

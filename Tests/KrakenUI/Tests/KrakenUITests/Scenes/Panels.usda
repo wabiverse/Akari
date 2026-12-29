@@ -1,0 +1,51 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "World"
+{
+    def Mesh "Facing"
+    {
+        uniform bool doubleSided = 1
+        color3f[] primvars:displayColor = [(1, 1, 1)]
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-0.5, -0.5, 0), (0.5, -0.5, 0), (0.5, 0.5, 0), (-0.5, 0.5, 0)]
+        double3 xformOp:translate = (-1, 2, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    # it is wound the other way around, so it turns its back to the view
+    def Mesh "Away"
+    {
+        uniform bool doubleSided = 1
+        color3f[] primvars:displayColor = [(1, 1, 1)]
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 3, 2, 1]
+        point3f[] points = [(-0.5, -0.5, 0), (0.5, -0.5, 0), (0.5, 0.5, 0), (-0.5, 0.5, 0)]
+        double3 xformOp:translate = (1, 2, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Cube "Floor"
+    {
+        double size = 1
+        double3 xformOp:translate = (0, -0.1, 0)
+        double3 xformOp:scale = (12, 0.2, 12)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    # the shadows it casts are drawn just before the panels are
+    def SphereLight "Lamp"
+    {
+        float inputs:radius = 0.1
+        float inputs:intensity = 1500
+        double3 xformOp:translate = (0, 4, 3)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+}

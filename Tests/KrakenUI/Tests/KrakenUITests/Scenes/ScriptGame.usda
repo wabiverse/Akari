@@ -1,0 +1,114 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "World"
+{
+    def Cube "Slider"
+    {
+        custom token akari:game:behavior = "Slide"
+        double size = 1
+        float3[] extent = [(-0.5, -0.5, -0.5), (0.5, 0.5, 0.5)]
+        color3f[] primvars:displayColor = [(0.8, 0.3, 0.1)]
+        double3 xformOp:translate = (-6, 2, -3)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Cube "Solid" (
+        prepend apiSchemas = ["PhysicsCollisionAPI"]
+    )
+    {
+        custom token akari:game:behavior = "Slide"
+        double size = 1
+        float3[] extent = [(-0.5, -0.5, -0.5), (0.5, 0.5, 0.5)]
+        color3f[] primvars:displayColor = [(0.2, 0.4, 0.8)]
+        double3 xformOp:translate = (-6, 4, -3)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Cube "Wheel"
+    {
+        custom token akari:game:behavior = "Spin"
+        double size = 1
+        float3[] extent = [(-0.5, -0.5, -0.5), (0.5, 0.5, 0.5)]
+        double3 xformOp:translate = (4, 3, -3)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Xform "Plain"
+    {
+        custom token akari:game:behavior = "AkariPlayer"
+        custom double akari:game:keyed = 0
+        double3 xformOp:translate = (-2, 1, 12)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Capsule "Body" (
+            prepend apiSchemas = ["PhysicsCollisionAPI"]
+        )
+        {
+            uniform token axis = "Y"
+            double height = 1
+            double radius = 0.4
+        }
+    }
+
+    def Xform "Turned"
+    {
+        custom token akari:game:behavior = "AkariPlayer"
+        custom double akari:game:keyed = 0
+        double3 xformOp:translate = (2, 1, 12)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Capsule "Body" (
+            prepend apiSchemas = ["PhysicsCollisionAPI"]
+        )
+        {
+            uniform token axis = "Y"
+            double height = 1
+            double radius = 0.4
+        }
+    }
+
+    def Xform "Away"
+    {
+        custom token akari:game:behavior = "AkariPlayer"
+        custom double akari:game:keyed = 0
+        double3 xformOp:translate = (6, 1, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Capsule "Body" (
+            prepend apiSchemas = ["PhysicsCollisionAPI"]
+        )
+        {
+            uniform token axis = "Y"
+            double height = 1
+            double radius = 0.4
+        }
+    }
+
+    def Cube "Ground" (
+        prepend apiSchemas = ["PhysicsCollisionAPI"]
+    )
+    {
+        double size = 1
+        double3 xformOp:translate = (0, -0.5, 0)
+        double3 xformOp:scale = (80, 1, 80)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def DomeLight "Sky"
+    {
+        float inputs:intensity = 0.8
+    }
+
+    def Camera "Camera"
+    {
+        float2 clippingRange = (0.05, 200)
+        float focalLength = 24
+        double3 xformOp:translate = (0, 4, 18)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+}
