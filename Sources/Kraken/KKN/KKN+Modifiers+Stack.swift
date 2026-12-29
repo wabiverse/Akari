@@ -42,20 +42,21 @@ import CxxStdlib
 import Foundation
 import HdAkari
 import HydraKit
-import simd
 
 extension Kraken.Modifiers
 {
-  /// the stack the mesh at path carries, bottom to top, empty when it carries none
+  /// Returns the stack the mesh at `path` carries, from bottom to top, or empty when it carries none.
   nonisolated static func read(_ stage: UsdStage,
-                               _ path: String) -> [Entry]
+                               _ path: String,
+                               at frame: Double? = nil) -> [Entry]
   {
     guard let prim = Kraken.SceneEdit.prim(stage, path), prim.isA(.mesh) else { return [] }
 
-    return names(prim).compactMap { entry(prim, $0) }
+    let time = frame.map { Pixar.UsdTimeCode($0) } ?? Pixar.UsdTimeCode.Default()
+    return names(prim).compactMap { entry(prim, $0, time) }
   }
 
-  /// the names in the prims stack attribute, in order
+  /// Returns the names in the prim's stack attribute, in order.
   nonisolated static func names(_ prim: UsdPrim) -> [String]
   {
     var tokens = Pixar.VtTokenArray()
@@ -74,9 +75,10 @@ extension Kraken.Modifiers
     return out
   }
 
-  /// reads one modifier off the prim, nil when its type attribute names none akari knows
+  /// Reads one modifier off the prim, or returns nil when its type attribute names none that Akari knows.
   private nonisolated static func entry(_ prim: UsdPrim,
-                                        _ name: String) -> Entry?
+                                        _ name: String,
+                                        _ time: Pixar.UsdTimeCode) -> Entry?
   {
     var type = Tf.Token()
     guard let kindAttribute = prim.attribute(named: attribute(name, "type")),
@@ -84,22 +86,36 @@ extension Kraken.Modifiers
           let kind = Kind(rawValue: type.string) else { return nil }
 
     var out = Entry(name: name, kind: kind)
-    out.viewport = boolean(prim, attribute(name, "viewport")) ?? true
-    out.render = boolean(prim, attribute(name, "render")) ?? true
+    out.viewport = boolean(prim, attribute(name, "viewport"), time) ?? true
+    out.render = boolean(prim, attribute(name, "render"), time) ?? true
 
     for parameter in kind.parameters
     {
-      out.values[parameter.key] = numbers(prim, attribute(name, parameter), parameter)
+      out.values[parameter.key] = numbers(prim,
+                                          attribute(name, parameter),
+                                          parameter,
+                                          at: time)
+    }
+
+    let everything = [
+      attribute(name, "viewport"),
+      attribute(name, "render"),
+    ]
+      + kind.parameters.map { attribute(name, $0) }
+    out.isKeyed = everything.contains
+    { name in
+      prim.attribute(named: name).map { Kraken.Nodes.keyState($0) != .none } ?? false
     }
 
     return out
   }
 
   private nonisolated static func boolean(_ prim: UsdPrim,
-                                          _ name: Tf.Token) -> Bool?
+                                          _ name: Tf.Token,
+                                          _ time: Pixar.UsdTimeCode) -> Bool?
   {
     var value = false
-    guard let attribute = prim.attribute(named: name), attribute.Get(&value, Pixar.UsdTimeCode.Default())
+    guard let attribute = prim.attribute(named: name), attribute.Get(&value, time)
     else
     {
       return nil
@@ -108,14 +124,14 @@ extension Kraken.Modifiers
     return value
   }
 
-  /// one parameters numbers, falling back to its defaults where the prim authors nothing
+  /// Returns one parameter's numbers, falling back to its defaults where the prim authors nothing.
   nonisolated static func numbers(_ prim: UsdPrim,
                                   _ name: Tf.Token,
-                                  _ parameter: Parameter) -> [Double]
+                                  _ parameter: Parameter,
+                                  at time: Pixar.UsdTimeCode = .Default()) -> [Double]
   {
     guard let attribute = prim.attribute(named: name) else { return parameter.defaults }
 
-    let time = Pixar.UsdTimeCode.Default()
     switch parameter.type
     {
       case .bool:
@@ -146,7 +162,7 @@ extension Kraken.Modifiers
 
   // MARK: writing
 
-  /// writes the stacks order to the prim, leaving the modifiers own attributes alone
+  /// Writes the stack's order to the prim, leaving the modifiers' own attributes alone.
   @discardableResult
   nonisolated static func setOrder(_ stage: UsdStage,
                                    _ path: String,
@@ -170,7 +186,7 @@ extension Kraken.Modifiers
     }
   }
 
-  /// adds a modifier of kind on top of the prims stack and returns the name it took
+  /// Adds a modifier of `kind` on top of the prim's stack and returns the name it took.
   @discardableResult
   nonisolated static func add(_ stage: UsdStage,
                               _ path: String,
@@ -196,12 +212,11 @@ extension Kraken.Modifiers
       {
         guard let flag = prim.createAttribute(name: attribute(name, key),
                                               typeName: Sdf.getValueType(for: .bool),
-                                              custom: true,
-                                              variability: .uniform) else { continue }
+                                              custom: true) else { continue }
         _ = flag.set(true)
       }
 
-      // the parameters are written out so the stack reads the same in a text layer as it does here
+      // The parameters are written out so that the stack reads the same in a text layer as it does here.
       for parameter in kind.parameters where !parameter.absolute
       {
         write(prim,
@@ -215,7 +230,7 @@ extension Kraken.Modifiers
 
     guard wrote else { return nil }
 
-    // subdivision is the meshs own scheme and levels, so adding one authors those instead of a namespace
+    // Subdivision is the mesh's own scheme and levels, so adding one authors those instead of a namespace.
     if kind.isRefinement
     {
       Kraken.Authoring.edit(stage, path)
@@ -232,11 +247,19 @@ extension Kraken.Modifiers
       }
     }
 
+    if kind == .nodes
+    {
+      setGraph(stage,
+               path,
+               name,
+               nil)
+    }
+
     setOrder(stage, path, taken + [name])
     return name
   }
 
-  /// takes a modifier off the stack along with everything it authored
+  /// Takes a modifier off the stack, along with everything it authored.
   nonisolated static func remove(_ stage: UsdStage,
                                  _ path: String,
                                  _ name: String)
@@ -245,6 +268,7 @@ extension Kraken.Modifiers
 
     let kept = names(prim).filter { $0 != name }
     let kind = read(stage, path).first { $0.name == name }?.kind
+    let graph = kind == .nodes ? graph(stage, path, name) : nil
 
     Kraken.Authoring.edit(stage, path)
     { prim, _ in
@@ -257,8 +281,10 @@ extension Kraken.Modifiers
       {
         _ = owner.RemoveProperty(attribute(name, key))
       }
+      if kind == .nodes { _ = owner.RemoveProperty(attribute(name, nodesRelationship)) }
 
-      // a mesh with no scheme of its own resolves to catmull clark, so dropping subdivision says plainly it is a polygon mesh again
+      // A mesh with no scheme of its own resolves to Catmull-Clark, so dropping subdivision states plainly that it is a
+      // polygon mesh again.
       if kind?.isRefinement == true
       {
         for level in [
@@ -276,10 +302,15 @@ extension Kraken.Modifiers
       return true
     }
 
+    // a graph that lives on the mesh goes with the modifier, and one from elsewhere stays
+    if let graph, graph.hasPrefix(path + "/"), !kept.contains(where: { Self.graph(stage, path, $0) == graph })
+    {
+      Kraken.SceneEdit.remove(stage, graph)
+    }
     setOrder(stage, path, kept)
   }
 
-  /// moves a modifier one place up or down the stack
+  /// Moves a modifier one place up or down the stack.
   nonisolated static func move(_ stage: UsdStage,
                                _ path: String,
                                _ name: String,
@@ -297,7 +328,7 @@ extension Kraken.Modifiers
     setOrder(stage, path, list)
   }
 
-  /// writes one of a modifiers parameters
+  /// Writes one of a modifier's parameters.
   nonisolated static func set(_ stage: UsdStage,
                               _ path: String,
                               _ name: String,
@@ -310,11 +341,10 @@ extension Kraken.Modifiers
             attribute(name, parameter),
             parameter,
             values)
-      return true
     }
   }
 
-  /// sets a subdivision modifiers levels, leaving out the one that is nil
+  /// Sets a subdivision modifier's levels, leaving out the one that is nil.
   nonisolated static func setLevels(_ stage: UsdStage,
                                     _ path: String,
                                     _ name: String,
@@ -343,7 +373,7 @@ extension Kraken.Modifiers
     }
   }
 
-  /// turns a modifier on or off for the viewport or for a final render
+  /// Turns a modifier on or off for the viewport or for a final render.
   nonisolated static func show(_ stage: UsdStage,
                                _ path: String,
                                _ name: String,
@@ -356,14 +386,27 @@ extension Kraken.Modifiers
       guard let attribute = prim.attribute(named: attribute(name, key))
         ?? prim.createAttribute(name: attribute(name, key),
                                 typeName: Sdf.getValueType(for: .bool),
-                                custom: true,
-                                variability: .uniform) else { return false }
+                                custom: true) else { return false }
 
       return attribute.set(on)
     }
   }
 
-  /// loop for a mesh of only triangles and catmull clark for everything else
+  /// Writes a parameter in whichever layer is being edited.
+  nonisolated static func assign(_ stage: UsdStage,
+                                 _ target: Kraken.KeyTarget,
+                                 _ parameter: Parameter,
+                                 _ values: [Double]) -> Bool
+  {
+    guard let prim = Kraken.SceneEdit.prim(stage, target.path) else { return false }
+
+    return write(prim,
+                 Tf.Token(target.name),
+                 parameter,
+                 values)
+  }
+
+  /// Returns the index of Loop for a mesh of only triangles, and of Catmull-Clark for everything else.
   nonisolated static func schemeIndex(_ prim: UsdPrim) -> Double
   {
     let counts = Kraken.SceneEdit.ints(Pixar.UsdGeomMesh(prim).GetFaceVertexCountsAttr(), Pixar.UsdTimeCode.Default())
@@ -372,7 +415,7 @@ extension Kraken.Modifiers
     return Double(schemes.firstIndex { $0.token == wanted } ?? 0)
   }
 
-  /// writes values into the attribute named name on prim, creating it in the current edit target
+  /// Writes values into the attribute named `name` on `prim`, creating it in the current edit target.
   @discardableResult
   nonisolated static func write(_ prim: UsdPrim,
                                 _ name: Tf.Token,
@@ -383,7 +426,7 @@ extension Kraken.Modifiers
       ?? prim.createAttribute(name: name,
                               typeName: Sdf.getValueType(for: parameter.type),
                               custom: !parameter.absolute,
-                              variability: .uniform) else { return false }
+                              variability: parameter.absolute ? .uniform : .varying) else { return false }
 
     let x = values.first ?? parameter.fallback
     switch parameter.type

@@ -38,18 +38,21 @@
  *  . x x x . o o o . x x x . : : : .    o  x  o    . : : : .
  * ----------------------------------------------------------------- */
 
+import AkariCore
 import CxxStdlib
 import Foundation
 import HdAkari
 import HydraKit
-import simd
 
 extension Kraken.SceneEdit
 {
-  /// how a primvar's values spread over a mesh, coarsest first
+  /// How a primvar's values spread over a mesh, coarsest first.
   enum JoinSpread: Int, Comparable, Hashable
   {
-    case constant, uniform, vertex, faceVarying
+    case constant
+    case uniform
+    case vertex
+    case faceVarying
 
     init?(_ token: Tf.Token)
     {
@@ -57,7 +60,8 @@ extension Kraken.SceneEdit
       {
         case "constant": self = .constant
         case "uniform": self = .uniform
-        case "vertex", "varying": self = .vertex
+        case "vertex",
+             "varying": self = .vertex
         case "faceVarying": self = .faceVarying
         default: return nil
       }
@@ -74,13 +78,14 @@ extension Kraken.SceneEdit
       }
     }
 
-    static func < (a: JoinSpread, b: JoinSpread) -> Bool
+    static func < (a: JoinSpread,
+                   b: JoinSpread) -> Bool
     {
       a.rawValue < b.rawValue
     }
   }
 
-  /// a primvar's flattened values, `width` floats for each element
+  /// A primvar's flattened values, with `width` floats for each element.
   struct JoinPrimvar
   {
     var values: [Float]
@@ -88,13 +93,13 @@ extension Kraken.SceneEdit
     var spread: JoinSpread
   }
 
-  /// one mesh going into a join, read into the joined mesh's space
+  /// One mesh going into a join, read into the joined mesh's space.
   struct JoinPiece
   {
     var points: [SIMD3<Float>] = []
     var counts: [Int32] = []
     var indices: [Int32] = []
-    /// the corner each joined corner came from, which differs where a mirrored face had its winding turned
+    /// The corner that each joined corner came from, which differs where a mirrored face had its winding reversed.
     var corners: [Int] = []
     var normals: JoinPrimvar?
     var primvars: [String: JoinPrimvar] = [:]
@@ -105,7 +110,7 @@ extension Kraken.SceneEdit
     var cornerSharpness: [Float] = []
     var holes: [Int32] = []
     var sharp: [Int32] = []
-    /// the material each face renders with, empty where none is bound
+    /// The material each face renders with, empty where none is bound.
     var materials: [String] = []
   }
 
@@ -117,8 +122,9 @@ extension Kraken.SceneEdit
     var failed = false
   }
 
-  /// whether the scene draws this mesh in a render, so proxies, guides and hidden meshes stay out of a join
-  nonisolated static func joinable(_ prim: UsdPrim, _ t: Pixar.UsdTimeCode) -> Bool
+  /// Returns whether the scene draws this mesh in a render, so proxies, guides and hidden meshes stay out of a join.
+  nonisolated static func joinable(_ prim: UsdPrim,
+                                   _ t: Pixar.UsdTimeCode) -> Bool
   {
     guard prim.isA(.mesh), !invisible(prim, t) else { return false }
 
@@ -126,17 +132,23 @@ extension Kraken.SceneEdit
     return purpose != "proxy" && purpose != "guide"
   }
 
-  /// the children a join walks, through instances too
+  /// Returns the children that a join walks, including through instances.
   nonisolated static func joinChildren(_ prim: UsdPrim) -> [UsdPrim]
   {
     var range = prim.GetFilteredChildren(Pixar.UsdTraverseInstanceProxies())
     var out: [UsdPrim] = []
-    while let child = range.next() { out.append(child) }
+    while let child = range.next()
+    {
+      out.append(child)
+    }
     return out
   }
 
-  /// every mesh under the paths the scene draws, with instances kept whole since their insides can't be picked apart
-  nonisolated static func hierarchy(_ stage: UsdStage, _ paths: [String], _ time: Double) -> [String]
+  /// Returns every mesh under the paths the scene draws, with instances kept whole since their insides can't be picked
+  /// apart.
+  nonisolated static func hierarchy(_ stage: UsdStage,
+                                    _ paths: [String],
+                                    _ time: Double) -> [String]
   {
     let t = Pixar.UsdTimeCode(time)
     var out: [String] = []
@@ -158,14 +170,15 @@ extension Kraken.SceneEdit
     return out
   }
 
-  /// the material a prim renders with, empty when none is bound
+  /// Returns the material a prim renders with, or an empty string when none is bound.
   nonisolated static func materialPath(_ prim: UsdPrim) -> String
   {
     let material = Pixar.UsdShadeMaterialBindingAPI(prim).ComputeBoundMaterial(.allPurpose, nil, true)
     return material.GetPrim().isValid ? material.GetPrim().GetPath().string : ""
   }
 
-  nonisolated static func ints(_ attribute: Usd.Attribute, _ t: Pixar.UsdTimeCode) -> [Int32]
+  nonisolated static func ints(_ attribute: Usd.Attribute,
+                               _ t: Pixar.UsdTimeCode) -> [Int32]
   {
     var array = Pixar.VtIntArray()
     guard attribute.Get(&array, t) else { return [] }
@@ -174,12 +187,13 @@ extension Kraken.SceneEdit
     return Array(UnsafeBufferPointer(start: data, count: array.size()))
   }
 
-  nonisolated static func floatValues(_ attribute: Usd.Attribute, _ t: Pixar.UsdTimeCode) -> [Float]
+  nonisolated static func floatValues(_ attribute: Usd.Attribute,
+                                      _ t: Pixar.UsdTimeCode) -> [Float]
   {
     floats(attribute, width: 1, t) ?? []
   }
 
-  /// how many floats each element of a primvar type holds, for the float types a join can carry
+  /// Returns how many floats each element of a primvar type holds, for the float types a join can carry.
   nonisolated static func width(_ typeName: String) -> Int?
   {
     guard typeName.hasSuffix("[]") else { return nil }
@@ -187,20 +201,31 @@ extension Kraken.SceneEdit
     switch typeName.dropLast(2)
     {
       case "float": return 1
-      case "float2", "texCoord2f": return 2
-      case "float3", "color3f", "normal3f", "point3f", "vector3f", "texCoord3f": return 3
-      case "float4", "color4f": return 4
+      case "float2",
+           "texCoord2f": return 2
+      case "float3",
+           "color3f",
+           "normal3f",
+           "point3f",
+           "vector3f",
+           "texCoord3f": return 3
+      case "float4",
+           "color4f": return 4
       default: return nil
     }
   }
 
-  /// an attribute's float array values, `width` floats for each element
-  nonisolated static func floats(_ attribute: Usd.Attribute, width: Int, _ t: Pixar.UsdTimeCode) -> [Float]?
+  /// Returns an attribute's float array values, with `width` floats for each element.
+  nonisolated static func floats(_ attribute: Usd.Attribute,
+                                 width: Int,
+                                 _ t: Pixar.UsdTimeCode) -> [Float]?
   {
-    func flat<S>(_ data: UnsafePointer<S>?, _ count: Int) -> [Float]
+    func flat(_ data: UnsafePointer<some Any>?,
+              _ count: Int) -> [Float]
     {
       guard let data else { return [] }
-      return Array(UnsafeBufferPointer(start: UnsafeRawPointer(data).assumingMemoryBound(to: Float.self), count: count * width))
+      return Array(UnsafeBufferPointer(start: UnsafeRawPointer(data).assumingMemoryBound(to: Float.self),
+                                       count: count * width))
     }
 
     switch width
@@ -231,10 +256,14 @@ extension Kraken.SceneEdit
   }
 
   @discardableResult
-  nonisolated static func setFloats(_ attribute: Usd.Attribute, _ values: [Float], width: Int) -> Bool
+  nonisolated static func setFloats(_ attribute: Usd.Attribute,
+                                    _ values: [Float],
+                                    width: Int) -> Bool
   {
     let time = Pixar.UsdTimeCode.Default()
-    let at = stride(from: 0, to: values.count - width + 1, by: width)
+    let at = stride(from: 0,
+                    to: values.count - width + 1,
+                    by: width)
 
     switch width
     {
@@ -257,8 +286,12 @@ extension Kraken.SceneEdit
     }
   }
 
-  /// a primvar's values with its indices undone, nil when they don't fit the mesh
-  nonisolated static func channel(_ prim: UsdPrim, _ name: String, width: Int, spread: JoinSpread, elements: Int,
+  /// Returns a primvar's values with its indices expanded, or nil when they don't fit the mesh.
+  nonisolated static func channel(_ prim: UsdPrim,
+                                  _ name: String,
+                                  width: Int,
+                                  spread: JoinSpread,
+                                  elements: Int,
                                   _ t: Pixar.UsdTimeCode) -> JoinPrimvar?
   {
     guard let attribute = prim.attribute(named: Tf.Token("primvars:" + name)),
@@ -284,11 +317,16 @@ extension Kraken.SceneEdit
     }
 
     guard values.count == elements * width else { return nil }
-    return JoinPrimvar(values: values, width: width, spread: spread)
+    return JoinPrimvar(values: values,
+                       width: width,
+                       spread: spread)
   }
 
-  /// how many elements a primvar spread this way holds on a piece
-  nonisolated static func elements(_ spread: JoinSpread, points: Int, faces: Int, corners: Int) -> Int
+  /// Returns how many elements a primvar spread this way holds on a piece.
+  nonisolated static func elements(_ spread: JoinSpread,
+                                   points: Int,
+                                   faces: Int,
+                                   corners: Int) -> Int
   {
     switch spread
     {
@@ -299,8 +337,10 @@ extension Kraken.SceneEdit
     }
   }
 
-  /// each vertex's normal averaged over the faces around it, for meshes that come with none
-  nonisolated static func vertexNormals(_ points: [SIMD3<Float>], _ counts: [Int32], _ indices: [Int32]) -> [Float]
+  /// Returns each vertex's normal averaged over the faces around it, for meshes that come with none.
+  nonisolated static func vertexNormals(_ points: [SIMD3<Float>],
+                                        _ counts: [Int32],
+                                        _ indices: [Int32]) -> [Float]
   {
     var sums = [SIMD3<Float>](repeating: .zero, count: points.count)
     var offset = 0
@@ -309,20 +349,27 @@ extension Kraken.SceneEdit
     {
       let face = indices[offset ..< offset + count].map(Int.init)
       let n = Kraken.PrimitiveShape.newell(points, face)
-      for v in face { sums[v] += n }
+      for v in face
+      {
+        sums[v] += n
+      }
       offset += count
     }
 
     return sums.flatMap
     { s -> [Float] in
-      let n = simd_length(s) > 0 ? simd_normalize(s) : SIMD3<Float>(0, 0, 1)
+      let n = Akari.Math.length(s) > 0 ? Akari.Math.unit(s) : SIMD3<Float>(0, 0, 1)
       return [n.x, n.y, n.z]
     }
   }
 
-  /// reads a mesh into the space of `world`, nil when its faces point past its points
-  nonisolated static func piece(_ prim: UsdPrim, into world: simd_double4x4, identity: Bool, leftHanded: Bool,
-                                _ t: Pixar.UsdTimeCode, _ cache: inout Pixar.UsdGeomXformCache) -> JoinPiece?
+  /// Reads a mesh into the space of `world`, or returns nil when its faces point past its points.
+  nonisolated static func piece(_ prim: UsdPrim,
+                                into world: Akari.Math.Double4x4,
+                                identity: Bool,
+                                leftHanded: Bool,
+                                _ t: Pixar.UsdTimeCode,
+                                _ cache: inout Pixar.UsdGeomXformCache) -> JoinPiece?
   {
     let mesh = Pixar.UsdGeomMesh(prim)
     var pointArray = Pixar.VtVec3fArray()
@@ -330,31 +377,38 @@ extension Kraken.SceneEdit
     let pointData: UnsafePointer<Pixar.GfVec3f>? = Overlay.cdata(pointArray)
     let raw = pointData.map
     {
-      Array(UnsafeBufferPointer(start: UnsafeRawPointer($0).assumingMemoryBound(to: Float.self), count: pointArray.size() * 3))
+      Array(UnsafeBufferPointer(start: UnsafeRawPointer($0).assumingMemoryBound(to: Float.self),
+                                count: pointArray.size() * 3))
     } ?? []
 
     let counts = ints(mesh.GetFaceVertexCountsAttr(), t)
     let indices = ints(mesh.GetFaceVertexIndicesAttr(), t)
     let pointCount = raw.count / 3
-    guard counts.allSatisfy({ $0 >= 0 }), counts.reduce(0, { $0 + Int($1) }) == indices.count,
+    guard counts.allSatisfy({ $0 >= 0 }),
+          counts.reduce(0, { $0 + Int($1) }) == indices.count,
           indices.allSatisfy({ $0 >= 0 && Int($0) < pointCount })
     else { return nil }
 
-    let relative = identity ? matrix_identity_double4x4
+    let relative = identity ? Akari.Math.Double4x4.identity
       : world.inverse * Kraken.Layout.matrix(rows(cache.GetLocalToWorldTransform(prim)))
-    let linear = simd_double3x3(columns: (SIMD3(relative.columns.0.x, relative.columns.0.y, relative.columns.0.z),
-                                          SIMD3(relative.columns.1.x, relative.columns.1.y, relative.columns.1.z),
-                                          SIMD3(relative.columns.2.x, relative.columns.2.y, relative.columns.2.z)))
+    let linear = Akari.Math.Double3x3(columns: (SIMD3(relative.columns.0.x, relative.columns.0.y, relative.columns.0.z),
+                                                SIMD3(relative.columns.1.x, relative.columns.1.y, relative.columns.1.z),
+                                                SIMD3(relative.columns.2.x, relative.columns.2.y, relative.columns.2.z)))
     let normalMatrix = linear.determinant == 0 ? linear : linear.inverse.transpose
 
     var piece = JoinPiece()
-    piece.points = stride(from: 0, to: raw.count - 2, by: 3).map
+    piece.points = stride(from: 0,
+                          to: raw.count - 2,
+                          by: 3).map
     { i -> SIMD3<Float> in
-      let p = relative * SIMD4(Double(raw[i]), Double(raw[i + 1]), Double(raw[i + 2]), 1)
+      let p = relative * SIMD4(Double(raw[i]),
+                               Double(raw[i + 1]),
+                               Double(raw[i + 2]),
+                               1)
       return SIMD3(Float(p.x), Float(p.y), Float(p.z))
     }
 
-    // a mirroring transform or the other handedness turns faces inside out, so their winding is turned back
+    // A mirroring transform or the other handedness turns faces inside out, so their winding is reversed back.
     var orientation = Tf.Token()
     _ = mesh.GetOrientationAttr().Get(&orientation, t)
     let mirrored = (orientation.string == "leftHanded") != leftHanded
@@ -365,10 +419,15 @@ extension Kraken.SceneEdit
     var offset = 0
     for count in counts.map(Int.init)
     {
-      if flip && count > 2
+      if flip, count > 2
       {
         piece.corners.append(offset)
-        for i in stride(from: count - 1, through: 1, by: -1) { piece.corners.append(offset + i) }
+        for i in stride(from: count - 1,
+                        through: 1,
+                        by: -1)
+        {
+          piece.corners.append(offset + i)
+        }
       }
       else
       {
@@ -380,29 +439,46 @@ extension Kraken.SceneEdit
 
     piece.indices = piece.corners.map { indices[$0] }
 
-    let faces = counts.count, corners = indices.count
-    func size(_ spread: JoinSpread) -> Int { elements(spread, points: pointCount, faces: faces, corners: corners) }
+    let faces = counts.count
+    let corners = indices.count
+    func size(_ spread: JoinSpread) -> Int
+    {
+      elements(spread,
+               points: pointCount,
+               faces: faces,
+               corners: corners)
+    }
 
-    // normals come from the primvar when it has values, which outranks the plain attribute
+    // Normals come from the primvar when it has values, which takes precedence over the plain attribute.
     let primvars = Pixar.UsdGeomPrimvarsAPI(prim)
     let normalPrimvar = primvars.GetPrimvar(.normals)
     var normals: JoinPrimvar?
     if normalPrimvar.HasValue(), let spread = JoinSpread(normalPrimvar.GetInterpolation())
     {
-      normals = channel(prim, "normals", width: 3, spread: spread, elements: size(spread), t)
+      normals = channel(prim,
+                        "normals",
+                        width: 3,
+                        spread: spread,
+                        elements: size(spread),
+                        t)
     }
-    else if let spread = JoinSpread(mesh.GetNormalsInterpolation()), let values = floats(mesh.GetNormalsAttr(), width: 3, t),
+    else if let spread = JoinSpread(mesh.GetNormalsInterpolation()),
+            let values = floats(mesh.GetNormalsAttr(), width: 3, t),
             values.count == size(spread) * 3
     {
-      normals = JoinPrimvar(values: values, width: 3, spread: spread)
+      normals = JoinPrimvar(values: values,
+                            width: 3,
+                            spread: spread)
     }
 
     if var n = normals
     {
-      for i in stride(from: 0, to: n.values.count - 2, by: 3)
+      for i in stride(from: 0,
+                      to: n.values.count - 2,
+                      by: 3)
       {
         let v = normalMatrix * SIMD3(Double(n.values[i]), Double(n.values[i + 1]), Double(n.values[i + 2]))
-        let unit = simd_length(v) > 0 ? simd_normalize(v) : v
+        let unit = Akari.Math.length(v) > 0 ? Akari.Math.unit(v) : v
         n.values[i] = Float(unit.x)
         n.values[i + 1] = Float(unit.y)
         n.values[i + 2] = Float(unit.z)
@@ -418,7 +494,12 @@ extension Kraken.SceneEdit
 
       let typeName = primvar.__GetTypeNameUnsafe()
       guard let width = width(typeName.GetAsToken().string),
-            let values = channel(prim, name, width: width, spread: spread, elements: size(spread), t)
+            let values = channel(prim,
+                                 name,
+                                 width: width,
+                                 spread: spread,
+                                 elements: size(spread),
+                                 t)
       else { continue }
 
       piece.primvars[name] = values
@@ -441,35 +522,42 @@ extension Kraken.SceneEdit
       piece.sharp = Array(pairs.prefix(pairs.count - pairs.count % 2))
     }
 
-    // per face materials from the mesh binding, overridden by each face set bound in the material family
+    // Per face materials come from the mesh binding, overridden by each face set bound in the material family.
     let base = materialPath(prim)
     piece.materials = [String](repeating: base, count: faces)
-    
+
     var materialApi = UsdShade.MaterialBindingAPI(prim)
     for subset in materialApi.GetMaterialBindSubsets()
     {
       let material = materialPath(subset.GetPrim())
-      for f in ints(subset.GetIndicesAttr(), t).map(Int.init) where f >= 0 && f < faces { piece.materials[f] = material }
+      for f in ints(subset.GetIndicesAttr(), t).map(Int.init) where f >= 0 && f < faces
+      {
+        piece.materials[f] = material
+      }
     }
 
     return piece
   }
 
-  /// the spread every piece's values can be written at without losing any of them
+  /// Returns the spread that every piece's values can be written at without losing any of them.
   nonisolated static func spread(of channels: [JoinPrimvar]) -> JoinSpread
   {
     let spreads = Set(channels.map(\.spread))
-    if spreads.contains(.uniform) && spreads.contains(.vertex) { return .faceVarying }
+    if spreads.contains(.uniform), spreads.contains(.vertex) { return .faceVarying }
 
     let top = spreads.max() ?? .constant
     if top == .constant, channels.contains(where: { $0.values != channels[0].values }) { return .uniform }
     return top
   }
 
-  /// a piece's values spread out to a finer spread, in the joined corner order
-  nonisolated static func expand(_ c: JoinPrimvar, to spread: JoinSpread, _ piece: JoinPiece) -> [Float]
+  /// Returns a piece's values spread out to a finer spread, in the joined corner order.
+  nonisolated static func expand(_ c: JoinPrimvar,
+                                 to spread: JoinSpread,
+                                 _ piece: JoinPiece) -> [Float]
   {
-    let faces = piece.counts.count, points = piece.points.count, corners = piece.indices.count
+    let faces = piece.counts.count
+    let points = piece.points.count
+    let corners = piece.indices.count
     var slots: [Int]
 
     switch (spread, c.spread)
@@ -489,7 +577,10 @@ extension Kraken.SceneEdit
       case (.faceVarying, .uniform):
         slots = []
         slots.reserveCapacity(corners)
-        for (f, count) in piece.counts.enumerated() { slots += [Int](repeating: f, count: Int(count)) }
+        for (f, count) in piece.counts.enumerated()
+        {
+          slots += [Int](repeating: f, count: Int(count))
+        }
       case (.faceVarying, .vertex):
         slots = piece.indices.map(Int.init)
       case (.faceVarying, .faceVarying):
@@ -498,23 +589,39 @@ extension Kraken.SceneEdit
 
     var out: [Float] = []
     out.reserveCapacity(slots.count * c.width)
-    for s in slots { out += c.values[s * c.width ..< (s + 1) * c.width] }
+    for s in slots
+    {
+      out += c.values[s * c.width ..< (s + 1) * c.width]
+    }
     return out
   }
 
-  nonisolated static func merge(_ channels: [JoinPrimvar], _ pieces: [JoinPiece]) -> JoinPrimvar
+  nonisolated static func merge(_ channels: [JoinPrimvar],
+                                _ pieces: [JoinPiece]) -> JoinPrimvar
   {
     let spread = spread(of: channels)
     let width = channels[0].width
-    guard spread != .constant else { return JoinPrimvar(values: channels[0].values, width: width, spread: .constant) }
+    guard spread != .constant
+    else
+    {
+      return JoinPrimvar(values: channels[0].values,
+                         width: width,
+                         spread: .constant)
+    }
 
     var values: [Float] = []
-    for (c, piece) in zip(channels, pieces) { values += expand(c, to: spread, piece) }
-    return JoinPrimvar(values: values, width: width, spread: spread)
+    for (c, piece) in zip(channels, pieces)
+    {
+      values += expand(c, to: spread, piece)
+    }
+    return JoinPrimvar(values: values,
+                       width: width,
+                       spread: spread)
   }
 
-  /// what a mesh without a primvar shows for it, so filling the gap leaves it looking the same
-  nonisolated static func fallback(_ name: String, width: Int) -> [Float]
+  /// Returns what a mesh without a primvar shows for it, so filling the gap leaves it looking the same.
+  nonisolated static func fallback(_ name: String,
+                                   width: Int) -> [Float]
   {
     switch name
     {
@@ -524,8 +631,11 @@ extension Kraken.SceneEdit
     }
   }
 
-  /// merges the selected meshes into the active one in its space, keeping every primvar value and each face's material
-  nonisolated static func join(_ stage: UsdStage, _ paths: [String], active: String?, _ time: Double) -> JoinResult
+  /// Merges the selected meshes into the active one in its space, keeping every primvar value and each face's material.
+  nonisolated static func join(_ stage: UsdStage,
+                               _ paths: [String],
+                               active: String?,
+                               _ time: Double) -> JoinResult
   {
     let t = Pixar.UsdTimeCode(time)
     let roots = paths
@@ -542,7 +652,7 @@ extension Kraken.SceneEdit
       }
     }
 
-    // the mesh everything joins into, which has to be one the department layer can edit on its own
+    // The mesh that everything joins into, which has to be one the department layer can edit on its own.
     let owned = meshes.filter { !$0.IsInstanceProxy() }
     let activePath = active ?? ""
     guard let target = owned.first(where: { $0.GetPath().string == activePath })
@@ -552,7 +662,7 @@ extension Kraken.SceneEdit
     let targetPath = target.GetPath().string
     let sourcePaths = seen
 
-    // a prim goes with the join when everything under it is joined, looks and lights keep their prim
+    // A prim goes away with the join when everything under it is joined, while looks and lights keep their prim.
     var memo: [String: Bool] = [:]
     func prunable(_ prim: UsdPrim) -> Bool
     {
@@ -562,7 +672,11 @@ extension Kraken.SceneEdit
       var result = false
       if within(targetPath, path) { result = false }
       else if sourcePaths.contains(path) { result = true }
-      else if ["Xform", "Scope", ""].contains(prim.typeName.string)
+      else if [
+        "Xform",
+        "Scope",
+        "",
+      ].contains(prim.typeName.string)
       {
         let children = joinChildren(prim)
         result = !children.isEmpty && children.allSatisfy(prunable)
@@ -576,12 +690,21 @@ extension Kraken.SceneEdit
     func collect(_ prim: UsdPrim)
     {
       if prunable(prim) { removals.append(prim) }
-      else { for child in joinChildren(prim) { collect(child) } }
+      else
+      {
+        for child in joinChildren(prim)
+        {
+          collect(child)
+        }
+      }
     }
 
-    for root in roots { collect(root) }
+    for root in roots
+    {
+      collect(root)
+    }
 
-    // part of an instance can't be taken out of it without breaking the instance, so those meshes stay
+    // Part of an instance can't be taken out of it without breaking the instance, so those meshes stay.
     let removable = removals.filter { !$0.IsInstanceProxy() }.map { $0.GetPath().string }
     let sources = [target] + meshes.filter
     { m in
@@ -600,20 +723,32 @@ extension Kraken.SceneEdit
     var pieces: [JoinPiece] = []
     for source in sources
     {
-      guard let piece = piece(source, into: world, identity: source.GetPath().string == targetPath, leftHanded: leftHanded, t, &cache)
+      guard let piece = piece(source,
+                              into: world,
+                              identity: source.GetPath().string == targetPath,
+                              leftHanded: leftHanded,
+                              t,
+                              &cache)
       else { return JoinResult(target: targetPath, failed: true) }
 
       pieces.append(piece)
     }
 
-    var points: [SIMD3<Float>] = [], counts: [Int32] = [], indices: [Int32] = []
-    var creaseIndices: [Int32] = [], creaseSharpness: [Float] = []
-    var cornerIndices: [Int32] = [], cornerSharpness: [Float] = []
-    var holes: [Int32] = [], sharp: [Int32] = [], materials: [String] = []
+    var points: [SIMD3<Float>] = []
+    var counts: [Int32] = []
+    var indices: [Int32] = []
+    var creaseIndices: [Int32] = []
+    var creaseSharpness: [Float] = []
+    var cornerIndices: [Int32] = []
+    var cornerSharpness: [Float] = []
+    var holes: [Int32] = []
+    var sharp: [Int32] = []
+    var materials: [String] = []
 
     for piece in pieces
     {
-      let v = Int32(points.count), f = Int32(counts.count)
+      let v = Int32(points.count)
+      let f = Int32(counts.count)
       points += piece.points
       counts += piece.counts
       indices += piece.indices.map { $0 + v }
@@ -626,20 +761,25 @@ extension Kraken.SceneEdit
       materials += piece.materials
     }
 
-    // a piece with no normals of its own gets the smooth ones it would shade with anyway
+    // A piece with no normals of its own gets the smooth normals it would shade with anyway.
     var normals: JoinPrimvar?
     if pieces.contains(where: { $0.normals != nil })
     {
       normals = merge(pieces.map
       {
-        $0.normals ?? JoinPrimvar(values: vertexNormals($0.points, $0.counts, $0.indices), width: 3, spread: .vertex)
+        $0.normals ?? JoinPrimvar(values: vertexNormals($0.points, $0.counts, $0.indices),
+                                  width: 3,
+                                  spread: .vertex)
       }, pieces)
     }
 
     var names: [String] = []
     for piece in pieces
     {
-      for name in piece.primvars.keys.sorted() where !names.contains(name) { names.append(name) }
+      for name in piece.primvars.keys.sorted() where !names.contains(name)
+      {
+        names.append(name)
+      }
     }
 
     var merged: [(name: String, type: Pixar.SdfValueTypeName, channel: JoinPrimvar)] = []
@@ -647,10 +787,16 @@ extension Kraken.SceneEdit
     {
       let present = pieces.compactMap { $0.primvars[name] }
       guard let type = pieces.lazy.compactMap({ $0.types[name] }).first,
-            let width = present.first?.width, present.allSatisfy({ $0.width == width })
+            let width = present.first?.width,
+            present.allSatisfy({ $0.width == width })
       else { continue }
 
-      let filled = pieces.map { $0.primvars[name] ?? JoinPrimvar(values: fallback(name, width: width), width: width, spread: .constant) }
+      let filled = pieces.map
+      {
+        $0.primvars[name] ?? JoinPrimvar(values: fallback(name, width: width),
+                                         width: width,
+                                         spread: .constant)
+      }
       merged.append((name, type, merge(filled, pieces)))
     }
 
@@ -668,14 +814,15 @@ extension Kraken.SceneEdit
       var extent = Pixar.VtVec3fArray()
       if Pixar.UsdGeomPointBased.ComputeExtent(p, &extent) { _ = mesh.GetExtentAttr().Set(extent, time) }
 
-      // every primvar is written flat, so old indices and whatever didn't carry over are blocked
+      // Every primvar is written flat, so old indices and anything that didn't carry over are blocked.
       let primvars = Pixar.UsdGeomPrimvarsAPI(prim)
       let kept = Set(merged.map(\.name))
       for primvar in primvars.GetPrimvars()
       {
         let name = primvar.GetPrimvarName().string
         if let lookup = prim.attribute(named: Tf.Token("primvars:\(name):indices")), lookup.HasAuthoredValue() { lookup.Block() }
-        if name == "normals" || !kept.contains(name), let attribute = prim.attribute(named: Tf.Token("primvars:" + name)),
+        if name == "normals" || !kept.contains(name),
+           let attribute = prim.attribute(named: Tf.Token("primvars:" + name)),
            attribute.HasAuthoredValue()
         {
           attribute.Block()
@@ -684,7 +831,10 @@ extension Kraken.SceneEdit
 
       for (name, type, channel) in merged
       {
-        _ = primvars.CreatePrimvar(Tf.Token(name), type, channel.spread.token, -1)
+        _ = primvars.CreatePrimvar(Tf.Token(name),
+                                   type,
+                                   channel.spread.token,
+                                   -1)
         if let attribute = prim.attribute(named: Tf.Token("primvars:" + name))
         {
           setFloats(attribute, channel.values, width: channel.width)
@@ -704,7 +854,8 @@ extension Kraken.SceneEdit
       if !creaseSharpness.isEmpty || mesh.GetCreaseIndicesAttr().HasAuthoredValue()
       {
         _ = mesh.GetCreaseIndicesAttr().Set(intArray(creaseIndices), time)
-        _ = mesh.GetCreaseLengthsAttr().Set(intArray([Int32](repeating: 2, count: creaseSharpness.count)), time)
+        _ = mesh.GetCreaseLengthsAttr().Set(intArray([Int32](repeating: 2,
+                                                             count: creaseSharpness.count)), time)
         _ = mesh.GetCreaseSharpnessesAttr().Set(floatArray(creaseSharpness), time)
       }
 
@@ -719,25 +870,40 @@ extension Kraken.SceneEdit
         _ = mesh.GetHoleIndicesAttr().Set(intArray(holes), time)
       }
 
-      if let edges = prim.attribute(named: sharpEdgesName) ?? (sharp.isEmpty ? nil : prim.createAttribute(name: sharpEdgesName, typeName: .intArray))
+      if let edges = prim.attribute(named: sharpEdgesName) ?? (sharp.isEmpty ? nil : prim.createAttribute(name: sharpEdgesName,
+                                                                                                          typeName: .intArray))
       {
         _ = edges.Set(intArray(sharp), time)
       }
 
-      bindFaces(stage, prim, materials, from: targetFaces, t)
+      bindFaces(stage,
+                prim,
+                materials,
+                from: targetFaces,
+                t)
       return true
     }
 
     guard wrote else { return JoinResult(target: targetPath, failed: true) }
 
-    // joined prims the department made alone are deleted, ones from other layers or references are deactivated instead
-    for path in removable { remove(stage, path) }
+    // Joined prims that the department layer made alone are deleted, and ones from other layers or references are
+    // deactivated instead.
+    for path in removable
+    {
+      remove(stage, path)
+    }
 
-    return JoinResult(target: targetPath, joined: sources.count, removed: removable)
+    return JoinResult(target: targetPath,
+                      joined: sources.count,
+                      removed: removable)
   }
 
-  /// binds the joined faces from `start` on to their old materials through face sets, skipping ones matching the mesh's own
-  nonisolated static func bindFaces(_ stage: UsdStage, _ prim: UsdPrim, _ materials: [String], from start: Int,
+  /// Binds the joined faces from `start` on to their old materials through face sets, skipping the ones that match the
+  /// mesh's own material.
+  nonisolated static func bindFaces(_ stage: UsdStage,
+                                    _ prim: UsdPrim,
+                                    _ materials: [String],
+                                    from start: Int,
                                     _ t: Pixar.UsdTimeCode)
   {
     var binding = Pixar.UsdShadeMaterialBindingAPI(prim)
@@ -768,7 +934,8 @@ extension Kraken.SceneEdit
 
       let name = uniqueChild(stage, prim.GetPath(), String(material.split(separator: "/").last ?? "Material"))
       let subset = binding.CreateMaterialBindSubset(Tf.Token(String(name.string.split(separator: "/").last ?? "")),
-                                                    intArray(faces), Tf.Token("face"))
+                                                    intArray(faces),
+                                                    Tf.Token("face"))
       _ = UsdShade.MaterialBindingAPI.apply(subset.GetPrim()).bind(Pixar.UsdShadeMaterial(stage.GetPrimAtPath(Sdf.Path(material))))
     }
   }

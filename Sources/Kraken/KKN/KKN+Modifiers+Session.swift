@@ -42,68 +42,120 @@ import CxxStdlib
 import Foundation
 import HdAkari
 import HydraKit
-import simd
 
 extension Kraken.Modifiers
 {
-  /// the attributes the stack overrides in the session layer, cleared before each evaluation so the cage reads as authored
+  /// The attributes the stack overrides in the session layer. They are cleared before each evaluation so that the cage
+  /// reads as authored.
   nonisolated static let overridden: [Tf.Token] =
-    [Tf.Token("points"), Tf.Token("faceVertexCounts"), Tf.Token("faceVertexIndices"), Tf.Token("extent"),
-     Tf.Token("normals"), Tf.Token("creaseIndices"), Tf.Token("creaseLengths"), Tf.Token("creaseSharpnesses"),
-     Kraken.SceneEdit.sharpEdgesName, Tf.Token("akari:subdivision:viewportLevel"),
-     Tf.Token("akari:subdivision:renderLevel")]
+    [
+      Tf.Token("points"),
+      Tf.Token("faceVertexCounts"),
+      Tf.Token("faceVertexIndices"),
+      Tf.Token("extent"),
+      Tf.Token("normals"),
+      Tf.Token("creaseIndices"),
+      Tf.Token("creaseLengths"),
+      Tf.Token("creaseSharpnesses"),
+      Kraken.SceneEdit.sharpEdgesName,
+      Tf.Token("akari:subdivision:viewportLevel"),
+      Tf.Token("akari:subdivision:renderLevel"),
+    ]
 
-  /// drops everything the stack put in the session layer for this mesh
-  nonisolated static func clearSession(_ stage: UsdStage, _ prim: UsdPrim)
+  /// Drops everything the stack put in the session layer for this mesh.
+  nonisolated static func clearSession(_ stage: UsdStage,
+                                       _ prim: UsdPrim)
   {
     Kraken.Authoring.inSession(stage)
     {
-      // the whole spec goes, so nothing is left declaring the attribute or the interpolation it was given
+      // The whole spec goes, so that nothing is left declaring the attribute or the interpolation it was given.
       var owner = prim
-      for name in overridden { _ = owner.RemoveProperty(name) }
+      for name in overridden
+      {
+        _ = owner.RemoveProperty(name)
+      }
 
       for primvar in Pixar.UsdGeomPrimvarsAPI(prim).GetPrimvars()
       {
         _ = owner.RemoveProperty(primvar.GetIndicesAttr().name)
       }
+      clearValues(prim)
     }
   }
 
-  /// drops everything the stack put in the session layer for the mesh at path
-  nonisolated static func clearSession(_ stage: UsdStage, _ path: String)
+  /// Drops everything the stack put in the session layer for the mesh at `path`.
+  nonisolated static func clearSession(_ stage: UsdStage,
+                                       _ path: String)
   {
     guard let prim = Kraken.SceneEdit.prim(stage, path), prim.isA(.mesh) else { return }
 
     clearSession(stage, prim)
   }
 
-  /// evaluates the stack of the mesh at `path` into the session layer, called on the frame queue
-  nonisolated static func sync(_ stage: UsdStage, _ path: String, _ time: Double, render: Bool = false)
+  /// Evaluates the stack of the mesh at `path` into the session layer. It is called on the frame queue.
+  nonisolated static func sync(_ stage: UsdStage,
+                               _ path: String,
+                               _ time: Double,
+                               render: Bool = false)
   {
     guard let prim = Kraken.SceneEdit.prim(stage, path), prim.isA(.mesh), !prim.IsInstanceProxy() else { return }
 
     clearSession(stage, prim)
 
-    let stack = read(stage, path)
-    guard !stack.isEmpty else { return }
+    let stack = read(stage, path, at: time)
+    guard !stack.isEmpty
+    else
+    {
+      Kraken.Authoring.inSession(stage) { authorCopies(stage, path, []) }
+      return
+    }
 
-    refine(stage, prim, stack, render: render)
+    refine(stage,
+           prim,
+           stack,
+           render: render)
 
     let mesh = Kraken.SceneEdit.mesh(stage, path, time)
     guard mesh.valid else { return }
 
-    let points = stride(from: 0, to: mesh.points.count - 2, by: 3)
-      .map { SIMD3<Float>(mesh.points[$0], mesh.points[$0 + 1], mesh.points[$0 + 2]) }
-    let cage = Geometry.cage(points: points, counts: mesh.counts, indices: mesh.indices, creases: mesh.creases,
-                             creaseSharpness: mesh.creaseSharpness, sharp: mesh.sharp)
+    let cage = Geometry.cage(mesh)
+    let solver = Solver(stage,
+                        path,
+                        stack,
+                        at: time)
+    let out = solver.run(cage,
+                         at: time,
+                         render: render)
 
-    guard let out = evaluate(cage, stack, render: render) else { return }
+    // a stack that keys turned off still has to be there for the frame that turns it on
+    keepFollowing(out == nil && !solver.isKeyed ? nil : solver,
+                  cage,
+                  cageMoves: Pixar.UsdGeomMesh(prim).GetPointsAttr().GetNumTimeSamples() > 1,
+                  out ?? Kraken.Nodes.Shape(),
+                  at: time,
+                  render: render,
+                  path)
 
-    Kraken.Authoring.inSession(stage) { author(prim, out, cage) }
+    Kraken.Authoring.inSession(stage)
+    {
+      if let out
+      {
+        author(prim, out.mesh, cage)
+        authorValues(prim, out.attributes)
+      }
+      authorCopies(stage,
+                   path,
+                   out?.copies ?? [],
+                   movingAt: solver.followsTime || solver.isKeyed ? time : nil)
+    }
   }
 
-  /// turns refinement off while the subdivision modifier is off, since akari reads the level off the prim and hydra doesn't watch it
-  nonisolated private static func refine(_ stage: UsdStage, _ prim: UsdPrim, _ stack: [Entry], render: Bool)
+  /// Turns refinement off while the subdivision modifier is off, since Akari reads the level off the prim and hydra
+  /// doesn't watch it.
+  private nonisolated static func refine(_ stage: UsdStage,
+                                         _ prim: UsdPrim,
+                                         _ stack: [Entry],
+                                         render: Bool)
   {
     guard let entry = stack.first(where: { $0.kind.isRefinement }) else { return }
 
@@ -113,21 +165,25 @@ extension Kraken.Modifiers
       Kraken.Authoring.inSession(stage)
       {
         guard let level = prim.attribute(named: name)
-          ?? prim.createAttribute(name: name, typeName: Sdf.getValueType(for: .int), custom: true,
+          ?? prim.createAttribute(name: name,
+                                  typeName: Sdf.getValueType(for: .int),
+                                  custom: true,
                                   variability: .uniform) else { return }
 
         _ = level.set(Int32(0))
       }
     }
 
-    // the level is read straight off the prim, so hydra has to be told the mesh changed either way
+    // The level is read straight off the prim, so hydra has to be told that the mesh changed either way.
     Pixar.HdAkariMarkMeshDirty(std.string(prim.GetPath().string))
   }
 
-  /// writes an evaluated mesh over the prim, at whatever edit target is aimed at it
-  nonisolated static func author(_ prim: UsdPrim, _ out: Geometry, _ cage: Geometry)
+  /// Writes an evaluated mesh over the prim, at whatever edit target is aimed at it.
+  nonisolated static func author(_ prim: UsdPrim,
+                                 _ out: Geometry,
+                                 _ cage: Geometry)
   {
-    var mesh = Pixar.UsdGeomMesh(prim)
+    let mesh = Pixar.UsdGeomMesh(prim)
     let time = Pixar.UsdTimeCode.Default()
     let points = Kraken.SceneEdit.vec3fArray(out.points)
 
@@ -148,27 +204,40 @@ extension Kraken.Modifiers
 
     if !out.sharp.isEmpty,
        let edges = prim.attribute(named: Kraken.SceneEdit.sharpEdgesName)
-       ?? prim.createAttribute(name: Kraken.SceneEdit.sharpEdgesName, typeName: Sdf.getValueType(for: .intArray),
+       ?? prim.createAttribute(name: Kraken.SceneEdit.sharpEdgesName,
+                               typeName: Sdf.getValueType(for: .intArray),
                                custom: true)
     {
       _ = edges.Set(Kraken.SceneEdit.intArray(out.sharp), time)
     }
 
-    // a mesh that shades off its own normals keeps doing so, smoothed over the faces the stack made
-    if mesh.GetNormalsAttr().HasAuthoredValue()
-    {
-      let sharp = Set(stride(from: 0, to: out.sharp.count - 1, by: 2)
-        .map { Kraken.Edge(Int(out.sharp[$0]), Int(out.sharp[$0 + 1])) })
-      let normals = Kraken.SceneEdit.smoothNormals(out.points, out.counts, out.indices, sharp: sharp)
-      _ = mesh.GetNormalsAttr().Set(Kraken.SceneEdit.vec3fArray(normals), time)
-      _ = mesh.SetNormalsInterpolation(.faceVarying)
-    }
+    // A mesh that shades off its own normals keeps doing so, smoothed over the faces the stack made.
+    if mesh.GetNormalsAttr().HasAuthoredValue() { authorNormals(mesh, out) }
 
     carry(prim, out, cage)
   }
 
-  /// points every primvar at the cage values its piece came from as an indexed primvar, so uvs and colors survive topology changes
-  nonisolated static func carry(_ prim: UsdPrim, _ out: Geometry, _ cage: Geometry)
+  nonisolated static func authorNormals(_ mesh: Pixar.UsdGeomMesh,
+                                        _ out: Geometry)
+  {
+    var mesh = mesh
+    let sharp = Set(stride(from: 0,
+                           to: out.sharp.count - 1,
+                           by: 2)
+        .map { Kraken.Edge(Int(out.sharp[$0]), Int(out.sharp[$0 + 1])) })
+    let normals = Kraken.SceneEdit.smoothNormals(out.points,
+                                                 out.counts,
+                                                 out.indices,
+                                                 sharp: sharp)
+    _ = mesh.GetNormalsAttr().Set(Kraken.SceneEdit.vec3fArray(normals), Pixar.UsdTimeCode.Default())
+    _ = mesh.SetNormalsInterpolation(.faceVarying)
+  }
+
+  /// Points every primvar at the cage values its piece came from, as an indexed primvar, so that uvs and colors survive
+  /// topology changes.
+  nonisolated static func carry(_ prim: UsdPrim,
+                                _ out: Geometry,
+                                _: Geometry)
   {
     let time = Pixar.UsdTimeCode.Default()
 
@@ -176,7 +245,8 @@ extension Kraken.Modifiers
     {
       let source: [Int32] = switch primvar.GetInterpolation().string
       {
-        case "vertex", "varying": out.pointSource
+        case "vertex",
+             "varying": out.pointSource
         case "faceVarying": out.cornerSource
         case "uniform": out.faceSource
         default: []
@@ -202,7 +272,7 @@ extension Kraken.Modifiers
       var held = Pixar.VtValue()
       let elements = indexed ? cageIndices.count : (values.Get(&held, time) ? Int(held.GetArraySize()) : 0)
 
-      // a stack that left this interpolation alone the way the cage had it needs no indirection
+      // A stack that left this interpolation the way the cage had it needs no indirection.
       let moved = source.count != elements || source.enumerated().contains { $0.element != Int32($0.offset) }
       guard moved else { continue }
 
@@ -218,10 +288,14 @@ extension Kraken.Modifiers
     }
   }
 
-  /// the mesh the shot authors under the stack, what modeling edits, with the result put back over it after
-  nonisolated static func cage(_ stage: UsdStage, _ path: String, _ time: Double) -> Kraken.SceneEdit.Mesh
+  /// Returns the mesh the shot authors under the stack, which is what modeling edits, with the result put back over it
+  /// afterward.
+  nonisolated static func cage(_ stage: UsdStage,
+                               _ path: String,
+                               _ time: Double) -> Kraken.SceneEdit.Mesh
   {
-    guard let prim = Kraken.SceneEdit.prim(stage, path), prim.isA(.mesh), !read(stage, path).isEmpty else
+    guard let prim = Kraken.SceneEdit.prim(stage, path), prim.isA(.mesh), !read(stage, path).isEmpty
+    else
     {
       return Kraken.SceneEdit.mesh(stage, path, time)
     }
@@ -234,25 +308,32 @@ extension Kraken.Modifiers
 
   // MARK: applying
 
-  /// the modifiers of the prim whose result is baked and waiting for the scene to be saved
-  nonisolated static func applied(_ stage: UsdStage, _ path: String) -> [String]
+  /// Returns the modifiers of the prim whose results are baked and waiting for the scene to be saved.
+  nonisolated static func applied(_ stage: UsdStage,
+                                  _ path: String) -> [String]
   {
     guard let prim = Kraken.SceneEdit.prim(stage, path) else { return [] }
 
     var tokens = Pixar.VtTokenArray()
-    guard let attribute = prim.attribute(named: pending), attribute.Get(&tokens, Pixar.UsdTimeCode.Default()) else
+    guard let attribute = prim.attribute(named: pending), attribute.Get(&tokens, Pixar.UsdTimeCode.Default())
+    else
     {
       return []
     }
 
     var out: [String] = []
     out.reserveCapacity(tokens.size())
-    for i in 0 ..< tokens.size() { out.append(tokens[i].string) }
+    for i in 0 ..< tokens.size()
+    {
+      out.append(tokens[i].string)
+    }
     return out
   }
 
-  /// marks the stack's bottom modifier as part of the mesh, written down only when the scene saves
-  nonisolated static func apply(_ stage: UsdStage, _ path: String, _ name: String)
+  /// Marks the stack's bottom modifier as part of the mesh. It is written down only when the scene saves.
+  nonisolated static func apply(_ stage: UsdStage,
+                                _ path: String,
+                                _ name: String)
   {
     guard let prim = Kraken.SceneEdit.prim(stage, path) else { return }
 
@@ -262,7 +343,9 @@ extension Kraken.Modifiers
     Kraken.Authoring.inSession(stage)
     {
       guard let attribute = prim.attribute(named: pending)
-        ?? prim.createAttribute(name: pending, typeName: Sdf.getValueType(for: .tokenArray), custom: true,
+        ?? prim.createAttribute(name: pending,
+                                typeName: Sdf.getValueType(for: .tokenArray),
+                                custom: true,
                                 variability: .uniform) else { return }
 
       let tokens = (waiting + [name]).map { Tf.Token($0) }
@@ -277,8 +360,10 @@ extension Kraken.Modifiers
 
   // MARK: saving
 
-  /// writes every applied modifier into the shot and takes it off the stack, called while the scene saves
-  nonisolated static func flush(_ stage: UsdStage, _ paths: [String], _ time: Double)
+  /// Writes every applied modifier into the shot and takes it off the stack. It is called while the scene saves.
+  nonisolated static func flush(_ stage: UsdStage,
+                                _ paths: [String],
+                                _ time: Double)
   {
     for path in paths
     {
@@ -292,21 +377,34 @@ extension Kraken.Modifiers
       let mesh = Kraken.SceneEdit.mesh(stage, path, time)
       guard mesh.valid, !baking.isEmpty else { continue }
 
-      let points = stride(from: 0, to: mesh.points.count - 2, by: 3)
-        .map { SIMD3<Float>(mesh.points[$0], mesh.points[$0 + 1], mesh.points[$0 + 2]) }
-      let cage = Geometry.cage(points: points, counts: mesh.counts, indices: mesh.indices, creases: mesh.creases,
-                               creaseSharpness: mesh.creaseSharpness, sharp: mesh.sharp)
-
-      var baked = cage
-      for entry in baking { baked = apply(entry, to: baked) }
+      let cage = Geometry.cage(mesh)
+      let baked = Solver(stage,
+                         path,
+                         stack,
+                         at: time).run(baking,
+                                       Kraken.Nodes.Shape(cage),
+                                       at: time,
+                                       render: true).solidified
 
       Kraken.Authoring.edit(stage, path)
-      { prim, _ in
-        author(prim, baked, cage)
+      { prim, stage in
+        author(prim, baked.mesh, cage)
+        authorValues(prim, baked.attributes)
+        // copies of other prims can't be points, so they stay copies in the shot
+        if !baked.copies.isEmpty
+        {
+          authorCopies(stage,
+                       path,
+                       baked.copies,
+                       named: "Copies")
+        }
         return true
       }
 
-      for entry in baking { remove(stage, path, entry.name) }
+      for entry in baking
+      {
+        remove(stage, path, entry.name)
+      }
 
       Kraken.Authoring.inSession(stage) { _ = prim.attribute(named: pending)?.Clear() }
       sync(stage, path, time)
@@ -315,7 +413,7 @@ extension Kraken.Modifiers
 
   // MARK: the whole stage
 
-  /// every mesh on the stage that carries a stack
+  /// Returns every mesh on the stage that carries a stack.
   nonisolated static func stacked(_ stage: UsdStage) -> [String]
   {
     var paths: [String] = []
@@ -332,9 +430,17 @@ extension Kraken.Modifiers
     return paths
   }
 
-  /// evaluates every stack on the stage, after a scene opens or before a final render
-  nonisolated static func syncAll(_ stage: UsdStage, _ time: Double, render: Bool = false)
+  /// Evaluates every stack on the stage, after a scene opens or before a final render.
+  nonisolated static func syncAll(_ stage: UsdStage,
+                                  _ time: Double,
+                                  render: Bool = false)
   {
-    for path in stacked(stage) { sync(stage, path, time, render: render) }
+    for path in stacked(stage)
+    {
+      sync(stage,
+           path,
+           time,
+           render: render)
+    }
   }
 }

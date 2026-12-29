@@ -39,7 +39,6 @@
  * ----------------------------------------------------------------- */
 
 import Foundation
-import simd
 
 extension Kraken.EditMesh
 {
@@ -71,7 +70,7 @@ extension Kraken.EditMesh
     flush()
   }
 
-  /// selects exactly these verts with the edges and faces they span
+  /// Selects exactly these verts, along with the edges and faces they span.
   mutating func select(verts list: Set<Int>)
   {
     clearSelection()
@@ -106,29 +105,33 @@ extension Kraken.EditMesh
     selectedFaces = []
   }
 
-  mutating func toggle(vertex v: Int, extend: Bool)
+  mutating func toggle(vertex v: Int,
+                       extend: Bool)
   {
     if !extend { clearSelection() }
     if extend, verts.contains(v) { verts.remove(v) } else { verts.insert(v) }
     flush()
   }
 
-  mutating func toggle(edge e: Kraken.Edge, extend: Bool)
+  mutating func toggle(edge e: Kraken.Edge,
+                       extend: Bool)
   {
     if !extend { clearSelection() }
     if extend, edges.contains(e) { edges.remove(e) } else { edges.insert(e) }
     flush()
   }
 
-  mutating func toggle(face f: Int, extend: Bool)
+  mutating func toggle(face f: Int,
+                       extend: Bool)
   {
     if !extend { clearSelection() }
     if extend, selectedFaces.contains(f) { selectedFaces.remove(f) } else { selectedFaces.insert(f) }
     flush()
   }
 
-  /// selects the faces an op just made with their verts and edges, as the mode sees them
-  mutating func select(faces list: [Int], verts extra: [Int] = [])
+  /// Selects the faces an op just made, along with their verts and edges, as the mode sees them.
+  mutating func select(faces list: [Int],
+                       verts extra: [Int] = [])
   {
     clearSelection()
     selectedFaces = Set(list)
@@ -137,7 +140,7 @@ extension Kraken.EditMesh
     if mode == .vertex { flush() }
   }
 
-  /// drops points no face uses and faces with fewer than three corners, keeping what's selected
+  /// Drops points that no face uses and faces with fewer than three corners, keeping what is selected.
   mutating func compact()
   {
     let map = rebuild()
@@ -166,7 +169,7 @@ extension Kraken.EditMesh
     edges.formUnion(allEdges.filter { verts.contains($0.a) && verts.contains($0.b) })
   }
 
-  /// keeps every other selected face, walking out across shared edges from the first one
+  /// Keeps every other selected face, walking out across shared edges from the first one.
   mutating func checkerDeselect()
   {
     let region = selectedFaceList
@@ -208,7 +211,8 @@ extension Kraken.EditMesh
     if mode == .vertex { flush() }
   }
 
-  /// the loop of edges `edge` continues into, walking straight across each four way vertex in both directions
+  /// Returns the loop of edges that `edge` continues into, walking straight across each four-way vertex in both
+  /// directions.
   func edgeLoop(_ edge: Kraken.Edge) -> [Kraken.Edge]
   {
     guard let start = side(edge) else { return [edge] }
@@ -234,14 +238,18 @@ extension Kraken.EditMesh
     return loop
   }
 
-  /// selects the loop through `edge`, or in face mode the strip of faces across it
-  mutating func selectLoop(_ edge: Kraken.Edge, extend: Bool)
+  /// Selects the loop through `edge`, or in face mode the strip of faces across it.
+  mutating func selectLoop(_ edge: Kraken.Edge,
+                           extend: Bool)
   {
     if !extend { clearSelection() }
 
     if mode == .face
     {
-      for e in ring(edge) { if let s = side(e) { selectedFaces.formUnion(topology.facesAround(s)) } }
+      for e in ring(edge)
+      {
+        if let s = side(e) { selectedFaces.formUnion(topology.facesAround(s)) }
+      }
     }
     else
     {
@@ -253,7 +261,7 @@ extension Kraken.EditMesh
     flush()
   }
 
-  /// the edges a loop cut through `edge` crosses, walking quads in both directions
+  /// Returns the edges that a loop cut through `edge` crosses, walking quads in both directions.
   func ring(_ edge: Kraken.Edge) -> [Kraken.Edge]
   {
     guard let start = side(edge) else { return [edge] }

@@ -42,7 +42,8 @@ import SwiftCrossUI
 
 extension Kraken
 {
-  /// the touch layout's add panel, primitives in a menu and the asset libraries as tiles a tap adds or views
+  /// The touch layout's add panel. It shows the primitives in a menu and the asset libraries as tiles, and tapping a
+  /// tile adds or views it.
   @MainActor
   struct AddPanel: View
   {
@@ -80,9 +81,12 @@ extension Kraken
         {
           HStack(spacing: 8)
           {
-            Segmented(options: [Shelf.objects, .materials], selection: Binding(get: { shelf }, set: { shelf = $0 ?? .objects }))
+            Segmented(options: [Shelf.objects, .materials],
+                      selection: Binding(get: { shelf }, set: { shelf = $0 ?? .objects }))
             Spacer()
-            MenuButton(symbol: "cube", title: "Primitives", size: 34)
+            MenuButton(symbol: "cube",
+                       title: "Primitives",
+                       size: 34)
             {
               layout.viewport?.entries(.add).filter { !$0.isHeader } ?? []
             }
@@ -91,14 +95,18 @@ extension Kraken
           .padding(.bottom, 8)
         }
 
-        // viewing is for artifacts, so the materials shelf only shows while adding
+        // Viewing is only for artifacts, so the materials shelf only shows while adding.
         if layout.viewsAssets || shelf == .objects
         {
-          AssetBrowser(layout: layout, shelf: AssetShelf.objects, compact: true)
+          AssetBrowser(layout: layout,
+                       shelf: AssetShelf.objects,
+                       compact: true)
         }
         else
         {
-          AssetBrowser(layout: layout, shelf: AssetShelf.materials, compact: true)
+          AssetBrowser(layout: layout,
+                       shelf: AssetShelf.materials,
+                       compact: true)
         }
       }
     }

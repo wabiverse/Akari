@@ -38,15 +38,21 @@
  *  . x x x . o o o . x x x . : : : .    o  x  o    . : : : .
  * ----------------------------------------------------------------- */
 
+import AkariCore
 import Foundation
-import simd
 
 extension Kraken
 {
-  /// the primitive shapes for material previews, y up and about two units across
-  enum PreviewShape: CaseIterable, Sendable
+  /// The primitive shapes used for material previews, with y up and about two units across.
+  enum PreviewShape: CaseIterable
   {
-    case flat, sphere, cube, hair, teapot, cloth, fluid
+    case flat
+    case sphere
+    case cube
+    case hair
+    case teapot
+    case cloth
+    case fluid
 
     var label: String
     {
@@ -66,7 +72,7 @@ extension Kraken
     {
       var points: [SIMD3<Float>] = []
       var faces: [[Int]] = []
-      /// one per face corner, in the order the faces list them
+      /// The uvs, one per face corner, in the order the faces list them.
       var uvs: [SIMD2<Float>] = []
       var smooth = true
     }
@@ -76,7 +82,7 @@ extension Kraken
       var points: [SIMD3<Float>] = []
       var counts: [Int] = []
       var width: Float = 0.01
-      /// one per point when set, in place of `width`
+      /// The width of each point when set, used in place of `width`.
       var widths: [Float] = []
     }
 
@@ -100,7 +106,7 @@ extension Kraken
       }
     }
 
-    /// gathers quads with corner uvs, welding coincident points so smooth surfaces shade across seams
+    /// Gathers quads with corner uvs, welding coincident points so smooth surfaces shade across seams.
     private struct Builder
     {
       var mesh = Mesh()
@@ -109,7 +115,8 @@ extension Kraken
 
       private mutating func point(_ p: SIMD3<Float>) -> Int
       {
-        guard weld else
+        guard weld
+        else
         {
           mesh.points.append(p)
           return mesh.points.count - 1
@@ -125,7 +132,8 @@ extension Kraken
 
       mutating func face(_ corners: [(SIMD3<Float>, SIMD2<Float>)])
       {
-        var loop: [Int] = [], uvs: [SIMD2<Float>] = []
+        var loop: [Int] = []
+        var uvs: [SIMD2<Float>] = []
         for (p, uv) in corners
         {
           let i = point(p)
@@ -145,14 +153,21 @@ extension Kraken
         mesh.uvs += uvs
       }
 
-      /// a `columns` by `rows` grid over `at`, using the grid's own uvs
-      mutating func grid(_ columns: Int, _ rows: Int, _ at: (Float, Float) -> SIMD3<Float>)
+      /// Adds a `columns` by `rows` grid over `at`, using the grid's own uvs.
+      mutating func grid(_ columns: Int,
+                         _ rows: Int,
+                         _ at: (Float, Float) -> SIMD3<Float>)
       {
         for j in 0 ..< rows
         {
           for i in 0 ..< columns
           {
-            let corners = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)].map
+            let corners = [
+              (i, j),
+              (i + 1, j),
+              (i + 1, j + 1),
+              (i, j + 1),
+            ].map
             { c -> (SIMD3<Float>, SIMD2<Float>) in
               let uv = SIMD2(Float(c.0) / Float(columns), Float(c.1) / Float(rows))
               return (at(uv.x, uv.y), uv)
@@ -164,7 +179,9 @@ extension Kraken
       }
     }
 
-    private static func grid(_ columns: Int, _ rows: Int, _ at: (Float, Float) -> SIMD3<Float>) -> Mesh
+    private static func grid(_ columns: Int,
+                             _ rows: Int,
+                             _ at: (Float, Float) -> SIMD3<Float>) -> Mesh
     {
       var b = Builder()
       b.grid(columns, rows, at)
@@ -175,7 +192,8 @@ extension Kraken
     {
       grid(64, 32)
       { u, v in
-        let phi = u * 2 * .pi, theta = v * .pi
+        let phi = u * 2 * .pi
+        let theta = v * .pi
         return SIMD3(-sin(theta) * cos(phi), -cos(theta), sin(theta) * sin(phi)) * r
       }
     }
@@ -186,8 +204,10 @@ extension Kraken
       b.weld = false
       b.mesh.smooth = false
 
-      // turned a corner toward the view and tipped forward, so its top and two sides show
-      let turn = simd_quatf(angle: .pi / 7, axis: SIMD3(1, 0, 0)) * simd_quatf(angle: .pi / 5, axis: SIMD3(0, 1, 0))
+      // The shape is turned with a corner toward the view and tipped forward, so its top and two sides show.
+      let turn = Akari.Math.QuaternionFloat(angle: .pi / 7,
+                                            axis: SIMD3(1, 0, 0)) * Akari.Math.QuaternionFloat(angle: .pi / 5,
+                                                                                               axis: SIMD3(0, 1, 0))
       for axis in 0 ..< 3
       {
         for sign: Float in [-1, 1]
@@ -206,11 +226,12 @@ extension Kraken
       return b.mesh
     }
 
-    /// a tuft of strands rooted in a patch, rising and curling to one side, each tapering to its tip
+    /// Returns a tuft of strands rooted in a patch, rising and curling to one side, each tapering to its tip.
     private static func hair() -> Curves
     {
       var c = Curves()
-      let strands = 2600, segments = 24
+      let strands = 2600
+      let segments = 24
 
       for s in 0 ..< strands
       {
@@ -220,7 +241,8 @@ extension Kraken
           return Float(x - x.rounded(.down))
         }
 
-        let around = random(0) * 2 * .pi, out = random(1).squareRoot()
+        let around = random(0) * 2 * .pi
+        let out = random(1).squareRoot()
         var p = SIMD3<Float>(-0.45 + cos(around) * out * 0.32, -1.1, sin(around) * out * 0.22)
         let length = 2.1 * (0.85 + 0.25 * random(2))
         let curl = (95 + 30 * random(3)) * .pi / 180
@@ -243,16 +265,22 @@ extension Kraken
       return c
     }
 
-    /// a floor curving up into a back wall behind the shapes, in checker squares split light and dark
+    /// Returns a floor that curves up into a back wall behind the shapes, in checker squares split into light and dark.
     static func backdrop() -> (light: Mesh, dark: Mesh)
     {
-      let floorY: Float = -1.35, front: Float = 5, bendZ: Float = -1.5, radius: Float = 1.2, top: Float = 6
-      let floorLength = front - bendZ, bendLength = radius * .pi / 2
+      let floorY: Float = -1.35
+      let front: Float = 5
+      let bendZ: Float = -1.5
+      let radius: Float = 1.2
+      let top: Float = 6
+      let floorLength = front - bendZ
+      let bendLength = radius * .pi / 2
       let wallLength = top - (floorY + radius)
       let length = floorLength + bendLength + wallLength
-      let square: Float = 0.8, halfWidth: Float = 6.4
+      let square: Float = 0.8
+      let halfWidth: Float = 6.4
 
-      /// a point along the profile from the front of the floor, up the bend, to the top of the wall
+      /// Returns a point along the profile, from the front of the floor, up the bend, to the top of the wall.
       func profile(_ s: Float) -> SIMD2<Float>
       {
         if s <= floorLength { return SIMD2(floorY, front - s) }
@@ -266,17 +294,27 @@ extension Kraken
         return SIMD2(floorY + radius + s - floorLength - bendLength, bendZ - radius)
       }
 
-      var light = Builder(), dark = Builder()
-      let columns = Int(halfWidth * 2 / square), rows = Int((length / square).rounded(.up)) * 4
+      var light = Builder()
+      var dark = Builder()
+      let columns = Int(halfWidth * 2 / square)
+      let rows = Int((length / square).rounded(.up)) * 4
 
       for j in 0 ..< rows
       {
-        let s0 = Float(j) / Float(rows) * length, s1 = Float(j + 1) / Float(rows) * length
-        let a = profile(s0), b = profile(s1)
+        let s0 = Float(j) / Float(rows) * length
+        let s1 = Float(j + 1) / Float(rows) * length
+        let a = profile(s0)
+        let b = profile(s1)
         for i in 0 ..< columns
         {
-          let x0 = -halfWidth + Float(i) * square, x1 = x0 + square
-          let corners = [(x0, a, s0), (x1, a, s0), (x1, b, s1), (x0, b, s1)].map
+          let x0 = -halfWidth + Float(i) * square
+          let x1 = x0 + square
+          let corners = [
+            (x0, a, s0),
+            (x1, a, s0),
+            (x1, b, s1),
+            (x0, b, s1),
+          ].map
           { x, yz, s in (SIMD3(x, yz.x, yz.y), SIMD2(x / square, s / square)) }
 
           if (i + Int((s0 + s1) * 0.5 / square)) % 2 == 0 { light.face(corners) } else { dark.face(corners) }
@@ -286,7 +324,7 @@ extension Kraken
       return (light.mesh, dark.mesh)
     }
 
-    /// newell's teapot patches tessellated and stood on its base about the middle
+    /// Returns Newell's teapot patches, tessellated and stood on its base around the middle.
     private static func teapot() -> Mesh
     {
       var b = Builder()
@@ -295,7 +333,10 @@ extension Kraken
       func bernstein(_ t: Float) -> SIMD4<Float>
       {
         let s = 1 - t
-        return SIMD4(s * s * s, 3 * t * s * s, 3 * t * t * s, t * t * t)
+        return SIMD4(s * s * s,
+                     3 * t * s * s,
+                     3 * t * t * s,
+                     t * t * t)
       }
 
       for patch in Teapot.patches
@@ -303,9 +344,16 @@ extension Kraken
         let control = patch.map { Teapot.points[$0] }
         b.grid(n, n)
         { u, v in
-          let bu = bernstein(u), bv = bernstein(v)
+          let bu = bernstein(u)
+          let bv = bernstein(v)
           var p = SIMD3<Float>.zero
-          for row in 0 ..< 4 { for column in 0 ..< 4 { p += control[row * 4 + column] * bu[row] * bv[column] } }
+          for row in 0 ..< 4
+          {
+            for column in 0 ..< 4
+            {
+              p += control[row * 4 + column] * bu[row] * bv[column]
+            }
+          }
           return (p - SIMD3(0, 1.575, 0)) * 0.55
         }
       }
@@ -313,14 +361,16 @@ extension Kraken
       return b.mesh
     }
 
-    /// a sheet dropped over a ball, falling off its sides into folds
+    /// Returns a sheet dropped over a ball, falling off its sides into folds.
     private static func cloth() -> Mesh
     {
       grid(96, 96)
       { u, v in
-        let x = (u * 2 - 1) * 1.5, z = (1 - v * 2) * 1.5
-        let d = (x * x + z * z).squareRoot(), r: Float = 0.75
-        let cap = (max(r * r - min(d, r) * min(d, r), 0)).squareRoot()
+        let x = (u * 2 - 1) * 1.5
+        let z = (1 - v * 2) * 1.5
+        let d = (x * x + z * z).squareRoot()
+        let r: Float = 0.75
+        let cap = max(r * r - min(d, r) * min(d, r), 0).squareRoot()
         let past = max(d - r, 0)
         let folds = sin(atan2(z, x) * 9) * 0.09 * min(past * 2, 1)
         let fall = -past * 1.25 + folds
@@ -328,12 +378,13 @@ extension Kraken
       }
     }
 
-    /// a drop's splash, a crown thrown up off a rippling pool with the drop above it
+    /// Returns a drop's splash: a crown thrown up off a rippling pool, with the drop above it.
     private static func fluid() -> [Mesh]
     {
       let pool = grid(160, 48)
       { u, v in
-        let angle = u * 2 * .pi, r = v * 1.4
+        let angle = u * 2 * .pi
+        let r = v * 1.4
         let crown = exp(-pow((r - 0.75) / 0.13, 2)) * 0.42 * (1 + 0.45 * sin(angle * 14))
         let ripple = cos(r * 18) * 0.025 * exp(-r * 1.5)
         return SIMD3(r * cos(angle), crown + ripple - 0.45, r * sin(angle))
@@ -341,7 +392,10 @@ extension Kraken
 
       var drop = sphere(0.14)
       drop.points = drop.points.map { SIMD3($0.x, $0.y * 1.25 + 0.55, $0.z) }
-      return [pool, drop]
+      return [
+        pool,
+        drop,
+      ]
     }
   }
 }

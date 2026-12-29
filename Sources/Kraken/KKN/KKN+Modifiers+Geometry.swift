@@ -38,34 +38,39 @@
  *  . x x x . o o o . x x x . : : : .    o  x  o    . : : : .
  * ----------------------------------------------------------------- */
 
+import AkariCore
 import Foundation
-import simd
 
 extension Kraken.Modifiers
 {
-  /// a mesh moving through the stack, keeping where each piece came from on the cage so primvars and creases follow
+  /// A mesh moving through the stack. It keeps track of where each piece came from on the cage, so that primvars and
+  /// creases follow.
   struct Geometry
   {
     var points: [SIMD3<Float>] = []
     var counts: [Int32] = []
     var indices: [Int32] = []
 
-    /// the cage point each of ours came from, one per point
+    /// The cage point each of our points came from, with one entry per point.
     var pointSource: [Int32] = []
-    /// the cage face each of ours came from, one per face, negative for a face the stack made up
+    /// The cage face each of our faces came from, with one entry per face, or negative for a face the stack made up.
     var faceSource: [Int32] = []
-    /// the cage corner each of ours came from, one per corner, negative for a corner the stack made up
+    /// The cage corner each of our corners came from, with one entry per corner, or negative for a corner the stack
+    /// made up.
     var cornerSource: [Int32] = []
 
-    /// each creased edge as its two points, with one sharpness each
+    /// Each creased edge as its two points, with one sharpness each.
     var creases: [Int32] = []
     var creaseSharpness: [Float] = []
-    /// each edge marked sharp, as its two points
+    /// Each edge marked sharp, as its two points.
     var sharp: [Int32] = []
 
-    var faceCount: Int { counts.count }
+    var faceCount: Int
+    {
+      counts.count
+    }
 
-    /// the corner each face starts at
+    /// The corner each face starts at.
     var faceStarts: [Int]
     {
       var starts: [Int] = []
@@ -81,83 +86,93 @@ extension Kraken.Modifiers
       return starts
     }
 
-    /// the mesh as it comes off the cage, every piece of it its own source
-    static func cage(points: [SIMD3<Float>], counts: [Int32], indices: [Int32], creases: [Int32],
-                     creaseSharpness: [Float], sharp: [Int32]) -> Geometry
+    /// Returns the mesh as it comes off the cage, with every piece of it as its own source.
+    static func cage(points: [SIMD3<Float>],
+                     counts: [Int32],
+                     indices: [Int32],
+                     creases: [Int32],
+                     creaseSharpness: [Float],
+                     sharp: [Int32]) -> Geometry
     {
-      Geometry(points: points, counts: counts, indices: indices,
+      Geometry(points: points,
+               counts: counts,
+               indices: indices,
                pointSource: (0 ..< points.count).map(Int32.init),
                faceSource: (0 ..< counts.count).map(Int32.init),
                cornerSource: (0 ..< indices.count).map(Int32.init),
-               creases: creases, creaseSharpness: creaseSharpness, sharp: sharp)
+               creases: creases,
+               creaseSharpness: creaseSharpness,
+               sharp: sharp)
     }
 
     var bounds: (min: SIMD3<Float>, max: SIMD3<Float>)
     {
       guard let first = points.first else { return (.zero, .zero) }
 
-      var low = first, high = first
+      var low = first
+      var high = first
       for p in points
       {
-        low = simd_min(low, p)
-        high = simd_max(high, p)
+        low = Akari.Math.min(low, p)
+        high = Akari.Math.max(high, p)
       }
 
       return (low, high)
     }
   }
 
-  /// runs the stack over the cage for the viewport or a final render, nil when nothing in it changes the mesh
-  nonisolated static func evaluate(_ cage: Geometry, _ stack: [Entry], render: Bool) -> Geometry?
-  {
-    var out = cage
-    var ran = false
-
-    for entry in stack where entry.shows(render: render) && !entry.kind.isRefinement
-    {
-      out = apply(entry, to: out)
-      ran = true
-    }
-
-    return ran ? out : nil
-  }
-
-  nonisolated static func apply(_ entry: Entry, to input: Geometry) -> Geometry
+  /// Runs one modifier of the stack.
+  nonisolated static func apply(_ entry: Entry,
+                                to input: Geometry) -> Geometry
   {
     switch entry.kind
     {
       case .subdivision: input
       case .mirror: mirror(input, entry)
       case .array: array(input, entry)
+      case .bevel: bevel(input, entry)
       case .solidify: solidify(input, entry)
       case .weld: weld(input, by: Float(entry.number("mergeThreshold", 0.001)))
       case .smooth: smooth(input, entry)
       case .triangulate: triangulate(input, entry)
+      // a graph needs the scene around it, so the solver runs it
+      case .nodes: input
     }
   }
 
   // MARK: mirror
 
-  nonisolated static func mirror(_ input: Geometry, _ entry: Entry) -> Geometry
+  nonisolated static func mirror(_ input: Geometry,
+                                 _ entry: Entry) -> Geometry
   {
     var out = input
     let merge = entry.flag("merge", true)
     let threshold = Float(entry.number("mergeThreshold", 0.001))
 
-    for (axis, key) in ["axisX", "axisY", "axisZ"].enumerated() where entry.flag(key, axis == 0)
+    for (axis, key) in [
+      "axisX",
+      "axisY",
+      "axisZ",
+    ].enumerated() where entry.flag(key, axis == 0)
     {
-      out = mirror(out, axis: axis, merge: merge, threshold: threshold)
+      out = mirror(out,
+                   axis: axis,
+                   merge: merge,
+                   threshold: threshold)
     }
 
     return out
   }
 
-  nonisolated private static func mirror(_ input: Geometry, axis: Int, merge: Bool, threshold: Float) -> Geometry
+  private nonisolated static func mirror(_ input: Geometry,
+                                         axis: Int,
+                                         merge: Bool,
+                                         threshold: Float) -> Geometry
   {
     let n = input.points.count
     guard n > 0 else { return input }
 
-    // a point sitting on the mirror plane stands in for its own reflection, so the halves meet seamlessly
+    // A point sitting on the mirror plane stands in for its own reflection, so that the halves meet seamlessly.
     var twin = [Int32](repeating: 0, count: n)
     for i in 0 ..< n
     {
@@ -176,15 +191,18 @@ extension Kraken.Modifiers
       out.pointSource.append(input.pointSource[i])
     }
 
-    // the reflection turns every face inside out, so its corners are wound the other way round
+    // The reflection turns every face inside out, so its corners are wound the other way round.
     let starts = input.faceStarts
     for (f, count) in input.counts.enumerated()
     {
-      let start = starts[f], size = Int(count)
+      let start = starts[f]
+      let size = Int(count)
       out.counts.append(count)
       out.faceSource.append(input.faceSource[f])
 
-      for k in stride(from: size - 1, through: 0, by: -1)
+      for k in stride(from: size - 1,
+                      through: 0,
+                      by: -1)
       {
         out.indices.append(twin[Int(input.indices[start + k])])
         out.cornerSource.append(input.cornerSource[start + k])
@@ -200,7 +218,8 @@ extension Kraken.Modifiers
 
   // MARK: array
 
-  nonisolated static func array(_ input: Geometry, _ entry: Entry) -> Geometry
+  nonisolated static func array(_ input: Geometry,
+                                _ entry: Entry) -> Geometry
   {
     let copies = max(Int(entry.number("count", 2).rounded()), 1)
     guard copies > 1, !input.points.isEmpty else { return input }
@@ -209,10 +228,15 @@ extension Kraken.Modifiers
     let size = high - low
     let step = entry.vector("relativeOffset", SIMD3(1, 0, 0)) * size + entry.vector("constantOffset")
 
-    var out = Geometry(points: input.points, counts: input.counts, indices: input.indices,
-                       pointSource: input.pointSource, faceSource: input.faceSource,
-                       cornerSource: input.cornerSource, creases: input.creases,
-                       creaseSharpness: input.creaseSharpness, sharp: input.sharp)
+    var out = Geometry(points: input.points,
+                       counts: input.counts,
+                       indices: input.indices,
+                       pointSource: input.pointSource,
+                       faceSource: input.faceSource,
+                       cornerSource: input.cornerSource,
+                       creases: input.creases,
+                       creaseSharpness: input.creaseSharpness,
+                       sharp: input.sharp)
     let n = Int32(input.points.count)
 
     for copy in 1 ..< copies
@@ -238,7 +262,8 @@ extension Kraken.Modifiers
 
   // MARK: solidify
 
-  nonisolated static func solidify(_ input: Geometry, _ entry: Entry) -> Geometry
+  nonisolated static func solidify(_ input: Geometry,
+                                   _ entry: Entry) -> Geometry
   {
     let thickness = Float(entry.number("thickness", 0.01))
     guard thickness != 0, !input.points.isEmpty else { return input }
@@ -260,14 +285,17 @@ extension Kraken.Modifiers
     out.faceSource = input.faceSource
     out.cornerSource = input.cornerSource
 
-    // the inner shell faces the other way, so its corners run backwards
+    // The inner shell faces the other way, so its corners run backwards.
     for (f, count) in input.counts.enumerated()
     {
-      let start = starts[f], size = Int(count)
+      let start = starts[f]
+      let size = Int(count)
       out.counts.append(count)
       out.faceSource.append(input.faceSource[f])
 
-      for k in stride(from: size - 1, through: 0, by: -1)
+      for k in stride(from: size - 1,
+                      through: 0,
+                      by: -1)
       {
         out.indices.append(input.indices[start + k] + Int32(n))
         out.cornerSource.append(input.cornerSource[start + k])
@@ -284,15 +312,20 @@ extension Kraken.Modifiers
     {
       out.counts.append(4)
       out.faceSource.append(-1)
-      out.indices += [edge.1, edge.0, edge.0 + Int32(n), edge.1 + Int32(n)]
+      out.indices += [
+        edge.1,
+        edge.0,
+        edge.0 + Int32(n),
+        edge.1 + Int32(n),
+      ]
       out.cornerSource += [-1, -1, -1, -1]
     }
 
     return out
   }
 
-  /// every edge with only one face on it, wound the way that face runs
-  nonisolated private static func boundary(_ g: Geometry) -> [(Int32, Int32)]
+  /// Returns every edge with only one face on it, wound the way that face runs.
+  private nonisolated static func boundary(_ g: Geometry) -> [(Int32, Int32)]
   {
     var uses: [Kraken.Edge: Int] = [:]
     var wound: [Kraken.Edge: (Int32, Int32)] = [:]
@@ -300,10 +333,12 @@ extension Kraken.Modifiers
 
     for (f, count) in g.counts.enumerated()
     {
-      let start = starts[f], size = Int(count)
+      let start = starts[f]
+      let size = Int(count)
       for k in 0 ..< size
       {
-        let a = g.indices[start + k], b = g.indices[start + (k + 1) % size]
+        let a = g.indices[start + k]
+        let b = g.indices[start + (k + 1) % size]
         let edge = Kraken.Edge(Int(a), Int(b))
         uses[edge, default: 0] += 1
         wound[edge] = (a, b)
@@ -313,7 +348,7 @@ extension Kraken.Modifiers
     return uses.filter { $0.value == 1 }.compactMap { wound[$0.key] }
   }
 
-  /// area weighted point normals, which is what a thickness follows
+  /// Returns area-weighted point normals, which is what a thickness follows.
   nonisolated static func vertexNormals(_ g: Geometry) -> [SIMD3<Float>]
   {
     var normals = [SIMD3<Float>](repeating: .zero, count: g.points.count)
@@ -321,30 +356,36 @@ extension Kraken.Modifiers
 
     for (f, count) in g.counts.enumerated()
     {
-      let start = starts[f], size = Int(count)
+      let start = starts[f]
+      let size = Int(count)
       guard size >= 3 else { continue }
 
       var n = SIMD3<Float>.zero
       for k in 0 ..< size
       {
-        let a = g.points[Int(g.indices[start + k])], b = g.points[Int(g.indices[start + (k + 1) % size])]
+        let a = g.points[Int(g.indices[start + k])]
+        let b = g.points[Int(g.indices[start + (k + 1) % size])]
         n += SIMD3((a.y - b.y) * (a.z + b.z), (a.z - b.z) * (a.x + b.x), (a.x - b.x) * (a.y + b.y))
       }
 
-      for k in 0 ..< size { normals[Int(g.indices[start + k])] += n }
+      for k in 0 ..< size
+      {
+        normals[Int(g.indices[start + k])] += n
+      }
     }
 
     return normals.map
     { n in
-      let length = simd_length(n)
+      let length = Akari.Math.length(n)
       return length > 1e-12 ? n / length : SIMD3(0, 0, 1)
     }
   }
 
   // MARK: weld
 
-  /// merges points closer together than distance and drops the faces that collapse with them
-  nonisolated static func weld(_ input: Geometry, by distance: Float) -> Geometry
+  /// Merges points that are closer together than `distance`, and drops the faces that collapse with them.
+  nonisolated static func weld(_ input: Geometry,
+                               by distance: Float) -> Geometry
   {
     guard distance > 0, !input.points.isEmpty else { return input }
 
@@ -354,7 +395,8 @@ extension Kraken.Modifiers
 
     for (i, p) in input.points.enumerated()
     {
-      let key = SIMD3<Int32>(Int32(floor(Double(p.x) / cell)), Int32(floor(Double(p.y) / cell)),
+      let key = SIMD3<Int32>(Int32(floor(Double(p.x) / cell)),
+                             Int32(floor(Double(p.y) / cell)),
                              Int32(floor(Double(p.z) / cell)))
       var found = -1
 
@@ -365,7 +407,7 @@ extension Kraken.Modifiers
           for dx in -1 ... 1 where found < 0
           {
             let near = key &+ SIMD3<Int32>(Int32(dx), Int32(dy), Int32(dz))
-            for j in buckets[near] ?? [] where simd_distance(input.points[j], p) <= distance
+            for j in buckets[near] ?? [] where Akari.Math.distance(input.points[j], p) <= distance
             {
               found = j
               break
@@ -387,8 +429,10 @@ extension Kraken.Modifiers
     let starts = input.faceStarts
     for (f, count) in input.counts.enumerated()
     {
-      let start = starts[f], size = Int(count)
-      var corners: [Int32] = [], sources: [Int32] = []
+      let start = starts[f]
+      let size = Int(count)
+      var corners: [Int32] = []
+      var sources: [Int32] = []
 
       for k in 0 ..< size
       {
@@ -410,11 +454,15 @@ extension Kraken.Modifiers
     out.creases = input.creases.map { into[Int($0)] }
     out.sharp = input.sharp.map { into[Int($0)] }
 
-    // an edge whose two points merged is no edge at all
-    var creases: [Int32] = [], sharpness: [Float] = []
+    // An edge whose two points merged is no longer an edge.
+    var creases: [Int32] = []
+    var sharpness: [Float] = []
     for (k, s) in out.creaseSharpness.enumerated() where out.creases[2 * k] != out.creases[2 * k + 1]
     {
-      creases += [out.creases[2 * k], out.creases[2 * k + 1]]
+      creases += [
+        out.creases[2 * k],
+        out.creases[2 * k + 1],
+      ]
       sharpness.append(s)
     }
 
@@ -422,16 +470,25 @@ extension Kraken.Modifiers
     out.creaseSharpness = sharpness
 
     let welded = out.sharp
-    out.sharp = stride(from: 0, to: welded.count - 1, by: 2)
+    out.sharp = stride(from: 0,
+                       to: welded.count - 1,
+                       by: 2)
       .filter { welded[$0] != welded[$0 + 1] }
-      .flatMap { [welded[$0], welded[$0 + 1]] }
+      .flatMap
+      {
+        [
+          welded[$0],
+          welded[$0 + 1],
+        ]
+      }
 
     return compact(out)
   }
 
   // MARK: smooth
 
-  nonisolated static func smooth(_ input: Geometry, _ entry: Entry) -> Geometry
+  nonisolated static func smooth(_ input: Geometry,
+                                 _ entry: Entry) -> Geometry
   {
     let factor = Float(entry.number("factor", 0.5))
     let rounds = max(Int(entry.number("iterations", 1).rounded()), 1)
@@ -442,10 +499,12 @@ extension Kraken.Modifiers
 
     for (f, count) in input.counts.enumerated()
     {
-      let start = starts[f], size = Int(count)
+      let start = starts[f]
+      let size = Int(count)
       for k in 0 ..< size
       {
-        let a = Int(input.indices[start + k]), b = Int(input.indices[start + (k + 1) % size])
+        let a = Int(input.indices[start + k])
+        let b = Int(input.indices[start + (k + 1) % size])
         neighbours[a].append(Int32(b))
         neighbours[b].append(Int32(a))
       }
@@ -469,7 +528,8 @@ extension Kraken.Modifiers
 
   // MARK: triangulate
 
-  nonisolated static func triangulate(_ input: Geometry, _ entry: Entry) -> Geometry
+  nonisolated static func triangulate(_ input: Geometry,
+                                      _ entry: Entry) -> Geometry
   {
     let minimum = max(Int(entry.number("minimumVertices", 4).rounded()), 3)
     let quads = entry.flag("quads", true)
@@ -483,10 +543,12 @@ extension Kraken.Modifiers
     let starts = input.faceStarts
     for (f, count) in input.counts.enumerated()
     {
-      let start = starts[f], size = Int(count)
+      let start = starts[f]
+      let size = Int(count)
       let split = size >= minimum && (size != 4 || quads)
 
-      guard size > 3, split else
+      guard size > 3, split
+      else
       {
         out.counts.append(count)
         out.indices += input.indices[start ..< start + size]
@@ -495,17 +557,21 @@ extension Kraken.Modifiers
         continue
       }
 
-      // a quad splits along its shorter diagonal, anything larger fans from one corner
+      // A quad splits along its shorter diagonal, and anything larger fans out from one corner.
       var fan = 0
       if size == 4
       {
         let p = (0 ..< 4).map { input.points[Int(input.indices[start + $0])] }
-        fan = simd_distance(p[0], p[2]) <= simd_distance(p[1], p[3]) ? 0 : 1
+        fan = Akari.Math.distance(p[0], p[2]) <= Akari.Math.distance(p[1], p[3]) ? 0 : 1
       }
 
       for k in 1 ..< size - 1
       {
-        let corners = [fan, (fan + k) % size, (fan + k + 1) % size]
+        let corners = [
+          fan,
+          (fan + k) % size,
+          (fan + k + 1) % size,
+        ]
         out.counts.append(3)
         out.indices += corners.map { input.indices[start + $0] }
         out.cornerSource += corners.map { input.cornerSource[start + $0] }
@@ -516,14 +582,99 @@ extension Kraken.Modifiers
     return out
   }
 
+  // MARK: bevel
+
+  nonisolated static func bevel(_ input: Geometry,
+                                _ entry: Entry) -> Geometry
+  {
+    let starts = input.faceStarts
+    let faces = input.counts.indices.map
+    { f in
+      (0 ..< Int(input.counts[f])).map { Int(input.indices[starts[f] + $0]) }
+    }
+
+    var settings = Kraken.Bevel.Settings()
+    settings.width = Float(entry.number("width", 0.1))
+    settings.segments = max(Int(entry.number("segments", 1).rounded()), 1)
+    settings.profile = Float(entry.number("profile", 0.5))
+    settings.vertices = entry.flag("vertices")
+    settings.clamp = entry.flag("clamp", true)
+
+    // With the angle limit, only the edges whose faces meet at a sharper angle than the limit bevel.
+    var around: [Kraken.Edge: [Int]] = [:]
+    for (f, face) in faces.enumerated()
+    {
+      for e in Kraken.EditMesh.edges(of: face)
+      {
+        around[e, default: []].append(f)
+      }
+    }
+    let limit = entry.flag("angleLimit", true)
+    let cosine = Float(cos(entry.number("angle", 30) * .pi / 180))
+    let normals = faces.map { Kraken.Bevel.normal($0, input.points) }
+    var edges = Set<Kraken.Edge>()
+    for (e, pair) in around where pair.count == 2
+    {
+      if !limit || (normals[pair[0]] * normals[pair[1]]).sum() < cosine { edges.insert(e) }
+    }
+    let verts = settings.vertices ? Set(edges.flatMap { [$0.a, $0.b] }) : []
+
+    let made = Kraken.Bevel.apply(points: input.points,
+                                  faces: faces,
+                                  edges: edges,
+                                  verts: verts,
+                                  settings)
+    guard !made.replaced.isEmpty else { return input }
+
+    var rebuilt: [Int: (ring: [Int], from: [Int])] = [:]
+    for (k, f) in made.replaced.enumerated()
+    {
+      rebuilt[f] = (made.rebuilt[k], made.rebuiltCorners[k])
+    }
+
+    var out = input
+    out.points = made.points
+    out.pointSource = made.pointSource.map { input.pointSource[$0] }
+    out.counts = []
+    out.indices = []
+    out.faceSource = []
+    out.cornerSource = []
+    for f in faces.indices
+    {
+      // A changed face keeps its source, and each new corner takes the corner it grew from.
+      let ring = rebuilt[f]?.ring ?? faces[f]
+      let from = rebuilt[f]?.from ?? Array(faces[f].indices)
+      out.counts.append(Int32(ring.count))
+      out.indices += ring.map { Int32($0) }
+      out.cornerSource += from.map { input.cornerSource[starts[f] + $0] }
+      out.faceSource.append(input.faceSource[f])
+    }
+    for face in made.made
+    {
+      out.counts.append(Int32(face.count))
+      out.indices += face.map { Int32($0) }
+      out.cornerSource += Array(repeating: -1,
+                                count: face.count)
+      out.faceSource.append(-1)
+    }
+
+    return compact(out)
+  }
+
   // MARK: shared
 
-  /// drops the points no face uses any more and renumbers everything onto what is left
+  /// Drops the points no face uses any more, and renumbers everything onto what is left.
   nonisolated static func compact(_ input: Geometry) -> Geometry
   {
     var used = [Bool](repeating: false, count: input.points.count)
-    for i in input.indices where Int(i) < used.count { used[Int(i)] = true }
-    for i in input.creases where Int(i) < used.count { used[Int(i)] = true }
+    for i in input.indices where Int(i) < used.count
+    {
+      used[Int(i)] = true
+    }
+    for i in input.creases where Int(i) < used.count
+    {
+      used[Int(i)] = true
+    }
 
     guard used.contains(false) else { return input }
 
@@ -543,9 +694,17 @@ extension Kraken.Modifiers
     out.creases = input.creases.map { into[Int($0)] }
 
     let kept = input.sharp
-    out.sharp = stride(from: 0, to: kept.count - 1, by: 2)
+    out.sharp = stride(from: 0,
+                       to: kept.count - 1,
+                       by: 2)
       .filter { into[Int(kept[$0])] >= 0 && into[Int(kept[$0 + 1])] >= 0 }
-      .flatMap { [into[Int(kept[$0])], into[Int(kept[$0 + 1])]] }
+      .flatMap
+      {
+        [
+          into[Int(kept[$0])],
+          into[Int(kept[$0 + 1])],
+        ]
+      }
 
     return out
   }

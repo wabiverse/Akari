@@ -42,11 +42,10 @@ import CxxStdlib
 import Foundation
 import HdAkari
 import HydraKit
-import simd
 
 extension Kraken.Layout
 {
-  /// gives every selected mesh a subdivision modifier refining to level, or takes it off at level zero
+  /// Gives every selected mesh a subdivision modifier refining to `level`, or takes it off at level zero.
   func setSubdivision(level: Int)
   {
     let paths = selection
@@ -70,7 +69,11 @@ extension Kraken.Layout
           let name = standing?.name ?? Kraken.Modifiers.add(stage, path, .subdivision)
           guard let name else { continue }
 
-          Kraken.Modifiers.setLevels(stage, path, name, viewport: level, render: standing == nil ? max(level, 2) : nil)
+          Kraken.Modifiers.setLevels(stage,
+                                     path,
+                                     name,
+                                     viewport: level,
+                                     render: standing == nil ? max(level, 2) : nil)
         }
 
         Kraken.Modifiers.sync(stage, path, time)
@@ -80,13 +83,13 @@ extension Kraken.Layout
       { [weak self] in
         guard let self else { return }
 
-        self.status = level <= 0 ? "Subdivision off" : "Subdivision level \(level)"
-        self.inspector.reload()
+        status = level <= 0 ? "Subdivision off" : "Subdivision level \(level)"
+        inspector.reload()
       }
     }
   }
 
-  /// shades the selected meshes smoothly across their faces, or flat on each one
+  /// Shades the selected meshes smoothly across their faces, or flat on each face.
   func shade(smooth: Bool)
   {
     let paths = selection
@@ -98,9 +101,12 @@ extension Kraken.Layout
     { [self] stage in
       for path in paths where Kraken.SceneEdit.isMesh(stage, path)
       {
-        // the stack keeps its result over the mesh, so the normals go onto the cage underneath it
+        // The stack keeps its result over the mesh, so the normals go onto the cage underneath it.
         Kraken.Modifiers.clearSession(stage, path)
-        Kraken.SceneEdit.shade(stage, path, smooth: smooth, time: time)
+        Kraken.SceneEdit.shade(stage,
+                               path,
+                               smooth: smooth,
+                               time: time)
         Kraken.Modifiers.sync(stage, path, time)
       }
 
@@ -108,8 +114,8 @@ extension Kraken.Layout
       { [weak self] in
         guard let self else { return }
 
-        self.status = smooth ? "Shade smooth" : "Shade flat"
-        self.inspector.reload()
+        status = smooth ? "Shade smooth" : "Shade flat"
+        inspector.reload()
       }
     }
   }

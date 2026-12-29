@@ -44,11 +44,10 @@ import CxxStdlib
 import Foundation
 import HdAkari
 import HydraKit
-import simd
 
 extension Kraken.Layout
 {
-  /// joins every selected mesh, and every mesh under a selected prim, into the active mesh as one undo step
+  /// Joins every selected mesh, and every mesh under a selected prim, into the active mesh as one undo step.
   func joinSelected()
   {
     guard !selection.isEmpty else { return }
@@ -60,28 +59,32 @@ extension Kraken.Layout
     let time = hydra.currentTimeCode
     onStage
     { [self] stage in
-      let result = Kraken.SceneEdit.join(stage, paths, active: active, time)
+      let result = Kraken.SceneEdit.join(stage,
+                                         paths,
+                                         active: active,
+                                         time)
 
       DispatchQueue.main.async
       { [weak self] in
         guard let self else { return }
-        guard !result.failed else
+        guard !result.failed
+        else
         {
-          self.status = result.target.isEmpty ? "Nothing to join into, select a mesh" : "Select more meshes to join"
+          status = result.target.isEmpty ? "Nothing to join into, select a mesh" : "Select more meshes to join"
           return
         }
 
         let gone = Set(result.removed)
-        self.hidden.removeAll { path in gone.contains { Kraken.SceneEdit.within(path, $0) } }
-        self.placements = [:]
-        self.status = "Joined \(result.joined) meshes into \(result.target.split(separator: "/").last ?? "")"
-        self.primsChanged()
-        self.select([result.target])
+        hidden.removeAll { path in gone.contains { Kraken.SceneEdit.within(path, $0) } }
+        placements = [:]
+        status = "Joined \(result.joined) meshes into \(result.target.split(separator: "/").last ?? "")"
+        primsChanged()
+        select([result.target])
       }
     }
   }
 
-  /// selects every mesh under the selected prims, keeping the active one's meshes last so it stays active
+  /// Selects every mesh under the selected prims, keeping the active prim's meshes last so that it stays active.
   func selectHierarchy()
   {
     guard !selection.isEmpty else { return }
@@ -95,8 +98,8 @@ extension Kraken.Layout
       DispatchQueue.main.async
       { [weak self] in
         guard let self, !found.isEmpty else { return }
-        self.status = "Selected \(found.count) mesh\(found.count == 1 ? "" : "es")"
-        self.select(found)
+        status = "Selected \(found.count) mesh\(found.count == 1 ? "" : "es")"
+        select(found)
       }
     }
   }

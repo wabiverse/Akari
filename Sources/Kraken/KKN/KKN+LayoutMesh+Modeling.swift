@@ -38,22 +38,27 @@
  *  . x x x . o o o . x x x . : : : .    o  x  o    . : : : .
  * ----------------------------------------------------------------- */
 
+import AkariCore
 import Foundation
-import simd
 
 extension Kraken.EditMesh
 {
-  /// adds a shape's points and faces, its corners counting from its own first point, and returns the faces made
-  mutating func add(points shape: [SIMD3<Float>], faces loops: [[Int]]) -> [Int]
+  /// Adds a shape's points and faces, with its corners counting from its own first point, and returns the faces made.
+  mutating func add(points shape: [SIMD3<Float>],
+                    faces loops: [[Int]]) -> [Int]
   {
     let base = points.count
-    for p in shape { _ = addPoint(p) }
+    for p in shape
+    {
+      _ = addPoint(p)
+    }
     let made = loops.compactMap { topology.addFace($0.map { $0 + base }) }
     snapshot()
     return made
   }
 
-  /// extrudes the selected faces as a region or edges into faces, returning the direction to move along, nil for a free move
+  /// Extrudes the selected faces as a region, or the selected edges into faces, and returns the direction to move
+  /// along, or nil for a free move.
   mutating func extrude() -> SIMD3<Float>?
   {
     let region = selectedFaceList
@@ -61,11 +66,14 @@ extension Kraken.EditMesh
     {
       let inside = Set(region)
       var copy: [Int: Int] = [:]
-      for v in Set(region.flatMap { faces[$0] }).sorted() { copy[v] = addPoint(points[v]) }
+      for v in Set(region.flatMap { faces[$0] }).sorted()
+      {
+        copy[v] = addPoint(points[v])
+      }
 
-      // faces facing every way, like a ring around a cylinder, have no one direction to move along
+      // Faces facing every way, like a ring around a cylinder, have no single direction to move along.
       let sum = region.reduce(SIMD3<Float>.zero) { $0 + normal(faces[$1]) }
-      let direction = simd_length(sum) > 0.25 * Float(region.count) ? simd_normalize(sum) : SIMD3<Float>(repeating: .nan)
+      let direction = Akari.Math.length(sum) > 0.25 * Float(region.count) ? Akari.Math.unit(sum) : SIMD3<Float>(repeating: .nan)
 
       var walls: [[Int]] = []
       for f in region
@@ -73,9 +81,15 @@ extension Kraken.EditMesh
         let face = faces[f]
         for i in face.indices
         {
-          let a = face[i], b = face[(i + 1) % face.count]
+          let a = face[i]
+          let b = face[(i + 1) % face.count]
           guard let e = topology.edge(a, b), topology.facesAround(e).filter(inside.contains).count == 1 else { continue }
-          walls.append([a, b, copy[b]!, copy[a]!])
+          walls.append([
+            a,
+            b,
+            copy[b]!,
+            copy[a]!,
+          ])
         }
       }
 
@@ -86,7 +100,10 @@ extension Kraken.EditMesh
         made.append(topology.addFace(faces[f].map { copy[$0]! }))
       }
 
-      for wall in walls { topology.addFace(wall) }
+      for wall in walls
+      {
+        topology.addFace(wall)
+      }
       finish(selecting: made)
       return direction.x.isFinite ? direction : nil
     }
@@ -94,12 +111,25 @@ extension Kraken.EditMesh
     guard !verts.isEmpty else { return nil }
 
     var copy: [Int: Int] = [:]
-    for v in verts.sorted() { copy[v] = addPoint(points[v]) }
+    for v in verts.sorted()
+    {
+      copy[v] = addPoint(points[v])
+    }
 
     let chosen = mode == .vertex ? Set(allEdges.filter { verts.contains($0.a) && verts.contains($0.b) }) : edges
     for e in chosen
     {
-      topology.addFace(topology.isDirected(e.a, e.b) ? [e.b, e.a, copy[e.a]!, copy[e.b]!] : [e.a, e.b, copy[e.b]!, copy[e.a]!])
+      topology.addFace(topology.isDirected(e.a, e.b) ? [
+        e.b,
+        e.a,
+        copy[e.a]!,
+        copy[e.b]!,
+      ] : [
+        e.a,
+        e.b,
+        copy[e.b]!,
+        copy[e.a]!,
+      ])
     }
 
     let map = rebuild()
@@ -110,7 +140,7 @@ extension Kraken.EditMesh
     return nil
   }
 
-  /// insets each selected face by `amount` of the way to its middle
+  /// Insets each selected face by `amount` of the way to its middle.
   mutating func inset(_ amount: Float)
   {
     let region = selectedFaceList
@@ -122,14 +152,19 @@ extension Kraken.EditMesh
     {
       let face = faces[f]
       let c = center(face)
-      let ring = face.map { addPoint(simd_mix(points[$0], c, SIMD3(repeating: t))) }
+      let ring = face.map { addPoint(Akari.Math.mix(points[$0], c, t)) }
       topology.killFace(f)
       made.append(topology.addFace(ring))
 
       for i in face.indices
       {
         let j = (i + 1) % face.count
-        topology.addFace([face[i], face[j], ring[j], ring[i]])
+        topology.addFace([
+          face[i],
+          face[j],
+          ring[j],
+          ring[i],
+        ])
       }
     }
 
@@ -138,7 +173,9 @@ extension Kraken.EditMesh
 
   enum Removal
   {
-    case vertices, edges, faces
+    case vertices
+    case edges
+    case faces
   }
 
   mutating func delete(_ what: Removal)
@@ -147,20 +184,29 @@ extension Kraken.EditMesh
     switch what
     {
       case .vertices:
-        for v in verts { doomed.formUnion(topology.facesTouching(v)) }
+        for v in verts
+        {
+          doomed.formUnion(topology.facesTouching(v))
+        }
       case .edges:
         let chosen = mode == .vertex ? Set(allEdges.filter { verts.contains($0.a) && verts.contains($0.b) }) : edges
-        for e in chosen { if let s = side(e) { doomed.formUnion(topology.facesAround(s)) } }
+        for e in chosen
+        {
+          if let s = side(e) { doomed.formUnion(topology.facesAround(s)) }
+        }
       case .faces:
         doomed = Set(selectedFaceList)
     }
 
-    for f in doomed { topology.killFace(f) }
+    for f in doomed
+    {
+      topology.killFace(f)
+    }
     clearSelection()
     compact()
   }
 
-  /// makes a face of the selected verts, ordered around their middle
+  /// Makes a face out of the selected verts, ordered around their middle.
   mutating func fill() -> Bool
   {
     let list = verts.sorted()
@@ -172,20 +218,21 @@ extension Kraken.EditMesh
     {
       for j in list.indices where j > i
       {
-        let cross = simd_cross(points[list[i]] - c, points[list[j]] - c)
-        if simd_length(cross) > simd_length(n) { n = cross }
+        let cross = Akari.Math.cross(points[list[i]] - c, points[list[j]] - c)
+        if Akari.Math.length(cross) > Akari.Math.length(n) { n = cross }
       }
     }
 
-    guard simd_length(n) > 0 else { return false }
+    guard Akari.Math.length(n) > 0 else { return false }
 
-    n = simd_normalize(n)
-    let u = simd_normalize(points[list[0]] - c - n * simd_dot(points[list[0]] - c, n))
-    let w = simd_cross(n, u)
+    n = Akari.Math.unit(n)
+    let u = Akari.Math.unit(points[list[0]] - c - n * Akari.Math.dot(points[list[0]] - c, n))
+    let w = Akari.Math.cross(n, u)
     var face = list.sorted
     {
-      let a = points[$0] - c, b = points[$1] - c
-      return atan2(simd_dot(a, w), simd_dot(a, u)) < atan2(simd_dot(b, w), simd_dot(b, u))
+      let a = points[$0] - c
+      let b = points[$1] - c
+      return atan2(Akari.Math.dot(a, w), Akari.Math.dot(a, u)) < atan2(Akari.Math.dot(b, w), Akari.Math.dot(b, u))
     }
 
     if face.indices.contains(where: { topology.isDirected(face[$0], face[($0 + 1) % face.count]) }) { face.reverse() }
@@ -195,11 +242,14 @@ extension Kraken.EditMesh
     return true
   }
 
-  /// remakes the faces touching any vert that `into` moves, with that vert moved
+  /// Remakes the faces touching any vert that `into` moves, with that vert moved.
   private mutating func weld(_ into: [Int: Int])
   {
     var touched = Set<Int>()
-    for v in into.keys { touched.formUnion(topology.facesTouching(v)) }
+    for v in into.keys
+    {
+      touched.formUnion(topology.facesTouching(v))
+    }
 
     for f in touched.sorted()
     {
@@ -209,7 +259,7 @@ extension Kraken.EditMesh
     }
   }
 
-  /// welds the selected verts into one at `target`, or at their middle when `nil`
+  /// Welds the selected verts into one at `target`, or at their middle when it is `nil`.
   mutating func merge(at target: SIMD3<Float>?)
   {
     guard let keep = verts.min(), let middle = median else { return }
@@ -230,7 +280,7 @@ extension Kraken.EditMesh
     for (i, a) in list.enumerated()
     {
       guard root[a] == a else { continue }
-      for b in list[(i + 1)...] where root[b] == b && simd_distance(points[a], points[b]) <= distance
+      for b in list[(i + 1)...] where root[b] == b && Akari.Math.distance(points[a], points[b]) <= distance
       {
         root[b] = a
       }
@@ -257,7 +307,10 @@ extension Kraken.EditMesh
 
     let chosen = Set(region)
     var neighbors = Set<Int>()
-    for e in middles.keys { if let s = side(e) { neighbors.formUnion(topology.facesAround(s)) } }
+    for e in middles.keys
+    {
+      if let s = side(e) { neighbors.formUnion(topology.facesAround(s)) }
+    }
     neighbors.subtract(chosen)
 
     var made: [Int?] = []
@@ -268,8 +321,15 @@ extension Kraken.EditMesh
       topology.killFace(f)
       for i in face.indices
       {
-        let prev = face[(i + face.count - 1) % face.count], v = face[i], next = face[(i + 1) % face.count]
-        made.append(topology.addFace([v, middles[Kraken.Edge(v, next)]!, c, middles[Kraken.Edge(prev, v)]!]))
+        let prev = face[(i + face.count - 1) % face.count]
+        let v = face[i]
+        let next = face[(i + 1) % face.count]
+        made.append(topology.addFace([
+          v,
+          middles[Kraken.Edge(v, next)]!,
+          c,
+          middles[Kraken.Edge(prev, v)]!,
+        ]))
       }
     }
 
@@ -282,7 +342,8 @@ extension Kraken.EditMesh
     finish(selecting: made)
   }
 
-  private func split(_ face: [Int], _ middles: [Kraken.Edge: Int]) -> [Int]
+  private func split(_ face: [Int],
+                     _ middles: [Kraken.Edge: Int]) -> [Int]
   {
     var loop: [Int] = []
     for i in face.indices
@@ -294,19 +355,23 @@ extension Kraken.EditMesh
     return loop
   }
 
-  /// copies the selected faces and selects the copy
+  /// Copies the selected faces and selects the copy.
   mutating func duplicate() -> Bool
   {
     let region = selectedFaceList
     guard !region.isEmpty else { return false }
 
     var copy: [Int: Int] = [:]
-    for v in Set(region.flatMap { faces[$0] }).sorted() { copy[v] = addPoint(points[v]) }
+    for v in Set(region.flatMap { faces[$0] }).sorted()
+    {
+      copy[v] = addPoint(points[v])
+    }
     finish(selecting: region.map { topology.addFace(faces[$0].map { copy[$0]! }) })
     return true
   }
 
-  mutating func loopCut(_ edge: Kraken.Edge, at t: Float = 0.5)
+  mutating func loopCut(_ edge: Kraken.Edge,
+                        at t: Float = 0.5)
   {
     let cut = ring(edge)
     guard cut.count > 1 else { return }
@@ -316,7 +381,7 @@ extension Kraken.EditMesh
     for e in cut
     {
       if let s = side(e) { touched.formUnion(topology.facesAround(s)) }
-      middles[e] = addPoint(simd_mix(points[e.a], points[e.b], SIMD3(repeating: t)))
+      middles[e] = addPoint(Akari.Math.mix(points[e.a], points[e.b], t))
     }
 
     inherit(middles)
@@ -330,9 +395,20 @@ extension Kraken.EditMesh
       if hits.count == 2, hits[1] - hits[0] == 2
       {
         let i = hits[0]
-        let a = middles[Kraken.Edge(face[i], face[(i + 1) % 4])]!, b = middles[Kraken.Edge(face[(i + 2) % 4], face[(i + 3) % 4])]!
-        topology.addFace([face[i], a, b, face[(i + 3) % 4]])
-        topology.addFace([a, face[(i + 1) % 4], face[(i + 2) % 4], b])
+        let a = middles[Kraken.Edge(face[i], face[(i + 1) % 4])]!
+        let b = middles[Kraken.Edge(face[(i + 2) % 4], face[(i + 3) % 4])]!
+        topology.addFace([
+          face[i],
+          a,
+          b,
+          face[(i + 3) % 4],
+        ])
+        topology.addFace([
+          a,
+          face[(i + 1) % 4],
+          face[(i + 2) % 4],
+          b,
+        ])
       }
       else
       {

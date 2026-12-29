@@ -38,8 +38,8 @@
  *  . x x x . o o o . x x x . : : : .    o  x  o    . : : : .
  * ----------------------------------------------------------------- */
 
+import AkariCore
 import Foundation
-import simd
 
 extension Kraken
 {
@@ -48,7 +48,8 @@ extension Kraken
     let a: Int
     let b: Int
 
-    init(_ x: Int, _ y: Int)
+    init(_ x: Int,
+         _ y: Int)
     {
       a = min(x, y)
       b = max(x, y)
@@ -57,10 +58,13 @@ extension Kraken
 
   enum SelectMode: Int
   {
-    case vertex, edge, face
+    case vertex
+    case edge
+    case face
   }
 
-  /// a mesh in edit mode in its own space with vertex, edge and face selections, its connectivity in a `MeshTopology`
+  /// A mesh in edit mode, in its own space, with vertex, edge and face selections and its connectivity in a
+  /// `MeshTopology`.
   struct EditMesh
   {
     var path: String
@@ -74,13 +78,17 @@ extension Kraken
     var mode: SelectMode = .vertex
     var topology: MeshTopology
 
-    /// how hard subdivision holds each edge, from 0 smooth to 1 fully hard
+    /// How hard subdivision holds each edge, from 0 for smooth to 1 for fully hard.
     var creases: [Edge: Float] = [:]
 
-    /// edges marked sharp, which the shading normals split along
+    /// The edges marked sharp, which the shading normals split along.
     var sharp = Set<Edge>()
 
-    init(path: String, points: [SIMD3<Float>], faces: [[Int]], creases: [Edge: Float] = [:], sharp: Set<Edge> = [])
+    init(path: String,
+         points: [SIMD3<Float>],
+         faces: [[Int]],
+         creases: [Edge: Float] = [:],
+         sharp: Set<Edge> = [])
     {
       self.path = path
       self.points = points
@@ -107,11 +115,12 @@ extension Kraken
       var n = SIMD3<Float>.zero
       for i in face.indices
       {
-        let a = points[face[i]], b = points[face[(i + 1) % face.count]]
+        let a = points[face[i]]
+        let b = points[face[(i + 1) % face.count]]
         n += SIMD3((a.y - b.y) * (a.z + b.z), (a.z - b.z) * (a.x + b.x), (a.x - b.x) * (a.y + b.y))
       }
 
-      let length = simd_length(n)
+      let length = Akari.Math.length(n)
       return length > 0 ? n / length : SIMD3(0, 0, 1)
     }
 
@@ -128,7 +137,7 @@ extension Kraken
 
     // MARK: topology
 
-    /// reads the faces and edges off the topology, whose faces are all alive and in order between ops
+    /// Reads the faces and edges off the topology, whose faces are all alive and in order between ops.
     mutating func snapshot()
     {
       faces = topology.faces.indices.compactMap { topology.faces[$0].count > 0 ? topology.corners(of: $0) : nil }
@@ -141,18 +150,21 @@ extension Kraken
       return topology.addVert()
     }
 
-    /// renumbers past the faces an op killed and the verts and edges they left unused
+    /// Renumbers past the faces an op killed and the verts and edges they left unused.
     mutating func rebuild() -> (verts: [Int], faces: [Int])
     {
       let (mesh, vertMap, faceMap) = topology.compacted()
       var kept = [SIMD3<Float>](repeating: .zero, count: mesh.verts.count)
-      for (old, new) in vertMap.enumerated() where new >= 0 { kept[new] = points[old] }
+      for (old, new) in vertMap.enumerated() where new >= 0
+      {
+        kept[new] = points[old]
+      }
 
       points = kept
       topology = mesh
       snapshot()
 
-      // creases and sharp edges follow their verts and are dropped with the edges an op removed
+      // Creases and sharp edges follow their verts, and are dropped along with the edges an op removed.
       let present = Set(allEdges)
       var held = [Edge: Float]()
       for (e, c) in creases
@@ -166,18 +178,21 @@ extension Kraken
       return (vertMap, faceMap)
     }
 
-    func remap(edge e: Edge, _ map: [Int]) -> Edge?
+    func remap(edge e: Edge,
+               _ map: [Int]) -> Edge?
     {
       guard e.b < map.count, map[e.a] >= 0, map[e.b] >= 0 else { return nil }
       return Edge(map[e.a], map[e.b])
     }
 
-    func remap(_ list: some Sequence<Int>, _ map: [Int]) -> Set<Int>
+    func remap(_ list: some Sequence<Int>,
+               _ map: [Int]) -> Set<Int>
     {
       Set(list.compactMap { $0 >= 0 && $0 < map.count && map[$0] >= 0 ? map[$0] : nil })
     }
 
-    func remap(edges list: some Sequence<Edge>, _ map: [Int]) -> Set<Edge>
+    func remap(edges list: some Sequence<Edge>,
+               _ map: [Int]) -> Set<Edge>
     {
       Set(list.compactMap
       {
@@ -186,11 +201,12 @@ extension Kraken
       })
     }
 
-    /// renumbers after an op and selects the faces it made
-    mutating func finish(selecting made: [Int?], verts extra: [Int] = [])
+    /// Renumbers after an op and selects the faces it made.
+    mutating func finish(selecting made: [Int?],
+                         verts extra: [Int] = [])
     {
       let map = rebuild()
-      select(faces: Array(remap(made.compactMap { $0 }, map.faces)), verts: Array(remap(extra, map.verts)))
+      select(faces: Array(remap(made.compactMap(\.self), map.faces)), verts: Array(remap(extra, map.verts)))
     }
 
     func side(_ e: Edge) -> Int?

@@ -38,30 +38,34 @@
  *  . x x x . o o o . x x x . : : : .    o  x  o    . : : : .
  * ----------------------------------------------------------------- */
 
+import AkariCore
 import Foundation
-import simd
 
 extension Kraken.EditMesh
 {
-  /// a crease of 1 holds an edge hard through subdivision, the same as a usd crease sharpness of 10
+  /// A crease of 1 holds an edge hard through subdivision, which is the same as a usd crease sharpness of 10.
   static let creaseSharpness: Float = 10
 
-  /// the selected edges, in vertex mode the ones with both verts selected
+  /// The selected edges. In vertex mode, these are the edges with both verts selected.
   var selectedEdgeList: [Kraken.Edge]
   {
     let present = Set(allEdges)
     return edges.filter(present.contains).sorted { ($0.a, $0.b) < ($1.a, $1.b) }
   }
 
-  /// sets every selected edge's crease, 0 clears it
+  /// Sets every selected edge's crease. A value of 0 clears it.
   mutating func setCrease(_ value: Float)
   {
     let c = min(max(value, 0), 1)
-    for e in selectedEdgeList { creases[e] = c > 0 ? c : nil }
+    for e in selectedEdgeList
+    {
+      creases[e] = c > 0 ? c : nil
+    }
   }
 
-  /// shifts every selected edge's crease from where `original` had it, as a shift e drag does
-  mutating func shiftCrease(by amount: Float, from original: [Kraken.Edge: Float])
+  /// Shifts every selected edge's crease from where `original` had it, as a shift E drag does.
+  mutating func shiftCrease(by amount: Float,
+                            from original: [Kraken.Edge: Float])
   {
     for e in selectedEdgeList
     {
@@ -70,14 +74,14 @@ extension Kraken.EditMesh
     }
   }
 
-  /// marks the selected edges sharp, or clears them
+  /// Marks the selected edges sharp, or clears them.
   mutating func markSharp(_ on: Bool)
   {
     let chosen = Set(selectedEdgeList)
     if on { sharp.formUnion(chosen) } else { sharp.subtract(chosen) }
   }
 
-  /// selects the edges whose two faces meet at more than `angle` degrees
+  /// Selects the edges whose two faces meet at more than `angle` degrees.
   mutating func selectSharp(angle: Float = 30)
   {
     let limit = cos(angle * .pi / 180)
@@ -86,7 +90,7 @@ extension Kraken.EditMesh
       guard let s = side(e) else { return false }
       let around = topology.facesAround(s)
       guard around.count == 2 else { return false }
-      return simd_dot(normal(topology.corners(of: around[0])), normal(topology.corners(of: around[1]))) < limit
+      return Akari.Math.dot(normal(topology.corners(of: around[0])), normal(topology.corners(of: around[1]))) < limit
     }
 
     clearSelection()
@@ -95,7 +99,7 @@ extension Kraken.EditMesh
     selectedFaces = Set(faces.indices.filter { Self.edges(of: faces[$0]).allSatisfy(edges.contains) })
   }
 
-  /// edges split at a new middle vert carry their crease and sharpness on to both halves
+  /// Edges split at a new middle vert carry their crease and sharpness on to both halves.
   mutating func inherit(_ middles: [Kraken.Edge: Int])
   {
     for (e, m) in middles
