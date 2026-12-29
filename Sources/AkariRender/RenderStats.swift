@@ -42,28 +42,41 @@ import AkariCore
 
 public extension Akari
 {
-  /// live measurements of the render loop
+  /// Live measurements of the render loop.
   struct RenderStats: Sendable, Equatable
   {
-    /// wall clock time per frame averaged over the last second
+    /// The wall clock time per frame, averaged over the last second.
     public var frameMilliseconds: Double = 0
 
-    /// the fraction of the viewport's size the frame rendered at before upscaling
+    /// The generated frames shown per second, on top of the rendered ones.
+    public var generatedFramesPerSecond: Double = 0
+
+    /// What became of the frames that generated ones were made for, over the last second.
+    public var generation = ""
+
+    /// The fraction of the viewport's size the frame rendered at before upscaling.
     public var renderScale: Float = 1
 
-    /// smoothed gpu time per frame that dynamic resolution steers by
+    /// The smoothed gpu time per frame that dynamic resolution steers by.
     public var gpuMilliseconds: Double = 0
 
-    /// the detail instances pick their levels at, the recorded detail times the frame budget's scale
+    /// The detail instances pick their levels at, which is the recorded detail times the frame budget's scale.
     public var instanceDetail: Float = 1
+    /// The times the still part of the scene was built again.
+    public var staticBuilds = 0
+    /// What upscaled the last frame, with the reason when MetalFX had to wait.
+    public var upscaling = ""
 
-    /// the gpu time of each pass averaged over the last second, empty while pass timing is off
+    /// The gpu time of each pass, averaged over the last second. It is empty while pass timing is off.
     public var passTimes: [PassTime] = []
 
-    /// what the shadow page store holds and restored
+    /// What the shadow page store holds and restored.
     public var shadowPages = ShadowAtlas.PageStoreStats()
 
-    /// frames rendered per second
+    /// Whether light probes in view are still capturing. Their faces cost the frame until they finish.
+    public var probesBaking = false
+
+    /// The frames rendered per second.
     public var framesPerSecond: Double
     {
       frameMilliseconds > 0 ? 1000.0 / frameMilliseconds : 0
@@ -73,7 +86,7 @@ public extension Akari
     {}
   }
 
-  /// a pass and the gpu time it took per frame
+  /// A pass, and the gpu time it took per frame.
   struct PassTime: Sendable, Equatable
   {
     public var name: String

@@ -51,75 +51,96 @@ extension Akari.LabFXEngine
     var samplePassesActive = true
     var tiles = SIMD2<Int>(1, 1)
 
-    /// the camera's `shutter:open` and `shutter:close` in frames
+    /// The camera's `shutter:open` and `shutter:close`, in frames.
     var shutter = SIMD2<Float>(0, 0)
 
-    /// a final render splits the shutter into this many samples, each blurred over its own slice
+    /// A final render splits the shutter into this many samples, each blurred over its own slice.
     var subframes = 0
 
-    /// the usd camera's shutter while looking through one, used instead of the hydra camera's
+    /// The usd camera's shutter while looking through one, used instead of the hydra camera's.
     var cameraOverride: SIMD2<Float>?
 
-    /// the scene's frames per second, the shutter is a fraction of one frame
+    /// The scene's frames per second. The shutter is a fraction of one frame.
     var frameRate = 24.0
     var lastFrame = 0.0
   }
 
-  static let motionBlurPasses: [Pass] = [.motionTiles8, .motionTiles, .motionNeighbors, .motionBlur, .motionBlurApply]
+  static let motionBlurPasses: [Pass] = [
+    .motionTiles8,
+    .motionTiles,
+    .motionNeighbors,
+    .motionBlur,
+    .motionBlurApply,
+  ]
 
-  /// while a final render integrates the shutter each sample is blurred over its own slice before they are averaged
-  static let motionBlurSamplePasses: [Pass] = [.motionTilesPre8, .motionTilesPre, .motionNeighborsPre, .motionBlurPre, .motionBlurPreApply]
+  /// While a final render integrates the shutter, each sample is blurred over its own slice before they are averaged.
+  static let motionBlurSamplePasses: [Pass] = [
+    .motionTilesPre8,
+    .motionTilesPre,
+    .motionNeighborsPre,
+    .motionBlurPre,
+    .motionBlurPreApply,
+  ]
 
-  /// the widest blur in output pixels, also the tile size of the motion search
+  /// The widest blur in output pixels, which is also the tile size of the motion search.
   static let motionBlurRadius = 96
 
-  /// the camera's shutter, read each frame from the hydra camera
+  /// The camera's shutter, read each frame from the hydra camera.
   public var cameraShutter: SIMD2<Float>
   {
     get { motionBlur.shutter }
     set { motionBlur.shutter = newValue }
   }
 
-  /// the shutter of the usd camera a render or the viewport looks through, nil for a free camera
+  /// The shutter of the usd camera a render or the viewport looks through. It is nil for a free camera.
   public var usdCameraShutter: SIMD2<Float>?
   {
     get { motionBlur.cameraOverride }
     set { motionBlur.cameraOverride = newValue }
   }
 
-  /// the stage's frames per second, the unit a shutter's open and close are measured in
+  /// The stage's frames per second, which is the unit a shutter's open and close are measured in.
   public var sceneFrameRate: Double
   {
     get { motionBlur.frameRate }
     set { motionBlur.frameRate = newValue }
   }
 
-  /// how many samples a final render integrates the shutter over, 0 when it does not
+  /// How many samples a final render integrates the shutter over, or 0 when it does not.
   public var motionBlurSubframes: Int
   {
     get { motionBlur.subframes }
     set { motionBlur.subframes = newValue }
   }
 
-  func stageMotionBlurSize(width: Int, height: Int)
+  func stageMotionBlurSize(width: Int,
+                           height: Int)
   {
     motionBlur.tiles = SIMD2((width + Self.motionBlurRadius - 1) / Self.motionBlurRadius,
                              (height + Self.motionBlurRadius - 1) / Self.motionBlurRadius)
     for buffer in [.motionTiles, .motionNeighbors] as [Buffer]
     {
-      runtime.stageBufferSize(buffer, width: Int32(motionBlur.tiles.x), height: Int32(motionBlur.tiles.y))
+      runtime.stageBufferSize(buffer,
+                              width: Int32(motionBlur.tiles.x),
+                              height: Int32(motionBlur.tiles.y))
     }
 
-    runtime.stageBufferSize(.motionTiles8, width: Int32((width + 7) / 8), height: Int32((height + 7) / 8))
-    runtime.stageBufferSize(.dofTiles8, width: Int32((width + 7) / 8), height: Int32((height + 7) / 8))
+    runtime.stageBufferSize(.motionTiles8,
+                            width: Int32((width + 7) / 8),
+                            height: Int32((height + 7) / 8))
+    runtime.stageBufferSize(.dofTiles8,
+                            width: Int32((width + 7) / 8),
+                            height: Int32((height + 7) / 8))
 
     for buffer in [.dofTiles, .dofNeighbors] as [Buffer]
     {
-      runtime.stageBufferSize(buffer, width: Int32((width + 47) / 48), height: Int32((height + 47) / 48))
+      runtime.stageBufferSize(buffer,
+                              width: Int32((width + 47) / 48),
+                              height: Int32((height + 47) / 48))
     }
   }
 
-  /// turns motion blur on for this frame over the camera's shutter interval
+  /// Turns motion blur on for this frame over the camera's shutter interval.
   public func setMotionBlur()
   {
     let shutter = motionBlur.cameraOverride ?? motionBlur.shutter
@@ -130,14 +151,21 @@ extension Akari.LabFXEngine
     let elapsed = now - motionBlur.lastFrame
     motionBlur.lastFrame = now
 
-    // a viewport frame slower than the scene moves further than one scene frame, the shutter stays one scene frame long
+    // A viewport frame that is slower than the scene moves further than one scene frame, but the shutter stays one
+    // scene frame long.
     let frames = elapsed > 0 && elapsed < 1 ? max(elapsed * motionBlur.frameRate, 1) : 1
 
-    // each sample reaches a little past its slice so neighbors overlap instead of leaving seams
+    // Each sample reaches a little past its slice, so neighbors overlap instead of leaving seams.
     let scale = motionBlur.subframes > 0 ? 1.35 : interval / Float(frames)
 
-    setVector(.motionBlur, SIMD4(scale, Float(Self.motionBlurRadius), Float(motionBlur.tiles.x), Float(motionBlur.tiles.y)))
-    setVector(.motionSize, SIMD4(Float(sizes.target.width), Float(sizes.target.height), 1 / Float(max(sizes.target.width, 1)), 1 / Float(max(sizes.target.height, 1))))
+    setVector(.motionBlur, SIMD4(scale,
+                                 Float(Self.motionBlurRadius),
+                                 Float(motionBlur.tiles.x),
+                                 Float(motionBlur.tiles.y)))
+    setVector(.motionSize, SIMD4(Float(sizes.target.width),
+                                 Float(sizes.target.height),
+                                 1 / Float(max(sizes.target.width, 1)),
+                                 1 / Float(max(sizes.target.height, 1))))
     motionBlur.thisFrame = true
   }
 

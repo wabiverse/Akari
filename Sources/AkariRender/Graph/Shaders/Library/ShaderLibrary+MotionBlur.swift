@@ -50,7 +50,7 @@ extension Akari.RenderGraph.ShaderLibrary
       int2 size = int2(velocity.get_width(), velocity.get_height());
       uint2 p = uint2(clamp(pixel, int2(0), size - 1));
 
-      // surfaces carry their own motion, the sky moves with the camera alone.
+      // Surfaces carry their own motion, while the sky moves with the camera alone.
       float2 motion;
       if (normal.read(p).a >= 0.5) {
         motion = velocity.read(p).xy;
@@ -66,7 +66,7 @@ extension Akari.RenderGraph.ShaderLibrary
         motion = prevClip.w > 0.0 && currClip.w > 0.0 ? (prevClip.xy / prevClip.w - currClip.xy / currClip.w) * 0.5 : float2(0.0);
       }
 
-      // transparent surfaces win where they move faster than what lies behind them.
+      // Transparent surfaces win where they move faster than what lies behind them.
       float4 t = transparentVelocity.read(p);
       if (t.w > 0.15) {
         float2 m = t.xy / t.w;
@@ -100,7 +100,7 @@ extension Akari.RenderGraph.ShaderLibrary
       return normal.read(p).a >= 0.5 ? position.read(p).z : -1e20;
     }
 
-    /// mcguire's 2012 reconstruction filter at `pixel`, gathering along the neighborhood's dominant motion `vn`
+    /// McGuire's 2012 reconstruction filter at `pixel`, gathering along the neighborhood's dominant motion `vn`.
     float3 motionReconstruct(float2 pixel, float2 vn, float noise, texture2d<float> color, sampler colorSmp,
                              texture2d<float> velocity, texture2d<float> normal, texture2d<float> position,
                              texture2d<float> transparentVelocity,

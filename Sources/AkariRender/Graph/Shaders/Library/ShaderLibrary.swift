@@ -42,12 +42,12 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// code several shaders share, spliced into their bodies with `\#(ShaderLibrary.postMSL)`
+  /// Code that several shaders share, spliced into their bodies with `\#(ShaderLibrary.postMSL)`.
   enum ShaderLibrary
   {
-    /// glsl body for a pass that only the metal backend draws
+    /// The GLSL body for a pass that only the Metal backend draws.
     static let metalOnly = #"""
-      // only the metal backend draws this pass, the gl backend skips it
+      // Only the Metal backend draws this pass, and the GL backend skips it.
       void main()
       {
         discard;

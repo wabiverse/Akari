@@ -46,11 +46,11 @@ import LabGL
 
 extension Akari.LabFXEngine
 {
-  /// baked lut size and log shaper for the agx view with each look.
+  /// The baked lut size and log shaper for the agx view with each look.
   static let agxLutSize = 65
   static let agxLutShaper = SIMD4<Float>(-12.47393, 12.5260688117 + 12.47393, 0, 0)
 
-  /// hands the tonemap the lut for the look, or nil for the analytic agx curve.
+  /// Hands the tonemap the lut for the look, or nil for the analytic agx curve.
   func bindAgXLook(_ look: Akari.Color.Look?)
   {
     guard let look, let lut = agxLut(look)
@@ -81,9 +81,16 @@ extension Akari.LabFXEngine
     gl.bindTexture(target: GLenum(GL_TEXTURE_3D), texture: lut)
     data.withUnsafeBytes
     { bytes in
-      gl.texImage3D(target: GLenum(GL_TEXTURE_3D), level: 0, internalFormat: GL_RGBA16F,
-                    width: GLsizei(n), height: GLsizei(n), depth: GLsizei(n), border: 0,
-                    format: GL_RGBA, type: GLenum(GL_HALF_FLOAT), pixels: bytes.baseAddress)
+      gl.texImage3D(target: GLenum(GL_TEXTURE_3D),
+                    level: 0,
+                    internalFormat: GL_RGBA16F,
+                    width: GLsizei(n),
+                    height: GLsizei(n),
+                    depth: GLsizei(n),
+                    border: 0,
+                    format: GL_RGBA,
+                    type: GLenum(GL_HALF_FLOAT),
+                    pixels: bytes.baseAddress)
     }
 
     agxLooks[look] = lut
@@ -93,13 +100,14 @@ extension Akari.LabFXEngine
 
 public extension Akari.RenderEngine
 {
-  /// adopts the view transform, look, exposure and gamma the stage was authored with, the defaults when it authors none
+  /// Adopts the view transform, look, exposure and gamma the stage was authored with, or the defaults when it authors
+  /// none.
   func adoptColorManagement(of stage: UsdStage)
   {
     let info = Pixar.HdAkariInspectStage(stage)
     let defaults = Akari.Color.Pipeline()
 
-    // a scene without color management starts from the defaults rather than keeping the last scene's
+    // A scene without color management starts from the defaults rather than keeping the last scene's settings.
     var settings = settings
     settings.color.viewTransform = info.hasColorManagement
       ? Akari.Color.ViewTransform(transformName: String(info.viewTransform)) ?? defaults.viewTransform

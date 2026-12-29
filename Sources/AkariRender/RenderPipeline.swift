@@ -40,7 +40,7 @@
 
 import AkariCore
 
-/// resolves ``RenderSettings`` into the ordered list of passes that run this frame
+/// Resolves ``RenderSettings`` into the ordered list of passes that run this frame.
 public struct RenderPipeline: Sendable
 {
   public var settings: RenderSettings
@@ -50,7 +50,7 @@ public struct RenderPipeline: Sendable
     self.settings = settings
   }
 
-  /// the passes that run for the current settings, in execution order
+  /// The passes that run for the current settings, in execution order.
   public var activePasses: [RenderPassID]
   {
     let f = settings.features
@@ -59,15 +59,15 @@ public struct RenderPipeline: Sendable
 
     if f.contains(.volumetrics) { passes.append(.volumetrics) }
 
-    // shadows replay the capture the geometry pass records so they come after it
+    // Shadows replay the capture the geometry pass records, so they come after it.
     if f.contains(.shadowMaps) { passes.append(.shadow) }
 
-    // probes replay the same capture into their own cube faces
+    // Probes replay the same capture into their own cube faces.
     if f.contains(.lightProbes) { passes.append(.lightProbes) }
 
     passes.append(.lighting)
 
-    // ray tracing is the switch over both traces, off they leave the lighting to the probes
+    // Ray tracing is the switch over both traces. When it is off, they leave the lighting to the probes.
     if f.tracesGI { passes.append(.screenSpaceGI) }
     if f.tracesReflections { passes.append(.reflections) }
 
@@ -77,7 +77,7 @@ public struct RenderPipeline: Sendable
     if f.contains(.bloom) { passes.append(.bloom) }
     if f.contains(.depthOfField) { passes.append(.depthOfField) }
 
-    // color pipeline
+    // The color pipeline.
     passes.append(.tonemap)
     passes.append(.present)
 

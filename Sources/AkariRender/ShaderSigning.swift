@@ -47,19 +47,20 @@ import Foundation
 
 extension Akari
 {
-  /// proves a shader edited while the app runs came from whoever holds the signing key, the signer builds this file too
+  /// Proves that a shader edited while the app runs came from whoever holds the signing key. The signer builds this
+  /// file too.
   enum ShaderSigning
   {
-    /// the loopback port a running akari listens on for the names of shaders to reload
-    static let defaultPort: UInt16 = 47_118
+    /// The loopback port a running akari listens on for the names of shaders to reload.
+    static let defaultPort: UInt16 = 47118
 
-    /// the port from `AKARI_SHADER_PORT` when set, otherwise the default
+    /// The port from `AKARI_SHADER_PORT` when it is set, and otherwise the default.
     static var port: UInt16
     {
       ProcessInfo.processInfo.environment["AKARI_SHADER_PORT"].flatMap(UInt16.init) ?? defaultPort
     }
 
-    /// the loopback address for `port` so it only listens on this machine
+    /// The loopback address for `port`, so it only listens on this machine.
     static func loopback(_ port: UInt16) -> sockaddr_in
     {
       var address = sockaddr_in()
@@ -70,33 +71,40 @@ extension Akari
       return address
     }
 
-    /// the file a shader source lives in, `<name>.msl`
-    static func sourceFile(_ name: String, in folder: URL) -> URL
+    /// The file a shader source lives in, `<name>.msl`.
+    static func sourceFile(_ name: String,
+                           in folder: URL) -> URL
     {
       folder.appendingPathComponent("\(name).msl")
     }
 
-    /// the signature next to a shader source, `<name>.msl.sig`
+    /// The signature next to a shader source, `<name>.msl.sig`.
     static func signatureFile(for source: URL) -> URL
     {
       source.appendingPathExtension("sig")
     }
 
-    /// the bytes a signature covers, the shader name and its exact contents so one shader's source can't stand in for another
-    static func message(name: String, source: Data) -> Data
+    /// The bytes a signature covers, which are the shader name and its exact contents, so one shader's source can't
+    /// stand in for another.
+    static func message(name: String,
+                        source: Data) -> Data
     {
       Data("akari shader v1\u{0}\(name)\u{0}".utf8) + source
     }
 
-    /// whether `signature` was made over this shader by the private half of `publicKey`
-    static func verify(name: String, source: Data, signature: Data, publicKey: Data) -> Bool
+    /// Returns whether `signature` was made over this shader by the private half of `publicKey`.
+    static func verify(name: String,
+                       source: Data,
+                       signature: Data,
+                       publicKey: Data) -> Bool
     {
       guard let key = try? Curve25519.Signing.PublicKey(rawRepresentation: publicKey) else { return false }
 
       return key.isValidSignature(signature, for: message(name: name, source: source))
     }
 
-    /// whether the reload port accepts this name, a plain file stem that can't reach outside the shader folder
+    /// Returns whether the reload port accepts this name, meaning a plain file stem that can't reach outside the shader
+    /// folder.
     static func isValidName(_ name: String) -> Bool
     {
       guard !name.isEmpty, name.count <= 128, !name.hasPrefix(".") else { return false }
@@ -109,16 +117,19 @@ extension Akari
       data.map { String(format: "%02x", $0) }.joined()
     }
 
-    /// decodes hex `text` ignoring surrounding whitespace, nil when it isn't even length hex
+    /// Decodes hex `text`, ignoring surrounding whitespace. Returns nil when it isn't even length hex.
     static func bytes(hex text: String) -> Data?
     {
       let digits = Array(text.trimmingCharacters(in: .whitespacesAndNewlines).utf8)
       guard digits.count.isMultiple(of: 2) else { return nil }
 
       var data = Data(capacity: digits.count / 2)
-      for index in stride(from: 0, to: digits.count, by: 2)
+      for index in stride(from: 0,
+                          to: digits.count,
+                          by: 2)
       {
-        guard let byte = UInt8(String(decoding: digits[index ... index + 1], as: UTF8.self), radix: 16) else { return nil }
+        guard let byte = UInt8(String(decoding: digits[index ... index + 1], as: UTF8.self),
+                               radix: 16) else { return nil }
         data.append(byte)
       }
 

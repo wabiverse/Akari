@@ -47,10 +47,13 @@ import LabGL
 
 extension Akari.RenderGraph.Graph
 {
-  /// the graph as labfx text, header, buffers, passes and then shaders.
+  /// The graph as LabFX text, with the header, buffers, passes and then shaders.
   var labfx: String
   {
-    var sections = ["--- labfx version 1.0", "name: \(name)\nversion: \(version)"]
+    var sections = [
+      "--- labfx version 1.0",
+      "name: \(name)\nversion: \(version)",
+    ]
     sections += buffers.map(Akari.RenderGraph.LabFXWriter.buffer)
     sections += passes.map(Akari.RenderGraph.LabFXWriter.pass)
     sections += shaders.map(Akari.RenderGraph.LabFXWriter.shader)
@@ -60,10 +63,13 @@ extension Akari.RenderGraph.Graph
 
 extension Akari.RenderGraph
 {
-  /// turns each kind of node into its labfx section.
+  /// Turns each kind of node into its LabFX section.
   enum LabFXWriter
   {
-    static func yesNo(_ value: Bool) -> String { value ? "yes" : "no" }
+    static func yesNo(_ value: Bool) -> String
+    {
+      value ? "yes" : "no"
+    }
 
     static func buffer(_ buffer: BufferSpec) -> String
     {
@@ -84,9 +90,15 @@ extension Akari.RenderGraph
       if let levels = options.mipLevels { lines.append("    mip levels: \(levels)") }
       let entries = buffer.textures.map
       { texture in
-        [texture.name, texture.format.rawValue] + (texture.scale.map { ["scale: \($0)"] } ?? [])
+        [
+          texture.name,
+          texture.format.rawValue,
+        ] + (texture.scale.map { ["scale: \($0)"] } ?? [])
       }.map { $0.joined(separator: ", ") }
-      lines.append(list(entries, open: "    [ ", continuation: "      ", separator: ""))
+      lines.append(list(entries,
+                        open: "    [ ",
+                        continuation: "      ",
+                        separator: ""))
       return lines.joined(separator: "\n")
     }
 
@@ -123,12 +135,16 @@ extension Akari.RenderGraph
       let uniforms = program.uniforms
       if !uniforms.isEmpty
       {
-        lines.append(list(uniforms.map(declaration), open: "  uniforms: [ ", continuation: "              "))
+        lines.append(list(uniforms.map(declaration),
+                          open: "  uniforms: [ ",
+                          continuation: "              "))
       }
       let varyings = program.varyings
       if !varyings.isEmpty
       {
-        lines.append(list(varyings.map(declaration), open: "  varying:  [ ", continuation: "              "))
+        lines.append(list(varyings.map(declaration),
+                          open: "  varying:  [ ",
+                          continuation: "              "))
       }
       for stage in program.stages
       {
@@ -137,12 +153,18 @@ extension Akari.RenderGraph
         if !stage.attributes.isEmpty
         {
           lines.append("    attributes:")
-          lines.append(list(stage.attributes.map(declaration), open: "    [ ", continuation: "      "))
+          lines.append(list(stage.attributes.map(declaration),
+                            open: "    [ ",
+                            continuation: "      "))
           lines.append("")
         }
-        lines.append(source(stage.glsl, tag: "source:", fence: "glsl"))
+        lines.append(source(stage.glsl,
+                            tag: "source:",
+                            fence: "glsl"))
         lines.append("")
-        lines.append(source(Akari.ShaderSource.msl("\(program.name).\(stage.kind.rawValue)", stage.msl), tag: "source msl:", fence: "msl"))
+        lines.append(source(Akari.ShaderSource.msl("\(program.name).\(stage.kind.rawValue)", stage.msl),
+                            tag: "source msl:",
+                            fence: "msl"))
       }
       return lines.joined(separator: "\n")
     }
@@ -152,8 +174,11 @@ extension Akari.RenderGraph
       "\(declaration.name): \(declaration.type)" + (declaration.tag.map { " <- \($0)" } ?? "")
     }
 
-    /// a bracketed list with one entry per line, the way the graph lays them out.
-    static func list(_ entries: [String], open: String, continuation: String, separator: String = ",") -> String
+    /// Returns a bracketed list with one entry per line, the way the graph lays them out.
+    static func list(_ entries: [String],
+                     open: String,
+                     continuation: String,
+                     separator: String = ",") -> String
     {
       entries.enumerated().map
       { index, entry in
@@ -161,7 +186,9 @@ extension Akari.RenderGraph
       }.joined(separator: "\n")
     }
 
-    static func source(_ text: String, tag: String, fence: String) -> String
+    static func source(_ text: String,
+                       tag: String,
+                       fence: String) -> String
     {
       let body = text.split(separator: "\n", omittingEmptySubsequences: false)
         .map { $0.isEmpty ? "" : "    " + $0 }
@@ -175,7 +202,7 @@ extension Akari.RenderGraph
 
 extension Akari.RenderGraph.Graph
 {
-  /// mistakes the labfx parser would accept but render wrong, such as an input no sampler reads.
+  /// Mistakes that the LabFX parser would accept but render wrong, such as an input that no sampler reads.
   var diagnostics: [String]
   {
     var problems: [String] = []
@@ -211,7 +238,7 @@ extension Akari.RenderGraph.Graph
 
 extension Akari.RenderGraph
 {
-  /// how one emitted section compares with the same section of a reference graph.
+  /// How one emitted section compares with the same section of a reference graph.
   enum SectionMatch
   {
     case same
@@ -219,13 +246,18 @@ extension Akari.RenderGraph
     case differs(line: Int, reference: String, emitted: String)
   }
 
-  /// splits labfx text into its top level sections, keyed by header line.
+  /// Splits LabFX text into its top level sections, keyed by header line.
   static func sections(of text: String) -> [(header: String, body: [String])]
   {
     var sections: [(header: String, body: [String])] = []
     for line in text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
     {
-      if ["buffer: ", "pass: ", "shader: ", "texture: "].contains(where: { line.hasPrefix($0) })
+      if [
+        "buffer: ",
+        "pass: ",
+        "shader: ",
+        "texture: ",
+      ].contains(where: { line.hasPrefix($0) })
       {
         sections.append((line, [line]))
       }
@@ -237,13 +269,17 @@ extension Akari.RenderGraph
     return sections.map
     { section in
       var body = section.body
-      while let last = body.last, last.trimmingCharacters(in: .whitespaces).isEmpty || last.hasPrefix("-") { body.removeLast() }
+      while let last = body.last, last.trimmingCharacters(in: .whitespaces).isEmpty || last.hasPrefix("-")
+      {
+        body.removeLast()
+      }
       return (section.header, body)
     }
   }
 
-  /// compares every section of the emitted text with the reference section of the same header.
-  static func compare(emitted: String, reference: String) -> [(header: String, match: SectionMatch)]
+  /// Compares every section of the emitted text with the reference section that has the same header.
+  static func compare(emitted: String,
+                      reference: String) -> [(header: String, match: SectionMatch)]
   {
     let references = Dictionary(sections(of: reference).map { ($0.header, $0.body) }) { first, _ in first }
     return sections(of: emitted).map
@@ -253,13 +289,19 @@ extension Akari.RenderGraph
       {
         let lhs = index < expected.count ? expected[index] : "<end>"
         let rhs = index < section.body.count ? section.body[index] : "<end>"
-        if lhs != rhs { return (section.header, .differs(line: index + 1, reference: lhs, emitted: rhs)) }
+        if lhs != rhs
+        {
+          return (section.header, .differs(line: index + 1,
+                                           reference: lhs,
+                                           emitted: rhs))
+        }
       }
       return (section.header, .same)
     }
   }
 
-  /// handles `--emit-labfx [file]` and `--check-labfx <graph.labfx>`, returning an exit code, or nil when neither is given.
+  /// Handles `--emit-labfx [file]` and `--check-labfx <graph.labfx>`, and returns an exit code, or nil when neither is
+  /// given.
   public static func runCommandLine(_ arguments: [String]) -> Int32?
   {
     let graph = deferred
@@ -268,7 +310,12 @@ extension Akari.RenderGraph
       let text = graph.labfx
       if index + 1 < arguments.count, !arguments[index + 1].hasPrefix("-")
       {
-        do { try text.write(toFile: arguments[index + 1], atomically: true, encoding: .utf8) }
+        do
+        {
+          try text.write(toFile: arguments[index + 1],
+                         atomically: true,
+                         encoding: .utf8)
+        }
         catch
         {
           print("[akari/graph] could not write \(arguments[index + 1]): \(error)")
@@ -283,7 +330,9 @@ extension Akari.RenderGraph
     }
 
     guard let index = arguments.firstIndex(of: "--check-labfx") else { return nil }
-    guard index + 1 < arguments.count, let reference = try? String(contentsOfFile: arguments[index + 1], encoding: .utf8)
+    guard index + 1 < arguments.count,
+          let reference = try? String(contentsOfFile: arguments[index + 1],
+                                      encoding: .utf8)
     else
     {
       print("[akari/graph] --check-labfx needs a readable .labfx file")
@@ -317,12 +366,15 @@ extension Akari.RenderGraph
 
 extension lab.fx.Runtime
 {
-  /// sets a graph uniform, with the value's swift type checked against the type the shader declares.
-  mutating func setUniform<Value: Akari.RenderGraph.ShaderType & UniformValue>(_ uniform: Akari.RenderGraph.Uniform<Value>, _ value: Value)
+  /// Sets a graph uniform, checking the value's Swift type against the type the shader declares.
+  mutating func setUniform<Value: Akari.RenderGraph.ShaderType & UniformValue>(_ uniform: Akari.RenderGraph.Uniform<Value>,
+                                                                               _ value: Value)
   {
     withUnsafeBytes(of: value)
     {
-      setUniform(uniform.name, type: Value.glType, data: $0.baseAddress)
+      setUniform(uniform.name,
+                 type: Value.glType,
+                 data: $0.baseAddress)
     }
   }
 }

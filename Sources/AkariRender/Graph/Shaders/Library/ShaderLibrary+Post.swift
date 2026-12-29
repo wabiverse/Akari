@@ -76,7 +76,7 @@ extension Akari.RenderGraph.ShaderLibrary
       return (g0 * w0 + g1 * w1 + g2 * w2 + g3 * w3 + g4 * w4) / (w0 + w1 + w2 + w3 + w4);
     }
 
-    /// 3x3 tent upsample of the coarser level
+    /// A 3x3 tent upsample of the coarser level.
     float3 postUpsample(texture2d<float> src, sampler smp, float2 uv)
     {
       float2 t = 1.0 / float2(src.get_width(), src.get_height());
@@ -88,7 +88,7 @@ extension Akari.RenderGraph.ShaderLibrary
       return sum / 16.0;
     }
 
-    /// long horizontal blur of the bright parts with `step` texels between taps
+    /// A long horizontal blur of the bright parts, with `step` texels between taps.
     float3 postStreak(texture2d<float> src, sampler smp, float2 uv, float step)
     {
       float t = step / float(src.get_width());
@@ -122,7 +122,7 @@ extension Akari.RenderGraph.ShaderLibrary
       return result;
     }
 
-    /// the depth used for focus at `p`
+    /// Returns the depth used for focus at `p`.
     float postDepth(texture2d<float> position, texture2d<float> normal, texture2d<float> surface, float2 p, float2 gscale,
                     bool transparent)
     {
@@ -133,7 +133,8 @@ extension Akari.RenderGraph.ShaderLibrary
       return t.y > 0.0 ? 1.0 / max(mix(1.0 / z, t.x, t.y), 1e-20) : z;
     }
 
-    /// upsamples the half resolution `lowres` at full resolution `pixel` with depth `z`, favoring neighbors at that depth
+    /// Upsamples the half resolution `lowres` at full resolution `pixel` with depth `z`, favoring neighbors at that
+    /// depth.
     float3 postUpsampleDepthAware(texture2d<float> lowres, texture2d<float> depth, float2 pixel, float z)
     {
       uint2 hsize = uint2(lowres.get_width(), lowres.get_height());
@@ -163,7 +164,8 @@ extension Akari.RenderGraph.ShaderLibrary
       return min(lens.x * abs(1.0 - lens.y / z), lens.z);
     }
 
-    /// gathers the bokeh around `center`, reading prefiltered color and depth from `coarse` past `split` pixels since only wide blur reaches that far
+    /// Gathers the bokeh around `center`, reading prefiltered color and depth from `coarse` past `split` pixels, since
+    /// only wide blur reaches that far.
     float3 postBokehSplit(texture2d<float> color, sampler smp, texture2d<float> depth, texture2d<float> coarse, float2 center,
                           float4 lens, float reach, float density, float split)
     {
@@ -177,7 +179,7 @@ extension Akari.RenderGraph.ShaderLibrary
       float count = 1.0;
       float radius = 0.75;
 
-      // only nearer things in front of the focus spread past twice this pixel's own blur
+      // Only nearer things in front of the focus spread past twice this pixel's own blur.
       float limit = min(lens.z, max(reach, cc * 2.0) + 0.5);
       for (float angle = 0.0; radius < limit && count < 300.0; angle += 2.39996323) {
         float2 p = center + float2(cos(angle), sin(angle)) * radius;
@@ -195,7 +197,8 @@ extension Akari.RenderGraph.ShaderLibrary
       return sum / count;
     }
 
-    /// `postBokehSplit` over the half resolution color and depth in `source` at `pixel`, with `reach` in full resolution pixels
+    /// Runs `postBokehSplit` over the half resolution color and depth in `source` at `pixel`, with `reach` in full
+    /// resolution pixels.
     float3 postBokehHalf(texture2d<float> source, float2 pixel, float4 lens, float reach, float density)
     {
       uint2 last = uint2(source.get_width(), source.get_height()) - 1;

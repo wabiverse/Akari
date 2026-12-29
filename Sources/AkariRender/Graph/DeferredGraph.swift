@@ -42,7 +42,7 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// the deferred graph the engine renders every frame, its passes in the order they run.
+  /// The deferred graph that the engine renders every frame, with its passes in the order they run.
   static var deferred: Graph
   {
     Graph("Akari LabGL", version: "1.0")
@@ -52,6 +52,7 @@ extension Akari.RenderGraph
         BackGBuffer.self,
         HizBuffer.self,
         EnvCubeBuffer.self,
+        SkyClearBuffer.self,
         DomeBuffer.self,
         ColorBuffer.self,
         SsgiPrepBuffer.self,
@@ -73,8 +74,11 @@ extension Akari.RenderGraph
         SunShadowHistoryBuffer.self,
         SunShadowBlurBuffer.self,
         SunShadowSoftBuffer.self,
+        SkyOpenBuffer.self,
         TaaBuffer.self,
         UpscaleInputBuffer.self,
+        UpscaleGuideBuffer.self,
+        SharpenBuffer.self,
         SupersampleBuffer.self,
         HistoryBuffer.self,
         TonemapBuffer.self,
@@ -210,6 +214,14 @@ extension Akari.RenderGraph
         Output(EnvCubeBuffer.envCube)
       }
 
+      // the same sky without its clouds, for the background to lay the sharp clouds over
+      Pass(.skyClear)
+      {
+        Shader(HosekWilkieShader(clear: true))
+        Dispatch([64, 64, 6], threadgroup: [16, 16, 1])
+        Output(SkyClearBuffer.skyClear)
+      }
+
       Pass(.geometry)
       {
         Draw(.opaqueGeometry)
@@ -283,7 +295,8 @@ extension Akari.RenderGraph
                SsgiHistoryBuffer.ssgiSpecHistory,
                SsgiHistoryBuffer.ssgiBentHistory,
                SsgiPrepBuffer.ssgiDepth,
-               SsgiPrepBuffer.ssgiNormal)
+               SsgiPrepBuffer.ssgiNormal,
+               GBuffer.velocity)
         Output(SsgiAccumBuffer.self)
       }
 
@@ -308,7 +321,8 @@ extension Akari.RenderGraph
         Callback(.volumeIntegrate)
       }
 
-      // the nearest faces facing away, so reflections know what's behind the surfaces they pass, cleared by the first pass that draws
+      // The nearest faces facing away, so reflections know what's behind the surfaces they pass. They are cleared by
+      // the first pass that draws.
       Pass(.geometryBack)
       {
         Callback(.drawStaticGeometryBack)
@@ -340,7 +354,8 @@ extension Akari.RenderGraph
         Output(BackGBuffer.self)
       }
 
-      // the closest depth over every level of the hiz atlas, which the reflection trace walks instead of stepping evenly
+      // The closest depth over every level of the HiZ atlas, which the reflection trace walks instead of stepping
+      // evenly.
       Pass(.hiz)
       {
         Quad()
@@ -364,7 +379,8 @@ extension Akari.RenderGraph
                BackGBuffer.backDiffuse,
                BackGBuffer.backMaterial,
                IrradianceBuffer.irradiance,
-               HizBuffer.hiz)
+               HizBuffer.hiz,
+               SsrHistoryBuffer.ssrGuideHistory)
         Output(SsrBuffer.self)
       }
 
@@ -404,7 +420,8 @@ extension Akari.RenderGraph
         Output(SsrHistoryBuffer.self)
       }
 
-      // every glass light draws the glass's surfaces and the light it lets through into its atlas tile, in one amplified draw
+      // Every glass light draws the glass's surfaces and the light it lets through into its atlas tile, in one
+      // amplified draw.
       Pass(.glassNear)
       {
         Callback(.drawGlassNear)
@@ -425,7 +442,7 @@ extension Akari.RenderGraph
         Output(GlassFarBuffer.glassFar, GlassFarBuffer.glassFarNormal)
       }
 
-      // the glass behind the nearest from each light, for light that passes through both
+      // The glass behind the nearest glass from each light, for light that passes through both.
       Pass(.glassBehindNear)
       {
         Callback(.drawGlassBehindNear)
@@ -457,7 +474,7 @@ extension Akari.RenderGraph
         Output(GlassTransmitBuffer.glassTransmit, GlassTransmitBuffer.glassTransmitBehind)
       }
 
-      // a still scene copies the glass maps it holds into buffers that go to disk
+      // A still scene copies the glass maps it holds into buffers that go to disk.
       Pass(.glassStore)
       {
         Callback(.storeGlass)
@@ -470,7 +487,8 @@ extension Akari.RenderGraph
         Inputs(GBuffer.position,
                GBuffer.normal,
                GlassNearBuffer.glassNear,
-               GlassNearBuffer.glassNearNormal)
+               GlassNearBuffer.glassNearNormal,
+               GlassTransmitBuffer.glassTransmit)
         Output(PointShadowRawBuffer.self)
       }
 
@@ -505,7 +523,8 @@ extension Akari.RenderGraph
         Inputs(GBuffer.position,
                GBuffer.normal,
                GlassNearBuffer.glassNear,
-               GlassNearBuffer.glassNearNormal)
+               GlassNearBuffer.glassNearNormal,
+               GlassTransmitBuffer.glassTransmit)
         Output(SunShadowRawBuffer.sunShadowRaw)
       }
 
@@ -545,7 +564,7 @@ extension Akari.RenderGraph
         Output(SunShadowSoftBuffer.sunShadowSoft)
       }
 
-      // first, each glass light's caustic tile is cleared, faded or streamed in from disk. Then its rays trace through the glass
+      // First, each glass light's caustic tile is cleared, faded or streamed in from disk. Then its rays trace through the glass
       // against the light's shadow pages and splat into its tile, adding to what earlier samples left there.
       Pass(.glassCausticStore)
       {
@@ -576,7 +595,7 @@ extension Akari.RenderGraph
         Output(GlassCausticBuffer.self)
       }
 
-      // the sun's rays through the waves land on the sea floor and splat as caustics
+      // The sun's rays through the waves land on the sea floor and splat as caustics.
       Pass(.waterCausticTrace)
       {
         Callback(.traceWaterCaustics)
@@ -590,10 +609,11 @@ extension Akari.RenderGraph
         Output(WaterCausticBuffer.waterCaustic)
       }
 
-      // the glass nearest the camera, which the composite traces each view ray in through and the lighting shades behind
+      // The glass nearest the camera, which the composite traces each view ray in through and the lighting shades
+      // behind.
       Pass(.glassFrontView)
       {
-        Callback(.drawDynamicGeometry)
+        Callback(.drawDynamicGlass)
         ClearDepth()
         ClearOutputs()
         DepthTest(.greater)
@@ -603,16 +623,30 @@ extension Akari.RenderGraph
         Output(GlassFrontBuffer.glassFront, GlassFrontBuffer.glassFrontNormal)
       }
 
+      // How open each pixel is to the dome. It is walked in its own pass, so the lighting pass keeps its registers for
+      // the lights.
+      Pass(.skyOpen)
+      {
+        Quad()
+        Shader(SkyOpenShader())
+        Inputs(GBuffer.position,
+               GBuffer.normal,
+               GBuffer.specular)
+        Output(SkyOpenBuffer.skyOpen)
+      }
+
       Pass(.resolve)
       {
         Quad()
         Shader(DeferredShadeShader())
-        Inputs(GBuffer.diffuse,
+        Inputs(SkyOpenBuffer.skyOpen,
+               GBuffer.diffuse,
                GBuffer.position,
                GBuffer.normal,
                GBuffer.material,
                GBuffer.specular,
                EnvCubeBuffer.envCube,
+               SkyClearBuffer.skyClear,
                PrefilteredBuffer.prefiltered,
                IrradianceBuffer.irradiance,
                DfgBuffer.dfg,
@@ -704,7 +738,7 @@ extension Akari.RenderGraph
 
       Pass(.transparent)
       {
-        Callback(.drawDynamicGeometry)
+        Callback(.drawDynamicGlass)
         DepthTest(.always)
         WriteDepth(false)
         Blend(.additive)
@@ -716,10 +750,10 @@ extension Akari.RenderGraph
         Output(TransparentAccumBuffer.self)
       }
 
-      // the glass farthest from the camera, which the composite traces each view ray out through.
+      // The glass farthest from the camera, which the composite traces each view ray out through.
       Pass(.glassBackView)
       {
-        Callback(.drawDynamicGeometry)
+        Callback(.drawDynamicGlass)
         ClearDepth()
         ClearOutputs()
         DepthTest(.greater)
@@ -729,10 +763,11 @@ extension Akari.RenderGraph
         Output(GlassBackBuffer.glassBack, GlassBackBuffer.glassBackNormal)
       }
 
-      // the next glass behind the nearest and everything else behind it, composited first so glass seen through glass bends too
+      // The next glass behind the nearest and everything else behind it. It is composited first, so glass seen through
+      // glass bends too.
       Pass(.glassBehindFrontView)
       {
-        Callback(.drawDynamicGeometry)
+        Callback(.drawDynamicGlass)
         ClearDepth()
         ClearOutputs()
         DepthTest(.greater)
@@ -744,7 +779,7 @@ extension Akari.RenderGraph
 
       Pass(.glassBehindBackView)
       {
-        Callback(.drawDynamicGeometry)
+        Callback(.drawDynamicGlass)
         ClearDepth()
         ClearOutputs()
         DepthTest(.greater)
@@ -756,7 +791,7 @@ extension Akari.RenderGraph
 
       Pass(.transparentBehind)
       {
-        Callback(.drawDynamicGeometry)
+        Callback(.drawDynamicGlass)
         ClearDepth()
         ClearOutputs()
         DepthTest(.always)
@@ -787,6 +822,11 @@ extension Akari.RenderGraph
                GBuffer.material,
                GBuffer.specular,
                PrefilteredBuffer.prefiltered,
+               BackGBuffer.backPosition,
+               BackGBuffer.backNormal,
+               BackGBuffer.backDiffuse,
+               BackGBuffer.backMaterial,
+               IrradianceBuffer.irradiance,
                GlassFrontBuffer.glassFront,
                GlassFrontBuffer.glassFrontNormal,
                GlassBackBuffer.glassBack,
@@ -797,7 +837,8 @@ extension Akari.RenderGraph
                GlassBehindFrontBuffer.glassBehindFront,
                GlassBehindFrontBuffer.glassBehindFrontNormal,
                GlassBehindBackBuffer.glassBehindBack,
-               GlassBehindBackBuffer.glassBehindBackNormal)
+               GlassBehindBackBuffer.glassBehindBackNormal,
+               VolumeIntegratedBuffer.volumeIntegrated)
         Output(TransparentResolvedBuffer.self)
       }
 
@@ -809,10 +850,10 @@ extension Akari.RenderGraph
         Output(ColorBuffer.final)
       }
 
-      // the nearest glass joins the depth and motion the upscaler reads so its outline stays sharp
+      // The nearest glass joins the depth and motion that the upscaler reads, so its outline stays sharp.
       Pass(.glassUpscaleDepth)
       {
-        Callback(.drawDynamicGeometry)
+        Callback(.drawDynamicGlass)
         DepthTest(.greater)
         WriteDepth()
         Shader(GlassViewShader(side: .upscale))
@@ -826,8 +867,22 @@ extension Akari.RenderGraph
         Inputs(ColorBuffer.final,
                GBuffer.position,
                GBuffer.normal,
-               GBuffer.velocity)
+               GBuffer.velocity,
+               TransparentResolvedBuffer.tSurface)
         Output(UpscaleInputBuffer.self)
+      }
+
+      Pass(.upscaleGuides)
+      {
+        Quad()
+        Shader(UpscaleGuidesShader())
+        Inputs(GBuffer.diffuse,
+               GBuffer.position,
+               GBuffer.normal,
+               GBuffer.material,
+               GBuffer.specular,
+               TransparentResolvedBuffer.tSurface)
+        Output(UpscaleGuideBuffer.self)
       }
 
       Pass(.motionTilesPre8)
@@ -919,7 +974,23 @@ extension Akari.RenderGraph
         Output(HistoryBuffer.history)
       }
 
-      // averages a still view's glass over the upscaled frames
+      Pass(.sharpen)
+      {
+        Quad()
+        Shader(SharpenShader())
+        Inputs(TaaBuffer.final)
+        Output(SharpenBuffer.sharpened)
+      }
+
+      Pass(.sharpenApply)
+      {
+        Quad()
+        Shader(TaaCopyShader(source: .sharpened))
+        Inputs(SharpenBuffer.sharpened)
+        Output(TaaBuffer.final)
+      }
+
+      // Averages a still view's glass over the upscaled frames.
       Pass(.glassStill)
       {
         Quad()
@@ -1125,6 +1196,14 @@ extension Akari.RenderGraph
         Output(TaaBuffer.final)
       }
 
+      Pass(.vignette)
+      {
+        Quad()
+        Blend(.alpha)
+        Shader(VignetteShader())
+        Output(TaaBuffer.final)
+      }
+
       Pass(.tonemap)
       {
         Quad()
@@ -1133,7 +1212,7 @@ extension Akari.RenderGraph
         Output(TonemapBuffer.tonemap)
       }
 
-      // stands in for the labgl tonemap when the view is aces, which labgl only approximates
+      // Stands in for the LabGL tonemap when the view is ACES, which LabGL only approximates.
       Pass(.tonemapAces)
       {
         Quad()
@@ -1206,7 +1285,8 @@ extension Akari.RenderGraph
         Output.visible
       }
 
-      Shaders(DeferredShadeShader(lean: true))
+      Shaders(DeferredShadeShader(variant: .lean),
+              DeferredShadeShader(variant: .dry))
     }
   }
 }

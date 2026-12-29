@@ -42,25 +42,46 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// upsamples the coarser level and adds this level's downsample, working back up the chain.
+  /// Upsamples the coarser level and adds this level's downsample, working back up the chain.
   struct BloomUpShader: FullscreenShader
   {
     let level: Int
 
-    var name: String { "bloom-up-\(level)" }
+    var name: String
+    {
+      "bloom-up-\(level)"
+    }
 
-    /// the level coming up the chain, the last downsample for the coarsest level.
-    var coarser: TextureRef { level == bloomUp.count - 1 ? bloomDown[level + 1] : bloomUp[level + 1] }
+    /// The level coming up the chain, which is the last downsample for the coarsest level.
+    var coarser: TextureRef
+    {
+      level == bloomUp.count - 1 ? bloomDown[level + 1] : bloomUp[level + 1]
+    }
 
-    var downsample: TextureRef { bloomDown[level] }
+    var downsample: TextureRef
+    {
+      bloomDown[level]
+    }
 
-    var target: TextureRef { bloomUp[level] }
+    var target: TextureRef
+    {
+      bloomUp[level]
+    }
 
-    var sources: [TextureRef] { [coarser, downsample] }
+    var sources: [TextureRef]
+    {
+      [
+        coarser,
+        downsample,
+      ]
+    }
 
     var uniforms: [Declaration]
     {
-      for source in sources { Sampler(source) }
+      for source in sources
+      {
+        Sampler(source)
+      }
     }
 
     var fragmentGLSL: String

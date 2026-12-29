@@ -43,6 +43,9 @@ import Foundation
 import HydraKit
 import LabGL
 import Nanocolor
+#if canImport(MetalFX)
+  import QuartzCore
+#endif
 
 @_silgen_name("objc_autoreleasePoolPush")
 private func autoreleasePoolPush() -> UnsafeMutableRawPointer?
@@ -59,28 +62,37 @@ public extension Akari
 
   final class FrameDriver: HydraFrameDriver
   {
-    /// weak since the app owns the hydra render engine.
+    /// This is weak since the app owns the hydra render engine.
     public weak var engine: Hydra.RenderEngine?
     public weak var akari: Akari.RenderEngine?
     public var cameraView: Akari.CameraView?
+    /// Fits the orbit view's lens to a tall viewport when there is no camera view to do it.
+    private let tallView = Akari.TallViewFit()
     public var playback: Akari.Playback?
-    /// off for views where nothing gets picked, like a material preview.
-    public var outlinesSelection = true
+    /// This is off for views where nothing gets picked, like a material preview, and while a game plays. It is safe to
+    /// set from any thread.
+    public var outlinesSelection: Bool
+    {
+      get { statsLock.withLock { _outlinesSelection } }
+      set { statsLock.withLock { _outlinesSelection = newValue } }
+    }
 
-    /// start of the current one second average and the frames pulled in it.
+    private var _outlinesSelection = true
+
+    /// The start of the current one second average, and the frames pulled during it.
     private var windowStart: CFAbsoluteTime = 0
     private var windowFrames = 0
 
     private let statsLock = NSLock()
     private var stats = Akari.RenderStats()
 
-    /// the time a script last read the pass times. timing turns itself off once nobody reads them for a while
+    /// The time a script last read the pass times. Timing turns itself off once nobody has read them for a while.
     private var passTimesReadAt: CFAbsoluteTime = 0
     private static let passTimingIdle: CFAbsoluteTime = 30
 
-    /// the hydra selection the outline labels were last built for.
+    /// The hydra selection the outline labels were last built for.
     private var selectionKey: SelectionKey?
-    private var selectionLabels: (labels: [Int32], all: Bool)?
+    private var selectionLabels: (labels: [Int32], instances: [Int32: [Int]], all: Bool)?
 
     private struct SelectionKey: Equatable
     {
@@ -91,12 +103,13 @@ public extension Akari
     }
 
     private var objectSelection: (paths: [String], version: Int)?
-    private var primPaths: [(id: Int32, path: String)]?
-    /// the scene's prim id revision the prim paths were read at
-    private var primPathsRevision: UInt64?
+    /// Whether the next lookup reads the scene again even when no prim id changed.
+    private var refreshesLabels = true
+    /// The scene's prim id revision that the labels were looked up at.
+    private var labelsRevision: UInt64?
     private var unresolved = (version: 0, tries: 0, frame: 0)
 
-    /// outlines these objects instead of the hydra pick, passing `nil` hands the outline back.
+    /// Outlines these objects instead of the hydra pick. Passing `nil` hands the outline back to the pick.
     public func select(objects paths: [String]?)
     {
       statsLock.lock()
@@ -106,7 +119,7 @@ public extension Akari
 
     private var missing = false
 
-    /// a newly added prim gets its id a frame or so after being selected, so unresolved paths keep looking for a while
+    /// A newly added prim gets its id a frame or so after being selected, so unresolved paths keep looking for a while.
     private func retryUnresolved()
     {
       statsLock.lock()
@@ -116,7 +129,7 @@ public extension Akari
 
       if resyncs
       {
-        primPaths = nil
+        refreshesLabels = true
         selectionKey = nil
         return
       }
@@ -127,78 +140,40 @@ public extension Akari
       guard unresolved.frame % 8 == 0 else { return }
 
       unresolved.tries += 1
-      primPaths = nil
+      refreshesLabels = true
       selectionKey = nil
     }
 
-    /// frames left to look ids up again, a prim recreated at the same path only gets its new id once hydra syncs
+    /// The frames left to look ids up again, since a prim recreated at the same path only gets its new id once hydra
+    /// syncs.
     private var resyncFrames = 0
 
-    /// forgets the cached prim paths after prims are added or removed.
+    /// Looks the outlined prims up again after prims are added or removed.
     public func primsChanged()
     {
       statsLock.lock()
-      primPaths = nil
       resyncFrames = 3
       objectSelection = objectSelection.map { ($0.paths, $0.version + 1) }
       statsLock.unlock()
     }
 
-    private func objectLabels(_ engine: Hydra.RenderEngine,
-                              _ paths: [String]) -> [Int32]
+    /// Finds what these objects draw, telling the instances of a mesh apart.
+    private func objectLabels(_ akari: Akari.RenderEngine,
+                              _ paths: [String]) -> (labels: [Int32], instances: [Int32: [Int]], all: Bool)?
     {
-      if primPaths == nil
+      guard !paths.isEmpty
+      else
       {
-        #if canImport(UsdImagingGL)
-          let imaging = engine.getEngine()
-        #else
-          var imaging = engine.getEngine()
-        #endif
-
-        var found: [(id: Int32, path: String)] = []
-        var misses = 0
-        var id: Int32 = 0
-        while misses < 1024, id < 4_000_000
-        {
-          if let path = imaging.decodePrimPath(primId: id, instanceId: -1)
-          {
-            found.append((id, String(path.GetAsString())))
-            misses = 0
-          }
-          else { misses += 1 }
-          id += 1
-        }
-
-        primPaths = found
+        missing = false
+        return nil
       }
 
-      guard let cache = primPaths, let top = cache.last?.id, !paths.isEmpty else { return [] }
+      let drawn = akari.labels(of: paths,
+                               refresh: refreshesLabels)
+      refreshesLabels = false
+      missing = drawn.found < Set(paths).count
 
-      var labels = [Int32](repeating: 0, count: Int(top) + 1)
-      let index = Dictionary(paths.enumerated().map { ($1, Int32($0 + 1)) },
-                             uniquingKeysWith: { first, _ in first })
-      var found = Set<Int32>()
-
-      for entry in cache
-      {
-        var path = Substring(entry.path)
-        while !path.isEmpty
-        {
-          if let label = index[String(path)]
-          {
-            labels[Int(entry.id)] = label
-            found.insert(label)
-            break
-          }
-
-          guard let slash = path.lastIndex(of: "/"), slash != path.startIndex else { break }
-          path = path[..<slash]
-        }
-      }
-
-      missing = found.count < index.count
-
-      return labels
+      return drawn.labels.isEmpty ? nil : (drawn.labels, drawn.instances, false)
     }
 
     public init(hydra: Hydra.RenderEngine,
@@ -209,9 +184,29 @@ public extension Akari
 
       engine?.frameDelegate = self
 
-      // akari outlines the selection in its own graph.
+      // Akari outlines the selection in its own graph.
       engine?.drawsSelectionOutline = false
     }
+
+    /// Whether this machine can generate frames, and this platform's viewport can show them.
+    public static var canGenerateFrames: Bool
+    {
+      #if canImport(MetalFX) && os(macOS)
+        Akari.FrameGenerator.isSupported
+      #else
+        false
+      #endif
+    }
+
+    #if canImport(MetalFX)
+      /// The layer the viewport shows this driver's frames on. Generated frames need it, so that the real frame can
+      /// follow the generated one.
+      public var displayLayer: CAMetalLayer?
+      {
+        get { akari?.labfx.frameGenerator.layer }
+        set { akari?.labfx.frameGenerator.layer = newValue }
+      }
+    #endif
 
     public func snapshot() -> Akari.RenderStats
     {
@@ -220,7 +215,7 @@ public extension Akari
       return stats
     }
 
-    /// returns the gpu time of each pass over the last second and turns pass timing on if it was off
+    /// Returns the gpu time of each pass over the last second, and turns pass timing on if it was off.
     public func passTimes() -> [Akari.PassTime]
     {
       statsLock.lock()
@@ -231,7 +226,7 @@ public extension Akari
       return stats.passTimes
     }
 
-    /// turns pass timing off so the frame goes back to costing nothing extra
+    /// Turns pass timing off, so the frame goes back to costing nothing extra.
     public func stopPassTiming()
     {
       statsLock.lock()
@@ -241,7 +236,7 @@ public extension Akari
       stats.passTimes = []
     }
 
-    /// reads the pass times labgl gathered since the last call
+    /// Reads the pass times labgl gathered since the last call.
     private func takePassTimes() -> [Akari.PassTime]
     {
       var times = [labgl_PassTime](repeating: labgl_PassTime(), count: 128)
@@ -265,11 +260,19 @@ public extension Akari
       {
         statsLock.lock()
         stats.frameMilliseconds = elapsed * 1000.0 / Double(windowFrames)
+        #if canImport(MetalFX)
+          let generated = akari?.labfx.frameGenerator.takeCounts()
+          stats.generatedFramesPerSecond = Double(generated?.shown ?? 0) / elapsed
+          stats.generation = generated?.summary ?? ""
+        #endif
         stats.renderScale = akari?.labfx.renderScale ?? 1
         stats.shadowPages = akari?.labfx.shadowAtlas.storeStats ?? .init()
+        stats.probesBaking = akari?.labfx.lightProbes.isBaking ?? false
         stats.shadowPages.glassLoaded = akari?.labfx.glassStore.loadedTiles ?? 0
         stats.shadowPages.glassWritten = akari?.labfx.glassStore.writtenTiles ?? 0
         stats.gpuMilliseconds = (akari?.labfx.dynamicResolution.gpuTime ?? 0) * 1000
+        stats.staticBuilds = akari.map(\.labfx.geometry.record.statics) ?? 0
+        stats.upscaling = akari.map(\.labfx.upscaling.summary) ?? ""
         stats.instanceDetail = akari.map { $0.labfx.geometry.instanceLOD.detail * $0.labfx.dynamicResolution.geometryScale } ?? 1
 
         if labgl.passTimingEnabled() != 0
@@ -291,13 +294,24 @@ public extension Akari
 
       if let engine { Pixar.HdAkariSetSyncStage(engine.stage) }
       playback?.advance()
-      cameraView?.update()
+      if let cameraView { cameraView.update() }
+      else if let view = engine?.viewCamera, let akari
+      {
+        // A viewport with no camera view of its own still fits its lens to its own width.
+        tallView.fit(view, size: akari.viewportSize)
+      }
     }
 
-    /// the hydra frame queue runs frames back to back, so each frame drains its own command buffers
+    /// The hydra frame queue runs frames back to back, so each frame drains its own command buffers.
     public func hydraDidPull()
     {
-      // ids are looked up after the render syncs the stage, before it hydra still maps them to prims a drop just changed
+      // Hydra has just shown the generated frame, so the real one it leads up to goes on screen next.
+      #if canImport(MetalFX)
+        akari?.labfx.frameGenerator.showHeld()
+      #endif
+
+      // Ids are looked up after the render syncs the stage, because before that hydra still maps them to the prims a
+      // drop just changed.
       retryUnresolved()
       syncSelection()
       if let pool = framePool
@@ -309,21 +323,26 @@ public extension Akari
 
     private var framePool: UnsafeMutableRawPointer?
 
-    /// hands the hydra selection to the akari outline, rebuilding labels only when it changed.
+    /// Hands the hydra selection to the akari outline, rebuilding the labels only when it changed.
     private func syncSelection()
     {
-      guard outlinesSelection, let engine, let akari else { return }
+      guard let engine, let akari else { return }
+      guard outlinesSelection
+      else
+      {
+        akari.selection = nil
+        return
+      }
 
       statsLock.lock()
       let objects = objectSelection
       statsLock.unlock()
 
-      // a mesh added, removed or renumbered moves the ids, so the labels are looked up again right away
+      // A mesh that is added, removed or renumbered moves the ids, so the labels are looked up again right away.
       let revision = akari.primIdRevision
-      if revision != primPathsRevision
+      if revision != labelsRevision
       {
-        primPathsRevision = revision
-        primPaths = nil
+        labelsRevision = revision
         selectionKey = nil
       }
 
@@ -337,13 +356,12 @@ public extension Akari
         selectionKey = key
         if let objects
         {
-          let labels = objectLabels(engine, objects.paths)
-          selectionLabels = labels.isEmpty ? nil : (labels, false)
+          selectionLabels = objectLabels(akari, objects.paths)
           if unresolved.version != objects.version { unresolved = (objects.version, 0, 0) }
         }
         else if engine.selectionSelectAll
         {
-          // model ids are hashes, renumber them so each stays exact as a float.
+          // Model ids are hashes, so renumber them to keep each one exact as a float.
           var numbers: [Int32: Int32] = [:]
           let labels = engine.selectionModelLUT.map
           { model in
@@ -353,17 +371,17 @@ public extension Akari
             return number
           }
 
-          selectionLabels = (labels, true)
+          selectionLabels = (labels, [:], true)
         }
         else if engine.selectionUsesGroup
         {
-          selectionLabels = (engine.selectionGroup, false)
+          selectionLabels = (engine.selectionGroup, [:], false)
         }
         else if engine.selectedPrimId >= 0
         {
           var labels = [Int32](repeating: 0, count: Int(engine.selectedPrimId) + 1)
           labels[Int(engine.selectedPrimId)] = 1
-          selectionLabels = (labels, false)
+          selectionLabels = (labels, [:], false)
         }
         else
         {
@@ -371,7 +389,7 @@ public extension Akari
         }
       }
 
-      // the color comes in as display srgb but akari composites before the hydra color correction.
+      // The color comes in as display srgb, but akari composites before the hydra color correction.
       let c = engine.selectionOutlineColor
       let rgb = transformColor(to: namedColorSpace("lin_rec709_scene")!,
                                from: namedColorSpace("srgb_rec709_scene")!,
@@ -385,6 +403,7 @@ public extension Akari
       akari.selection = selectionLabels.map
       {
         Akari.Selection(labels: $0.labels,
+                        instances: $0.instances,
                         all: $0.all,
                         color: color,
                         width: engine.selectionOutlineWidth)

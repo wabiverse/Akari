@@ -42,11 +42,12 @@ import AkariCore
 
 public extension Akari.RenderEngine
 {
-  /// a render setting keyed by its akari token, the name hydra hosts like usdview edit it by and the attribute the stage's
-  /// render settings prim authors it as
+  /// A render setting keyed by its akari token, which is the name hydra hosts edit it by and the attribute the stage's
+  /// render settings prim authors it as.
   struct HydraSetting: Sendable
   {
-    /// a setting's value in the kinds hydra hosts and the stage hold, a check box, a whole number, a number, text and three numbers
+    /// A setting's value in the kinds that hydra hosts and the stage hold: a check box, a whole number, a number, text,
+    /// and three numbers.
     public enum Value: Equatable, Sendable
     {
       case flag(Bool)
@@ -55,8 +56,11 @@ public extension Akari.RenderEngine
       case string(String)
       case vector(SIMD3<Double>)
 
-      /// a value handed across from c++ as its kind code, three numbers and text, the kinds `report` hands out
-      public init(kind: Int32, numbers: SIMD3<Double>, text: String)
+      /// A value handed across from c++ as its kind code, three numbers and text, which are the kinds `report` hands
+      /// out.
+      public init(kind: Int32,
+                  numbers: SIMD3<Double>,
+                  text: String)
       {
         switch kind
         {
@@ -68,7 +72,7 @@ public extension Akari.RenderEngine
         }
       }
 
-      /// the kind code, three numbers and text c++ is handed the value as
+      /// The kind code, three numbers and text that c++ is handed the value as.
       public var parts: (kind: Int32, numbers: SIMD3<Double>, text: String)
       {
         switch self
@@ -81,7 +85,7 @@ public extension Akari.RenderEngine
         }
       }
 
-      /// reads the value as true or false. a number is true when it isn't zero
+      /// Reads the value as true or false. A number is true when it isn't zero.
       public var flag: Bool
       {
         switch self
@@ -89,12 +93,17 @@ public extension Akari.RenderEngine
           case let .flag(on): on
           case let .int(n): n != 0
           case let .float(x): x != 0
-          case let .string(text): ["1", "true", "on", "yes"].contains(text.lowercased())
+          case let .string(text): [
+              "1",
+              "true",
+              "on",
+              "yes",
+            ].contains(text.lowercased())
           case let .vector(v): v != .zero
         }
       }
 
-      /// reads the value as a number, or nil when the text isn't one
+      /// Reads the value as a number, or nil when the text isn't one.
       public var number: Float?
       {
         switch self
@@ -107,7 +116,7 @@ public extension Akari.RenderEngine
         }
       }
 
-      /// reads the value as text
+      /// Reads the value as text.
       public var text: String
       {
         switch self
@@ -120,7 +129,7 @@ public extension Akari.RenderEngine
         }
       }
 
-      /// reads the value as three numbers, a single number fills all three
+      /// Reads the value as three numbers. A single number fills all three.
       public var numbers: SIMD3<Double>?
       {
         switch self
@@ -135,14 +144,18 @@ public extension Akari.RenderEngine
 
     public let key: String
     public let name: String
-    /// the usd value type the stage authors the setting as, such as float or token
+    /// The usd value type the stage authors the setting as, such as float or token.
     public let type: String
     public let get: @Sendable (RenderSettings) -> Value
     public let set: @Sendable (inout RenderSettings, Value) -> Void
 
-    /// every setting akari reads from a hydra host or the stage, quality first as picking a tier resets the features
+    /// Every setting akari reads from a hydra host or the stage, with quality first since picking a tier resets the
+    /// features.
     public static let all: [HydraSetting] = [
-      choice("akari:quality", "Quality", RenderQuality.allCases, \.quality)
+      choice("akari:quality",
+             "Quality",
+             RenderQuality.allCases,
+             \.quality)
       { settings, quality in
         settings.quality = quality
         settings.features = RenderSettings.features(for: quality)
@@ -162,21 +175,63 @@ public extension Akari.RenderEngine
       flag("akari:sky", "Sky", \.light.showsSky),
       flag("akari:sun:override", "Override Stage Sun", \.light.overridesStageSun),
       number("akari:sun:height", "Sun Height (-1 to 1)", \.light.sunHeight) { min(max($0, -1), 1) },
-      HydraSetting(key: "akari:sun:angle", name: "Sun Angle (degrees)", type: "float",
+      HydraSetting(key: "akari:sun:angle",
+                   name: "Sun Angle (degrees)",
+                   type: "float",
                    get: { .float($0.light.sunAngle * 180 / .pi) },
                    set: { settings, value in
                      if let degrees = value.number { settings.light.sunAngle = min(max(degrees, 0), 180) * .pi / 180 }
                    }),
-      HydraSetting(key: "akari:sun:azimuth", name: "Sun Azimuth (degrees)", type: "float",
+      HydraSetting(key: "akari:sun:azimuth",
+                   name: "Sun Azimuth (degrees)",
+                   type: "float",
                    get: { .float($0.light.sunAzimuth * 180 / .pi) },
                    set: { settings, value in
                      if let degrees = value.number { settings.light.sunAzimuth = min(max(degrees, -180), 180) * .pi / 180 }
                    }),
-      choice("akari:viewTransform", "View Transform", Akari.Color.ViewTransform.allCases, \.color.viewTransform),
-      choice("akari:look", "Look", Akari.Color.Look.allCases, \.color.look),
+      number("akari:sun:moonHeight", "Moon Height (degrees)", \.light.highestMoon) { min(max($0, 0), 85) },
+      number("akari:sun:moonStrength", "Moon Strength", \.light.moonStrength) { max($0, 0) },
+      number("akari:sun:moonTemperature", "Moon Temperature (kelvin)", \.light.moonTemperature) { min(max($0, 1000), 10000) },
+      flag("akari:clouds:enable", "Clouds", \.light.clouds.enabled),
+      number("akari:clouds:coverage", "Cloud Coverage (0 to 1)", \.light.clouds.coverage) { min(max($0, 0), 1) },
+      number("akari:clouds:altitude", "Cloud Altitude (kilometers)", \.light.clouds.altitude) { max($0, 0.05) },
+      number("akari:clouds:size", "Cloud Size (kilometers)", \.light.clouds.size) { max($0, 0.05) },
+      number("akari:clouds:density", "Cloud Density", \.light.clouds.density) { max($0, 0) },
+      number("akari:clouds:softness", "Cloud Softness (0 to 1)", \.light.clouds.softness) { min(max($0, 0), 1) },
+      number("akari:clouds:tear", "Cloud Tear", \.light.clouds.tear) { max($0, 0) },
+      number("akari:clouds:drift", "Cloud Drift (kilometers)", \.light.clouds.drift) { $0 },
+      number("akari:clouds:shadows", "Cloud Shadows (0 to 1)", \.light.clouds.shadows) { min(max($0, 0), 1) },
+      number("akari:clouds:glow", "Cloud Glow", \.light.clouds.glow) { max($0, 0) },
+      number("akari:clouds:detail", "Cloud Detail (0 to 1)", \.light.clouds.detail) { min(max($0, 0), 1) },
+      flag("akari:lightning:enable", "Lightning", \.light.lightning.enabled),
+      number("akari:lightning:rate", "Lightning Rate (strikes a minute)", \.light.lightning.rate) { min(max($0, 0), 50) },
+      number("akari:lightning:strength", "Lightning Strength", \.light.lightning.strength) { max($0, 0) },
+      degrees("akari:lightning:azimuth",
+              "Lightning Azimuth (degrees)",
+              \.light.lightning.azimuth,
+              in: -180 ... 180),
+      degrees("akari:lightning:spread",
+              "Lightning Spread (degrees)",
+              \.light.lightning.spread,
+              in: 0 ... 180),
+      color("akari:sky:color", "Sky Color", \.light.skyColor),
+      number("akari:sky:light", "Sky Light", \.light.skyLight) { max($0, 0) },
+      choice("akari:viewTransform",
+             "View Transform",
+             Akari.Color.ViewTransform.allCases,
+             \.color.viewTransform),
+      choice("akari:look",
+             "Look",
+             Akari.Color.Look.allCases,
+             \.color.look),
       number("akari:exposure", "Exposure", \.color.exposure) { $0 },
       number("akari:gamma", "Gamma", \.color.gamma) { max($0, 0.01) },
-      choice("akari:upscaler", "Upscaler", Upscaler.allCases, \.upscaler),
+      choice("akari:upscaler",
+             "Upscaler",
+             Upscaler.allCases,
+             \.upscaler),
+      number("akari:sharpening", "Sharpening", \.sharpening) { min(max($0, 0), 1) },
+      flag("akari:frameGeneration", "Frame Generation", \.generatesFrames),
       number("akari:supersampling", "Supersampling (1, 1.33, 1.5, 2)", \.supersampling) { RenderSettings.supersamplingStep($0) },
       whole("akari:samples", "Viewport Samples", \.samples) { max($0, 1) },
       whole("akari:renderSamples", "Render Samples", \.renderSamples) { max($0, 1) },
@@ -197,23 +252,24 @@ public extension Akari.RenderEngine
       color("akari:bloom:tint", "Bloom Tint", \.bloom.tint),
       number("akari:bloom:streaks", "Bloom Streaks", \.bloom.streaks) { max($0, 0) },
       number("akari:bloom:ghosts", "Bloom Ghosts", \.bloom.ghosts) { max($0, 0) },
-      flag("akari:dof:overrideCamera", "Override Camera Focus", \.depthOfField.overridesCamera),
+      number("akari:vignette:strength", "Vignette Strength", \.vignette.strength) { min(max($0, 0), 1) },
+      number("akari:vignette:softness", "Vignette Softness", \.vignette.softness) { min(max($0, 0.01), 1) },
       text("akari:dof:focusObject", "Focus Object", \.depthOfField.focusObject),
       point("akari:dof:focusPoint", "Focus Point", \.depthOfField.focusPoint),
-      number("akari:dof:focusDistance", "Focus Distance (meters)", \.depthOfField.focusDistance) { max($0, 0.01) },
-      number("akari:dof:fStop", "F-Stop", \.depthOfField.fStop) { max($0, 0.1) },
       number("akari:dof:maxSize", "Depth of Field Max Size (pixels)", \.depthOfField.maxSize) { max($0, 1) },
       flag("akari:volume:shadows", "Volume Shadows", \.volume.shadows),
+      number("akari:volume:hazeStart", "Haze Start (meters)", \.volume.hazeStart) { max($0, 0) },
     ]
 
-    /// the setting with `key`, nil for one akari doesn't own
+    /// Returns the setting with `key`, or nil for one akari doesn't own.
     public static func named(_ key: String) -> HydraSetting?
     {
       byKey[key]
     }
 
-    /// lays `values` over `settings` in the order of `all`, so a quality tier lands before the features it resets
-    public static func apply(_ values: [String: Value], to settings: inout RenderSettings)
+    /// Lays `values` over `settings` in the order of `all`, so a quality tier lands before the features it resets.
+    public static func apply(_ values: [String: Value],
+                             to settings: inout RenderSettings)
     {
       guard !values.isEmpty else { return }
 
@@ -225,80 +281,137 @@ public extension Akari.RenderEngine
 
     private static let byKey = Dictionary(uniqueKeysWithValues: all.map { ($0.key, $0) })
 
-    private static func feature(_ key: String, _ name: String, _ feature: RenderFeatures) -> HydraSetting
+    private static func feature(_ key: String,
+                                _ name: String,
+                                _ feature: RenderFeatures) -> HydraSetting
     {
-      HydraSetting(key: key, name: name, type: "bool",
+      HydraSetting(key: key,
+                   name: name,
+                   type: "bool",
                    get: { .flag($0.features.contains(feature)) },
                    set: { settings, value in
                      if value.flag { settings.features.insert(feature) } else { settings.features.remove(feature) }
                    })
     }
 
-    private static func flag(_ key: String, _ name: String, _ path: WritableKeyPath<RenderSettings, Bool> & Sendable) -> HydraSetting
+    private static func flag(_ key: String,
+                             _ name: String,
+                             _ path: WritableKeyPath<RenderSettings, Bool> & Sendable) -> HydraSetting
     {
-      HydraSetting(key: key, name: name, type: "bool", get: { .flag($0[keyPath: path]) }, set: { $0[keyPath: path] = $1.flag })
+      HydraSetting(key: key,
+                   name: name,
+                   type: "bool",
+                   get: { .flag($0[keyPath: path]) },
+                   set: { $0[keyPath: path] = $1.flag })
     }
 
-    private static func number(_ key: String, _ name: String, _ path: WritableKeyPath<RenderSettings, Float> & Sendable,
+    private static func number(_ key: String,
+                               _ name: String,
+                               _ path: WritableKeyPath<RenderSettings, Float> & Sendable,
                                _ clamp: @escaping @Sendable (Float) -> Float) -> HydraSetting
     {
-      HydraSetting(key: key, name: name, type: "float",
+      HydraSetting(key: key,
+                   name: name,
+                   type: "float",
                    get: { .float($0[keyPath: path]) },
                    set: { settings, value in
                      if let x = value.number, x.isFinite { settings[keyPath: path] = clamp(x) }
                    })
     }
 
-    private static func whole(_ key: String, _ name: String, _ path: WritableKeyPath<RenderSettings, Int> & Sendable,
+    /// An angle the stage keeps in degrees and the settings in radians.
+    private static func degrees(_ key: String,
+                                _ name: String,
+                                _ path: WritableKeyPath<RenderSettings, Float> & Sendable,
+                                in range: ClosedRange<Float>) -> HydraSetting
+    {
+      HydraSetting(key: key,
+                   name: name,
+                   type: "float",
+                   get: { .float($0[keyPath: path] * 180 / .pi) },
+                   set: { settings, value in
+                     guard let x = value.number, x.isFinite else { return }
+                     settings[keyPath: path] = min(max(x, range.lowerBound), range.upperBound) * .pi / 180
+                   })
+    }
+
+    private static func whole(_ key: String,
+                              _ name: String,
+                              _ path: WritableKeyPath<RenderSettings, Int> & Sendable,
                               _ clamp: @escaping @Sendable (Int) -> Int) -> HydraSetting
     {
-      HydraSetting(key: key, name: name, type: "int",
+      HydraSetting(key: key,
+                   name: name,
+                   type: "int",
                    get: { .int($0[keyPath: path]) },
                    set: { settings, value in
                      if let x = value.number, x.isFinite { settings[keyPath: path] = clamp(Int(x.rounded())) }
                    })
     }
 
-    private static func text(_ key: String, _ name: String, _ path: WritableKeyPath<RenderSettings, String> & Sendable) -> HydraSetting
+    private static func text(_ key: String,
+                             _ name: String,
+                             _ path: WritableKeyPath<RenderSettings, String> & Sendable) -> HydraSetting
     {
-      HydraSetting(key: key, name: name, type: "string", get: { .string($0[keyPath: path]) }, set: { $0[keyPath: path] = $1.text })
+      HydraSetting(key: key,
+                   name: name,
+                   type: "string",
+                   get: { .string($0[keyPath: path]) },
+                   set: { $0[keyPath: path] = $1.text })
     }
 
     private static func finite(_ v: SIMD3<Double>) -> Bool
     {
-      v.x.isFinite && v.y.isFinite && v.z.isFinite
+      v.x.isFinite
+        && v.y.isFinite
+        && v.z.isFinite
     }
 
-    /// a color, authored as a color3f so other tools show it with a color picker
-    private static func color(_ key: String, _ name: String, _ path: WritableKeyPath<RenderSettings, SIMD3<Float>> & Sendable) -> HydraSetting
+    /// A color, authored as a color3f so other tools show it with a color picker.
+    private static func color(_ key: String,
+                              _ name: String,
+                              _ path: WritableKeyPath<RenderSettings, SIMD3<Float>> & Sendable) -> HydraSetting
     {
-      HydraSetting(key: key, name: name, type: "color3f",
+      HydraSetting(key: key,
+                   name: name,
+                   type: "color3f",
                    get: { .vector(SIMD3<Double>($0[keyPath: path])) },
                    set: { settings, value in
                      if let v = value.numbers, finite(v) { settings[keyPath: path] = SIMD3<Float>(pointwiseMax(v, .zero)) }
                    })
     }
 
-    /// a position in a prim's own space, authored as a point3d
-    private static func point(_ key: String, _ name: String, _ path: WritableKeyPath<RenderSettings, SIMD3<Double>> & Sendable) -> HydraSetting
+    /// A position in a prim's own space, authored as a point3d.
+    private static func point(_ key: String,
+                              _ name: String,
+                              _ path: WritableKeyPath<RenderSettings, SIMD3<Double>> & Sendable) -> HydraSetting
     {
-      HydraSetting(key: key, name: name, type: "point3d",
+      HydraSetting(key: key,
+                   name: name,
+                   type: "point3d",
                    get: { .vector($0[keyPath: path]) },
                    set: { settings, value in
                      if let v = value.numbers, finite(v) { settings[keyPath: path] = v }
                    })
     }
 
-    /// a pick from an enum, shown as text listing the choices, matched on the raw value or the label ignoring case and spaces
+    /// A pick from an enum, shown as text listing the choices, and matched on the raw value or on the label ignoring
+    /// case and spaces.
     private static func choice<T: RawRepresentable<String> & CustomStringConvertible & Sendable>(
-      _ key: String, _ name: String, _ cases: [T], _ path: WritableKeyPath<RenderSettings, T> & Sendable,
-      apply: (@Sendable (inout RenderSettings, T) -> Void)? = nil) -> HydraSetting
+      _ key: String,
+      _ name: String,
+      _ cases: [T],
+      _ path: WritableKeyPath<RenderSettings, T> & Sendable,
+      apply: (@Sendable (inout RenderSettings, T) -> Void)? = nil
+    ) -> HydraSetting
     {
       let squash: @Sendable (String) -> String = { $0.lowercased().filter { !$0.isWhitespace } }
-      // a long list of choices would stretch the host's dialog, those show only the name
+      // A long list of choices would stretch the host's dialog, so those show only the name.
       let label = cases.count > 6 ? name : "\(name) (\(cases.map(\.rawValue).joined(separator: ", ")))"
 
-      return HydraSetting(key: key, name: label, type: "token",
+      return HydraSetting(key: key,
+                          name: label,
+                          type: "token",
                           get: { .string($0[keyPath: path].rawValue) },
                           set: { settings, value in
                             let wanted = squash(value.text)
@@ -308,19 +421,20 @@ public extension Akari.RenderEngine
     }
   }
 
-  /// the live value of the hydra setting `key`, nil for one akari doesn't own
+  /// Returns the live value of the hydra setting `key`, or nil for one akari doesn't own.
   func hydraSetting(_ key: String) -> HydraSetting.Value?
   {
     HydraSetting.named(key)?.get(settings)
   }
 
-  /// edits the hydra setting `key`, false for one akari doesn't own
+  /// Edits the hydra setting `key`. Returns false for one akari doesn't own.
   @discardableResult
-  func setHydraSetting(_ key: String, _ value: HydraSetting.Value) -> Bool
+  func setHydraSetting(_ key: String,
+                       _ value: HydraSetting.Value) -> Bool
   {
     guard let setting = HydraSetting.named(key) else { return false }
 
-    // hydra replays every setting when a renderer starts, an unchanged one must not rebuild the graph
+    // Hydra replays every setting when a renderer starts, so an unchanged one must not rebuild the graph.
     let current = settings
     var edited = current
     setting.set(&edited, value)

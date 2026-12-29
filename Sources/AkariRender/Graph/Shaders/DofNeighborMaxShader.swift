@@ -42,7 +42,7 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// drawn by the `depth of field neighbors` pass.
+  /// The shader drawn by the `depth of field neighbors` pass.
   struct DofNeighborMaxShader: FullscreenShader
   {
     let name = "dof-neighbor-max"

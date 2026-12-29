@@ -44,7 +44,7 @@ import HdAkari
 
 public extension Akari
 {
-  /// virtual shadow maps for the sun and point lights.
+  /// Virtual shadow maps for the sun and point lights.
   struct ShadowPass: Akari.GPU.RenderPassNode
   {
     public let id: RenderPassID = .shadow
@@ -65,11 +65,11 @@ public extension Akari
                               settings: ctx.settings,
                               frameIndex: ctx.frameIndex)
 
-      // todo, punctual and area lights take their own tiles of the same atlas once they arrive as sprims
+      // TODO: Punctual and area lights take their own tiles of the same atlas once they arrive as sprims.
     }
   }
 
-  /// volume and sphere light probes for indirect diffuse and reflections
+  /// Volume and sphere light probes for indirect diffuse and reflections.
   struct LightProbePass: Akari.GPU.RenderPassNode
   {
     public let id: RenderPassID = .lightProbes
@@ -89,7 +89,7 @@ public extension Akari
     }
   }
 
-  /// opaque geometry into a compact gbuffer or forward shaded
+  /// Opaque geometry, drawn into a compact gbuffer or forward shaded.
   struct GeometryPass: Akari.GPU.RenderPassNode
   {
     public let id: RenderPassID = .geometry
@@ -97,7 +97,7 @@ public extension Akari
     public func execute(_: inout Akari.GPU.FrameState,
                         _ ctx: Akari.GPU.FrameContext)
     {
-      // opens the frame, rerecords changed meshes into the captures and sets the frame's view matrix
+      // Opens the frame, rerecords changed meshes into the captures, and sets the frame's view matrix.
       ctx.labfx.beginFrame(width: ctx.target.width,
                            height: ctx.target.height,
                            hgi: ctx.gpu.hgi)
@@ -110,13 +110,16 @@ public extension Akari
                                  ? ctx.settings.renderPlanetCloudMarchSteps
                                  : ctx.settings.planetCloudMarchSteps,
                                showsSky: ctx.settings.light.showsSky)
-      ctx.labfx.cullStaticGeometry(projection: ctx.unjitteredCamera.projection, view: ctx.camera.view)
+      ctx.labfx.cullStaticGeometry(projection: ctx.unjitteredCamera.projection,
+                                   view: ctx.camera.view,
+                                   drawnProjection: ctx.settings.shading == .wireframe ? nil : ctx.camera.projection)
 
+      ctx.labfx.setMotion(camera: ctx.unjitteredCamera)
       ctx.labfx.renderGbufferEarly(wireframe: ctx.settings.shading == .wireframe)
     }
   }
 
-  /// direct and image based lighting
+  /// Direct and image based lighting.
   struct LightingPass: Akari.GPU.RenderPassNode
   {
     public let id: RenderPassID = .lighting
@@ -129,7 +132,7 @@ public extension Akari
                                                height: ctx.target.height,
                                                format: .rgba16f))
 
-      // the deferred resolve shades the gbuffer with split sum ibl into the scene's hdr color
+      // The deferred resolve shades the gbuffer with split sum ibl into the scene's hdr color.
       ctx.labfx.setLighting(
         iblEnabled: ctx.settings.features.contains(.imageBasedLighting),
         projection: ctx.camera.projection,
@@ -143,7 +146,7 @@ public extension Akari
     }
   }
 
-  /// screen space global illumination, an indirect diffuse bounce
+  /// Screen space global illumination, which adds an indirect diffuse bounce.
   struct ScreenSpaceGIPass: Akari.GPU.RenderPassNode
   {
     public let id: RenderPassID = .screenSpaceGI
@@ -165,7 +168,7 @@ public extension Akari
     }
   }
 
-  /// screen space reflections with hardware rt as the off screen fallback.
+  /// Screen space reflections, with hardware rt as the off screen fallback.
   struct ReflectionsPass: Akari.GPU.RenderPassNode
   {
     public let id: RenderPassID = .reflections
@@ -187,7 +190,7 @@ public extension Akari
     }
   }
 
-  /// sorted forward transparency over the resolved opaque hdr color.
+  /// Sorted forward transparency over the resolved opaque hdr color.
   struct TransparencyPass: Akari.GPU.RenderPassNode
   {
     public let id: RenderPassID = .transparency
@@ -195,10 +198,10 @@ public extension Akari
     public func execute(_: inout Akari.GPU.FrameState,
                         _: Akari.GPU.FrameContext) {}
 
-    // todo, forward shade transparent prims back to front
+    // TODO: Forward shade transparent prims back to front.
   }
 
-  /// froxel volumetrics for fog and light shafts
+  /// Froxel volumetrics for fog and light shafts.
   struct VolumetricsPass: Akari.GPU.RenderPassNode
   {
     public let id: RenderPassID = .volumetrics
@@ -221,7 +224,7 @@ public extension Akari
     }
   }
 
-  /// temporal anti aliasing and reprojection, it also steadies the screen space effects
+  /// Temporal anti aliasing and reprojection, which also steadies the screen space effects.
   struct TemporalResolvePass: Akari.GPU.RenderPassNode
   {
     public let id: RenderPassID = .temporalResolve
@@ -245,7 +248,7 @@ public extension Akari
     }
   }
 
-  /// physically based bloom.
+  /// Physically based bloom.
   struct BloomPass: Akari.GPU.RenderPassNode
   {
     public let id: RenderPassID = .bloom
@@ -266,7 +269,7 @@ public extension Akari
     }
   }
 
-  /// applies the view transform, agx by default
+  /// Applies the view transform, which is agx by default.
   struct TonemapPass: Akari.GPU.RenderPassNode
   {
     public let id: RenderPassID = .tonemap
@@ -274,7 +277,9 @@ public extension Akari
     public func execute(_: inout Akari.GPU.FrameState,
                         _ ctx: Akari.GPU.FrameContext)
     {
-      // tonemap stage: exposure, view transform, gamma, dither seed.
+      ctx.labfx.setVignette(ctx.settings.vignette)
+
+      // The tonemap stage: exposure, view transform, gamma and dither seed.
       ctx.labfx.setTonemap(exposure: ctx.settings.color.exposure,
                            gamma: ctx.settings.color.gamma,
                            viewTransform: ctx.settings.color.viewTransform,
@@ -283,7 +288,7 @@ public extension Akari
     }
   }
 
-  /// depth of field over the resolved hdr color
+  /// Depth of field over the resolved hdr color.
   struct DepthOfFieldPass: Akari.GPU.RenderPassNode
   {
     public let id: RenderPassID = .depthOfField
@@ -302,7 +307,7 @@ public extension Akari
     }
   }
 
-  /// hands the final image to the bound color aov for hydra to present
+  /// Hands the final image to the bound color aov for hydra to present.
   struct PresentPass: Akari.GPU.RenderPassNode
   {
     public let id: RenderPassID = .present
@@ -310,14 +315,14 @@ public extension Akari
     public func execute(_: inout Akari.GPU.FrameState,
                         _ ctx: Akari.GPU.FrameContext)
     {
-      // runs the deferred graph, outlines the selection, presents and wraps the color, id and depth into the aovs
+      // Runs the deferred graph, outlines the selection, presents, and wraps the color, id and depth into the aovs.
       ctx.labfx.present(target: ctx.target,
                         projection: ctx.unjitteredCamera.projection,
                         hgi: ctx.gpu.hgi)
     }
   }
 
-  /// a depth only prepass that seeds the hi z and feeds the screen space effects
+  /// A depth only prepass that seeds the hi z and feeds the screen space effects.
   struct DepthPrepass: Akari.GPU.RenderPassNode
   {
     public let id: RenderPassID = .depthPrepass

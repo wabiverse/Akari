@@ -42,7 +42,7 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// drawn by the `depth of field tiles 8` pass.
+  /// The shader drawn by the `depth of field tiles 8` pass.
   struct DofTileCocShader: FullscreenShader
   {
     let name = "dof-tile-coc"
@@ -69,7 +69,7 @@ extension Akari.RenderGraph
         int2 lo = int2(floor(gl_FragCoord.xy)) * 8;
         float3 range = float3(0.0, 1e4, 0.0);
 
-        // fixed bounds let the reads go out together, a tile past the edge reads its own last texels again.
+        // Fixed bounds let the reads go out together. A tile past the edge reads its own last texels again.
         for (int y = 0; y < 8; ++y) {
           for (int x = 0; x < 8; ++x) {
             float z = u_dofDepth_texture.read(uint2(min(lo + int2(x, y), size - 1))).r;

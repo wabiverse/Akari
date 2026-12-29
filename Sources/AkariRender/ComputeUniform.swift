@@ -43,7 +43,7 @@ import LabGL
 
 extension Akari
 {
-  /// uniforms the compute and depth kernels declare, `index` picks one of a numbered family
+  /// The uniforms that the compute and depth kernels declare. `index` picks one member of a numbered family.
   enum ComputeUniform: String, CaseIterable
   {
     case active = "u_active"
@@ -82,14 +82,20 @@ extension Akari
     case gridSize = "u_gridSize"
     case invProj = "u_invProj"
     case ior = "u_ior"
+    case paneThickness = "u_paneThickness"
     case invView = "u_invView"
     case l
     case layer
+    case lightAxis = "u_lightAxis"
     case lightColor = "u_lightColor"
     case lightCount = "u_lightCount"
+    case lightHeight = "u_lightHeight"
     case lightLodBias = "u_lightLodBias"
+    case lightMapped = "u_lightMapped"
     case lightPos = "u_lightPos"
     case lightPosRadius = "u_lightPosRadius"
+    case lightTint = "u_lightTint"
+    case lightWidth = "u_lightWidth"
     case lightX = "u_lightX"
     case lightY = "u_lightY"
     case lightZ = "u_lightZ"
@@ -114,6 +120,7 @@ extension Akari
     case sunColor = "u_sunColor"
     case sunMap = "u_sunMap"
     case skyTint = "u_skyTint"
+    case sunLevels = "u_sunLevels"
     case sunMatrix = "u_sunMatrix"
     case tile = "u_tile"
     case value = "u_value"

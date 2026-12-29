@@ -40,7 +40,7 @@
 
 import AkariCore
 
-// the deferred graph's buffers, each enum case one texture in attachment order.
+// The deferred graph's buffers, where each enum case is one texture in attachment order.
 
 extension Akari.RenderGraph
 {
@@ -70,7 +70,7 @@ extension Akari.RenderGraph
              .material: .f16x4
         case .position: .f32x4
         case .velocity: .f16x2
-        // what the surface reflects facing the eye while it is not a metal, eight bits a channel
+        // What the surface reflects when facing the eye while it is not a metal, at eight bits per channel.
         case .specular: .u8x4
         case .ptexA,
              .ptexB: .i32x1
@@ -91,6 +91,23 @@ extension Akari.RenderGraph
             size: [256, 256],
             cube: true,
             mipLevels: 9)
+    }
+  }
+
+  /// The default sky without its clouds, which the background lays the sharp clouds over pixel by pixel.
+  enum SkyClearBuffer: String, RenderBuffer
+  {
+    case skyClear
+
+    static let name = "skyClear"
+    static var options: BufferOptions
+    {
+      .init(depth: nil,
+            mips: false,
+            textureDepth: false,
+            size: [64, 64],
+            cube: true,
+            mipLevels: 1)
     }
   }
 
@@ -115,7 +132,7 @@ extension Akari.RenderGraph
     static let name = "color"
   }
 
-  /// the nearest surface facing away at each pixel, giving reflections the far side of what the camera sees
+  /// The nearest surface facing away at each pixel, which gives reflections the far side of what the camera sees.
   enum BackGBuffer: String, RenderBuffer
   {
     case backDiffuse
@@ -135,7 +152,8 @@ extension Akari.RenderGraph
     }
   }
 
-  /// the closest depth under each texel of half resolution depth, five levels side by side, so reflection rays skip whole cells
+  /// The closest depth under each texel of half resolution depth, in five levels side by side, so reflection rays can
+  /// skip whole cells.
   enum HizBuffer: String, RenderBuffer
   {
     case hiz
@@ -331,14 +349,15 @@ extension Akari.RenderGraph
       0.5
     }
 
-    /// motion holds where the reflected image was last frame and how far the reflected surface moved on its own, ray each ray's direction and odds
+    /// The motion buffer holds where the reflected image was last frame and how far the reflected surface moved on its
+    /// own. The ray buffer holds each ray's direction and odds.
     var format: Format
     {
       .f16x4
     }
   }
 
-  /// each pixel's reflection rebuilt from its own and its neighbours' rays
+  /// Each pixel's reflection, rebuilt from its own rays and its neighbours' rays.
   enum SsrResolveBuffer: String, RenderBuffer
   {
     case ssrResolved
@@ -363,7 +382,7 @@ extension Akari.RenderGraph
       0.5
     }
 
-    /// the memory fades how much the reflection moved here lately, so a trail left behind clears as fast as it formed
+    /// The memory fades how much the reflection moved here lately, so a trail left behind clears as fast as it formed.
     var format: Format
     {
       self == .ssrMotionMemory ? .f16x1 : .f16x4
@@ -447,7 +466,21 @@ extension Akari.RenderGraph
     }
   }
 
-  /// the nearest glass each glass light sees, its position, distance and normal in the light's atlas tile
+  /// How much of the dome reaches each gbuffer pixel. It is full float so the lighting pass reads back exactly what it
+  /// would compute.
+  enum SkyOpenBuffer: String, RenderBuffer
+  {
+    case skyOpen
+
+    static let name = "skyOpen"
+
+    var format: Format
+    {
+      .f32x1
+    }
+  }
+
+  /// The nearest glass that each glass light sees, with its position, distance and normal in the light's atlas tile.
   enum GlassNearBuffer: String, RenderBuffer
   {
     case glassNear
@@ -470,7 +503,8 @@ extension Akari.RenderGraph
     }
   }
 
-  /// the farthest glass each glass light sees, its distance from the light and its normal, where light leaves the glass.
+  /// The farthest glass that each glass light sees, with its distance from the light and its normal, where light leaves
+  /// the glass.
   enum GlassFarBuffer: String, RenderBuffer
   {
     case glassFar
@@ -493,7 +527,7 @@ extension Akari.RenderGraph
     }
   }
 
-  /// the next glass behind the one nearest each glass light, laid out like the nearest
+  /// The next glass behind the one nearest each glass light, laid out like the nearest.
   enum GlassBehindNearBuffer: String, RenderBuffer
   {
     case glassBehindNear
@@ -516,7 +550,7 @@ extension Akari.RenderGraph
     }
   }
 
-  /// the far side of that next glass
+  /// The far side of that next glass.
   enum GlassBehindFarBuffer: String, RenderBuffer
   {
     case glassBehindFar
@@ -539,7 +573,7 @@ extension Akari.RenderGraph
     }
   }
 
-  /// the optical depth of the glass nearest each glass light and of the glass behind it, each in color
+  /// The optical depth of the glass nearest each glass light and of the glass behind it, each in color.
   enum GlassTransmitBuffer: String, RenderBuffer
   {
     case glassTransmit
@@ -562,7 +596,7 @@ extension Akari.RenderGraph
     }
   }
 
-  /// holds each glass light's caustics in that light's tile of the glass atlas layout. A caustic is the light the glass refracts
+  /// Holds each glass light's caustics in that light's tile of the glass atlas layout. A caustic is the light the glass refracts
   /// onto the first surface it meets, summed over every sample traced so far. The sun's caustics are stored as a fraction of the
   /// sun's light, because the shading colors them afterwards. The rgb channels hold the light and alpha holds how much of the texel
   /// the grid cells covered. The depth plane holds that coverage multiplied by the distance from the light.
@@ -592,7 +626,8 @@ extension Akari.RenderGraph
     }
   }
 
-  /// the sun the waves gather onto the sea floor over calm water's, how much of each pixel the water's cells covered and that times log2 depth
+  /// The sunlight that the waves gather onto the sea floor relative to what calm water gathers, how much of each pixel
+  /// the water's cells covered, and that coverage multiplied by log2 depth.
   enum WaterCausticBuffer: String, RenderBuffer
   {
     case waterCaustic
@@ -611,6 +646,8 @@ extension Akari.RenderGraph
   {
     case upscaleColor
     case upscaleVelocity
+    /// How little each pixel leans on the frames before it, since glass shows things that move apart from its surface.
+    case upscaleReactive
 
     static let name = "upscaleInput"
 
@@ -620,8 +657,40 @@ extension Akari.RenderGraph
       {
         case .upscaleColor: .f16x4
         case .upscaleVelocity: .f16x2
+        case .upscaleReactive: .f16x1
       }
     }
+  }
+
+  /// What the denoising upscaler reads about each surface: its diffuse color, what it reflects toward the eye, the way it
+  /// faces in the world, and how rough it is.
+  enum UpscaleGuideBuffer: String, RenderBuffer
+  {
+    case guideDiffuse
+    case guideSpecular
+    case guideNormal
+    case guideRoughness
+
+    static let name = "upscaleGuides"
+
+    var format: Format
+    {
+      switch self
+      {
+        case .guideDiffuse,
+             .guideSpecular: .u8x4
+        case .guideNormal: .f16x4
+        case .guideRoughness: .f16x1
+      }
+    }
+  }
+
+  /// The upscaled frame with its fine detail sharpened.
+  enum SharpenBuffer: String, RenderBuffer
+  {
+    case sharpened
+
+    static let name = "sharpen"
   }
 
   enum SupersampleBuffer: String, RenderBuffer
@@ -1020,7 +1089,8 @@ extension Akari.RenderGraph
     }
   }
 
-  /// the glass nearest the camera at each pixel, its eye position with w one past its prim id where there is glass, and its normal
+  /// The glass nearest the camera at each pixel, with its eye position, where w is one past its prim id when there is
+  /// glass, and its normal.
   enum GlassFrontBuffer: String, RenderBuffer
   {
     case glassFront
@@ -1038,7 +1108,7 @@ extension Akari.RenderGraph
     }
   }
 
-  /// the glass farthest from the camera at each pixel, where a view ray leaves it.
+  /// The glass farthest from the camera at each pixel, where a view ray leaves it.
   enum GlassBackBuffer: String, RenderBuffer
   {
     case glassBack
@@ -1056,7 +1126,7 @@ extension Akari.RenderGraph
     }
   }
 
-  /// the next glass behind the nearest at each pixel, laid out like the nearest
+  /// The next glass behind the nearest at each pixel, laid out like the nearest.
   enum GlassBehindFrontBuffer: String, RenderBuffer
   {
     case glassBehindFront
@@ -1074,7 +1144,7 @@ extension Akari.RenderGraph
     }
   }
 
-  /// the far side of the next glass behind the nearest
+  /// The far side of the next glass behind the nearest.
   enum GlassBehindBackBuffer: String, RenderBuffer
   {
     case glassBehindBack
@@ -1092,7 +1162,7 @@ extension Akari.RenderGraph
     }
   }
 
-  /// the transparent surfaces behind the nearest glass, summed the same way as the whole accumulation
+  /// The transparent surfaces behind the nearest glass, summed the same way as the whole accumulation.
   enum TransparentBehindBuffer: String, RenderBuffer
   {
     case bColor
@@ -1114,7 +1184,7 @@ extension Akari.RenderGraph
     static let name = "transparentResolved"
   }
 
-  /// the upscaled frame with a still view's glass averaged over frames
+  /// The upscaled frame, with a still view's glass averaged over frames.
   enum GlassStillBuffer: String, RenderBuffer
   {
     case glassStill
@@ -1122,7 +1192,7 @@ extension Akari.RenderGraph
     static let name = "glassStill"
   }
 
-  /// the averaged frame from last frame
+  /// The averaged frame from the last frame.
   enum GlassStillHistoryBuffer: String, RenderBuffer
   {
     case glassStillHistory
@@ -1220,7 +1290,7 @@ extension Akari.RenderGraph
     }
   }
 
-  // image based lighting textures labfx adds on its own, declared for pass inputs but never written out.
+  // Image based lighting textures that LabFX adds on its own. They are declared for pass inputs but never written out.
 
   enum DfgBuffer: String, RenderBuffer
   {
@@ -1243,7 +1313,7 @@ extension Akari.RenderGraph
     static let name = "prefiltered"
   }
 
-  /// the bloom chain's levels, finest first.
+  /// The bloom chain's levels, finest first.
   static let bloomDown: [TextureRef] = [
     BloomDown0Buffer.bloomDown0.ref,
     BloomDown1Buffer.bloomDown1.ref,

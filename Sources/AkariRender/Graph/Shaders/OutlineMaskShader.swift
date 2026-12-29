@@ -42,7 +42,7 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// drawn by the `outline mask` pass
+  /// The shader drawn by the `outline mask` pass.
   struct OutlineMaskShader: ShaderProgram
   {
     let name = "outline-mask"
@@ -113,14 +113,14 @@ extension Akari.RenderGraph
         int row = int(-var.uv.x + 0.5) - 1;
         if (row >= 0)
         {
-          // 128 material rows share a scanline, see `MaterialAtlas.constantsRowsPerLine`
+          // 128 material rows share a scanline. See `MaterialAtlas.constantsRowsPerLine`.
           int line = row >> 7;
           int base = (row & 127) * 4;
           mat = vec4(0.0, 0.0, texelFetch(u_materialConstants, ivec2(base, line), 0).a,
                      texelFetch(u_materialConstants, ivec2(base + 1, line), 0).b);
         }
 
-        // only an alpha clip cuts the outline, glass and other see through surfaces still outline whole
+        // Only an alpha clip cuts the outline. Glass and other see through surfaces still outline whole.
         if (mat.a > 0.0 && mat.b < mat.a) discard;
 
         int width = int(u_outline.y);
@@ -129,7 +129,8 @@ extension Akari.RenderGraph
           ? texelFetch(u_outlineLabels, ivec2(id % width, id / width), 0).r : 0.0;
         if (label <= 0.0) discard;
 
-        // finds this pixel in the jittered lower resolution gbuffer, an occluder in any of the four nearest texels counts as hidden
+        // Find this pixel in the jittered lower resolution gbuffer. An occluder in any of the four nearest texels
+        // counts as hidden.
         ivec2 base = ivec2(floor(gl_FragCoord.xy * u_renderScale.xy + u_taaJitter.xy - 0.5));
         ivec2 size = textureSize(u_position_texture, 0);
         bool hidden = false;
@@ -144,7 +145,7 @@ extension Akari.RenderGraph
                    scene.z > var.posEye.z + max(0.01 * abs(var.posEye.z), 1e-3);
         }
 
-        // hidden pixels are marked negative and y keeps the selected surface's depth for the composite
+        // Hidden pixels are marked negative, and y keeps the selected surface's depth for the composite.
         o_outlineMask_texture = vec4(hidden ? -label : label, var.posEye.z, 0.0, 0.0);
       }
       """#
@@ -160,14 +161,14 @@ extension Akari.RenderGraph
         int row = int(-var.uv.x + 0.5) - 1;
         if (row >= 0)
         {
-          // 128 material rows share a scanline, see `MaterialAtlas.constantsRowsPerLine`
+          // 128 material rows share a scanline. See `MaterialAtlas.constantsRowsPerLine`.
           uint line = uint(row) >> 7u;
           uint base = uint(row & 127) * 4u;
           mat = float4(0.0, 0.0, u_materialConstants.read(uint2(base, line)).a,
                        u_materialConstants.read(uint2(base + 1u, line)).b);
         }
 
-        // only an alpha clip cuts the outline, glass and other see through surfaces still outline whole
+        // Only an alpha clip cuts the outline. Glass and other see through surfaces still outline whole.
         if (mat.a > 0.0 && mat.b < mat.a) discard_fragment();
 
         int width = int(u_outline.y);
@@ -178,7 +179,8 @@ extension Akari.RenderGraph
         }
         if (label <= 0.0) discard_fragment();
 
-        // finds this pixel in the jittered lower resolution gbuffer, an occluder in any of the four nearest texels counts as hidden
+        // Find this pixel in the jittered lower resolution gbuffer. An occluder in any of the four nearest texels
+        // counts as hidden.
         int2 base = int2(floor(gl_FragCoord.xy * u_renderScale.xy + u_taaJitter.xy - 0.5));
         int2 size = int2(u_position_texture.get_width(), u_position_texture.get_height());
         bool hidden = false;
@@ -194,7 +196,7 @@ extension Akari.RenderGraph
                    scene.z > var.posEye.z + max(0.01 * abs(var.posEye.z), 1e-3);
         }
 
-        // hidden pixels are marked negative and y keeps the selected surface's depth for the composite
+        // Hidden pixels are marked negative, and y keeps the selected surface's depth for the composite.
         o_outlineMask_texture = float4(hidden ? -label : label, var.posEye.z, 0.0, 0.0);
       }
       """#

@@ -44,11 +44,10 @@ import HdAkari
 import HydraKit
 import LabFX
 import LabGL
-import simd
 
 public extension Akari.LabFXEngine
 {
-  /// sets the tonemap state, exposure, gamma, view transform and the dithering frame seed
+  /// Sets the tonemap state: the exposure, gamma, view transform and dithering frame seed.
   func setTonemap(exposure: Float,
                   gamma: Float,
                   viewTransform: Akari.Color.ViewTransform,
@@ -65,17 +64,18 @@ public extension Akari.LabFXEngine
       lastTonemap = viewTransform.uniform
       runtime.setPassTonemap(.tonemap, tonemap: viewTransform.uniform)
 
-      // aces runs the reference rrt and odt in its own pass, the labgl one is only a fit of it
+      // Aces runs the reference rrt and odt in its own pass, since the labgl one is only a fit of it.
       let aces = viewTransform == .aces
       runtime.setPassActive(.tonemap, active: !aces)
       runtime.setPassActive(.tonemapAces, active: aces)
     }
   }
 
-  /// runs the deferred graph, outlines the selection, presents and wraps the color, prim id and depth into the aovs hydra uses
+  /// Runs the deferred graph, outlines the selection, presents, and wraps the color, prim id and depth into the aovs
+  /// hydra uses.
   func present(target: Akari.GPU.HydraTarget,
                projection: Akari.Matrix4,
-               hgi _: Pixar.HgiMetal)
+               hgi: Pixar.HgiMetal)
   {
     guard let windowHandle else { return }
 
@@ -93,7 +93,7 @@ public extension Akari.LabFXEngine
       ssr.passesActive = ssr.thisFrame
     }
 
-    // the shade pass only reads the point shadows of shadowed lights, without any they'd be drawn for nothing
+    // The shade pass only reads the point shadows of shadowed lights, so without any they would be drawn for nothing.
     let pointShadows = !pointLights.shadowed.isEmpty
     if pointShadows != pointLights.passesActive
     {
@@ -120,7 +120,7 @@ public extension Akari.LabFXEngine
     if shadows.sunPassesActive { shadows.sunBuffersFresh = false }
     finishAtmosphereFrame()
 
-    // the ibl only needs to bake once
+    // The ibl only needs to bake once.
     if environment.iblNeedsBake || environment.skyNeedsUpdate
     {
       setIBLPasses(active: false)
@@ -155,15 +155,15 @@ public extension Akari.LabFXEngine
 
     labgl.present(windowHandle)
 
-    // hand the graph's final color, id and depth textures to the aovs through hgi
+    // Hand the graph's final color, id and depth textures to the aovs through hgi.
     presentedTextures = PresentedTextures(color: outlinedTexture,
                                           primId: runtime.texture(.aov, named: .aovPrimId),
                                           instanceId: runtime.texture(.aov, named: .aovInstanceId),
                                           depth: runtime.texture(.aov, named: .aovDepth))
-    handOutputs(to: target)
+    handOutputs(to: target, generated: generateFrame(hgi: hgi))
   }
 
-  /// the textures a drawn frame handed to the aovs, which hold its image until the next frame draws
+  /// The textures a drawn frame handed to the aovs, which hold its image until the next frame draws.
   struct PresentedTextures
   {
     var color: GLuint
@@ -172,7 +172,7 @@ public extension Akari.LabFXEngine
     var depth: GLuint
   }
 
-  /// hands the last drawn frame to the aovs again without drawing, false when no frame has been drawn yet
+  /// Hands the last drawn frame to the aovs again without drawing. Returns false when no frame has been drawn yet.
   func representLastFrame(target: Akari.GPU.HydraTarget) -> Bool
   {
     guard windowHandle != nil, presentedTextures != nil else { return false }
@@ -181,25 +181,31 @@ public extension Akari.LabFXEngine
     return true
   }
 
-  /// wraps the presented color, id and depth textures into the aovs hydra reads
-  private func handOutputs(to target: Akari.GPU.HydraTarget)
+  /// Wraps the presented color, id and depth textures into the aovs hydra reads. The color is the native `generated`
+  /// texture when there is one, since that goes on screen before the frame it was generated from.
+  private func handOutputs(to target: Akari.GPU.HydraTarget,
+                           generated: UInt64? = nil)
   {
     guard let textures = presentedTextures else { return }
 
     let outputs = [
-      (target.color, textures.color),
-      (target.primId, textures.primId),
-      (target.instanceId, textures.instanceId),
-      (target.depth, textures.depth),
+      (target.color, generated ?? native(textures.color)),
+      (target.primId, native(textures.primId)),
+      (target.instanceId, native(textures.instanceId)),
+      (target.depth, native(textures.depth)),
     ]
 
-    for case let (renderBuffer?, texture) in outputs where texture != 0
+    for case let (renderBuffer?, native) in outputs
     {
-      let native = lglGetTextureNativeHandle(texture)
       guard native != 0 else { continue }
 
-      // wrapped with swift-usd, copied with apple/SwiftUsd or vanilla openusd
+      // The texture is wrapped with swift-usd, and copied with apple/SwiftUsd or vanilla openusd.
       Pixar.AkariRenderBufferSetExternalTexture(renderBuffer, native)
     }
+  }
+
+  private func native(_ texture: GLuint) -> UInt64
+  {
+    texture == 0 ? 0 : UInt64(lglGetTextureNativeHandle(texture))
   }
 }

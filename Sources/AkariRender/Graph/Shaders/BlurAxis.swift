@@ -42,14 +42,21 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// the axis a separable blur runs along, which also names its shader.
-  enum BlurAxis: Sendable
+  /// The axis that a separable blur runs along, which also names its shader.
+  enum BlurAxis
   {
-    case horizontal, vertical
+    case horizontal
+    case vertical
 
-    var suffix: String { self == .horizontal ? "h" : "v" }
+    var suffix: String
+    {
+      self == .horizontal ? "h" : "v"
+    }
 
-    /// the step between taps, as the arguments of an integer vector.
-    var step: String { self == .horizontal ? "1, 0" : "0, 1" }
+    /// The step between taps, written as the arguments of an integer vector.
+    var step: String
+    {
+      self == .horizontal ? "1, 0" : "0, 1"
+    }
   }
 }

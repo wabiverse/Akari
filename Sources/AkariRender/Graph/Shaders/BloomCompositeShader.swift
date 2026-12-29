@@ -42,7 +42,7 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// drawn by the `bloom composite` pass.
+  /// The shader drawn by the `bloom composite` pass.
   struct BloomCompositeShader: FullscreenShader
   {
     let name = "bloom-composite"

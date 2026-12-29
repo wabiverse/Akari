@@ -42,7 +42,7 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// drawn by the `depth of field tiles` pass.
+  /// The shader drawn by the `depth of field tiles` pass.
   struct DofTileMaxShader: FullscreenShader
   {
     let name = "dof-tile-max"

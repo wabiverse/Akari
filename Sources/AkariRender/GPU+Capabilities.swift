@@ -50,61 +50,81 @@ import Foundation
 
 public extension Akari.GPU
 {
-  /// what the gpu and machine running akari can do, read once so every feature takes the best path this device has
+  /// What the GPU and machine running Akari can do. It is read once, so every feature takes the best path this device
+  /// has.
   struct Capabilities: Sendable, CustomStringConvertible
   {
-    /// the block compression material textures upload with, best first
+    /// The block compression that material textures upload with, best first.
     public enum TextureCompression: String, Sendable
     {
-      /// macs and apple9 gpus onward, a17 pro and m1 up
+      /// Supported on Macs and on Apple9 GPUs onward, which means the A17 Pro and M1 and up.
       case bc7
-      /// every apple gpu, the only block format iphones before the a17 pro have
+      /// Supported on every Apple GPU, and the only block format that iPhones before the A17 Pro have.
       case astc
-      /// uncompressed rgba8
+      /// Uncompressed RGBA8.
       case none
     }
 
-    /// the gpu's name, with the emulated profile when one stands in for it
+    /// The GPU's name, with the emulated profile when one stands in for it.
     public var name: String
     public var textureCompression: TextureCompression
-    /// metalfx temporal and spatial scalers
+    /// Whether the MetalFX temporal and spatial scalers are available.
     public var temporalUpscaling: Bool
-    /// linear filtering of 32 bit float textures, apple9 gpus and macs only
+    /// Linear filtering of 32 bit float textures, which only Apple9 GPUs and Macs support.
     public var float32Filtering: Bool
-    /// the machine's physical memory in bytes
+    /// The machine's physical memory in bytes.
     public var memory: UInt64
-    /// the most views one draw amplifies to, the shadow maps render a page per view
+    /// The most views that one draw amplifies to. The shadow maps render one page per view.
     public var maxAmplificationViews: Int
 
-    /// how much of the machine's memory the scene may take
+    /// How much of the machine's memory the scene may take.
     public var memoryBudget: UInt64
     {
       UInt64(Double(memory) * 0.65)
     }
 
-    /// shadow pages of 256 squared texels the virtual shadow maps keep in each of their two pools, half a gb a pool at 2048
+    /// The number of 256 squared texel shadow pages that the virtual shadow maps keep in each of their two pools. At
+    /// 2048 pages, each pool takes half a GB.
     public var shadowPages: Int
     {
-      // ios reports a little under the marketed size, so an 8 gb phone reads as about 7.5
+      // iOS reports a little under the marketed size, so an 8 GB phone reads as about 7.5 GB.
       memory >= 7 << 30 ? 2048 : memory >= 5 << 30 ? 1024 : 512
     }
 
-    /// the largest side a material texture atlas grows to, each of its rgba8 layers a quarter gb at 8192
+    /// The largest side that a material texture atlas grows to. At 8192, each of its RGBA8 layers takes a quarter GB.
     public var atlasSide: Int
     {
       memory >= 12 << 30 ? 16384 : memory >= 6 << 30 ? 8192 : 4096
     }
 
-    /// the largest render scale the scene buffers allocate at, a 4 gb phone cannot hold dozens of them at its native size
+    /// The largest render scale that the scene buffers allocate at, since a 4 GB phone cannot hold dozens of them at
+    /// its native size.
     public var renderScaleCeiling: Float
     {
       memory >= 5 << 30 ? .infinity : 0.67
     }
 
-    /// what the metalfx temporal scaler holds on top of the scene, it builds a neural engine model per size
-    public static let temporalUpscalingReserve: UInt64 = 2 << 30
+    #if os(macOS)
+      /// How much the MetalFX temporal scaler holds on top of the scene. On an M5 it is too little to measure.
+      public static let temporalUpscalingReserve: UInt64 = 256 << 20
+      /// The memory pressure at which the temporal scaler steps aside, where 2 is a warning and 4 is critical. A Mac
+      /// spends hours at a warning with a large scene open, and the scaler gives next to nothing back.
+      public static let temporalUpscalingPressure: Int32 = 4
+      /// Whether the temporal scaler steps aside for a slow frame, and only comes back while the scene leaves room for
+      /// it. A Mac gains nothing from either, and a scene near the limit would lose it and its generated frames at random.
+      public static let temporalUpscalingStepsAside = false
+    #else
+      /// How much the MetalFX temporal scaler holds on top of the scene, since it builds a Neural Engine model for each
+      /// size.
+      public static let temporalUpscalingReserve: UInt64 = 2 << 30
+      /// The memory pressure at which the temporal scaler steps aside, where 2 is a warning and 4 is critical.
+      public static let temporalUpscalingPressure: Int32 = 2
+      /// Whether the temporal scaler steps aside for a slow frame, and only comes back while the scene leaves room for
+      /// it.
+      public static let temporalUpscalingStepsAside = true
+    #endif
 
-    /// whether the temporal scaler can ever fit beside a scene on this machine, it never does on a 4 gb phone
+    /// Whether the temporal scaler can ever fit beside a scene on this machine. It never does on a 4 GB phone.
     public var temporalUpscalingFits: Bool
     {
       temporalUpscaling && memoryBudget > Self.temporalUpscalingReserve + (1 << 30)
@@ -130,7 +150,8 @@ public extension Akari.GPU
       self.maxAmplificationViews = maxAmplificationViews
     }
 
-    /// this device, or the profile `AKARI_DEVICE` names so a mac can run another device's paths, `AKARI_TEXTURE_COMPRESSION` picks the block format
+    /// This device, or the profile that `AKARI_DEVICE` names so a Mac can run another device's paths.
+    /// `AKARI_TEXTURE_COMPRESSION` picks the block format.
     public static let current: Capabilities =
     {
       let environment = ProcessInfo.processInfo.environment
@@ -143,7 +164,7 @@ public extension Akari.GPU
       return capabilities
     }()
 
-    /// devices a mac can stand in for, named by `AKARI_DEVICE`
+    /// The devices a Mac can stand in for, named by `AKARI_DEVICE`.
     public static let emulated: [String: Capabilities] = [
       "iphone13": Capabilities(name: "Apple A15 GPU (emulated)",
                                textureCompression: .astc,

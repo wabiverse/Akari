@@ -46,7 +46,7 @@ import LabGL
 
 extension Akari.LabFXEngine
 {
-  /// the deferred graph's uniforms plus the ones the labgl tonemap and ibl shaders declare
+  /// The deferred graph's uniforms, plus the ones the labgl tonemap and ibl shaders declare.
   enum Uniform: String, CaseIterable
   {
     case agxLut = "u_agx_lut"
@@ -140,6 +140,7 @@ extension Akari.LabFXEngine
     case pointLightPosIntensity2 = "u_pointLightPosIntensity2"
     case pointLightPosIntensity3 = "u_pointLightPosIntensity3"
     case prevViewProj = "u_prevViewProj"
+    case primBoxes = "u_primBoxes"
     case primStyle = "u_primStyle"
     case probeGridMax = "u_probeGridMax"
     case probeGridMin = "u_probeGridMin"
@@ -165,16 +166,29 @@ extension Akari.LabFXEngine
     case shadowLevelCount = "u_shadowLevelCount"
     case shadowLodRange = "u_shadowLodRange"
     case shadowPagetable = "u_shadow_pagetable"
+    case lightning = "u_lightning"
+    case lightningDirection = "u_lightningDirection"
+    case lightningSky = "u_lightningSky"
     case skyDisk = "u_skyDisk"
+    case skySunDirection = "u_skySunDirection"
+    case skySunIrradiance = "u_skySunIrradiance"
+    case skyClouds = "u_skyClouds"
+    case skyCloudLook = "u_skyCloudLook"
+    case skyCloudScale = "u_skyCloudScale"
+    case skyCloudGlow = "u_skyCloudGlow"
+    case skyCloudDetail = "u_skyCloudDetail"
     case skyMap = "u_skyMap"
     case skyMaps = "u_skyMaps"
     case skyViews = "u_skyViews"
     case ssgi = "u_ssgi"
     case ssgiSize = "u_ssgiSize"
     case ssr = "u_ssr"
+    case sharpening
     case sunDirection = "u_sunDirection"
     case sunHeight
     case sunAzimuth
+    case moonHighest
+    case moonTint
     case sunIrradiance = "u_sunIrradiance"
     case supersampleScale = "u_supersampleScale"
     case taa = "u_taa"
@@ -182,6 +196,7 @@ extension Akari.LabFXEngine
     case transparency = "u_transparency"
     case viewGrid = "u_viewGrid"
     case viewShading = "u_viewShading"
+    case vignette = "u_vignette"
     case volume = "u_volume"
     case volumeAlbedo = "u_volumeAlbedo"
     case volumeDensity = "u_volumeDensity"
@@ -224,7 +239,7 @@ extension Akari.LabFXEngine
     ]
   }
 
-  /// the deferred graph's passes plus the ibl and dfg passes the runtime adds itself
+  /// The deferred graph's passes, plus the ibl and dfg passes the runtime adds itself.
   enum Pass: String, CaseIterable
   {
     case aov
@@ -316,6 +331,8 @@ extension Akari.LabFXEngine
     case prefilter
     case resolve
     case sky
+    case skyClear = "sky clear"
+    case skyOpen = "sky open"
     case ssgi
     case ssgiHistory = "ssgi history"
     case ssgiPrep = "ssgi prep"
@@ -340,6 +357,10 @@ extension Akari.LabFXEngine
     case transparentClear = "transparent clear"
     case transparentComposite = "transparent composite"
     case upscale
+    case vignette
+    case sharpen
+    case sharpenApply = "sharpen apply"
+    case upscaleGuides = "upscale guides"
     case upscaleSanitize = "upscale sanitize"
     case upscaleSupersample = "upscale supersample"
     case volumeIntegrate = "volume integrate"
@@ -348,7 +369,7 @@ extension Akari.LabFXEngine
     case volumeShadow = "volume shadow"
   }
 
-  /// the deferred graph's buffers
+  /// The deferred graph's buffers.
   enum Buffer: String, CaseIterable
   {
     case aov
@@ -375,6 +396,7 @@ extension Akari.LabFXEngine
     case pointShadow
     case pointShadowBlur
     case pointShadowRaw
+    case skyOpen
     case ssgi
     case ssgiAccum
     case ssgiHistory
@@ -395,12 +417,13 @@ extension Akari.LabFXEngine
     case transparentAccum
     case transparentBehind
     case transparentResolved
+    case upscaleGuides
     case upscaleInput
     case volumeIntegrated
     case volumeScatter
   }
 
-  /// textures inside the graph's buffers
+  /// The textures inside the graph's buffers.
   enum Attachment: String, CaseIterable
   {
     case aovDepth
@@ -409,6 +432,10 @@ extension Akari.LabFXEngine
     case dome
     case envCube
     case final
+    case guideDiffuse
+    case guideNormal
+    case guideRoughness
+    case guideSpecular
     case normal
     case outline
     case pointShadow0
@@ -421,16 +448,18 @@ extension Akari.LabFXEngine
     case supersample
     case tonemap
     case upscaleColor
+    case upscaleReactive
     case upscaleVelocity
     case volumeIntegrated
     case volumeScatter
   }
 
-  /// graph passes that swift draws itself
+  /// The graph passes that swift draws itself.
   enum Callback: String, CaseIterable
   {
     case drawDynamicGeometry = "draw-dynamic-geometry"
     case drawDynamicGeometryBack = "draw-dynamic-geometry-back"
+    case drawDynamicGlass = "draw-dynamic-glass"
     case drawStaticGeometryBack = "draw-static-geometry-back"
     case drawStaticInstancedGeometryBack = "draw-static-instanced-geometry-back"
     case drawGlassBehindFar = "draw-glass-behind-far"
@@ -452,7 +481,7 @@ extension Akari.LabFXEngine
     case volumeIntegrate = "volume-integrate"
   }
 
-  /// graph shaders the engine hands geometry captures to
+  /// The graph shaders the engine hands geometry captures to.
   enum Shader: String, CaseIterable
   {
     case meshStatic = "mesh-static"

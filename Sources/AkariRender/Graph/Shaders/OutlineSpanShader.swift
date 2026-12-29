@@ -42,7 +42,7 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// drawn by the `outline span` pass
+  /// The shader drawn by the `outline span` pass.
   struct OutlineSpanShader: FullscreenShader
   {
     let name = "outline-span"
@@ -56,7 +56,7 @@ extension Akari.RenderGraph
     let fragmentGLSL = #"""
       void main()
       {
-        // horizontal part of the distance to the nearest edge, along with that edge's depth
+        // Find the horizontal part of the distance to the nearest edge, along with that edge's depth.
         ivec2 pixel = ivec2(gl_FragCoord.xy);
         int width = textureSize(u_outlineEdge_texture, 0).x;
         int radius = int(ceil(max(u_outline.w, 1.0) * 0.5 + 1.0));
@@ -79,7 +79,7 @@ extension Akari.RenderGraph
     let fragmentMSL = #"""
       //@main
       {
-        // horizontal part of the distance to the nearest edge, along with that edge's depth
+        // Find the horizontal part of the distance to the nearest edge, along with that edge's depth.
         int2 pixel = int2(gl_FragCoord.xy);
         int width = int(u_outlineEdge_texture.get_width());
         int radius = int(ceil(max(u_outline.w, 1.0) * 0.5 + 1.0));

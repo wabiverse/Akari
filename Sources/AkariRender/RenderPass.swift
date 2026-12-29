@@ -40,35 +40,35 @@
 
 import AkariCore
 
-/// one stage of the frame, each pass reads what earlier passes produced and writes its own targets
+/// One stage of the frame. Each pass reads what earlier passes produced and writes its own targets.
 public enum RenderPassID: String, CaseIterable, Sendable
 {
-  /// depth only prepass
+  /// The depth only prepass.
   case depthPrepass
-  /// shadow maps for sun cascades and punctual and area lights
+  /// The shadow maps for sun cascades and for punctual and area lights.
   case shadow
-  /// volume and sphere light probes baked and relit from the scene capture
+  /// The volume and sphere light probes, baked and relit from the scene capture.
   case lightProbes
-  /// opaque geometry into the deferred gbuffer or shaded forward plus
+  /// Opaque geometry, drawn into the deferred gbuffer or shaded forward plus.
   case geometry
-  /// froxel volumetrics composite
+  /// The froxel volumetrics composite.
   case volumetrics
-  /// direct and image based lighting with analytic and area lights
+  /// Direct and image based lighting with analytic and area lights.
   case lighting
-  /// screen space global illumination for the indirect diffuse bounce
+  /// Screen space global illumination for the indirect diffuse bounce.
   case screenSpaceGI
-  /// screen space reflections with optional hardware ray tracing
+  /// Screen space reflections, with optional hardware ray tracing.
   case reflections
-  /// sorted forward transparency
+  /// Sorted forward transparency.
   case transparency
-  /// temporal resolve and anti aliasing, also stabilizes the screen space effects
+  /// The temporal resolve and anti aliasing, which also stabilizes the screen space effects.
   case temporalResolve
-  /// bloom
+  /// Bloom.
   case bloom
-  /// depth of field
+  /// Depth of field.
   case depthOfField
-  /// exposure and view transform
+  /// Exposure and the view transform.
   case tonemap
-  /// hands the frame to the viewport or to a hydra aov
+  /// Hands the frame to the viewport or to a hydra aov.
   case present
 }

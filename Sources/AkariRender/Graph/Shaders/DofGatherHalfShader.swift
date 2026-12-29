@@ -42,7 +42,7 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// drawn by the `depth of field half` pass.
+  /// The shader drawn by the `depth of field half` pass.
   struct DofGatherHalfShader: FullscreenShader
   {
     let name = "dof-gather-half"

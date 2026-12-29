@@ -44,21 +44,31 @@ import HydraKit
 
 public extension Akari
 {
-  /// the viewport looks through a stage camera and follows it as time plays, until it is orbited, panned or zoomed away
+  /// The viewport looks through a stage camera and follows it as time plays, until it is orbited, panned or zoomed
+  /// away.
   final class CameraView: @unchecked Sendable
   {
     public weak var hydra: Hydra.RenderEngine?
     public weak var akari: Akari.RenderEngine?
 
-    /// called on the main actor once the view has eased into the camera
+    /// Called on the main actor once the view has eased into the camera.
     public var onArrive: (@MainActor @Sendable () -> Void)?
-    /// called on the main actor when the viewport is moved off the camera
+    /// Called on the main actor when the viewport is moved off the camera.
     public var onLeave: (@MainActor @Sendable () -> Void)?
 
-    /// how long the view eases between shots
+    /// Called on the main actor when the titles over the frame change.
+    public var onTitles: (@MainActor @Sendable () -> Void)?
+    private var _titles: [Title] = []
+    /// The titles over the frame that shows, at the time it shows.
+    public var titles: [Title]
+    {
+      lock.withLock { _titles }
+    }
+
+    /// How long the view takes to ease between shots.
     public static let smoothView = 0.2
 
-    /// the render frame width over its height, safe to set from any thread
+    /// The render frame's width over its height. It is safe to set from any thread.
     public var aspect: Double
     {
       get { lock.withLock { _aspect } }
@@ -68,7 +78,7 @@ public extension Akari
     private let lock = NSLock()
     private var _aspect = 16.0 / 9.0
     private var request: String??
-    /// the up axis of the stage the viewport shows, reread whenever it changes
+    /// The up axis of the stage the viewport shows, which is reread whenever it changes.
     private var isZUp: Bool
     private var camera: UsdGeom.Camera?
     {
@@ -80,17 +90,24 @@ public extension Akari
     }
 
     private var _lookedThrough: String?
-    /// the camera the viewport looks through, nil in its own view
+    /// How far a script has moved each camera the viewport looks through, in stage units. This applies to the view
+    /// only.
+    private var shifts: [String: SIMD3<Double>] = [:]
+    /// The camera the viewport looks through, or nil when it shows its own view.
     public var lookedThrough: String?
     {
       lock.withLock { _lookedThrough }
     }
 
     private var saved: FinalRender.ViewState?
+    /// Fits the orbit view's lens to a tall viewport while the view looks through no camera.
+    private let tallView = TallViewFit()
     private var posed: [Double]?
+    /// How far off the focus sits while it follows something a game moves, and when it was last pulled.
+    private var pulled: (distance: Double, time: Double)?
     private var transition: (from: Shot, start: Double)?
 
-    /// where a view is and what it sees
+    /// Where a view is and what it sees.
     private struct Shot
     {
       var eye: Pixar.GfVec3d
@@ -118,13 +135,41 @@ public extension Akari
       isZUp = UsdGeom.getUpAxis(for: hydra.stage) == .z
     }
 
-    /// looks through the camera at `path`, or back at the viewport's own view when `nil`
+    /// Where something like a running game holds a camera, as a row major world matrix that is read in place of the
+    /// stage's transform. It is nil when the stage places the camera.
+    public var heldTransform: (@Sendable (String) -> SIMD16<Double>?)?
+
+    /// Moves the camera at `path` by `offset` in stage units while the viewport looks through it, keeping its rotation.
+    /// Only the view follows it. The stage and a final render keep the camera where it is authored, and the move is
+    /// forgotten once the viewport leaves the camera or the stage changes.
+    public func shift(_ path: String,
+                      by offset: SIMD3<Double>)
+    {
+      lock.withLock { shifts[path, default: .zero] += offset }
+    }
+
+    /// Returns where the camera at `path` stands now in stage units, including its shift. Run it on the frame queue.
+    public func eye(of path: String) -> SIMD3<Double>?
+    {
+      guard let hydra else { return nil }
+
+      let prim = hydra.stage.getPrim(at: path)
+      guard prim.isValid else { return nil }
+
+      var transform = UsdGeom.Camera(prim).GetCamera(Usd.TimeCode(hydra.currentTimeCode)).transform
+      if let held = heldTransform?(path) { transform.simd = held }
+      let t = transform.ExtractTranslation()
+      let shift = lock.withLock { shifts[path] } ?? .zero
+      return SIMD3(t[0], t[1], t[2]) + shift
+    }
+
+    /// Looks through the camera at `path`, or goes back to the viewport's own view when it is `nil`.
     public func look(through path: String?)
     {
       lock.withLock { request = .some(path) }
     }
 
-    /// forgets the camera and its saved view since they belong to a stage that is gone
+    /// Forgets the camera and its saved view, since they belong to a stage that is gone.
     public func adoptStage()
     {
       if let hydra { isZUp = UsdGeom.getUpAxis(for: hydra.stage) == .z }
@@ -133,17 +178,31 @@ public extension Akari
       saved = nil
       posed = nil
       transition = nil
-      lock.withLock { request = nil }
+      lock.withLock
+      {
+        request = nil
+        shifts = [:]
+      }
     }
 
-    /// the fraction of the viewport height the render frame fills, leaving a margin around it
+    /// The fraction of the viewport height that the render frame fills, leaving a margin around it.
     public static func frameHeight(viewAspect: Double,
                                    aspect: Double) -> Double
     {
       0.9 * min(1, viewAspect / max(aspect, 0.001))
     }
 
-    /// poses the viewport on the frame queue before each frame
+    private func show(_ titles: [Title])
+    {
+      let hasChanged = lock.withLock
+      {
+        defer { _titles = titles }
+        return titles != _titles
+      }
+      if hasChanged, let onTitles { Task { @MainActor in onTitles() } }
+    }
+
+    /// Poses the viewport on the frame queue before each frame.
     func update()
     {
       guard let hydra, let akari else { return }
@@ -153,6 +212,8 @@ public extension Akari
         defer { self.request = nil }
         return (self.request, _aspect)
       }
+
+      Pixar.HdAkariFindMovers(hydra.stage)
 
       let view = hydra.viewCamera
       let now = ProcessInfo.processInfo.systemUptime
@@ -182,6 +243,7 @@ public extension Akari
         return
       }
 
+      show(Title.read(hydra.stage, at: hydra.currentTimeCode))
       akari.labfx.syncWorld(hydra.stage, at: hydra.currentTimeCode)
       akari.labfx.usdFogDisturbers = FinalRender.fogDisturbers(hydra.stage, hydra.currentTimeCode)
 
@@ -203,10 +265,13 @@ public extension Akari
                                   preview: true)
       }
 
-      akari.labfx.focusObjectDistance = Self.focusDistance(view,
-                                                           settings: akari.authoredSettings.depthOfField,
-                                                           stage: hydra.stage,
-                                                           time: time)
+      akari.labfx.focusObjectDistance = focusDistance(view,
+                                                      settings: akari.authoredSettings.depthOfField,
+                                                      stage: hydra.stage,
+                                                      time: time,
+                                                      now: now)
+
+      if camera == nil, transition == nil { tallView.fit(view, size: akari.viewportSize) }
 
       guard camera != nil || transition != nil else { return }
 
@@ -216,10 +281,35 @@ public extension Akari
       if let camera
       {
         let viewAspect = Double(size.width) / Double(size.height)
-        let path = std.string(camera.GetPrim().GetPath().string)
+        let name = camera.GetPrim().GetPath().string
+        let path = std.string(name)
+        var shot = camera.GetCamera(Usd.TimeCode(hydra.currentTimeCode))
+        var fitted = aspect * Self.frameHeight(viewAspect: viewAspect, aspect: aspect)
+        if let held = heldTransform?(String(name))
+        {
+          var transform = Gf.Matrix4d(1)
+          transform.simd = held
+          shot.SetTransform(transform)
+
+          // A running game fills the view with its lens from top to bottom and leaves no border around a render frame.
+          if shot.verticalAperture > 0
+          {
+            fitted = Double(shot.horizontalAperture) / Double(shot.verticalAperture)
+          }
+        }
+
+        // A script that moves the camera moves the view with it, without touching the stage.
+        if let shift = lock.withLock({ shifts[String(name)] })
+        {
+          var transform = shot.transform
+          let t = transform.ExtractTranslation()
+          _ = transform.SetTranslateOnly(Pixar.GfVec3d(t[0] + shift.x, t[1] + shift.y, t[2] + shift.z))
+          shot.transform = transform
+        }
+
         FinalRender.pose(view,
-                         from: camera.GetCamera(Usd.TimeCode(hydra.currentTimeCode)),
-                         aspect: aspect * Self.frameHeight(viewAspect: viewAspect, aspect: aspect),
+                         from: shot,
+                         aspect: fitted,
                          isZUp: isZUp)
 
         let shutter = Pixar.HdAkariCameraShutter(hydra.stage, path, hydra.currentTimeCode)
@@ -256,11 +346,15 @@ public extension Akari
       posed = Self.placement(view)
     }
 
-    /// how far ahead of the view the focus object's point sits along its view direction
-    private static func focusDistance(_ view: Hydra.Camera,
-                                      settings: DepthOfFieldSettings,
-                                      stage: UsdStage,
-                                      time: Double) -> Double?
+    /// Returns how far ahead of the view the focus object's point sits along its view direction.
+    ///
+    /// An object that a running game moves is followed where the game has it. The focus is pulled to it over a moment,
+    /// and it stays put while the object is beside or behind the camera, so the blur never jumps.
+    private func focusDistance(_ view: Hydra.Camera,
+                               settings: DepthOfFieldSettings,
+                               stage: UsdStage,
+                               time: Double,
+                               now: Double) -> Double?
     {
       guard !settings.focusObject.isEmpty else { return nil }
 
@@ -269,11 +363,20 @@ public extension Akari
         settings.focusPoint.y,
         settings.focusPoint.z,
       ]
-      _ = Pixar.HdAkariPrimTransformPoint(stage,
-                                          std.string(settings.focusObject),
-                                          time,
-                                          false,
-                                          &p)
+      let held = heldTransform?(settings.focusObject)
+      if let held
+      {
+        let point = settings.focusPoint
+        p = (0 ..< 3).map { point.x * held[$0] + point.y * held[4 + $0] + point.z * held[8 + $0] + held[12 + $0] }
+      }
+      else
+      {
+        _ = Pixar.HdAkariPrimTransformPoint(stage,
+                                            std.string(settings.focusObject),
+                                            time,
+                                            false,
+                                            &p)
+      }
 
       let transform = view.getTransform()
       let eye = transform.ExtractTranslation()
@@ -281,7 +384,25 @@ public extension Akari
       let length = max((ahead[0] * ahead[0] + ahead[1] * ahead[1] + ahead[2] * ahead[2]).squareRoot(), 1e-9)
       let along = ((p[0] - eye[0]) * ahead[0] + (p[1] - eye[1]) * ahead[1] + (p[2] - eye[2]) * ahead[2]) / length
 
-      return along > 0 ? along : nil
+      guard held != nil
+      else
+      {
+        pulled = nil
+        return along > 0 ? along : nil
+      }
+
+      let nearest = 0.5 / max(Double(akari?.labfx.stageMetersPerUnit ?? 1), 1e-6)
+      guard let last = pulled
+      else
+      {
+        pulled = along > nearest ? (along, now) : nil
+        return pulled?.distance
+      }
+
+      let ease = along > nearest ? 1 - exp(-5 * (now - last.time)) : 0
+      let distance = last.distance + (along - last.distance) * ease
+      pulled = (distance, now)
+      return distance
     }
 
     private static func blend(_ a: Shot,
@@ -319,7 +440,8 @@ public extension Akari
       view.farClipOverride = shot.far
     }
 
-    /// leaves the view where the camera was with the viewport's own lens, orbiting the point ahead nearest the old orbit
+    /// Leaves the view where the camera was, with the viewport's own lens, orbiting the point ahead that is nearest to
+    /// the old orbit.
     private func orbitAhead(_ view: Hydra.Camera)
     {
       guard let saved else { return }
@@ -344,7 +466,7 @@ public extension Akari
 
     private func leave(notify: Bool)
     {
-      // the free view has no shutter or lens from the camera it left
+      // The free view takes no shutter or lens from the camera it left.
       akari?.labfx.usdCameraShutter = nil
       akari?.labfx.usdCameraLens = nil
 
@@ -352,6 +474,7 @@ public extension Akari
       saved = nil
       posed = nil
       transition = nil
+      lock.withLock { shifts = [:] }
 
       guard notify, let onLeave else { return }
       Task { @MainActor in onLeave() }
@@ -368,6 +491,56 @@ public extension Akari
         view.focus[2],
         view.distance,
       ]
+    }
+  }
+
+  /// Widens the orbit view's lens while its viewport is taller than it is wide.
+  ///
+  /// Every viewport keeps one, the main one through its camera view and every other one through its frame driver, so
+  /// each viewport fits its own width.
+  final class TallViewFit: @unchecked Sendable
+  {
+    /// The orbit view's lens as it was last set, before `fit` widened it for a tall viewport.
+    private var setLens: (aperture: Float, framing: Double?)?
+    /// What `fit` last widened the lens to, and by how much, which tells its own change apart from a new setting.
+    private var fittedLens: (aperture: Float, framing: Double?, widen: Double)?
+
+    public init()
+    {}
+
+    /// Widens the orbit view's lens while the viewport is taller than it is wide.
+    ///
+    /// Hydra holds the lens's angle from top to bottom, so a narrow viewport would keep the height of the scene and
+    /// cut off its sides. A tall viewport holds the same angle from side to side instead, so it shows the width of
+    /// the scene that a square one does and gains height. Viewports wider than they are tall keep the lens as set.
+    public func fit(_ view: Hydra.Camera,
+                    size: (width: Int, height: Int))
+    {
+      guard size.width > 1, size.height > 1 else { return }
+
+      var lens = view.gfCamera
+      let aperture = lens.horizontalAperture
+      let framing = view.orthographicFraming
+
+      // A lens that something else changed since the last fit is taken as the new setting. A change made from the
+      // widened lens, like a zoom, is narrowed back by the widening it was made from.
+      let last = fittedLens?.widen ?? 1
+      var set = setLens ?? (aperture, framing)
+      if aperture != fittedLens?.aperture { set.aperture = Float(Double(aperture) / last) }
+      if fittedLens == nil || framing != fittedLens?.framing { set.framing = framing.map { $0 / last } }
+      setLens = set
+
+      let widen = max(1, Double(size.height) / Double(size.width))
+      let widened = Float(Double(set.aperture) * widen)
+      let framed = set.framing.map { $0 * widen }
+      if widened != aperture
+      {
+        lens.horizontalAperture = widened
+        view.gfCamera = lens
+      }
+
+      if framed != framing { view.orthographicFraming = framed }
+      fittedLens = (widened, framed, widen)
     }
   }
 }

@@ -42,14 +42,14 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// drawn by the `depth of field depth` pass.
+  /// The shader drawn by the `depth of field depth` pass.
   struct DofDepthShader: FullscreenShader
   {
     let name = "dof-depth"
 
     var uniforms: [Declaration]
     {
-      Sampler(TaaBuffer.`final`)
+      Sampler(TaaBuffer.final)
       Sampler(GBuffer.position)
       Sampler(GBuffer.normal)
       Sampler(TransparentResolvedBuffer.tSurface)

@@ -45,7 +45,7 @@ import OpenUSDKit
 
 extension Akari.LabFXEngine
 {
-  /// each prim's stylized shading indexed by prim id for the mesh pass and the resolve
+  /// Each prim's stylized shading, indexed by prim id, for the mesh pass and the resolve.
   struct Styles
   {
     var revision: UInt64 = .max
@@ -55,20 +55,25 @@ extension Akari.LabFXEngine
     var transparent: Set<Int32> = []
     var emitters: Set<Int32> = []
     var singleSided: Set<Int32> = []
+    var closed: Set<Int32> = []
     var opacity: [Int32: Float] = [:]
     var solidShadow: Set<Int32> = []
   }
 
   static let stylePrimsPerRow = 512
 
-  /// uploads the scene's stylized shading when it changed, returns true when the deformer has to rerun
+  /// Uploads the scene's stylized shading when it changed. Returns true when the deformer has to rerun.
   func syncStyles(_ scene: Pixar.HdAkariScene) -> Bool
   {
     let revision = scene.StyleRevision()
     let maxPrimId = Int(geometry.primIds.values.max() ?? 0)
     let capacity = (maxPrimId / Self.stylePrimsPerRow + 1) * Self.stylePrimsPerRow
-    guard revision != styles.revision || capacity > styles.capacity || geometry.flags.transparent != styles.transparent
-      || geometry.flags.emitters != styles.emitters || geometry.flags.singleSided != styles.singleSided
+    guard revision != styles.revision
+      || capacity > styles.capacity
+      || geometry.flags.transparent != styles.transparent
+      || geometry.flags.emitters != styles.emitters
+      || geometry.flags.singleSided != styles.singleSided
+      || geometry.flags.closed != styles.closed
       || geometry.flags.opacity != styles.opacity
       || geometry.flags.solidShadow != styles.solidShadow
     else
@@ -82,6 +87,7 @@ extension Akari.LabFXEngine
     styles.transparent = geometry.flags.transparent
     styles.emitters = geometry.flags.emitters
     styles.singleSided = geometry.flags.singleSided
+    styles.closed = geometry.flags.closed
     styles.opacity = geometry.flags.opacity
     styles.solidShadow = geometry.flags.solidShadow
 
@@ -106,13 +112,19 @@ extension Akari.LabFXEngine
       texels[Int(id) * 32 + 18] = 1
     }
 
-    // the x of texel 5 marks a prim drawn from its front only
+    // The x of texel 5 marks a prim that is drawn from its front only.
     for id in geometry.flags.singleSided where id >= 0 && Int(id) < capacity
     {
       texels[Int(id) * 32 + 20] = 1
     }
 
-    // the w of texel 4 holds opacity and a value of 2 marks a prim whose shadow needs no alpha test
+    // The y of texel 5 marks a prim that encloses a solid.
+    for id in geometry.flags.closed where id >= 0 && Int(id) < capacity
+    {
+      texels[Int(id) * 32 + 21] = 1
+    }
+
+    // The w of texel 4 holds the opacity, and a value of 2 marks a prim whose shadow needs no alpha test.
     for id in geometry.flags.solidShadow where id >= 0 && Int(id) < capacity
     {
       texels[Int(id) * 32 + 19] = 2
@@ -129,18 +141,38 @@ extension Akari.LabFXEngine
     var sizes: [Int32: Float] = [:]
     for style in snapshot where style.primId >= 0 && Int(style.primId) < capacity
     {
-      let values: [Float] = [style.shadingModel, style.color, style.unlit, style.frontBand,
-                             style.frontX, style.frontY, style.frontZ, style.frontRadius,
-                             style.wireR, style.wireG, style.wireB, style.wireGlow,
-                             style.frontGlowR, style.frontGlowG, style.frontGlowB, style.frontGlow,
-                             style.wireSpacing, 0, 0, 0]
+      let values: [Float] = [
+        style.shadingModel,
+        style.color,
+        style.unlit,
+        style.frontBand,
+        style.frontX,
+        style.frontY,
+        style.frontZ,
+        style.frontRadius,
+        style.wireR,
+        style.wireG,
+        style.wireB,
+        style.wireGlow,
+        style.frontGlowR,
+        style.frontGlowG,
+        style.frontGlowB,
+        style.frontGlow,
+        style.wireSpacing,
+        0,
+        0,
+        0,
+      ]
       for component in 0 ..< values.count where component < 17 || component > 19
       {
         texels[Int(style.primId) * 32 + component] = values[component]
       }
 
       styled.insert(style.primId)
-      assembly[style.primId] = SIMD4(style.assemble, style.centerX, style.centerY, style.centerZ)
+      assembly[style.primId] = SIMD4(style.assemble,
+                                     style.centerX,
+                                     style.centerY,
+                                     style.centerZ)
       sizes[style.primId] = style.hasCenter ? style.size : -style.size
       if style.wireSpacing > 0 { spacing[style.primId] = style.wireSpacing }
     }
@@ -165,17 +197,27 @@ extension Akari.LabFXEngine
 
     if styles.texture == 0 { gl.genTextures(count: 1, textures: &styles.texture) }
     gl.bindTexture(target: GL_TEXTURE_2D, texture: styles.texture)
-    gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_MIN_FILTER, param: GLint(GL_NEAREST))
-    gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_MAG_FILTER, param: GLint(GL_NEAREST))
-    gl.texImage2D(target: GL_TEXTURE_2D, level: 0, internalFormat: GL_RGBA32F,
-                  width: GLsizei(Self.stylePrimsPerRow * 8), height: GLsizei(capacity / Self.stylePrimsPerRow), border: 0,
-                  format: GL_RGBA, type: GL_FLOAT, pixels: texels)
+    gl.texParameter(target: GL_TEXTURE_2D,
+                    pname: GL_TEXTURE_MIN_FILTER,
+                    param: GLint(GL_NEAREST))
+    gl.texParameter(target: GL_TEXTURE_2D,
+                    pname: GL_TEXTURE_MAG_FILTER,
+                    param: GLint(GL_NEAREST))
+    gl.texImage2D(target: GL_TEXTURE_2D,
+                  level: 0,
+                  internalFormat: GL_RGBA32F,
+                  width: GLsizei(Self.stylePrimsPerRow * 8),
+                  height: GLsizei(capacity / Self.stylePrimsPerRow),
+                  border: 0,
+                  format: GL_RGBA,
+                  type: GL_FLOAT,
+                  pixels: texels)
 
     bindStyles()
     return true
   }
 
-  private func bindStyles()
+  func bindStyles()
   {
     setSampler(.primStyle, styles.texture)
     shadowAtlas.styles = styles.texture

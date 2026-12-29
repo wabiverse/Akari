@@ -45,24 +45,32 @@ import LabGL
 
 public extension Akari
 {
-  /// what the viewport outlines
+  /// What the viewport outlines.
   struct Selection
   {
-    /// per prim id, the object its outline groups it into, `0` when unselected
+    /// For each prim id, the object its outline groups it into, or `0` when it is unselected.
     public var labels: [Int32]
 
-    /// outlines every prim, `labels` only splits it into objects
+    /// The outlined copies of each instanced mesh that is only outlined in part, by its prim id.
+    public var instances: [Int32: [Int]]
+
+    /// Outlines every prim, and `labels` only splits it into objects.
     public var all: Bool
 
-    /// rgba in the 0 to 1 range
+    /// The color as rgba in the 0 to 1 range.
     public var color: SIMD4<Float>
 
-    /// in pixels
+    /// The width in pixels.
     public var width: Int32
 
-    public init(labels: [Int32], all: Bool, color: SIMD4<Float>, width: Int32)
+    public init(labels: [Int32],
+                instances: [Int32: [Int]] = [:],
+                all: Bool,
+                color: SIMD4<Float>,
+                width: Int32)
     {
       self.labels = labels
+      self.instances = instances
       self.all = all
       self.color = color
       self.width = width
@@ -72,22 +80,23 @@ public extension Akari
 
 extension Akari.LabFXEngine
 {
-  /// the selection outline, drawn like an overlay
+  /// The selection outline, drawn like an overlay.
   struct Outline
   {
     var labels: [Int32] = []
+    var instances: [Int32: [Int]] = [:]
     var texture: GLuint = 0
     var textureWidth = 0
     var all = false
     var passesActive = true
 
-    /// the selected meshes, rerecorded when the selection or one of them changes
+    /// The selected meshes, rerecorded when the selection or one of them changes.
     var capture: LabGLCaptureBuffer?
     let recorder = Akari.Geom.Recorder(keepsTopology: false)
     var batch = BatchSummary()
     var recordedIDs: Set<UInt64> = []
 
-    /// whether any selected prim is animated, so the mask also needs the animated capture
+    /// Whether any selected prim is animated, so the mask also needs the animated capture.
     var selectsAnimated = false
     var needsRecord = true
     var projection = Akari.Matrix4.identity
@@ -99,13 +108,15 @@ extension Akari.LabFXEngine
     .outlineMask,
     .outlineEdge,
     .outlineSpan,
-    .outline
+    .outline,
   ]
 
-  /// the texture the outline passes leave the final image in
+  /// The texture the outline passes leave the final image in.
   var outlinedTexture: GLuint
   {
-    outline.passesActive ? runtime.texture(.outline, named: .outline) : runtime.texture(.tonemap, named: .tonemap)
+    guard outline.passesActive else { return runtime.texture(.tonemap, named: .tonemap) }
+
+    return runtime.texture(.outline, named: .outline)
   }
 
   func createOutlineCapture() -> Bool
@@ -113,13 +124,17 @@ extension Akari.LabFXEngine
     guard let capture = labgl.captureCreate() else { return false }
 
     outline.capture = capture
-    runtime.setPassCallback(.drawOutlineMask, callback: akariOutlineMaskCallback,
+    runtime.setPassCallback(.drawOutlineMask,
+                            callback: akariOutlineMaskCallback,
                             userdata: Unmanaged.passUnretained(self).toOpaque())
     return true
   }
 
-  /// uploads the selection's labels when they changed and toggles the outline passes
-  func updateOutline(_ selection: Akari.Selection?, view: Akari.Matrix4, projection: Akari.Matrix4, sceneProjection: Akari.Matrix4)
+  /// Uploads the selection's labels when they changed, and toggles the outline passes.
+  func updateOutline(_ selection: Akari.Selection?,
+                     view: Akari.Matrix4,
+                     projection: Akari.Matrix4,
+                     sceneProjection: Akari.Matrix4)
   {
     if (selection != nil) != outline.passesActive
     {
@@ -130,10 +145,18 @@ extension Akari.LabFXEngine
 
     guard let selection else { return }
 
-    if outline.texture == 0 || selection.labels != outline.labels || selection.all != outline.all
+    if outline.texture == 0
+      || selection.labels != outline.labels
+      || selection.all != outline.all
     {
       uploadOutlineLabels(selection.labels)
       outline.all = selection.all
+      outline.needsRecord = true
+    }
+
+    if selection.instances != outline.instances
+    {
+      outline.instances = selection.instances
       outline.needsRecord = true
     }
 
@@ -142,13 +165,17 @@ extension Akari.LabFXEngine
     outline.sceneProjection = Akari.Matrix4.reversedDepth(sceneProjection)
 
     setSampler(.outlineLabels, outline.texture)
-    setVector(.outline, SIMD4(0, Float(outline.textureWidth),
-                                 Float(selection.labels.count), Float(selection.width)))
+    setVector(.outline, SIMD4(0,
+                              Float(outline.textureWidth),
+                              Float(selection.labels.count),
+                              Float(selection.width)))
     setVector(.outlineColor, selection.color)
   }
 
-  /// rerecords the selected static meshes when the selection or what is static changes, animated ones draw from the deformed capture
-  func recordOutline(changed: [Akari.Geom.Recorder.RawMesh], removed: [UInt64])
+  /// Rerecords the selected static meshes when the selection or what is static changes. Animated ones draw from the
+  /// deformed capture.
+  func recordOutline(changed: [Akari.Geom.Recorder.RawMesh],
+                     removed: [UInt64])
   {
     guard let capture = outline.capture, outline.passesActive else { return }
     guard !outline.all
@@ -160,7 +187,9 @@ extension Akari.LabFXEngine
 
     func isSelected(_ primId: Int32) -> Bool
     {
-      Int(primId) < outline.labels.count && primId >= 0 && outline.labels[Int(primId)] > 0
+      Int(primId) < outline.labels.count
+        && primId >= 0
+        && outline.labels[Int(primId)] > 0
     }
 
     guard
@@ -176,16 +205,20 @@ extension Akari.LabFXEngine
     outline.selectsAnimated = geometry.animated.contains { key in geometry.primIds[key].map(isSelected) ?? false }
     guard outline.needsRecord || ids != outline.recordedIDs else { return }
 
-    // the outline capture draws with the plain mesh path so instances are expanded
+    // The outline capture draws with the plain mesh path, so instances are expanded.
     let selected = ids.compactMap { geometry.meshes[$0] }.flatMap
-    { mesh in mesh.instances.isEmpty ? [mesh] : Self.expandInstances(mesh) }
+    { mesh in
+      mesh.instances.isEmpty ? [mesh] : Self.expandInstances(mesh, only: outline.instances[mesh.primId])
+    }
 
     outline.needsRecord = false
     outline.recordedIDs = ids
 
-    // a reframe building in the background may still be writing the static recorder's cache
+    // A reframe building in the background may still be writing the static recorder's cache.
     geometry.view.reframing?.done.wait()
-    outline.batch = recordBatch(selected, into: capture, recorder: outline.recorder,
+    outline.batch = recordBatch(selected,
+                                into: capture,
+                                recorder: outline.recorder,
                                 reusing: [geometry.staticRecorder])
   }
 
@@ -207,12 +240,14 @@ extension Akari.LabFXEngine
   fileprivate func drawOutlineMask()
   {
     let captures = outline.all ? geometry.captures
-      : [outline.batch.isEmpty ? nil : outline.capture,
-         // the animated capture holds every animated mesh so it is only drawn when one of them is selected
-         geometry.dynamicBatch.isEmpty || !outline.selectsAnimated ? nil : geometry.dynamicCapture].compactMap(\.self)
+      : [
+        outline.batch.isEmpty ? nil : outline.capture,
+        // The animated capture holds every animated mesh, so it is only drawn when one of them is selected.
+        geometry.dynamicBatch.isEmpty || !outline.selectsAnimated ? nil : geometry.dynamicCapture,
+      ].compactMap(\.self)
     guard !captures.isEmpty else { return }
 
-    // overlays drawn before this one, like the probe bake progress, leave their own matrices loaded
+    // Overlays drawn before this one, like the probe bake progress, leave their own matrices loaded.
     gl.matrixMode(GL_PROJECTION)
     gl.loadMatrix(outline.projection.m)
     gl.matrixMode(GL_MODELVIEW)
@@ -244,8 +279,12 @@ extension Akari.LabFXEngine
     {
       gl.genTextures(count: 1, textures: &outline.texture)
       gl.bindTexture(target: GL_TEXTURE_2D, texture: outline.texture)
-      gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_MIN_FILTER, param: GLint(GL_NEAREST))
-      gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_MAG_FILTER, param: GLint(GL_NEAREST))
+      gl.texParameter(target: GL_TEXTURE_2D,
+                      pname: GL_TEXTURE_MIN_FILTER,
+                      param: GLint(GL_NEAREST))
+      gl.texParameter(target: GL_TEXTURE_2D,
+                      pname: GL_TEXTURE_MAG_FILTER,
+                      param: GLint(GL_NEAREST))
     }
 
     gl.bindTexture(target: GL_TEXTURE_2D, texture: outline.texture)
@@ -268,8 +307,10 @@ extension Akari.LabFXEngine
   }
 }
 
-/// `Runtime.setPassCallback` takes a plain c function pointer
-private func akariOutlineMaskCallback(_ userdata: UnsafeMutableRawPointer?, _: Int32, _: Int32)
+/// `Runtime.setPassCallback` takes a plain c function pointer.
+private func akariOutlineMaskCallback(_ userdata: UnsafeMutableRawPointer?,
+                                      _: Int32,
+                                      _: Int32)
 {
   guard let userdata else { return }
   Unmanaged<Akari.LabFXEngine>.fromOpaque(userdata).takeUnretainedValue().drawOutlineMask()

@@ -45,13 +45,13 @@ import os
 
 extension Akari
 {
-  /// waits on a loopback port for the names of shaders to reload so nothing polls the shader folder
+  /// Waits on a loopback port for the names of shaders to reload, so nothing polls the shader folder.
   enum ShaderReloadPort
   {
     private static let requested = OSAllocatedUnfairLock(initialState: [String]())
     private static let started = OSAllocatedUnfairLock(initialState: false)
 
-    /// starts listening on `port` of the loopback address, only once
+    /// Starts listening on `port` of the loopback address, only once.
     static func start(port: UInt16)
     {
       let isFirstStart = started.withLock
@@ -76,7 +76,7 @@ extension Akari
       print("[akari/shaders] reloading signed shaders when asked on port \(port)")
     }
 
-    /// the shader names asked for since the last call
+    /// Returns the shader names asked for since the last call.
     static func take() -> [String]
     {
       requested.withLock
@@ -92,12 +92,17 @@ extension Akari
       guard socket >= 0 else { return nil }
 
       var reuse: Int32 = 1
-      setsockopt(socket, SOL_SOCKET, SO_REUSEADDR, &reuse, socklen_t(MemoryLayout<Int32>.size))
+      setsockopt(socket,
+                 SOL_SOCKET,
+                 SO_REUSEADDR,
+                 &reuse,
+                 socklen_t(MemoryLayout<Int32>.size))
 
       var address = ShaderSigning.loopback(port)
       let bound = withUnsafePointer(to: &address)
       {
-        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(socket, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+        $0.withMemoryRebound(to: sockaddr.self,
+                             capacity: 1) { bind(socket, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
       }
 
       guard bound == 0, Darwin.listen(socket, 8) == 0
@@ -110,7 +115,7 @@ extension Akari
       return socket
     }
 
-    /// takes one connection at a time, each sends shader names one per line and then closes
+    /// Takes one connection at a time. Each connection sends shader names one per line and then closes.
     private static func serve(_ socket: Int32)
     {
       while true
@@ -119,16 +124,24 @@ extension Akari
         guard client >= 0 else { continue }
         defer { close(client) }
 
-        // a stalled client gets two seconds before it loses the port
+        // A stalled client gets two seconds before it loses the port.
         var timeout = timeval(tv_sec: 2, tv_usec: 0)
-        setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        setsockopt(client,
+                   SOL_SOCKET,
+                   SO_RCVTIMEO,
+                   &timeout,
+                   socklen_t(MemoryLayout<timeval>.size))
 
         var quiet: Int32 = 1
-        setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &quiet, socklen_t(MemoryLayout<Int32>.size))
+        setsockopt(client,
+                   SOL_SOCKET,
+                   SO_NOSIGPIPE,
+                   &quiet,
+                   socklen_t(MemoryLayout<Int32>.size))
 
         var received = Data()
         var buffer = [UInt8](repeating: 0, count: 4096)
-        while received.count < 16_384
+        while received.count < 16384
         {
           let count = read(client, &buffer, buffer.count)
           guard count > 0 else { break }

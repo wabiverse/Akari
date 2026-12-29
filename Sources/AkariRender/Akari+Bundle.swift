@@ -54,16 +54,27 @@ public extension Bundle
    * nesting inside app bundles. */
   static func akariBundle(_ name: String) -> Bundle?
   {
-    let roots = [Bundle.main.resourcePath, akariImageDirectory?.path].compactMap(\.self)
-    let base = roots.flatMap { ["\($0)/\(name).bundle", "\($0)/\(name).resources"] }
-      .first { FileManager.default.fileExists(atPath: $0) }
+    let roots = [
+      Bundle.main.resourcePath,
+      akariImageDirectory?.path,
+    ].compactMap(\.self)
+    let base = roots.flatMap
+    {
+      [
+        "\($0)/\(name).bundle",
+        "\($0)/\(name).resources",
+      ]
+    }
+    .first { FileManager.default.fileExists(atPath: $0) }
     guard let base else { return nil }
 
     return Bundle(path: "\(base)/Contents/Resources") ?? Bundle(path: base)
   }
 
-  /// the folder of the binary akari is linked into, where a hydra plugin keeps its resource bundles beside libAkari
-  static let akariImageDirectory: URL? = {
+  /// The folder of the binary that Akari is linked into, where a Hydra plugin keeps its resource bundles beside
+  /// libAkari.
+  static let akariImageDirectory: URL? =
+  {
     var info = Dl_info()
     guard dladdr(#dsohandle, &info) != 0, let name = info.dli_fname else { return nil }
 
@@ -73,13 +84,25 @@ public extension Bundle
   /**
    * Finds a resource a target copies into its resource bundle,
    * whichever layout the build left it in. */
-  static func akariResource(_ resource: String, in name: String) -> URL?
+  static func akariResource(_ resource: String,
+                            in name: String) -> URL?
   {
-    let roots = [Bundle.main.resourceURL, Bundle.main.bundleURL, Bundle.main.executableURL?.deletingLastPathComponent(),
-                 akariImageDirectory]
-      .compactMap(\.self)
-    let containers = ["", "\(name).bundle", "\(name).resources"]
-    let nests = ["", "Contents/Resources"]
+    let roots = [
+      Bundle.main.resourceURL,
+      Bundle.main.bundleURL,
+      Bundle.main.executableURL?.deletingLastPathComponent(),
+      akariImageDirectory,
+    ]
+    .compactMap(\.self)
+    let containers = [
+      "",
+      "\(name).bundle",
+      "\(name).resources",
+    ]
+    let nests = [
+      "",
+      "Contents/Resources",
+    ]
     for root in roots
     {
       for container in containers
@@ -95,22 +118,25 @@ public extension Bundle
     return nil
   }
 
-  static let akari: Bundle = {
-    // a bundled app keeps compiled resources under contents resources, so look there before the module bundle
+  static let akari: Bundle =
+  {
+    // A bundled app keeps compiled resources under Contents/Resources, so look there before the module bundle.
     if let bundle = akariBundle("Akari_AkariRender")
     { return bundle }
     return .module
   }()
 
-  static let hdAkari: Bundle = {
-    // a bundled app keeps compiled resources under contents resources, so look there before the module bundle
+  static let hdAkari: Bundle =
+  {
+    // A bundled app keeps compiled resources under Contents/Resources, so look there before the module bundle.
     if let bundle = akariBundle("Akari_HdAkari")
     { return bundle }
     return .module
   }()
 
-  static let fonts: Bundle = {
-    // a bundled app keeps compiled resources under contents resources, so look there before the module bundle
+  static let fonts: Bundle =
+  {
+    // A bundled app keeps compiled resources under Contents/Resources, so look there before the module bundle.
     if let bundle = akariBundle("SwiftLabGL_LabGL")
     { return bundle }
     return .module

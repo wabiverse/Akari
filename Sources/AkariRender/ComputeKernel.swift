@@ -43,10 +43,10 @@ import LabGL
 
 extension Akari
 {
-  /// a compute kernel, zero when it isn't built or failed to compile
+  /// A compute kernel. It is zero when it isn't built or failed to compile.
   struct ComputeKernel: Equatable
   {
-    /// every copy of the kernel shares the program so a shader reload swaps it under all of them
+    /// Every copy of the kernel shares the program, so a shader reload swaps it under all of them.
     private final class Program
     {
       var id: GLuint
@@ -59,7 +59,8 @@ extension Akari
 
     private var program: Program?
 
-    /// the name its dispatches are timed under while a script has pass timing on. A kernel of a set goes under the set's name.
+    /// The name its dispatches are timed under while a script has pass timing on. A kernel in a set is timed under the
+    /// set's name.
     private var timingName = ""
 
     var id: GLuint
@@ -72,25 +73,36 @@ extension Akari
       id != 0
     }
 
-    static func == (lhs: ComputeKernel, rhs: ComputeKernel) -> Bool
+    static func == (lhs: ComputeKernel,
+                    rhs: ComputeKernel) -> Bool
     {
       lhs.id == rhs.id
     }
 
-    /// starts compiling in the background
-    init(label: String, timingName: String? = nil, glsl: String = "", msl: String, threadgroup: SIMD3<Int>)
+    /// Starts compiling in the background.
+    init(label: String,
+         timingName: String? = nil,
+         glsl: String = "",
+         msl: String,
+         threadgroup: SIMD3<Int>)
     {
       self.timingName = timingName ?? label.split(separator: "-").joined(separator: " ")
 
-      let program = Program(Self.compile(label, glsl: glsl, msl: ShaderSource.msl(label, msl), threadgroup: threadgroup))
+      let program = Program(Self.compile(label,
+                                         glsl: glsl,
+                                         msl: ShaderSource.msl(label, msl),
+                                         threadgroup: threadgroup))
       self.program = program
 
       ShaderSource.watch(label)
       { [weak program] source in
-        // a released kernel stays released
+        // A released kernel stays released.
         guard let program, program.id != 0 else { return .gone }
 
-        let fresh = Self.compile(label, glsl: glsl, msl: source, threadgroup: threadgroup)
+        let fresh = Self.compile(label,
+                                 glsl: glsl,
+                                 msl: source,
+                                 threadgroup: threadgroup)
         guard fresh != 0, gl.waitComputeShader(fresh) != 0
         else
         {
@@ -108,17 +120,25 @@ extension Akari
     init()
     {}
 
-    private static func compile(_ label: String, glsl: String, msl: String, threadgroup: SIMD3<Int>) -> GLuint
+    private static func compile(_ label: String,
+                                glsl: String,
+                                msl: String,
+                                threadgroup: SIMD3<Int>) -> GLuint
     {
-      let id = gl.precompileComputeShader(name: label, glsl: glsl, msl: msl)
+      let id = gl.precompileComputeShader(name: label,
+                                          glsl: glsl,
+                                          msl: msl)
       if id != 0
       {
-        gl.setComputeShaderThreadgroupSize(id, x: GLuint(threadgroup.x), y: GLuint(threadgroup.y), z: GLuint(threadgroup.z))
+        gl.setComputeShaderThreadgroupSize(id,
+                                           x: GLuint(threadgroup.x),
+                                           y: GLuint(threadgroup.y),
+                                           z: GLuint(threadgroup.z))
       }
       return id
     }
 
-    /// waits for the compile, returns false and releases the kernel if it failed
+    /// Waits for the compile. If it failed, this releases the kernel and returns false.
     mutating func wait() -> Bool
     {
       if id != 0, gl.waitComputeShader(id) != 0 { return true }
@@ -134,61 +154,95 @@ extension Akari
       program = nil
     }
 
-    func set(_ uniform: ComputeUniform, index: Int? = nil, _ value: some UniformValue)
+    func set(_ uniform: ComputeUniform,
+             index: Int? = nil,
+             _ value: some UniformValue)
     {
       withUnsafeBytes(of: value)
       {
-        gl.setComputeShaderUniform(id, name: uniform.name(index), type: type(of: value).glType, data: $0.baseAddress)
+        gl.setComputeShaderUniform(id,
+                                   name: uniform.name(index),
+                                   type: type(of: value).glType,
+                                   data: $0.baseAddress)
       }
     }
 
-    /// binds `buffers` in order starting at binding `first`
-    func bind(_ buffers: GLuint..., at first: Int = 0)
+    /// Binds `buffers` in order, starting at binding `first`.
+    func bind(_ buffers: GLuint...,
+              at first: Int = 0)
     {
       bind(buffers, at: first)
     }
 
-    func bind(_ buffers: [GLuint], at first: Int = 0)
+    func bind(_ buffers: [GLuint],
+              at first: Int = 0)
     {
       for (offset, buffer) in buffers.enumerated()
       {
-        gl.setComputeShaderBuffer(id, binding: GLuint(first + offset), buffer: buffer)
+        gl.setComputeShaderBuffer(id,
+                                  binding: GLuint(first + offset),
+                                  buffer: buffer)
       }
     }
 
-    func sample(_ texture: GLuint, at index: Int, sampler: Int = 0)
+    func sample(_ texture: GLuint,
+                at index: Int,
+                sampler: Int = 0)
     {
-      gl.setComputeShaderSampler(id, index: GLuint(index), texture: texture, samplerIndex: GLuint(sampler))
+      gl.setComputeShaderSampler(id,
+                                 index: GLuint(index),
+                                 texture: texture,
+                                 samplerIndex: GLuint(sampler))
     }
 
-    func image(_ texture: GLuint, at index: Int, format: GLenum, level: Int = 0)
+    func image(_ texture: GLuint,
+               at index: Int,
+               format: GLenum,
+               level: Int = 0)
     {
-      gl.setComputeShaderImage(id, index: GLuint(index), texture: texture, format: format, level: GLuint(level))
-    }
-
-    func layeredImage(_ texture: GLuint, at index: Int, format: GLenum, level: Int = 0)
-    {
-      gl.setComputeShaderImage(id, index: GLuint(index), texture: texture, format: format, layered: GLboolean(1),
+      gl.setComputeShaderImage(id,
+                               index: GLuint(index),
+                               texture: texture,
+                               format: format,
                                level: GLuint(level))
     }
 
-    func readback(_ readback: GLuint, at index: Int)
+    func layeredImage(_ texture: GLuint,
+                      at index: Int,
+                      format: GLenum,
+                      level: Int = 0)
     {
-      gl.setComputeShaderReadback(id, bindingIndex: GLuint(index), readback: readback)
+      gl.setComputeShaderImage(id,
+                               index: GLuint(index),
+                               texture: texture,
+                               format: format,
+                               layered: GLboolean(1),
+                               level: GLuint(level))
     }
 
-    func dispatch(_ x: Int, _ y: Int = 1, _ z: Int = 1)
+    func readback(_ readback: GLuint,
+                  at index: Int)
+    {
+      gl.setComputeShaderReadback(id,
+                                  bindingIndex: GLuint(index),
+                                  readback: readback)
+    }
+
+    func dispatch(_ x: Int,
+                  _ y: Int = 1,
+                  _ z: Int = 1)
     {
       timed { gl.dispatchCompute(id, groupsX: GLuint(x), groupsY: GLuint(y), groupsZ: GLuint(z)) }
     }
 
-    func dispatch(indirect args: GLuint, offset: Int = 0)
+    func dispatch(indirect args: GLuint,
+                  offset: Int = 0)
     {
       timed { gl.dispatchComputeIndirect(id, argsBuffer: args, offsetBytes: GLsizei(offset)) }
     }
 
-    /// names the dispatch for the gpu pass timer, so the compute work shows under its own name instead of with the time no pass
-    /// claims.
+    /// Names the dispatch for the GPU pass timer, so the compute work shows under its own name instead of with the time
+    /// that no pass claims.
     private func timed(_ dispatch: () -> Void)
     {
       let named = !timingName.isEmpty && labgl.passTimingEnabled() != 0
@@ -198,10 +252,10 @@ extension Akari
     }
   }
 
-  /// a set of kernels named by an enum, each case declaring its own source and threadgroup
+  /// A set of kernels named by an enum, where each case declares its own source and threadgroup.
   protocol ComputeKernelName: CaseIterable, Hashable
   {
-    /// prefixes every kernel label, for example `shadow` in `akari-shadow-begin-frame`
+    /// The prefix of every kernel label, for example `shadow` in `akari-shadow-begin-frame`.
     static var label: String { get }
     var glsl: String { get }
     var msl: String { get }
@@ -212,7 +266,7 @@ extension Akari
   {
     private var kernels: [Name: ComputeKernel] = [:]
 
-    /// true until `precompile`, a kernel that failed stays in the set unbuilt
+    /// True until `precompile` is called. A kernel that failed stays in the set unbuilt.
     var isEmpty: Bool
     {
       kernels.isEmpty
@@ -228,7 +282,7 @@ extension Akari
       kernels[name] ?? ComputeKernel()
     }
 
-    /// starts every kernel compiling in the background
+    /// Starts every kernel compiling in the background.
     static func precompile() -> Self
     {
       var set = Self()
@@ -244,7 +298,7 @@ extension Akari
       return set
     }
 
-    /// waits for every kernel, releases the ones that failed and returns them
+    /// Waits for every kernel, then releases the ones that failed and returns them.
     mutating func wait() -> [Name]
     {
       var failed: [Name] = []
@@ -267,7 +321,7 @@ extension Akari
     }
   }
 
-  /// buffers named by an enum, each case declaring its own usage and size
+  /// Buffers named by an enum, where each case declares its own usage and size.
   protocol GPUBufferName: CaseIterable, Hashable
   {
     var usage: GLuint { get }
@@ -283,7 +337,7 @@ extension Akari
       buffers[name] ?? 0
     }
 
-    /// every buffer, or nil if any failed to allocate
+    /// Every buffer, or nil if any of them failed to allocate.
     static func make() -> Self?
     {
       var set = Self()
@@ -322,7 +376,7 @@ extension Akari.ComputeKernelName
     ""
   }
 
-  /// the case name as a label, for example `beginFrame` becomes `begin-frame`
+  /// The case name as a label. For example, `beginFrame` becomes `begin-frame`.
   var kebabName: String
   {
     String(describing: self).reduce(into: "")
@@ -333,7 +387,7 @@ extension Akari.ComputeKernelName
   }
 }
 
-/// a value a uniform takes, with the gl type it uploads as
+/// A value that a uniform takes, along with the GL type it uploads as.
 protocol UniformValue
 {
   static var glType: GLenum { get }
@@ -347,29 +401,60 @@ protocol UniformScalar: SIMDScalar, UniformValue, Hashable, Codable
 
 extension Int32: UniformScalar
 {
-  static var glType: GLenum { GL_INT }
-  static var vec3Type: GLenum { GLenum(GL_INT_VEC3) }
-  static var vec4Type: GLenum { GL_INT_VEC4 }
+  static var glType: GLenum
+  {
+    GL_INT
+  }
+
+  static var vec3Type: GLenum
+  {
+    GLenum(GL_INT_VEC3)
+  }
+
+  static var vec4Type: GLenum
+  {
+    GL_INT_VEC4
+  }
 }
 
 extension Float: UniformScalar
 {
-  static var glType: GLenum { GL_FLOAT }
-  static var vec3Type: GLenum { GLenum(GL_FLOAT_VEC3) }
-  static var vec4Type: GLenum { GL_FLOAT_VEC4 }
+  static var glType: GLenum
+  {
+    GL_FLOAT
+  }
+
+  static var vec3Type: GLenum
+  {
+    GLenum(GL_FLOAT_VEC3)
+  }
+
+  static var vec4Type: GLenum
+  {
+    GL_FLOAT_VEC4
+  }
 }
 
 extension SIMD3: UniformValue where Scalar: UniformScalar
 {
-  static var glType: GLenum { Scalar.vec3Type }
+  static var glType: GLenum
+  {
+    Scalar.vec3Type
+  }
 }
 
 extension SIMD4: UniformValue where Scalar: UniformScalar
 {
-  static var glType: GLenum { Scalar.vec4Type }
+  static var glType: GLenum
+  {
+    Scalar.vec4Type
+  }
 }
 
 extension Akari.Matrix4: UniformValue
 {
-  static var glType: GLenum { GL_FLOAT_MAT4 }
+  static var glType: GLenum
+  {
+    GL_FLOAT_MAT4
+  }
 }

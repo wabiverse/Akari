@@ -42,7 +42,7 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// drawn by the `motion tiles pre 8` and `motion tiles 8` passes
+  /// The shader drawn by the `motion tiles pre 8` and `motion tiles 8` passes.
   struct MotionTile8Shader: FullscreenShader
   {
     let name = "motion-tile-8"

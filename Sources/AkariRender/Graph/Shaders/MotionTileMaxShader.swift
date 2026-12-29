@@ -42,7 +42,7 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// drawn by the `motion tiles pre` and `motion tiles` passes
+  /// The shader drawn by the `motion tiles pre` and `motion tiles` passes.
   struct MotionTileMaxShader: FullscreenShader
   {
     let name = "motion-tile-max"

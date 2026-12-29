@@ -42,8 +42,10 @@ import AkariCore
 
 extension Akari.RenderGraph.Stage
 {
-  /// the vertex stage every full screen pass shares.
-  static let fullscreenQuad = Self(.vertex, glsl: quadGLSL, msl: quadMSL)
+  /// The vertex stage that every full screen pass shares.
+  static let fullscreenQuad = Self(.vertex,
+                                   glsl: quadGLSL,
+                                   msl: quadMSL)
   {
     Akari.RenderGraph.Attribute<SIMD3<Float>>("a_position", .position)
     Akari.RenderGraph.Attribute<SIMD2<Float>>("a_uv", .texcoord)

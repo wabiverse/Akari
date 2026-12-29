@@ -42,14 +42,14 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// drawn by the `depth of field downsample` pass.
+  /// The shader drawn by the `depth of field downsample` pass.
   struct DofDownsampleShader: FullscreenShader
   {
     let name = "dof-downsample"
 
     var uniforms: [Declaration]
     {
-      Sampler(TaaBuffer.`final`)
+      Sampler(TaaBuffer.final)
       Sampler(DofDepthBuffer.dofDepth)
     }
 

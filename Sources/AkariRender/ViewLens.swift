@@ -44,7 +44,7 @@ import LabCameraCxx
 
 public extension Hydra.Camera
 {
-  /// the viewport lens, its horizontal aperture fitted to the image height the way hydra frames it
+  /// The viewport lens, with its horizontal aperture fitted to the image height the way hydra frames it.
   var lens: lc_camera
   {
     var camera = lc_camera.defaultCamera
@@ -54,18 +54,18 @@ public extension Hydra.Camera
     return camera
   }
 
-  /// whether the orbit view projects parallel rays
+  /// Whether the orbit view projects parallel rays.
   var isOrthographic: Bool
   {
     orthographicFraming != nil
   }
 
-  /// switches between perspective and orthographic, keeping what the view frames at its focus
+  /// Switches between perspective and orthographic, keeping what the view frames at its focus.
   func setOrthographic(_ orthographic: Bool)
   {
     guard orthographic != isOrthographic else { return }
 
-    // zooming changes the height of an orthographic view with its distance
+    // Zooming changes the height of an orthographic view along with its distance.
     orthographicFraming = orthographic ? Double(lens.orthographicHeight(at: 1).m) : nil
   }
 }

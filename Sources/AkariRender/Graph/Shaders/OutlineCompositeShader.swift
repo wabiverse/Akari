@@ -42,7 +42,7 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// drawn by the `outline` pass
+  /// The shader drawn by the `outline` pass.
   struct OutlineCompositeShader: FullscreenShader
   {
     let name = "outline-composite"
@@ -79,10 +79,10 @@ extension Akari.RenderGraph
           if (d < best) { best = d; depth = span.y; }
         }
 
-        // a one pixel falloff on each side smooths the line's stair steps
+        // A one pixel falloff on each side smooths the line's stair steps.
         float coverage = 1.0 - smoothstep(halfWidth - 1.0, halfWidth + 1.0, sqrt(best));
 
-        // hide the line where something unselected is in front of the edge it belongs to
+        // Hide the line where something unselected is in front of the edge it belongs to.
         ivec2 gSize = textureSize(u_position_texture, 0);
         ivec2 g = clamp(ivec2(floor((vec2(pixel) + 0.5) * u_renderScale.xy + u_taaJitter.xy)), ivec2(0), gSize - 1);
         vec4 scene = texelFetch(u_position_texture, g, 0);
@@ -117,10 +117,10 @@ extension Akari.RenderGraph
           if (d < best) { best = d; depth = span.y; }
         }
 
-        // a one pixel falloff on each side smooths the line's stair steps
+        // A one pixel falloff on each side smooths the line's stair steps.
         float coverage = 1.0 - smoothstep(halfWidth - 1.0, halfWidth + 1.0, sqrt(best));
 
-        // hide the line where something unselected is in front of the edge it belongs to
+        // Hide the line where something unselected is in front of the edge it belongs to.
         if (coverage > 0.0) {
           int2 gSize = int2(u_position_texture.get_width(), u_position_texture.get_height());
           uint2 g = uint2(clamp(int2(floor((float2(pixel) + 0.5) * u_renderScale.xy + u_taaJitter.xy)), int2(0), gSize - 1));

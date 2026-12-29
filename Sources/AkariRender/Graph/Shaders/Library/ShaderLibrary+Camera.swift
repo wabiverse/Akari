@@ -38,39 +38,38 @@
  *  . x x x . o o o . x x x . : : : .    o  x  o    . : : : .
  * ----------------------------------------------------------------- */
 
-
 import AkariCore
 
 extension Akari.RenderGraph.ShaderLibrary
 {
-  /// view rays and pixel sizes from a projection, for perspective and orthographic alike
+  /// View rays and pixel sizes from a projection, for perspective and orthographic projections alike.
   static let cameraMSL = #"""
-    // an orthographic projection has no perspective divide, its view rays run parallel
+    // An orthographic projection has no perspective divide, so its view rays run parallel.
     bool isOrthographic(float4x4 proj)
     {
       return proj[2][3] == 0.0;
     }
 
-    // the direction from an eye space point toward the camera
+    // Returns the direction from an eye space point toward the camera.
     float3 towardEye(float3 posEye, float4x4 proj)
     {
       return isOrthographic(proj) ? float3(0.0, 0.0, 1.0) : normalize(-posEye);
     }
 
-    // what a size at a view depth is divided by on screen, constant when orthographic
+    // Returns what a size at a view depth is divided by on screen, which is constant when orthographic.
     float depthDivide(float depth, float4x4 proj, float nearest)
     {
       return isOrthographic(proj) ? 1.0 : max(depth, nearest);
     }
 
-    // how wide one pixel is at a view depth for a target height pixels tall
+    // Returns how wide one pixel is at a view depth, for a target that is `height` pixels tall.
     float pixelSizeAt(float depth, float4x4 proj, float height)
     {
       float size = 2.0 / max(abs(proj[1][1]) * height, 1e-6);
       return isOrthographic(proj) ? size : size * depth;
     }
 
-    // the view direction through an ndc position, the same for every pixel of an orthographic view
+    // Returns the view direction through an NDC position, which is the same for every pixel of an orthographic view.
     float3 eyeRay(float2 ndc, float4x4 invProj)
     {
       float4 a = invProj * float4(ndc, 0.5, 1.0);
@@ -78,7 +77,7 @@ extension Akari.RenderGraph.ShaderLibrary
       return normalize(b.xyz / b.w - a.xyz / a.w);
     }
 
-    // the eye space point at a view depth under an ndc position
+    // Returns the eye space point at a view depth under an NDC position.
     float3 eyeAtDepth(float2 ndc, float depth, float4x4 invProj)
     {
       float4 a = invProj * float4(ndc, 0.5, 1.0);
@@ -92,7 +91,7 @@ extension Akari.RenderGraph.ShaderLibrary
     }
     """#
 
-  /// the same helpers for the gl backend
+  /// The same helpers for the GL backend.
   static let cameraGLSL = #"""
     bool isOrthographic(mat4 proj)
     {

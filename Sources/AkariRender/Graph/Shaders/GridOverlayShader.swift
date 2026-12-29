@@ -42,7 +42,7 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// drawn by the `grid overlay` pass.
+  /// The shader drawn by the `grid overlay` pass.
   struct GridOverlayShader: FullscreenShader
   {
     let name = "grid-overlay"
@@ -68,7 +68,8 @@ extension Akari.RenderGraph
         return 1.0 - min(min(line.x, line.y), 1.0);
       }
 
-      // the x, y and z axis lines in kraken's gizmo colors, the grid draws after tonemapping so they match on screen
+      // Returns the x, y and z axis line colors in Kraken's gizmo colors. The grid draws after tonemapping, so they
+      // match on screen.
       vec4 axisLineColor(int axis)
       {
         return axis == 0 ? vec4(1.0, 0.2, 0.32, 1.0) : axis == 1 ? vec4(0.54, 0.86, 0.0, 1.0) : vec4(0.17, 0.56, 1.0, 1.0);
@@ -83,7 +84,8 @@ extension Akari.RenderGraph
         vec3 dir = invView * eyeRay(ndc, u_gridInvProj);
         vec3 eye = invView * -u_view[3].xyz;
 
-        // the floor, or in an orthographic view looking straight down an axis the plane across it
+        // The plane is the floor, or, in an orthographic view looking straight down an axis, the plane across that
+        // axis.
         int normalAxis = u_zUp > 0.5 ? 2 : 1;
         vec3 forward = abs(invView * vec3(0.0, 0.0, -1.0));
         float aligned = max(forward.x, max(forward.y, forward.z));
@@ -97,17 +99,23 @@ extension Akari.RenderGraph
         int across = normalAxis == 0 ? 1 : 0;
         int along = normalAxis == 2 ? 1 : 2;
 
-        // the ray starts on the camera plane under the pixel, which is the eye itself for perspective
+        // The ray starts on the camera plane under the pixel, which is the eye itself for a perspective camera.
         vec3 start = invView * eyeAtDepth(ndc, 0.0, u_gridInvProj) + eye;
         float facing = dot(dir, up);
         float t = abs(facing) > 1e-6 ? -dot(start, up) / facing : -1.0;
-        if (t <= 0.0) discard;
+
+        // The near plane clips the floor as it clips everything else. From an eye at floor level every ray would meet
+        // it at the eye, where only rounding is left to tell the lines apart.
+        vec4 nearest = u_gridInvProj * vec4(ndc, -1.0, 1.0);
+        float clipped = length(nearest.xyz / nearest.w - eyeAtDepth(ndc, 0.0, u_gridInvProj));
+        if (t <= clipped) discard;
 
         vec3 p = start + dir * t;
         vec2 plane = vec2(p[across], p[along]);
         vec2 w = max(fwidth(plane), vec2(1e-6));
 
-        // geometry above or on the floor hides the grid, a height test with a pixel margin stays steady on coplanar surfaces
+        // Geometry above or on the floor hides the grid. A height test with a pixel margin stays steady on coplanar
+        // surfaces.
         ivec2 gSize = textureSize(u_position_texture, 0);
         ivec2 g = clamp(ivec2(floor(gl_FragCoord.xy * u_renderScale.xy + u_taaJitter.xy)), ivec2(0), gSize - 1);
         float side = dot(eye, up) < 0.0 ? -1.0 : 1.0;
@@ -118,7 +126,17 @@ extension Akari.RenderGraph
           if (dot(surface, up) * side > margin) discard;
         }
 
-        // glass never reaches the gbuffer, so without this the grid draws straight over it
+        // An edge that lies in the plane, as where an object stands on the floor, often runs along a grid line. The line
+        // gives way to it a pixel early, so none of it shows in the steps along the edge.
+        for (int n = 0; n < 9; ++n)
+        {
+          ivec2 beside = clamp(g + ivec2(n % 3, n / 3) - 1, ivec2(0), gSize - 1);
+          if (texelFetch(u_normal_texture, beside, 0).a < 0.5) continue;
+          vec3 surface = invView * texelFetch(u_position_texture, beside, 0).xyz + eye;
+          if (abs(dot(surface, up)) < max(w.x, w.y)) discard;
+        }
+
+        // Glass never reaches the gbuffer, so without this the grid would draw straight over it.
         float through = 1.0;
         vec2 tSurface = texelFetch(u_tSurface_texture, g, 0).rg;
         if (tSurface.y > 0.0)
@@ -128,22 +146,25 @@ extension Akari.RenderGraph
           if (dot(surface, up) * side > margin) through = max(1.0 - tSurface.y, 0.0);
         }
 
-        // squares are a unit wide and grow tenfold as they crowd together in the distance.
+        // Squares are a unit wide, and they grow tenfold as they crowd together in the distance. The small ones are gone
+        // before their lines run into each other, and the next ones dim to take their place, so nothing jumps where one
+        // size hands over to the next.
         float level = clamp(log10(max(w.x, w.y) * 14.0), 0.0, 8.0);
         float fine = pow(10.0, floor(level));
         float blend = fract(level);
 
-        float minor = gridLine(plane, w, fine) * (1.0 - blend);
-        float major = gridLine(plane, w, fine * 10.0);
+        float minor = gridLine(plane, w, fine) * 0.25 * (1.0 - smoothstep(0.0, 0.5, blend));
+        float major = gridLine(plane, w, fine * 10.0) * mix(0.45, 0.25, smoothstep(0.5, 1.0, blend));
+        float widest = gridLine(plane, w, fine * 100.0) * 0.45 * smoothstep(0.5, 1.0, blend);
 
-        // each axis line runs where the other in plane coordinate is zero
+        // Each axis line runs where the other in plane coordinate is zero.
         float acrossLine = 1.0 - min(abs(plane.y) / w.y * 0.6, 1.0);
         float alongLine = 1.0 - min(abs(plane.x) / w.x * 0.6, 1.0);
 
         float height = max(abs(dot(eye, up)), u_viewGrid.y);
         float fade = (1.0 - smoothstep(0.0, 1.0, t / (height * 40.0))) * smoothstep(0.0, 0.3, abs(facing));
 
-        vec4 color = vec4(vec3(0.35), max(minor * 0.25, major * 0.45));
+        vec4 color = vec4(vec3(0.35), max(max(minor, major), widest));
         color = mix(color, axisLineColor(across), acrossLine);
         color = mix(color, axisLineColor(along), alongLine);
         o_tonemap_texture = vec4(color.rgb, color.a * fade * through);
@@ -152,7 +173,14 @@ extension Akari.RenderGraph
 
     let fragmentMSL = #"""
       \#(ShaderLibrary.cameraMSL)
-      // the x, y and z axis lines in kraken's gizmo colors, the grid draws after tonemapping so they match on screen
+      inline float gridLine(float2 g, float2 w, float spacing)
+      {
+        float2 line = abs(fract(g / spacing - 0.5) - 0.5) / (w / spacing);
+        return 1.0 - min(min(line.x, line.y), 1.0);
+      }
+
+      // Returns the x, y and z axis line colors in Kraken's gizmo colors. The grid draws after tonemapping, so they
+      // match on screen.
       float4 axisLineColor(int axis)
       {
         return axis == 0 ? float4(1.0, 0.2, 0.32, 1.0) : axis == 1 ? float4(0.54, 0.86, 0.0, 1.0) : float4(0.17, 0.56, 1.0, 1.0);
@@ -167,7 +195,8 @@ extension Akari.RenderGraph
         float3 dir = invView * eyeRay(ndc, u_gridInvProj);
         float3 eye = invView * -u_view[3].xyz;
 
-        // the floor, or in an orthographic view looking straight down an axis the plane across it
+        // The plane is the floor, or, in an orthographic view looking straight down an axis, the plane across that
+        // axis.
         int normalAxis = u_zUp > 0.5 ? 2 : 1;
         float3 forward = abs(invView * float3(0.0, 0.0, -1.0));
         float aligned = max(forward.x, max(forward.y, forward.z));
@@ -181,17 +210,23 @@ extension Akari.RenderGraph
         int across = normalAxis == 0 ? 1 : 0;
         int along = normalAxis == 2 ? 1 : 2;
 
-        // the ray starts on the camera plane under the pixel, which is the eye itself for perspective
+        // The ray starts on the camera plane under the pixel, which is the eye itself for a perspective camera.
         float3 start = invView * eyeAtDepth(ndc, 0.0, u_gridInvProj) + eye;
         float facing = dot(dir, up);
         float t = abs(facing) > 1e-6 ? -dot(start, up) / facing : -1.0;
-        if (t <= 0.0) discard_fragment();
+
+        // The near plane clips the floor as it clips everything else. From an eye at floor level every ray would meet
+        // it at the eye, where only rounding is left to tell the lines apart.
+        float4 nearest = u_gridInvProj * float4(ndc, -1.0, 1.0);
+        float clipped = length(nearest.xyz / nearest.w - eyeAtDepth(ndc, 0.0, u_gridInvProj));
+        if (t <= clipped) discard_fragment();
 
         float3 p = start + dir * t;
         float2 plane = float2(p[across], p[along]);
         float2 w = max(fwidth(plane), float2(1e-6));
 
-        // geometry above or on the floor hides the grid, a height test with a pixel margin stays steady on coplanar surfaces
+        // Geometry above or on the floor hides the grid. A height test with a pixel margin stays steady on coplanar
+        // surfaces.
         int2 gSize = int2(u_position_texture.get_width(), u_position_texture.get_height());
         uint2 g = uint2(clamp(int2(floor(gl_FragCoord.xy * u_renderScale.xy + u_taaJitter.xy)), int2(0), gSize - 1));
         float side = dot(eye, up) < 0.0 ? -1.0 : 1.0;
@@ -202,7 +237,17 @@ extension Akari.RenderGraph
           if (dot(surface, up) * side > margin) discard_fragment();
         }
 
-        // glass never reaches the gbuffer, so without this the grid draws straight over it
+        // An edge that lies in the plane, as where an object stands on the floor, often runs along a grid line. The line
+        // gives way to it a pixel early, so none of it shows in the steps along the edge.
+        for (int n = 0; n < 9; ++n)
+        {
+          uint2 beside = uint2(clamp(int2(g) + int2(n % 3, n / 3) - 1, int2(0), gSize - 1));
+          if (u_normal_texture.read(beside).a < 0.5) continue;
+          float3 surface = invView * u_position_texture.read(beside).xyz + eye;
+          if (abs(dot(surface, up)) < max(w.x, w.y)) discard_fragment();
+        }
+
+        // Glass never reaches the gbuffer, so without this the grid would draw straight over it.
         float through = 1.0;
         float2 tSurface = u_tSurface_texture.read(g).rg;
         if (tSurface.y > 0.0)
@@ -212,24 +257,25 @@ extension Akari.RenderGraph
           if (dot(surface, up) * side > margin) through = max(1.0 - tSurface.y, 0.0);
         }
 
-        // squares are a unit wide and grow tenfold as they crowd together in the distance.
+        // Squares are a unit wide, and they grow tenfold as they crowd together in the distance. The small ones are gone
+        // before their lines run into each other, and the next ones dim to take their place, so nothing jumps where one
+        // size hands over to the next.
         float level = clamp(log10(max(w.x, w.y) * 14.0), 0.0, 8.0);
         float fine = pow(10.0, floor(level));
         float blend = fract(level);
 
-        float2 fineLine = abs(fract(plane / fine - 0.5) - 0.5) / (w / fine);
-        float2 coarseLine = abs(fract(plane / (fine * 10.0) - 0.5) - 0.5) / (w / (fine * 10.0));
-        float minor = (1.0 - min(min(fineLine.x, fineLine.y), 1.0)) * (1.0 - blend);
-        float major = 1.0 - min(min(coarseLine.x, coarseLine.y), 1.0);
+        float minor = gridLine(plane, w, fine) * 0.25 * (1.0 - smoothstep(0.0, 0.5, blend));
+        float major = gridLine(plane, w, fine * 10.0) * mix(0.45, 0.25, smoothstep(0.5, 1.0, blend));
+        float widest = gridLine(plane, w, fine * 100.0) * 0.45 * smoothstep(0.5, 1.0, blend);
 
-        // each axis line runs where the other in plane coordinate is zero
+        // Each axis line runs where the other in plane coordinate is zero.
         float acrossLine = 1.0 - min(abs(plane.y) / w.y * 0.6, 1.0);
         float alongLine = 1.0 - min(abs(plane.x) / w.x * 0.6, 1.0);
 
         float height = max(abs(dot(eye, up)), u_viewGrid.y);
         float fade = (1.0 - smoothstep(0.0, 1.0, t / (height * 40.0))) * smoothstep(0.0, 0.3, abs(facing));
 
-        float4 color = float4(float3(0.35), max(minor * 0.25, major * 0.45));
+        float4 color = float4(float3(0.35), max(max(minor, major), widest));
         color = mix(color, axisLineColor(across), acrossLine);
         color = mix(color, axisLineColor(along), alongLine);
         o_tonemap_texture = float4(color.rgb, color.a * fade * through);

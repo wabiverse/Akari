@@ -45,7 +45,7 @@ import OpenUSDKit
 
 extension Akari.LabFXEngine
 {
-  /// bloom with lens streaks and ghosts plus depth of field over the resolved hdr color
+  /// Bloom with lens streaks and ghosts, plus depth of field, over the resolved hdr color.
   struct Post
   {
     var lens: Pixar.HdAkariCameraLens?
@@ -53,33 +53,60 @@ extension Akari.LabFXEngine
     var bloomThisFrame = false
     var lensThisFrame = false
     var dofThisFrame = false
+    var vignetteThisFrame = false
+    var vignetteActive = true
     var bloomActive = true
     var lensActive = true
     var dofActive = true
   }
 
-  static let bloomPasses: [Pass] = [.bloomDown0, .bloomDown1, .bloomDown2, .bloomDown3, .bloomDown4, .bloomDown5,
-                                     .bloomUp0, .bloomUp1, .bloomUp2, .bloomUp3, .bloomUp4,
-                                     .bloomComposite]
-  static let lensPasses: [Pass] = [.lensStreak, .lensStreakWide, .lensStreakLong, .lensGhosts]
-  static let dofPasses: [Pass] = [.depthOfFieldDepth, .depthOfFieldTiles8, .depthOfFieldTiles, .depthOfFieldNeighbors,
-                                   .depthOfFieldDownsample, .depthOfFieldHalf, .depthOfField, .depthOfFieldApply]
+  static let bloomPasses: [Pass] = [
+    .bloomDown0,
+    .bloomDown1,
+    .bloomDown2,
+    .bloomDown3,
+    .bloomDown4,
+    .bloomDown5,
+    .bloomUp0,
+    .bloomUp1,
+    .bloomUp2,
+    .bloomUp3,
+    .bloomUp4,
+    .bloomComposite,
+  ]
+  static let lensPasses: [Pass] = [
+    .lensStreak,
+    .lensStreakWide,
+    .lensStreakLong,
+    .lensGhosts,
+  ]
+  static let dofPasses: [Pass] = [
+    .depthOfFieldDepth,
+    .depthOfFieldTiles8,
+    .depthOfFieldTiles,
+    .depthOfFieldNeighbors,
+    .depthOfFieldDownsample,
+    .depthOfFieldHalf,
+    .depthOfField,
+    .depthOfFieldApply,
+  ]
 
-  /// the lens of the usd camera a render or the viewport looks through, nil for a free camera
+  /// The lens of the usd camera a render or the viewport looks through. It is nil for a free camera.
   public var usdCameraLens: Pixar.HdAkariCameraLens?
   {
     get { post.lens }
     set { post.lens = newValue }
   }
 
-  /// the view's distance to its focus object this frame in scene units, nil without one
+  /// The view's distance to its focus object this frame, in scene units. It is nil without one.
   public var focusObjectDistance: Double?
   {
     get { post.focusObjectDistance }
     set { post.focusObjectDistance = newValue }
   }
 
-  /// turns bloom on for this frame from the camera's `akari:bloom`, `akari:streak` and `akari:flare` scaled by `settings`
+  /// Turns bloom on for this frame from the camera's `akari:bloom`, `akari:streak` and `akari:flare`, scaled by
+  /// `settings`.
   public func setBloom(_ settings: BloomSettings)
   {
     let lens = post.lens ?? Pixar.HdAkariCameraLens()
@@ -87,23 +114,41 @@ extension Akari.LabFXEngine
     let streaks = Float(lens.streak) + settings.streaks
     let ghosts = Float(lens.flare) + settings.ghosts
 
-    setVector(.bloom, SIMD4(strength, streaks, ghosts, 0))
-    setVector(.bloomFilter, SIMD4(settings.threshold, settings.smoothness, settings.maximum > 0 ? settings.maximum : 60000, 0))
+    setVector(.bloom, SIMD4(strength,
+                            streaks,
+                            ghosts,
+                            0))
+    setVector(.bloomFilter, SIMD4(settings.threshold,
+                                  settings.smoothness,
+                                  settings.maximum > 0 ? settings.maximum : 60000,
+                                  0))
     setVector(.bloomTint, SIMD4(settings.tint, settings.saturation))
 
-    post.bloomThisFrame = strength > 0 || streaks > 0 || ghosts > 0
+    post.bloomThisFrame = strength > 0
+      || streaks > 0
+      || ghosts > 0
     post.lensThisFrame = streaks > 0 || ghosts > 0
   }
 
-  /// turns depth of field on when a usd camera's lens has an fstop and focus distance, the free view never blurs
-  public func setDepthOfField(width: Int, exact: Bool, settings: DepthOfFieldSettings)
+  /// Darkens the corners of this frame, or leaves them alone at a strength of zero.
+  public func setVignette(_ settings: VignetteSettings)
+  {
+    setVector(.vignette, SIMD4(settings.strength,
+                               settings.softness,
+                               0,
+                               0))
+    post.vignetteThisFrame = settings.strength > 0
+  }
+
+  /// turns depth of field on with the f stop and focus distance of the usd camera, and the free view never blurs
+  public func setDepthOfField(width: Int,
+                              exact: Bool,
+                              settings: DepthOfFieldSettings)
   {
     guard var lens = post.lens else { return }
-    if settings.overridesCamera
-    {
-      lens.fStop = Double(settings.fStop)
-      lens.focusDistance = post.focusObjectDistance ?? Double(settings.focusDistance) / Double(stageMetersPerUnit)
-    }
+
+    // a focus object keeps the camera f stop and only moves where it focuses
+    if let distance = post.focusObjectDistance { lens.focusDistance = distance }
 
     guard lens.fStop > 0, lens.focusDistance > 0, lens.horizontalAperture > 0 else { return }
 
@@ -111,12 +156,18 @@ extension Akari.LabFXEngine
     let focus = lens.focusDistance * Double(stageMetersPerUnit) * 1000
     guard focus > focal else { return }
 
-    // blur radius in pixels for a point at infinity
+    // The blur radius in pixels for a point at infinity.
     let coc = 0.5 * focal * focal / (lens.fStop * (focus - focal)) / lens.horizontalAperture * Double(width)
     let maxRadius = min(Double(settings.maxSize) * Double(width) / 1920, 48)
 
-    setVector(.dof, SIMD4(Float(coc), Float(lens.focusDistance), Float(max(maxRadius, 4)), geometry.flags.transparent.isEmpty ? 0 : 1))
-    setVector(.dofSampling, SIMD4(exact ? 0.375 : 1.5, 0, 0, 0))
+    setVector(.dof, SIMD4(Float(coc),
+                          Float(lens.focusDistance),
+                          Float(max(maxRadius, 4)),
+                          geometry.flags.transparent.isEmpty ? 0 : 1))
+    setVector(.dofSampling, SIMD4(exact ? 0.375 : 1.5,
+                                  0,
+                                  0,
+                                  0))
     post.dofThisFrame = true
   }
 
@@ -140,8 +191,15 @@ extension Akari.LabFXEngine
       post.dofActive = post.dofThisFrame
     }
 
+    if post.vignetteThisFrame != post.vignetteActive
+    {
+      setPasses([.vignette], active: post.vignetteThisFrame)
+      post.vignetteActive = post.vignetteThisFrame
+    }
+
     post.bloomThisFrame = false
     post.lensThisFrame = false
     post.dofThisFrame = false
+    post.vignetteThisFrame = false
   }
 }

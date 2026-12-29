@@ -43,6 +43,6 @@ import Foundation
 
 extension Akari.ShaderSigning
 {
-  /// the public half of the shader signing key, `akari-sign keygen` makes a pair and prints this line
+  /// The public half of the shader signing key. `akari-sign keygen` makes a pair and prints this line.
   static let publicKey = bytes(hex: "24f22d0b2a42c854b888ea01fda627345d189680f51d3c2363868a68782622f7") ?? Data()
 }

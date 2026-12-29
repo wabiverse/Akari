@@ -42,7 +42,7 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// drawn by the `lens streak` pass.
+  /// The shader drawn by the `lens streak` pass.
   struct LensStreakShader: FullscreenShader
   {
     let name = "lens-streak"

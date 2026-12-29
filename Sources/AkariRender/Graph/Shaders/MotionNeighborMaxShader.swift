@@ -42,7 +42,7 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// drawn by the `motion neighbors pre` and `motion neighbors` passes
+  /// The shader drawn by the `motion neighbors pre` and `motion neighbors` passes.
   struct MotionNeighborMaxShader: FullscreenShader
   {
     let name = "motion-neighbor-max"

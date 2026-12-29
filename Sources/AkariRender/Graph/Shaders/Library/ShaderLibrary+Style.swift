@@ -43,7 +43,8 @@ import AkariCore
 extension Akari.RenderGraph.ShaderLibrary
 {
   static let styleMSL = #"""
-    /// a prim's shading style, eight texels per prim and 512 prims a row, with the single sided flag in the x of texel 5
+    /// Reads a prim's shading style. There are eight texels per prim and 512 prims per row, with the single sided flag
+    /// in the x of texel 5.
     float4 styleTexel(texture2d<float> styles, float primId, int k)
     {
       int id = int(primId + 0.5);
@@ -56,14 +57,14 @@ extension Akari.RenderGraph.ShaderLibrary
       return styles.read(uint2((id % perRow) * 8 + k, row));
     }
 
-    /// how far `p` is inside the front sphere, 1 everywhere when there is no sphere
+    /// Returns how far `p` is inside the front sphere, or 1 everywhere when there is no sphere.
     float styleInside(float4 front, float band, float3 p)
     {
       if (front.w < 0.0) return 1.0;
       return 1.0 - smoothstep(front.w - max(band, 1e-4), front.w, distance(p, front.xyz));
     }
 
-    /// the shading model at `p`
+    /// Returns the shading model at `p`.
     float styleShadingModel(float4 s0, float4 front, float3 p)
     {
       return mix(max(s0.x - 1.0, 0.0), s0.x, styleInside(front, s0.w, p));

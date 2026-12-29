@@ -42,8 +42,8 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// drawn by the `tonemap aces` pass, the academy's aces 1.0 rrt and its 100 nit dim surround srgb odt.
-  /// it follows the reference ctl, so it matches ocio's `ACES 1.0 - SDR Video` view.
+  /// Drawn by the `tonemap aces` pass. It applies the Academy's ACES 1.0 RRT and its 100 nit dim surround sRGB ODT. It
+  /// follows the reference CTL, so it matches OCIO's `ACES 1.0 - SDR Video` view.
   struct AcesOutputShader: FullscreenShader
   {
     let name = "aces-output"
@@ -54,10 +54,11 @@ extension Akari.RenderGraph
       Uniforms.exposure
       Uniforms.gamma
       Uniforms.frameIndex
+      Uniforms.displaySlope
     }
 
     let fragmentGLSL = #"""
-      // linear rec.709 to aces2065-1, the d65 to d60 bradford adaptation folded in
+      // Converts linear Rec.709 to ACES2065-1, with the D65 to D60 Bradford adaptation folded in.
       const mat3 acesFromRec709 = mat3(vec3(0.4396329819, 0.0897764430, 0.0175411704),
                                        vec3(0.3829886982, 0.8134394287, 0.1115465533),
                                        vec3(0.1773783199, 0.0967841283, 0.8709122763));
@@ -71,7 +72,7 @@ extension Akari.RenderGraph
                                  vec3(-0.3248032942, 1.6153315917, -0.0082844420),
                                  vec3(-0.2364246952, 0.0167563477, 0.9883948585));
 
-      // ap1 to linear rec.709, the d60 to d65 bradford adaptation folded in
+      // Converts AP1 to linear Rec.709, with the D60 to D65 Bradford adaptation folded in.
       const mat3 ap1ToRec709 = mat3(vec3(1.7050509927, -0.1302564175, -0.0240033568),
                                     vec3(-0.6217921207, 1.1408047366, -0.1289689761),
                                     vec3(-0.0832588720, -0.0105483191, 1.1529723329));
@@ -89,7 +90,7 @@ extension Akari.RenderGraph
         return t * t * (0.5 * c0 - c1 + 0.5 * c2) + t * (c1 - c0) + 0.5 * (c0 + c1);
       }
 
-      // the rrt tone scale, segmented_spline_c5_fwd
+      // The RRT tone scale, which is segmented_spline_c5_fwd.
       float rrtTonescale(float x)
       {
         float lx = log(max(x, 5.96046448e-8)) / log(10.0);
@@ -107,7 +108,7 @@ extension Akari.RenderGraph
         return 10000.0;
       }
 
-      // the 48 nit odt tone scale, segmented_spline_c9_fwd
+      // The 48 nit ODT tone scale, which is segmented_spline_c9_fwd.
       float odtTonescale(float x)
       {
         float lx = log(max(x, 5.96046448e-8)) / log(10.0);
@@ -151,7 +152,7 @@ extension Akari.RenderGraph
         return gain * (mid / yc - 0.5);
       }
 
-      // hue in degrees around red, -180 to 180
+      // Returns the hue in degrees around red, from -180 to 180.
       float centeredHue(vec3 c)
       {
         if (c.r == c.g && c.g == c.b) return 0.0;
@@ -188,7 +189,7 @@ extension Akari.RenderGraph
       {
         vec3 aces = acesFromRec709 * rec709;
 
-        // the rrt's glow and red modifier
+        // Apply the RRT's glow and red modifier.
         float saturation = acesSaturation(aces);
         aces *= 1.0 + glowForward(acesYC(aces), 0.05 * sigmoidShaper((saturation - 0.4) / 0.2), 0.08);
         aces.r += cubicBasisShaper(centeredHue(aces), 135.0) * saturation * (0.03 - aces.r) * (1.0 - 0.82);
@@ -196,7 +197,7 @@ extension Akari.RenderGraph
         vec3 rgb = clamp(acesToAP1 * max(aces, 0.0), 0.0, 65504.0);
         rgb = mix(vec3(dot(rgb, ap1Luminance)), rgb, 0.96);
 
-        // the rrt hands the odt oces in ap0 and the odt takes it straight back to ap1, so both steps fall away
+        // The RRT hands the ODT OCES in AP0, and the ODT takes it straight back to AP1, so both steps fall away.
         vec3 oces = vec3(rrtTonescale(rgb.r), rrtTonescale(rgb.g), rrtTonescale(rgb.b));
         vec3 cinema = vec3(odtTonescale(oces.r), odtTonescale(oces.g), odtTonescale(oces.b));
         vec3 linearCV = darkToDimSurround((cinema - 0.02) / (48.0 - 0.02));
@@ -216,13 +217,15 @@ extension Akari.RenderGraph
         vec4 hdr = texture(u_final_texture, var.texCoord);
         vec3 c = acesSdrVideo(exp2(exposure) * hdr.rgb);
         c = pow(max(c, vec3(0.0)), vec3(1.0 / gamma));
-        c += (ditherNoise(gl_FragCoord.xy, frameIndex) - 0.5) / 255.0;
+        // The image is encoded for the display later, so the dither is as big as one step of the encoded value.
+        c += (ditherNoise(gl_FragCoord.xy, frameIndex) - 0.5) / 255.0
+           * max(u_display_slope.x * pow(c, u_display_slope.yyy), u_display_slope.z);
         o_tonemap_texture = vec4(c, hdr.a);
       }
       """#
 
     let fragmentMSL = #"""
-      // linear rec.709 to aces2065-1, the d65 to d60 bradford adaptation folded in
+      // Converts linear Rec.709 to ACES2065-1, with the D65 to D60 Bradford adaptation folded in.
       constant float3x3 acesFromRec709 = float3x3(float3(0.4396329819, 0.0897764430, 0.0175411704),
                                                   float3(0.3829886982, 0.8134394287, 0.1115465533),
                                                   float3(0.1773783199, 0.0967841283, 0.8709122763));
@@ -236,7 +239,7 @@ extension Akari.RenderGraph
                                             float3(-0.3248032942, 1.6153315917, -0.0082844420),
                                             float3(-0.2364246952, 0.0167563477, 0.9883948585));
 
-      // ap1 to linear rec.709, the d60 to d65 bradford adaptation folded in
+      // Converts AP1 to linear Rec.709, with the D60 to D65 Bradford adaptation folded in.
       constant float3x3 ap1ToRec709 = float3x3(float3(1.7050509927, -0.1302564175, -0.0240033568),
                                                float3(-0.6217921207, 1.1408047366, -0.1289689761),
                                                float3(-0.0832588720, -0.0105483191, 1.1529723329));
@@ -254,7 +257,7 @@ extension Akari.RenderGraph
         return t * t * (0.5 * c0 - c1 + 0.5 * c2) + t * (c1 - c0) + 0.5 * (c0 + c1);
       }
 
-      // the rrt tone scale, segmented_spline_c5_fwd
+      // The RRT tone scale, which is segmented_spline_c5_fwd.
       float rrtTonescale(float x)
       {
         float lx = log10(max(x, 5.96046448e-8));
@@ -272,7 +275,7 @@ extension Akari.RenderGraph
         return 10000.0;
       }
 
-      // the 48 nit odt tone scale, segmented_spline_c9_fwd
+      // The 48 nit ODT tone scale, which is segmented_spline_c9_fwd.
       float odtTonescale(float x)
       {
         float lx = log10(max(x, 5.96046448e-8));
@@ -316,7 +319,7 @@ extension Akari.RenderGraph
         return gain * (mid / yc - 0.5);
       }
 
-      // hue in degrees around red, -180 to 180
+      // Returns the hue in degrees around red, from -180 to 180.
       float centeredHue(float3 c)
       {
         if (c.r == c.g && c.g == c.b) return 0.0;
@@ -353,7 +356,7 @@ extension Akari.RenderGraph
       {
         float3 aces = acesFromRec709 * rec709;
 
-        // the rrt's glow and red modifier
+        // Apply the RRT's glow and red modifier.
         float saturation = acesSaturation(aces);
         aces *= 1.0 + glowForward(acesYC(aces), 0.05 * sigmoidShaper((saturation - 0.4) / 0.2), 0.08);
         aces.r += cubicBasisShaper(centeredHue(aces), 135.0) * saturation * (0.03 - aces.r) * (1.0 - 0.82);
@@ -361,7 +364,7 @@ extension Akari.RenderGraph
         float3 rgb = clamp(acesToAP1 * max(aces, 0.0), 0.0, 65504.0);
         rgb = mix(float3(dot(rgb, ap1Luminance)), rgb, 0.96);
 
-        // the rrt hands the odt oces in ap0 and the odt takes it straight back to ap1, so both steps fall away
+        // The RRT hands the ODT OCES in AP0, and the ODT takes it straight back to AP1, so both steps fall away.
         float3 oces = float3(rrtTonescale(rgb.r), rrtTonescale(rgb.g), rrtTonescale(rgb.b));
         float3 cinema = float3(odtTonescale(oces.r), odtTonescale(oces.g), odtTonescale(oces.b));
         float3 linearCV = darkToDimSurround((cinema - 0.02) / (48.0 - 0.02));
@@ -381,7 +384,9 @@ extension Akari.RenderGraph
         float4 hdr = u_final_texture.sample(u_final_texture_smp, var.texCoord, level(0.0));
         float3 c = acesSdrVideo(exp2(exposure) * hdr.rgb);
         c = pow(max(c, float3(0.0)), float3(1.0 / gamma));
-        c += (ditherNoise(gl_FragCoord.xy, frameIndex) - 0.5) / 255.0;
+        // The image is encoded for the display later, so the dither is as big as one step of the encoded value.
+        c += (ditherNoise(gl_FragCoord.xy, frameIndex) - 0.5) / 255.0
+           * max(u_display_slope.x * pow(c, u_display_slope.yyy), u_display_slope.z);
         o_tonemap_texture = float4(c, hdr.a);
       }
       """#

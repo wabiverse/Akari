@@ -42,7 +42,7 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// drawn by the `outline edge` pass
+  /// The shader drawn by the `outline edge` pass.
   struct OutlineEdgeShader: FullscreenShader
   {
     let name = "outline-edge"
@@ -59,7 +59,8 @@ extension Akari.RenderGraph
         ivec2 size = textureSize(u_outlineMask_texture, 0);
         ivec2 offsets[4] = ivec2[4](ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1));
 
-        // edges follow the selection's own silhouette, hidden parts too, and the composite hides what's behind something
+        // Edges follow the selection's own silhouette, including hidden parts, and the composite hides what's behind
+        // something.
         vec2 mask = texelFetch(u_outlineMask_texture, pixel, 0).rg;
         float label = abs(mask.r);
         bool edge = false;
@@ -68,7 +69,7 @@ extension Akari.RenderGraph
           edge = edge || abs(texelFetch(u_outlineMask_texture, q, 0).r) != label;
         }
 
-        // y passes the selected surface's depth along to the composite
+        // y passes the selected surface's depth along to the composite.
         o_outlineEdge_texture = vec4(label > 0.0 && edge ? 1.0 : 0.0, mask.g, 0.0, 0.0);
       }
       """#
@@ -80,7 +81,8 @@ extension Akari.RenderGraph
         int2 size = int2(u_outlineMask_texture.get_width(), u_outlineMask_texture.get_height());
         const int2 offsets[4] = { int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1) };
 
-        // edges follow the selection's own silhouette, hidden parts too, and the composite hides what's behind something
+        // Edges follow the selection's own silhouette, including hidden parts, and the composite hides what's behind
+        // something.
         float2 mask = u_outlineMask_texture.read(uint2(pixel)).rg;
         float label = abs(mask.r);
         bool edge = false;
@@ -89,7 +91,7 @@ extension Akari.RenderGraph
           edge = edge || abs(u_outlineMask_texture.read(q).r) != label;
         }
 
-        // y passes the selected surface's depth along to the composite
+        // y passes the selected surface's depth along to the composite.
         o_outlineEdge_texture = float4(label > 0.0 && edge ? 1.0 : 0.0, mask.g, 0.0, 0.0);
       }
       """#

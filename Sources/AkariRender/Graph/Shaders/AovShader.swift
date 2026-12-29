@@ -42,7 +42,7 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// drawn by the `aov` pass.
+  /// The shader drawn by the `aov` pass.
   struct AovShader: FullscreenShader
   {
     let name = "aov"
@@ -77,7 +77,7 @@ extension Akari.RenderGraph
         float4 p = u_position_texture.read(pixel);
         bool hit = u_normal_texture.read(pixel).a >= 0.5;
 
-        // the nearest glass in front picks as itself, its view keeps the prim id one past in w
+        // The nearest glass in front picks as itself, since its view keeps the prim id one past in w.
         float4 glass = u_glass.z > 0.5 ? u_glassFront_texture.read(pixel) : float4(0.0);
         if (glass.w > 0.5 && (!hit || glass.z > p.z)) {
           p = float4(glass.xyz, glass.w - 1.0);

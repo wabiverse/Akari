@@ -44,13 +44,16 @@ import LabGL
 
 extension Akari
 {
-  /// shaders editable while the app runs from the `AKARI_SHADERS` folder, an edit only runs when it carries a valid signature
+  /// Shaders that are editable while the app runs, from the `AKARI_SHADERS` folder. An edit only runs when it carries a
+  /// valid signature.
   enum ShaderSource
   {
-    /// what a reload did, swapped in the new source, failed to compile it or found its owner gone
+    /// What a reload did: it swapped in the new source, failed to compile it, or found its owner gone.
     enum Reload
     {
-      case swapped, failed, gone
+      case swapped
+      case failed
+      case gone
     }
 
     private struct Watch
@@ -76,27 +79,33 @@ extension Akari
       return url
     }
 
-    nonisolated(unsafe) private static var watches: [String: [Watch]] = [:]
+    private nonisolated(unsafe) static var watches: [String: [Watch]] = [:]
 
-    /// swapped out programs, deleted a second later once no frame in flight still uses them
-    nonisolated(unsafe) private static var retired: [(at: Date, delete: () -> Void)] = []
+    /// Swapped out programs, deleted a second later once no frame in flight still uses them.
+    private nonisolated(unsafe) static var retired: [(at: Date, delete: () -> Void)] = []
 
-    static var isWatching: Bool { folder != nil }
+    static var isWatching: Bool
+    {
+      folder != nil
+    }
 
-    /// the msl to compile for shader `name`, `builtIn` unless the shader folder holds an edited copy
-    static func msl(_ name: String, _ builtIn: String) -> String
+    /// Returns the msl to compile for shader `name`, which is `builtIn` unless the shader folder holds an edited copy.
+    static func msl(_ name: String,
+                    _ builtIn: String) -> String
     {
       guard let folder, !builtIn.isEmpty else { return builtIn }
 
       let copy = ShaderSigning.sourceFile(name, in: folder)
-      let original = ShaderSigning.sourceFile(name, in: folder.appendingPathComponent(".builtin", isDirectory: true))
+      let original = ShaderSigning.sourceFile(name,
+                                              in: folder.appendingPathComponent(".builtin",
+                                                                                isDirectory: true))
 
       if let bytes = try? Data(contentsOf: copy), let edited = String(data: bytes, encoding: .utf8)
       {
         let started = try? String(contentsOf: original, encoding: .utf8)
         if edited != builtIn, edited != started
         {
-          // an unsigned edit stays in place for the signer but doesn't run
+          // An unsigned edit stays in place for the signer, but doesn't run.
           guard isSigned(name, bytes, at: copy)
           else
           {
@@ -122,42 +131,54 @@ extension Akari
       return builtIn
     }
 
-    private static func write(_ source: String, to file: URL)
+    private static func write(_ source: String,
+                              to file: URL)
     {
       guard (try? String(contentsOf: file, encoding: .utf8)) != source else { return }
 
       do
       {
-        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try source.write(to: file, atomically: true, encoding: .utf8)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(),
+                                                withIntermediateDirectories: true)
+        try source.write(to: file,
+                         atomically: true,
+                         encoding: .utf8)
       }
       catch { Log.error("shaders", "can't write \(file.path): \(error)") }
     }
 
-    /// calls `reload` with the new source whenever the reload port names this shader with a signed edit
-    static func watch(_ name: String, reload: @escaping (String) -> Reload)
+    /// Calls `reload` with the new source whenever the reload port names this shader with a signed edit.
+    static func watch(_ name: String,
+                      reload: @escaping (String) -> Reload)
     {
       guard let folder else { return }
 
-      watches[name, default: []].append(Watch(file: ShaderSigning.sourceFile(name, in: folder), reload: reload))
+      watches[name, default: []].append(Watch(file: ShaderSigning.sourceFile(name, in: folder),
+                                              reload: reload))
     }
 
-    /// deletes a swapped out program once frames still in flight are done with it
+    /// Deletes a swapped out program once the frames still in flight are done with it.
     static func retire(_ delete: @escaping () -> Void)
     {
       retired.append((Date(), delete))
     }
 
-    /// reloads the shaders the reload port named since the last frame, only from signed edits
+    /// Reloads the shaders the reload port named since the last frame, only from signed edits.
     static func poll()
     {
       guard folder != nil else { return }
 
       let now = Date()
-      for entry in retired where now.timeIntervalSince(entry.at) > 1 { entry.delete() }
+      for entry in retired where now.timeIntervalSince(entry.at) > 1
+      {
+        entry.delete()
+      }
       retired.removeAll { now.timeIntervalSince($0.at) > 1 }
 
-      for name in Set(ShaderReloadPort.take()) { reload(name) }
+      for name in Set(ShaderReloadPort.take())
+      {
+        reload(name)
+      }
     }
 
     private static func reload(_ name: String)
@@ -205,29 +226,45 @@ extension Akari
       else { Log.info("shaders", "reloaded \(name)") }
     }
 
-    /// whether `bytes` read from `file` carry a signature from the private half of the baked in key
-    private static func isSigned(_ name: String, _ bytes: Data, at file: URL) -> Bool
+    /// Returns whether `bytes` read from `file` carry a signature from the private half of the baked in key.
+    private static func isSigned(_ name: String,
+                                 _ bytes: Data,
+                                 at file: URL) -> Bool
     {
       guard let text = try? String(contentsOf: ShaderSigning.signatureFile(for: file), encoding: .utf8),
             let signature = ShaderSigning.bytes(hex: text)
       else { return false }
 
-      return ShaderSigning.verify(name: name, source: bytes, signature: signature, publicKey: ShaderSigning.publicKey)
+      return ShaderSigning.verify(name: name,
+                                  source: bytes,
+                                  signature: signature,
+                                  publicKey: ShaderSigning.publicKey)
     }
 
-    /// compiles a render shader from the folder and swaps it in when a signed edit reloads, `swap` returns the program it replaced
-    static func shader<Owner: AnyObject>(_ name: String, vertexGLSL: String = "", fragmentGLSL: String = "", msl: String,
-                                         owner: Owner, swap: @escaping (Owner, GLuint) -> GLuint) -> GLuint
+    /// Compiles a render shader from the folder and swaps it in when a signed edit reloads. `swap` returns the program
+    /// it replaced.
+    static func shader<Owner: AnyObject>(_ name: String,
+                                         vertexGLSL: String = "",
+                                         fragmentGLSL: String = "",
+                                         msl: String,
+                                         owner: Owner,
+                                         swap: @escaping (Owner, GLuint) -> GLuint) -> GLuint
     {
-      let program = gl.precompileShader(name: name, vertexGLSL: vertexGLSL, fragmentGLSL: fragmentGLSL,
-                                        vertexMSL: Self.msl(name, msl), fragmentMSL: nil)
+      let program = gl.precompileShader(name: name,
+                                        vertexGLSL: vertexGLSL,
+                                        fragmentGLSL: fragmentGLSL,
+                                        vertexMSL: Self.msl(name, msl),
+                                        fragmentMSL: nil)
 
       watch(name)
       { [weak owner] source in
         guard let owner else { return .gone }
 
-        let fresh = gl.precompileShader(name: name, vertexGLSL: vertexGLSL, fragmentGLSL: fragmentGLSL,
-                                        vertexMSL: source, fragmentMSL: nil)
+        let fresh = gl.precompileShader(name: name,
+                                        vertexGLSL: vertexGLSL,
+                                        fragmentGLSL: fragmentGLSL,
+                                        vertexMSL: source,
+                                        fragmentMSL: nil)
         guard fresh != 0, gl.waitShader(fresh) != 0
         else
         {

@@ -42,9 +42,9 @@ import AkariCore
 
 extension Akari.RenderGraph.ShaderLibrary
 {
-  /// finds where a packed uv lands in the material atlas
+  /// Finds where a packed UV lands in the material atlas.
   static let atlasPlaceMSL = #"""
-    // returns the atlas uv and gives back the cell size so the caller can scale its derivatives
+    // Returns the atlas UV and gives back the cell size, so the caller can scale its derivatives.
     float2 atlasPlace(float2 packedUv,
                       texture2d<float> constants,
                       thread float2 &scale)
@@ -53,7 +53,7 @@ extension Akari.RenderGraph.ShaderLibrary
       float2 local = packedUv - band * 4.0 - 0.5;
       int packedRow = int(band.x) * 64 + int(band.y);
 
-      // row zero means the uv is already an atlas uv
+      // Row zero means the UV is already an atlas UV.
       float4 rect = float4(0.0, 0.0, -1.0, -1.0);
       if (packedRow > 0) {
         uint row = uint(packedRow - 1);
@@ -61,15 +61,15 @@ extension Akari.RenderGraph.ShaderLibrary
       }
       scale = abs(rect.zw);
 
-      // a udim cell stores a negative size and clamps, any other cell wraps
+      // A UDIM cell stores a negative size and clamps, and any other cell wraps.
       float2 st = rect.z > 0.0 ? fract(local) : saturate(local);
       return rect.xy + st * scale;
     }
     """#
 
-  /// finds where a packed uv lands in the material atlas for glsl
+  /// Finds where a packed UV lands in the material atlas, for GLSL.
   static let atlasPlaceGLSL = #"""
-    // returns the atlas uv and gives back the cell size so the caller can scale its derivatives
+    // Returns the atlas UV and gives back the cell size, so the caller can scale its derivatives.
     vec2 atlasPlace(vec2 packedUv,
                     out vec2 scale)
     {
@@ -77,7 +77,7 @@ extension Akari.RenderGraph.ShaderLibrary
       vec2 local = packedUv - band * 4.0 - 0.5;
       int packedRow = int(band.x) * 64 + int(band.y);
 
-      // row zero means the uv is already an atlas uv
+      // Row zero means the UV is already an atlas UV.
       vec4 rect = vec4(0.0, 0.0, -1.0, -1.0);
       if (packedRow > 0) {
         int row = packedRow - 1;
@@ -85,7 +85,7 @@ extension Akari.RenderGraph.ShaderLibrary
       }
       scale = abs(rect.zw);
 
-      // a udim cell stores a negative size and clamps, any other cell wraps
+      // A UDIM cell stores a negative size and clamps, and any other cell wraps.
       vec2 st = rect.z > 0.0 ? fract(local) : clamp(local, 0.0, 1.0);
       return rect.xy + st * scale;
     }

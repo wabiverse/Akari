@@ -42,17 +42,26 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// halves one bloom level into the next, starting from the taa output.
+  /// Halves one bloom level into the next, starting from the TAA output.
   struct BloomDownShader: FullscreenShader
   {
     let level: Int
 
-    var name: String { "bloom-down-\(level)" }
+    var name: String
+    {
+      "bloom-down-\(level)"
+    }
 
-    /// the texture this level downsamples.
-    var source: TextureRef { level == 0 ? TaaBuffer.final.ref : bloomDown[level - 1] }
+    /// The texture that this level downsamples.
+    var source: TextureRef
+    {
+      level == 0 ? TaaBuffer.final.ref : bloomDown[level - 1]
+    }
 
-    var target: TextureRef { bloomDown[level] }
+    var target: TextureRef
+    {
+      bloomDown[level]
+    }
 
     var uniforms: [Declaration]
     {
@@ -70,7 +79,7 @@ extension Akari.RenderGraph
       """#
     }
 
-    /// the first level also keeps only the parts of the frame bright enough to bloom.
+    /// The first level also keeps only the parts of the frame that are bright enough to bloom.
     var fragmentMSL: String
     {
       let downsample = "postDownsample(\(source.sampler), \(source.sampler)_smp, var.texCoord, \(level == 0))"

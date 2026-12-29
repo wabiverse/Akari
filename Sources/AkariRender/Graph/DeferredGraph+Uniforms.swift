@@ -42,7 +42,7 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// uniforms the deferred graph's shaders declare, each typed once for every shader that reads it.
+  /// The uniforms that the deferred graph's shaders declare, each typed once for every shader that reads it.
   enum Uniforms
   {
     static let aovProjection = Uniform<SIMD4<Float>>("u_aovProjection")
@@ -68,23 +68,27 @@ extension Akari.RenderGraph
     static let domeBackground = Uniform<Float>("u_domeBackground")
     static let domeFromSky = Uniform<Akari.Matrix4>("u_domeFromSky")
     static let domeFromWorld = Uniform<Akari.Matrix4>("u_domeFromWorld")
-    /// the view transform's exposure in stops, shared with the labgl tonemap
+    /// The slope of the display's transfer curve, which sizes the dither.
+    static let displaySlope = Uniform<SIMD3<Float>>("u_display_slope", auto: .displaySlope)
+    /// The view transform's exposure in stops, shared with the LabGL tonemap.
     static let exposure = Uniform<Float>("exposure")
     static let eyeToLightRotation = Uniform<Akari.Matrix4>("u_eyeToLightRotation")
     static let eyeToWorld = Uniform<Akari.Matrix4>("u_eyeToWorld")
     static let fogSimMax = Uniform<SIMD4<Float>>("u_fogSimMax")
     static let fogSimMin = Uniform<SIMD4<Float>>("u_fogSimMin")
     static let frameIndex = Uniform<Int32>("frameIndex")
-    /// the view transform's display gamma, shared with the labgl tonemap
+    /// The view transform's display gamma, shared with the LabGL tonemap.
     static let gamma = Uniform<Float>("gamma")
     /// x is 1 when the sun has glass maps and y is 1 when any local light has them. z is 1 when there is glass to see through. Each
     /// bit of w marks a glass atlas tile that holds caustics.
     static let glass = Uniform<SIMD4<Float>>("u_glass")
-    /// how much of this frame's glass a still view blends in, 1 keeps nothing from before
+    /// How much of this frame's glass a still view blends in. A value of 1 keeps nothing from before.
     static let glassStill = Uniform<SIMD4<Float>>("u_glassStill")
-    /// lights hidden from what is seen through glass, x one when a local light is, y and z zero when the dome or the sun is
+    /// The lights hidden from what is seen through glass. x is one when a local light is hidden, and y and z are zero
+    /// when the dome or the sun is hidden.
     static let throughGlass = Uniform<SIMD4<Float>>("u_throughGlass")
     static let gridInvProj = Uniform<Akari.Matrix4>("u_gridInvProj")
+    /// How many gbuffer pixels one pixel covers, of the half size effects in x and y and of the reflections in z and w.
     static let halfScale = Uniform<SIMD4<Float>>("u_halfScale")
     static let horizonScan = Uniform<SIMD4<Float>>("u_horizonScan")
     static let iblEnabled = Uniform<Float>("u_iblEnabled")
@@ -110,7 +114,7 @@ extension Akari.RenderGraph
     static let pointLightColorRadius2 = Uniform<SIMD4<Float>>("u_pointLightColorRadius2")
     static let pointLightColorRadius3 = Uniform<SIMD4<Float>>("u_pointLightColorRadius3")
     static let pointLightCount = Uniform<Float>("u_pointLightCount")
-    /// whether the per tile light lists are ready, 1 once they are, and the side of a tile in pixels
+    /// Whether the per tile light lists are ready, which is 1 once they are, and the side of a tile in pixels.
     static let lightTileInfo = Uniform<SIMD4<Float>>("u_lightTileInfo")
     static let glassOccluderCount = Uniform<Float>("u_glassOccluderCount")
     static let pointLightPosIntensity0 = Uniform<SIMD4<Float>>("u_pointLightPosIntensity0")
@@ -121,9 +125,10 @@ extension Akari.RenderGraph
     static let probeGridMax = Uniform<SIMD4<Float>>("u_probeGridMax")
     static let probeGridMin = Uniform<SIMD4<Float>>("u_probeGridMin")
     static let probeGridSize = Uniform<SIMD4<Float>>("u_probeGridSize")
-    /// how much the sky maps stand in for probes still baking, one until the bake lands and then fading out
+    /// How much the sky maps stand in for probes that are still baking. It is one until the bake lands, and then it
+    /// fades out.
     static let probeStandIn = Uniform<Float>("u_probeStandIn")
-    /// how many sphere probes light surfaces, the rest are fitted around glass for the view through it
+    /// How many sphere probes light surfaces. The rest are fitted around glass for the view through it.
     static let probeSpheresShaded = Uniform<Float>("u_probeSpheresShaded")
     static let proj = Uniform<Akari.Matrix4>("u_proj")
     static let ptexParams = Uniform<SIMD4<Int32>>("u_ptexParams")
@@ -134,15 +139,43 @@ extension Akari.RenderGraph
     static let shadowEnabled = Uniform<Float>("u_shadowEnabled")
     static let shadowLevelCount = Uniform<Float>("u_shadowLevelCount")
     static let shadowLodRange = Uniform<SIMD4<Float>>("u_shadowLodRange")
+    /// What a surface facing the strike in the sky takes from it, and 2 when its bolt reaches for the ground, 1 when it
+    /// stays in the cloud and 0 when there is none.
+    static let lightning = Uniform<SIMD4<Float>>("u_lightning")
+    /// The way to the strike, and the number that shapes its bolt.
+    static let lightningDirection = Uniform<SIMD4<Float>>("u_lightningDirection")
+    /// The light a strike's clouds send down, and 1 while there is a strike.
+    static let lightningSky = Uniform<SIMD4<Float>>("u_lightningSky")
     static let skyDisk = Uniform<SIMD4<Float>>("u_skyDisk")
-    /// the sky maps' tile size, world units a texel, depth per world unit and whether they are drawn
+    /// The sky's own sun or moon, even while a strike lights the scene in its place.
+    static let skySunDirection = Uniform<SIMD4<Float>>("u_skySunDirection")
+    static let skySunIrradiance = Uniform<SIMD4<Float>>("u_skySunIrradiance")
+    /// The default sky's clouds: their coverage, altitude in km, size in km and density.
+    static let skyClouds = Uniform<SIMD4<Float>>("u_skyClouds")
+    /// The clouds' softness, tear, drift in km, and the share of their shadow over 1, or 0 when the sky has none.
+    static let skyCloudLook = Uniform<SIMD4<Float>>("u_skyCloudLook")
+    /// The kilometers in a world unit, which the clouds' shadows are measured in.
+    static let skyCloudScale = Uniform<Float>("u_skyCloudScale")
+    /// How bright the higher cloud above the layer is where it shows through.
+    static let skyCloudGlow = Uniform<Float>("u_skyCloudGlow")
+    /// How much fine billow the clouds have, from the soft layer at 0.
+    static let skyCloudDetail = Uniform<Float>("u_skyCloudDetail")
+    /// The sky maps' tile size, the world units per texel, the depth per world unit, and whether the maps are drawn.
     static let skyMaps = Uniform<SIMD4<Float>>("u_skyMaps")
     static let ssgi = Uniform<SIMD4<Float>>("u_ssgi")
     static let ssgiSize = Uniform<SIMD4<Float>>("u_ssgiSize")
     static let ssr = Uniform<SIMD4<Float>>("u_ssr")
+    /// How much light the corners of the frame lose, and how far in from them that reaches.
+    static let vignette = Uniform<SIMD4<Float>>("u_vignette")
+    /// How hard the sharpening pass works, from 0 to 1.
+    static let sharpening = Uniform<Float>("sharpening")
     static let sunDirection = Uniform<SIMD4<Float>>("u_sunDirection")
     static let sunAzimuth = Uniform<Float>("sunAzimuth")
     static let sunHeight = Uniform<Float>("sunHeight")
+    /// How far the default sky's moon is above the horizon at midnight, in degrees.
+    static let moonHighest = Uniform<Float>("moonHighest")
+    /// The moon's strength and the color of its light, over a white full moon.
+    static let moonTint = Uniform<SIMD4<Float>>("moonTint")
     static let sunIrradiance = Uniform<SIMD4<Float>>("u_sunIrradiance")
     static let supersampleScale = Uniform<SIMD4<Float>>("u_supersampleScale")
     static let taa = Uniform<SIMD4<Float>>("u_taa")
@@ -154,6 +187,7 @@ extension Akari.RenderGraph
     static let volume = Uniform<SIMD4<Float>>("u_volume")
     static let volumeAlbedo = Uniform<SIMD4<Float>>("u_volumeAlbedo")
     static let volumeFlow = Uniform<SIMD4<Float>>("u_volumeFlow")
+    /// The share a new frame has in the fog's history, or 0 when it has none to blend with.
     static let volumeHistory = Uniform<Float>("u_volumeHistory")
     static let volumeLayer = Uniform<SIMD4<Float>>("u_volumeLayer")
     static let volumeLook = Uniform<SIMD4<Float>>("u_volumeLook")
@@ -167,7 +201,7 @@ extension Akari.RenderGraph
     static let volumeWorldFromTexture = Uniform<Akari.Matrix4>("u_volumeWorldFromTexture")
     static let water = Uniform<SIMD4<Float>>("u_water")
     static let waterBounds = Uniform<SIMD4<Float>>("u_waterBounds")
-    /// the cosine and sine of the water rectangle's heading, its bounds are measured along it
+    /// The cosine and sine of the water rectangle's heading, which its bounds are measured along.
     static let waterTurn = Uniform<SIMD4<Float>>("u_waterTurn")
     static let waterColor = Uniform<SIMD4<Float>>("u_waterColor")
     static let waterInvView = Uniform<Akari.Matrix4>("u_waterInvView")
@@ -177,7 +211,7 @@ extension Akari.RenderGraph
     static let zUp = Uniform<Float>("u_zUp")
   }
 
-  /// samplers that read textures the engine binds itself rather than graph buffers.
+  /// Samplers that read textures the engine binds itself, rather than graph buffers.
   enum Samplers
   {
     static let atmosGroundMap = Sampler("u_atmosGroundMap", .sampler2D)
@@ -185,7 +219,7 @@ extension Akari.RenderGraph
     static let colorAtlas = Sampler("u_color_atlas", .sampler2D)
     static let domeMap = Sampler("u_domeMap", .sampler2D)
     static let emissiveAtlas = Sampler("u_emissive_atlas", .sampler2D)
-    /// each thin film's thickness in nanometers and index, the gbuffer normal's alpha past one picking the row
+    /// Each thin film's thickness in nanometers and its index. The gbuffer normal's alpha past one picks the row.
     static let filmTable = Sampler("u_filmTable", .sampler2D)
     static let fogDisturbers = Sampler("u_fogDisturbers", .sampler2D)
     static let fogSim = Sampler("u_fogSim", .sampler3D)
@@ -202,13 +236,14 @@ extension Akari.RenderGraph
     static let normalAtlas = Sampler("u_normal_atlas", .sampler2D)
     static let outlineLabels = Sampler("u_outlineLabels", .sampler2D)
     static let pointLightData = Sampler("u_pointLightData", .sampler2D)
-    /// which lights can reach each tile of the gbuffer, sixteen lights a channel
+    /// Which lights can reach each tile of the gbuffer, with sixteen lights per channel.
     static let lightTiles = Sampler("u_lightTiles", .sampler2D)
     static let glassOccluders = Sampler("u_glassOccluders", .sampler2D)
     static let skyMap = Sampler("u_skyMap", .sampler2D)
     static let skyViews = Sampler("u_skyViews", .sampler2D)
     static let ltcMatrix = Sampler("u_ltcMatrix", .sampler2D)
     static let ltcAmplitude = Sampler("u_ltcAmplitude", .sampler2D)
+    static let primBoxes = Sampler("u_primBoxes", .sampler2D)
     static let primStyle = Sampler("u_primStyle", .sampler2D)
     static let probeInfo = Sampler("u_probe_info", .sampler2D)
     static let probeSphere = Sampler("u_probe_sphere", .sampler2D)

@@ -42,7 +42,7 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// drawn by the `lens ghosts` pass.
+  /// The shader drawn by the `lens ghosts` pass.
   struct LensGhostsShader: FullscreenShader
   {
     let name = "lens-ghosts"

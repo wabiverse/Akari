@@ -43,14 +43,13 @@ import Foundation
 import HdAkari
 import HydraKit
 import LabGL
-import simd
 
 public extension Akari
 {
-  /// the akari render engine, it owns the frame graph and runs it each frame for the render delegate and render pass
+  /// The akari render engine. It owns the frame graph and runs it each frame for the render delegate and render pass.
   final class RenderEngine
   {
-    /// live settings, safe from any thread, the graph rebuilds at the start of the next frame
+    /// The live settings, which are safe from any thread. The graph rebuilds at the start of the next frame.
     public var settings: RenderSettings
     {
       get { settingsLock.withLock { _settings } }
@@ -64,15 +63,16 @@ public extension Akari
       }
     }
 
-    /// the sky, fog and render settings the stage's active render settings prim hands hydra, for hosts like usdview that
-    /// reach the stage only through hydra. safe from any thread, laid over the settings each frame
+    /// The sky, fog and render settings the stage's active render settings prim hands to hydra, for hosts that reach
+    /// the stage only through hydra. This is safe from any thread, and is laid over the settings each frame.
     public var hydraWorld: Akari.StageWorld
     {
       get { settingsLock.withLock { _hydraWorld } }
       set { settingsLock.withLock { _hydraWorld = newValue } }
     }
 
-    /// the settings with everything the stage authors laid over them, what the frame draws with before the view narrows it
+    /// The settings with everything the stage authors laid over them, which is what the frame draws with before the
+    /// view narrows it.
     public var authoredSettings: RenderSettings
     {
       var authored = settings
@@ -81,15 +81,15 @@ public extension Akari
       return authored
     }
 
-    /// what the viewport outlines, safe to set from any thread
+    /// What the viewport outlines. This is safe to set from any thread.
     public var selection: Akari.Selection?
     {
       get { settingsLock.withLock { _selection } }
       set { settingsLock.withLock { _selection = newValue } }
     }
 
-    /// the viewport's selection outline toggle, safe from any thread and never drawn into a final render
-    /// how far a light probe bake has come, in probes
+    /// The viewport's selection outline toggle, which is safe from any thread and never drawn into a final render. How
+    /// far a light probe bake has come, in probes.
     public struct ProbeBake: Sendable, Equatable
     {
       public var done: Int
@@ -101,16 +101,52 @@ public extension Akari
       }
     }
 
-    /// the viewport's light probe bake while one runs, nil once the probes in view are ready
+    /// The viewport's light probe bake while one runs. It is nil once the probes in view are ready.
     public var probeBake: ProbeBake?
     {
       settingsLock.withLock { _probeBake }
     }
 
-    /// the scene's prim id revision as of the last frame, prim id lookups start over when it moves
+    /// The scene's prim id revision as of the last frame. Prim id lookups start over when it moves.
     public var primIdRevision: UInt64
     {
       settingsLock.withLock { _primIdRevision }
+    }
+
+    /// The drawn meshes that some prims of the stage cover.
+    struct PrimLabels
+    {
+      /// For each prim id, the place of its prim in the list that was asked about, counted from one, or zero for none.
+      var labels: [Int32] = []
+
+      /// The covered copies of each instanced mesh that is only covered in part, by its prim id.
+      var instances: [Int32: [Int]] = [:]
+
+      /// How many of the prims cover anything that is drawn.
+      var found = 0
+    }
+
+    /// Finds the drawn meshes at or under each of these prims, on the frame queue. Refreshing reads the scene again even
+    /// when no prim id changed.
+    func labels(of paths: [String],
+                refresh: Bool) -> PrimLabels
+    {
+      guard let scene = (source?.scene ?? scene)?.GetScene() else { return PrimLabels() }
+
+      var asked = Pixar.SdfPathVector()
+      for path in paths
+      {
+        asked.push_back(Sdf.Path(path))
+      }
+
+      let read = Pixar.HdAkariLabelPrims(scene, asked, refresh)
+      var out = PrimLabels(labels: Array(read.labels),
+                           found: Int(read.found))
+      for slot in read.slots
+      {
+        out.instances[slot.primId, default: []].append(Int(slot.slot))
+      }
+      return out
     }
 
     public var showsSelectionOutline: Bool
@@ -119,14 +155,15 @@ public extension Akari
       set { settingsLock.withLock { _showsSelectionOutline = newValue } }
     }
 
-    /// the sample a final render is on, safe from any thread, frames then render final with no overlays and their own jitter
+    /// The sample a final render is on, which is safe from any thread. Frames then render final with no overlays and
+    /// their own jitter.
     public var finalRenderSample: Int?
     {
       get { settingsLock.withLock { _finalRenderSample } }
       set { settingsLock.withLock { _finalRenderSample = newValue } }
     }
 
-    /// the size the viewport last drew at, read on the frame queue
+    /// The size the viewport last drew at, read on the frame queue.
     public private(set) var viewportSize = (width: 0, height: 0)
 
     private let settingsLock = NSLock()
@@ -140,22 +177,28 @@ public extension Akari
     private var settingsPendingRebuild = false
     private var pipeline: RenderPipeline
     private var graph: [any Akari.GPU.RenderPassNode]
-    /// the features `graph` was built for, including any stage override of volumetrics
+    /// The features `graph` was built for, including any stage override of volumetrics.
     private var graphFeatures: RenderFeatures
     private var gpu: Akari.GPU.HydraContext?
-    public let labfx = Akari.LabFXEngine()
+    public let labfx: Akari.LabFXEngine
+    /// The engine whose loaded scene this one looks at, for a second viewport onto the same stage.
+    private let source: RenderEngine?
+    /// The scene hydra handed over last, which the engines looking at this one draw too.
+    private var scene: Pixar.HdAkariRenderParam?
+    private var isClosed = false
     private var frameIndex: UInt64 = 0
-    /// viewport frames rendered so far
+    /// The viewport frames rendered so far.
     public private(set) var viewportFrames = 0
-    /// whether another frame of the same view would look the same, hosts that only draw on demand stop there
+    /// Whether another frame of the same view would look the same. Hosts that only draw on demand stop there.
     public private(set) var isConverged = false
-    /// viewport frames since the view, the scene or the settings last changed
+    /// The viewport frames since the view, the scene or the settings last changed.
     private var stillFrames = 0
-    /// when the view, the scene or the settings last changed
+    /// When the view, the scene or the settings last changed.
     private var lastChange: Double = 0
-    /// still frames drawn at the refined full resolution, a still view only converges once enough of them build up
+    /// The still frames drawn at the refined full resolution. A still view only converges once enough of them build up.
     private var refinedFrames = 0
-    /// refines a still view at full resolution before converging, for hosts that stop drawing once converged and pay it once
+    /// Refines a still view at full resolution before converging, for hosts that stop drawing once converged and pay
+    /// that cost once.
     public var refinesStillView = false
     private var lastWorld = Akari.StageWorld()
     private var lastHydraWorld = Akari.StageWorld()
@@ -163,36 +206,66 @@ public extension Akari
     private var lastTargetSize = (width: 0, height: 0)
     private var lastStatsRevision: UInt64 = 0
     private var lastCamera: (view: [Float], projection: [Float])?
-    /// what the last drawn viewport frame was drawn from, a converged view with the same inputs hands that frame over again
+    /// What the last drawn viewport frame was drawn from. A converged view with the same inputs hands that frame over
+    /// again.
     private var drawnInputs: FrameInputs?
-    /// when the viewport last drew a frame instead of handing the last one over again
+    /// When the viewport last drew a frame instead of handing the last one over again.
     private var lastDrawnAt: Double = 0
-    /// a view that reuses its frame still draws one this often, which catches any change the inputs do not cover
+    /// For a while after the last change, a view that reuses its frame still draws one this often, which catches
+    /// anything that finished late. After that it holds still, since every drawn frame moves the grain a little.
     private static let reuseRefresh = 0.5
+    private static let refreshSeconds = 3.0
     private let viewportCameraLock = NSLock()
-    private var _viewportCamera: (view: simd_float4x4, projection: simd_float4x4)?
+    private var _viewportCamera: (view: Akari.Math.Float4x4, projection: Akari.Math.Float4x4)?
 
-    /// the last viewport frame's world to view and view to clip matrices, safe to read from any thread
-    public var viewportCamera: (view: simd_float4x4, projection: simd_float4x4)?
+    /// The last viewport frame's world to view and view to clip matrices, which are safe to read from any thread.
+    public var viewportCamera: (view: Akari.Math.Float4x4, projection: Akari.Math.Float4x4)?
     {
       viewportCameraLock.withLock { _viewportCamera }
     }
 
-    public init(settings: RenderSettings = RenderSettings())
+    private var _overlayMark: SIMD3<Double>?
+    private var _framedOverlayMark: SIMD3<Double>?
+
+    /// The world point an overlay marks, latched with each viewport frame camera so the mark stays on what that frame
+    /// shows.
+    public var overlayMark: SIMD3<Double>?
     {
+      get { viewportCameraLock.withLock { _framedOverlayMark } }
+      set { viewportCameraLock.withLock { _overlayMark = newValue } }
+    }
+
+    private var _overlayPoints: [SIMD3<Double>] = []
+    private var _framedOverlayPoints: [SIMD3<Double>] = []
+
+    /// The world points an overlay hangs its labels on, latched with each viewport frame camera like the mark.
+    public var overlayPoints: [SIMD3<Double>]
+    {
+      get { viewportCameraLock.withLock { _framedOverlayPoints } }
+      set { viewportCameraLock.withLock { _overlayPoints = newValue } }
+    }
+
+    /// Makes an engine that draws the scene of the hydra it renders for, or the scene `source` has loaded. The second
+    /// one has its own camera, size and shading, but shares the meshes, the materials and the light probes, and it has
+    /// to draw on the same frame queue.
+    public init(settings: RenderSettings = RenderSettings(),
+                viewing source: RenderEngine? = nil)
+    {
+      self.source = source
+      labfx = Akari.LabFXEngine(viewing: source?.labfx)
       _settings = settings
       pipeline = RenderPipeline(settings: settings)
       graph = RenderEngine.buildGraph(for: settings)
       graphFeatures = settings.features
     }
 
-    /// the passes the latest settings run, in order
+    /// The passes the latest settings run, in order.
     public var activePasses: [RenderPassID]
     {
       RenderPipeline(settings: settings).activePasses
     }
 
-    /// rebuilds the graph if the settings changed and returns the snapshot this frame runs with
+    /// Rebuilds the graph if the settings changed, and returns the snapshot this frame runs with.
     private func applyPendingSettings() -> RenderSettings
     {
       let (stored, pending) = settingsLock.withLock
@@ -203,9 +276,10 @@ public extension Akari
 
       var settings = stored
 
-      // the render settings, sky and fog the stage authors and animates stand in for the settings own. what hydra hands
-      // over from the active render settings prim goes first, and what the host read off the stage at this frame after it
-      let hydraWorld = self.hydraWorld
+      // The render settings, sky and fog the stage authors and animates stand in for the settings' own. What hydra
+      // hands over from the active render settings prim goes first, and what the host read off the stage at this frame
+      // goes after it.
+      let hydraWorld = hydraWorld
       let world = labfx.usdWorld
       hydraWorld.apply(to: &settings)
       world.apply(to: &settings)
@@ -214,7 +288,7 @@ public extension Akari
       lastWorld = world
       lastHydraWorld = hydraWorld
 
-      // the stage's render settings prim can turn the fog on or off over the settings
+      // The stage's render settings prim can turn the fog on or off, overriding the settings.
       if let stage = labfx.usdVolume, stage.hasEnabled
       {
         if stage.enabled
@@ -227,7 +301,7 @@ public extension Akari
         }
       }
 
-      // a usd camera that authors akari:bloom turns bloom on or off over the settings
+      // A usd camera that authors akari:bloom turns bloom on or off, overriding the settings.
       if let lens = labfx.usdCameraLens, lens.hasBloom
       {
         if lens.bloom > 0
@@ -251,7 +325,7 @@ public extension Akari
       return settings
     }
 
-    /// per frame entry point called by the hydra render pass
+    /// The per frame entry point called by the hydra render pass.
     public func renderFrame(hgi: Pixar.HgiMetal,
                             renderParam: Pixar.HdAkariRenderParam,
                             color: Pixar.HdAkariRenderBuffer?,
@@ -264,7 +338,7 @@ public extension Akari
                             height: Int,
                             isFinalRender: Bool = false)
     {
-      // the hydra frame queue never drains an autorelease pool, so one drains here before metal objects pile up
+      // The hydra frame queue never drains an autorelease pool, so one drains here before metal objects pile up.
       autoreleasepool
       {
         drawFrame(hgi: hgi,
@@ -281,8 +355,22 @@ public extension Akari
       }
     }
 
+    /// Lets go of everything on the gpu. Call it on the frame queue, after which the engine draws nothing.
+    public func close()
+    {
+      isClosed = true
+      scene = nil
+      labfx.teardown()
+    }
+
+    /// The box around everything in the scene, once it has been drawn.
+    public var sceneBounds: (min: SIMD3<Float>, max: SIMD3<Float>)?
+    {
+      labfx.sceneBounds
+    }
+
     private func drawFrame(hgi: Pixar.HgiMetal,
-                           renderParam: Pixar.HdAkariRenderParam,
+                           renderParam drawnParam: Pixar.HdAkariRenderParam,
                            color: Pixar.HdAkariRenderBuffer?,
                            depth: Pixar.HdAkariRenderBuffer?,
                            primId: Pixar.HdAkariRenderBuffer?,
@@ -293,7 +381,20 @@ public extension Akari
                            height: Int,
                            isFinalRender: Bool)
     {
+      guard !isClosed else { return }
+
+      scene = drawnParam
+      if let source
+      {
+        // Until the first engine has drawn its scene, there is nothing to look at.
+        guard source.scene != nil else { return }
+
+        hydraWorld = source.hydraWorld
+      }
+      let renderParam = source?.scene ?? drawnParam
+
       labfx.makeCurrent()
+      labfx.followSource()
       if let scene = renderParam.GetScene()
       {
         let revision = scene.PrimIdRevision()
@@ -305,10 +406,11 @@ public extension Akari
       let isFinalRender = isFinalRender || finalSample != nil
       labfx.isFinalRender = isFinalRender
 
-      // the viewport accumulates over the render sample count too, not only a final render
+      // The viewport accumulates over the render sample count too, not only a final render.
       settings.samples = max(settings.renderSamples, 1)
       if finalSample != nil { settings.features.remove(.dynamicResolution) }
       if isFinalRender { settings.shading = .rendered }
+      labfx.isWireframe = settings.shading == .wireframe
       settings.features.formIntersection(settings.shading.features)
 
       if gpu?.wraps(hgi) != true
@@ -324,19 +426,22 @@ public extension Akari
 
       if !isFinalRender, width > 1, height > 1 { viewportSize = (width, height) }
 
-      // another frame of a converged view would come out the same, so while nothing it is drawn from has changed the last
-      // frame is handed to hydra again and the whole graph is skipped. A final render draws into the same buffers, so it
-      // always draws and the viewport draws again after it. Playback moves time every frame, so it always draws too.
+      // Another frame of a converged view would come out the same, so while nothing it is drawn from has changed, the
+      // last frame is handed to hydra again and the whole graph is skipped. A final render draws into the same buffers,
+      // so it always draws, and the viewport draws again after it. Playback moves time every frame, so it always draws
+      // too.
+      labfx.updateStorm(settings.light)
       let inputs = isFinalRender || labfx.isPlaying ? nil : frameInputs(renderParam: renderParam,
                                                                         view: view,
                                                                         projection: projection,
                                                                         width: width,
                                                                         height: height)
       let now = ProcessInfo.processInfo.systemUptime
+      let holdsStill = now - lastChange > Self.refreshSeconds && !ShaderSource.isWatching
       if let inputs,
          isConverged,
          inputs == drawnInputs,
-         now - lastDrawnAt < Self.reuseRefresh,
+         now - lastDrawnAt < Self.reuseRefresh || holdsStill,
          labfx.representLastFrame(target: Akari.GPU.HydraTarget(color: color,
                                                                 depth: depth,
                                                                 primId: primId,
@@ -354,7 +459,7 @@ public extension Akari
       labfx.loadsInBackground = !isFinalRender
       logSceneStats(renderParam)
 
-      // taa skips accumulation while the camera moves to avoid ghosting
+      // Taa skips accumulation while the camera moves, to avoid ghosting.
       let cameraMoved = lastCamera.map
       {
         !matrixNear($0.view, view) || !matrixNear($0.projection, projection)
@@ -364,7 +469,12 @@ public extension Akari
 
       if !isFinalRender
       {
-        viewportCameraLock.withLock { _viewportCamera = (Matrix4(view).simd, Matrix4(projection).simd) }
+        viewportCameraLock.withLock
+        {
+          _viewportCamera = (Matrix4(view).simd, Matrix4(projection).simd)
+          _framedOverlayMark = _overlayMark
+          _framedOverlayPoints = _overlayPoints
+        }
       }
 
       let unjitteredCamera = Akari.Camera(view: Matrix4(view),
@@ -373,7 +483,8 @@ public extension Akari
       var camera = unjitteredCamera
 
       labfx.cameraShutter = SIMD2(Float(renderParam.GetShutterOpen()), Float(renderParam.GetShutterClose()))
-      // a view held still a moment refines at full resolution, a brief pause while navigating keeps the moving scale
+      // A view held still for a moment refines at full resolution, while a brief pause during navigation keeps the
+      // moving scale.
       labfx.viewStill = refinesStillView
         && !isFinalRender
         && !cameraMoved
@@ -388,23 +499,28 @@ public extension Akari
 
       let renderSamples = max(settings.renderSamples, 1)
 
-      // each final render sample traces caustics from its own point of every glass light, so they add up to its shape
+      // Each final render sample traces caustics from its own point of every glass light, so they add up to the light's
+      // shape.
       labfx.causticLightSample = finalSample.map
       { sample in
         let index = UInt64(sample % renderSamples) + 1
         return (SIMD2(Self.halton(index, 5), Self.halton(index, 7)), 1 / Float(renderSamples).squareRoot())
       }
 
-      // the viewport traces from the same points as a final render, or from the center without the temporal blend
+      // The viewport traces from the same points as a final render, or from the center without the temporal blend.
       labfx.viewportCausticSamples = finalSample == nil
         && settings.features.contains(.temporalAA) ? renderSamples : 0
 
       if settings.features.contains(.temporalAA)
       {
-        // the jitter walks the whole sample sequence instead of wrapping early
+        // The jitter walks the whole sample sequence instead of wrapping early.
         let index = finalSample.map { UInt64($0 % settings.samples) + 1 }
           ?? frameIndex % UInt64(max(settings.samples, 1)) + 1
-        let jitter = SIMD2(Self.halton(index, 2), Self.halton(index, 3)) - 0.5
+        let spot = SIMD2(Self.halton(index, 2), Self.halton(index, 3))
+
+        // The viewport's samples stay inside their own pixel. A final render's spread a whole pixel either way and
+        // thin out toward the ends, so neighboring pixels blend into each other and no edge shows its steps.
+        let jitter = finalSample == nil ? spot - 0.5 : SIMD2(Self.tent(spot.x), Self.tent(spot.y))
 
         let renderWidth = Float(max(Int(Float(width) * labfx.renderScale), 1))
         let renderHeight = Float(max(Int(Float(height) * labfx.renderScale), 1))
@@ -435,7 +551,7 @@ public extension Akari
 
       var state = Akari.GPU.FrameState(target: target)
 
-      // names each node for the gpu pass timer while a script has it on
+      // Names each node for the gpu pass timer while a script has it on.
       let timesPasses = labgl.passTimingEnabled() != 0
       for node in graph
       {
@@ -449,7 +565,7 @@ public extension Akari
       {
         viewportFrames += 1
 
-        // six cube faces make a probe
+        // Six cube faces make a probe.
         let probes = labfx.lightProbes
         let baking = settings.features.contains(.lightProbes)
           && probes.inView
@@ -479,7 +595,7 @@ public extension Akari
       }
     }
 
-    /// everything a viewport frame is drawn from besides the settings, which count as scene edits when they change
+    /// Everything a viewport frame is drawn from besides the settings, which count as scene edits when they change.
     private struct FrameInputs: Equatable
     {
       var view: [Float]
@@ -493,7 +609,7 @@ public extension Akari
       var selection: [Int32]?
     }
 
-    /// gathers this frame's inputs from the scene, the stage values the views read and the selection
+    /// Gathers this frame's inputs from the scene, the stage values the views read, and the selection.
     private func frameInputs(renderParam: Pixar.HdAkariRenderParam,
                              view: [Float],
                              projection: [Float],
@@ -526,7 +642,7 @@ public extension Akari
         labfx.dome?.refractionVisible ?? true,
       ]
 
-      // a texture baked or a material constant changed waits for the next drawn frame to upload it
+      // A texture that was baked or a material constant that changed waits for the next drawn frame to upload it.
       if let atlas = renderParam.GetTextureAtlas()
       {
         revisions.append(UInt64(truncatingIfNeeded: atlas.FilmRevision()))
@@ -553,6 +669,14 @@ public extension Akari
         ]
       }
 
+      if let strike = labfx.storm.strike
+      {
+        values += [
+          Double(strike.flash.strike),
+          Double(strike.flash.level),
+        ]
+      }
+
       if let volume = labfx.usdVolume
       {
         values += [
@@ -576,7 +700,8 @@ public extension Akari
         ]
       }
 
-      // the outline follows the selection, its labels array is shared from frame to frame so comparing it is cheap
+      // The outline follows the selection, and its labels array is shared from frame to frame, so comparing it is
+      // cheap.
       let outlined = showsSelectionOutline ? selection : nil
       if let outlined
       {
@@ -601,7 +726,15 @@ public extension Akari
                          selection: outlined?.labels)
     }
 
-    /// the radical inverse of index in base, which spreads samples evenly from 0 to 1
+    /// Spreads an even number from 0 to 1 over -1 to 1, most often near 0 and ever less often toward the ends.
+    static func tent(_ value: Float) -> Float
+    {
+      value < 0.5
+        ? (2 * value).squareRoot() - 1
+        : 1 - (2 - 2 * value).squareRoot()
+    }
+
+    /// Returns the radical inverse of index in base, which spreads samples evenly from 0 to 1.
     static func halton(_ index: UInt64,
                        _ base: UInt64) -> Float
     {
@@ -619,17 +752,17 @@ public extension Akari
       return result
     }
 
-    /// whether two camera matrices match within a small epsilon
+    /// Returns whether two camera matrices match within a small epsilon.
     private func matrixNear(_ a: [Float],
                             _ b: [Float]) -> Bool
     {
       a.count == b.count && zip(a, b).allSatisfy { abs($0 - $1) <= 1e-6 }
     }
 
-    /// logs scene totals so it is clear geometry sync is feeding the engine
+    /// Logs the scene totals, so it is clear that geometry sync is feeding the engine.
     private func logSceneStats(_ renderParam: Pixar.HdAkariRenderParam)
     {
-      guard let scene = renderParam.GetScene() else { return }
+      guard source == nil, let scene = renderParam.GetScene() else { return }
 
       let rev = scene.Revision()
       guard rev != lastStatsRevision else { return }
@@ -640,7 +773,7 @@ public extension Akari
       print("[akari] scene: \(meshes) mesh(es), \(tris) triangle(s)")
     }
 
-    /// maps the resolved pass order onto concrete graph nodes
+    /// Maps the resolved pass order onto concrete graph nodes.
     private static func buildGraph(for settings: RenderSettings) -> [any Akari.GPU.RenderPassNode]
     {
       RenderPipeline(settings: settings).activePasses.compactMap(node(for:))

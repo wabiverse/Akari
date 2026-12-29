@@ -42,14 +42,14 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// drawn by the `depth of field` pass.
+  /// The shader drawn by the `depth of field` pass.
   struct DofGatherShader: FullscreenShader
   {
     let name = "dof-gather"
 
     var uniforms: [Declaration]
     {
-      Sampler(TaaBuffer.`final`)
+      Sampler(TaaBuffer.final)
       Sampler(DofDepthBuffer.dofDepth)
       Sampler(DofNeighborsBuffer.dofNeighborMax)
       Sampler(DofHalfBuffer.dofHalfColor)
@@ -73,7 +73,8 @@ extension Akari.RenderGraph
         float near = u_dofNeighborMax_texture.read(uint2(pixel / 48.0)).b;
         float z = u_dofDepth_texture.read(uint2(pixel)).r;
 
-        // blurred pixels take the half resolution gather and in focus ones their own, crossfading between.
+        // Blurred pixels take the half resolution gather and pixels in focus take their own, crossfading between the
+        // two.
         float w = smoothstep(4.0, 8.0, postCoc(z, u_dof));
         float3 c = float3(0.0);
         if (w < 1.0) {

@@ -42,7 +42,7 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// drawn by the `motion blur pre` and `motion blur` passes
+  /// The shader drawn by the `motion blur pre` and `motion blur` passes.
   struct MotionBlurShader: FullscreenShader
   {
     let name = "motion-blur"
@@ -50,7 +50,7 @@ extension Akari.RenderGraph
     var uniforms: [Declaration]
     {
       Sampler(TransparentAccumBuffer.tVelocity)
-      Sampler(TaaBuffer.`final`)
+      Sampler(TaaBuffer.final)
       Sampler(GBuffer.velocity)
       Sampler(GBuffer.normal)
       Sampler(GBuffer.position)
