@@ -45,25 +45,31 @@ import Foundation
 
 extension Kraken
 {
-  /// the info log window lists every report on the message bus as it comes in, with errors in red and warnings in yellow
+  /// The info log window lists every report on the message bus as it comes in, with errors in red and warnings in
+  /// yellow.
   @MainActor
   enum InfoLog
   {
     #if os(macOS)
-      private static var window: InfoLogWindow?
+      private static var window: ToolWindow?
     #endif
 
-    /// opens the info log window, or brings it to the front when it is already open
+    /// Opens the info log in a window of its own, or brings it to the front when it is already open.
     static func show()
     {
       #if os(macOS)
-        let shown = window ?? InfoLogWindow()
+        let shown = window ?? ToolWindow("Info Log",
+                                         name: "Kraken.InfoLog",
+                                         content: InfoLogView(),
+                                         size: NSSize(width: 720, height: 420),
+                                         smallest: NSSize(width: 320, height: 140))
+        shown.onClose = { window = nil }
         window = shown
-        shown.makeKeyAndOrderFront(nil)
+        shown.show()
       #endif
     }
 
-    /// the color a report is drawn in, shared by the info log and the status bar
+    /// The color a report is drawn in, shared by the info log and the status bar.
     static func color(of report: MessageBus.Report) -> PlatformColor
     {
       switch report.level
@@ -71,21 +77,26 @@ extension Kraken
         case .error: PlatformColor(red: 1, green: 0.42, blue: 0.38, alpha: 1)
         case .warning: PlatformColor(red: 1, green: 0.8, blue: 0.3, alpha: 1)
         case .info: report.topic == .edit || report.topic == .history
-          ? PlatformColor(red: 0.55, green: 0.75, blue: 1, alpha: 1)
-          : PlatformColor(white: 0.8, alpha: 1)
+        ? PlatformColor(red: 0.55, green: 0.75, blue: 1, alpha: 1)
+        : PlatformColor(white: 0.8, alpha: 1)
       }
     }
   }
 
   #if os(macOS)
-    /// a floating panel with the log text, a filter for errors and a button that clears it
-    final class InfoLogWindow: NSPanel
+    /// The log text, an errors filter and a clear button, for the window or a workspace area.
+    final class InfoLogView: NSView
     {
       private let text = NSTextView()
-      private let errorsOnly = NSButton(checkboxWithTitle: "Errors and Warnings Only", target: nil, action: nil)
+      private let scroll = NSScrollView()
+      private let bar = NSStackView()
+      private let errorsOnly = NSButton(checkboxWithTitle: "Errors and Warnings Only",
+                                        target: nil,
+                                        action: nil)
       private var subscription: MessageBus.Subscription?
       private var pending = false
 
+      private static let barHeight: CGFloat = 30
       private static let font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
       private static let dim = NSColor(white: 0.5, alpha: 1)
 
@@ -98,49 +109,65 @@ extension Kraken
 
       init()
       {
-        super.init(contentRect: NSRect(x: 0, y: 0, width: 720, height: 420),
-                   styleMask: [.titled, .closable, .resizable, .utilityWindow], backing: .buffered, defer: false)
-        title = "Info Log"
-        isReleasedWhenClosed = false
-        hidesOnDeactivate = false
-        center()
+        super.init(frame: .zero)
 
-        let clear = NSButton(title: "Clear", target: self, action: #selector(clearLog))
+        let clear = NSButton(title: "Clear",
+                             target: self,
+                             action: #selector(clearLog))
         clear.bezelStyle = .rounded
         clear.controlSize = .small
+
         errorsOnly.target = self
         errorsOnly.action = #selector(refilter)
         errorsOnly.controlSize = .small
 
-        let bar = NSStackView(views: [errorsOnly, NSView(), clear])
         bar.orientation = .horizontal
         bar.edgeInsets = NSEdgeInsets(top: 6, left: 10, bottom: 6, right: 10)
+        bar.addView(errorsOnly, in: .leading)
+        bar.addView(clear, in: .trailing)
 
+        let unbounded = CGFloat.greatestFiniteMagnitude
         text.isEditable = false
         text.isRichText = true
         text.backgroundColor = NSColor(white: 0.1, alpha: 1)
         text.textContainerInset = NSSize(width: 6, height: 6)
         text.isVerticallyResizable = true
+        text.maxSize = NSSize(width: unbounded, height: unbounded)
+        text.textContainer?.widthTracksTextView = true
         text.autoresizingMask = [.width]
 
-        let scroll = NSScrollView()
         scroll.documentView = text
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = false
 
-        let stack = NSStackView(views: [bar, scroll])
-        stack.orientation = .vertical
-        stack.spacing = 0
-        stack.alignment = .leading
-        bar.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-        scroll.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-        contentView = stack
+        addSubview(bar)
+        addSubview(scroll)
 
         subscription = MessageBus.shared.subscribe { [weak self] _ in self?.scheduleRedraw() }
         redraw()
       }
 
-      /// redraws once for a burst of reports instead of once for every report
+      @available(*, unavailable)
+      required init?(coder _: NSCoder)
+      {
+        fatalError("init(coder:) is not supported")
+      }
+
+      /// puts the bar along the top and fills the rest with the log text
+      override func resizeSubviews(withOldSize oldSize: NSSize)
+      {
+        super.resizeSubviews(withOldSize: oldSize)
+
+        let (top, rest) = bounds.divided(atDistance: Self.barHeight, from: .maxYEdge)
+        bar.frame = top
+        scroll.frame = rest
+
+        // the text fills the visible area and grows taller as lines come in
+        let visible = scroll.contentSize
+        text.frame.size = NSSize(width: visible.width, height: max(text.frame.height, visible.height))
+      }
+
+      /// Redraws once for a burst of reports instead of once for every report.
       private func scheduleRedraw()
       {
         guard !pending else { return }
@@ -162,12 +189,21 @@ extension Kraken
         for report in reports
         {
           let time = Self.clock.string(from: report.time)
-          let topic = report.topic.rawValue.padding(toLength: 9, withPad: " ", startingAt: 0)
+          let topic = report.topic.rawValue.padding(toLength: 9,
+                                                    withPad: " ",
+                                                    startingAt: 0)
           let repeats = report.count > 1 ? "  ×\(report.count)" : ""
 
-          log.append(NSAttributedString(string: "\(time)  \(topic)", attributes: [.font: Self.font, .foregroundColor: Self.dim]))
+          log.append(NSAttributedString(string: "\(time)  \(topic)",
+                                        attributes: [
+                                          .font: Self.font,
+                                          .foregroundColor: Self.dim,
+                                        ]))
           log.append(NSAttributedString(string: report.text + repeats + "\n",
-                                        attributes: [.font: Self.font, .foregroundColor: InfoLog.color(of: report)]))
+                                        attributes: [
+                                          .font: Self.font,
+                                          .foregroundColor: InfoLog.color(of: report),
+                                        ]))
         }
 
         let atBottom = (text.enclosingScrollView?.verticalScroller?.floatValue ?? 1) > 0.98

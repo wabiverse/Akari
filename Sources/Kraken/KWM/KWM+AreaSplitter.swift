@@ -41,100 +41,137 @@
 import AkariCore
 import AkariRender
 import Foundation
+import HydraKit
 import SwiftCrossUI
 #if os(macOS)
   import AppKit
   import AppKitBackend
+  import MetalKit
 #endif
 
 extension Kraken
 {
-  /// which way an area collapses.
-  enum CollapseDirection
+  /// An area that is laid out from the sizes its edges drag. It watches the sizes itself, so a drag rebuilds only this
+  /// area and leaves the views around it as they are.
+  struct AreaSized<Content: View>: View
   {
-    case up, down, left, right
+    let sizes: AreaSizes
+    /// The counter of the area this view holds. Only a change to this area's sizes rebuilds it.
+    @State private var watch: AreaWatch
+    let content: (AreaSizes) -> Content
+
+    init(_ sizes: AreaSizes,
+         watching watch: AreaWatch,
+         @ViewBuilder content: @escaping (AreaSizes) -> Content)
+    {
+      self.sizes = sizes
+      _watch = State(wrappedValue: watch)
+      self.content = content
+    }
+
+    var body: some View
+    {
+      content(sizes)
+    }
   }
 
-  /// the edge between two areas, drag to resize or past a minimum to collapse, double click to reset
+  /// The edge between two areas. Drag it to resize, or double click it to reset.
   struct AreaEdge: View
   {
     enum Axis
     {
-      /// between side by side areas, dragged left and right.
+      /// Between side by side areas, dragged left and right.
       case vertical
-      /// between stacked areas, dragged up and down.
+      /// Between stacked areas, dragged up and down.
       case horizontal
     }
 
     let axis: Axis
-    /// the name of the area this edge can collapse, and which way it goes.
-    var collapses: String? = nil
-    var direction = CollapseDirection.down
-    /// called with the distance moved in points, returning how close the area is to collapsing from 0 to 1
-    let drag: (Double) -> Double
+    /// Called with the distance moved in points.
+    let drag: (Double) -> Void
     let reset: () -> Void
-    var ended: () -> Void = {}
+    /// The sizes it drags, the size its area shows, and whether that area comes after the edge.
+    /// With these the drag moves the areas directly, and each area lays out its contents in its new room.
+    var sizes: AreaSizes?
+    var shown: (() -> Double)?
+    var shownBelow = false
+    /// ends a drag that has no sizes of its own, and is told whether the drag was cancelled
+    var ended: ((Bool) -> Void)?
+
+    init(axis: Axis,
+         sizes: AreaSizes? = nil,
+         shown: (() -> Double)? = nil,
+         shownBelow: Bool = false,
+         drag: @escaping (Double) -> Void,
+         reset: @escaping () -> Void,
+         ended: ((Bool) -> Void)? = nil)
+    {
+      self.axis = axis
+      self.sizes = sizes
+      self.shown = shown
+      self.shownBelow = shownBelow
+      self.drag = drag
+      self.reset = reset
+      self.ended = ended
+    }
 
     static let thickness = 4.0
 
     var body: some View
     {
       #if os(macOS)
-        NativeAreaEdge(axis: axis, collapses: collapses, direction: direction, drag: drag, reset: reset, ended: ended)
+        NativeView(make: { AreaEdgeView() },
+                   update: { view in
+                     view.vertical = axis == .vertical
+                     view.sizes = sizes
+                     view.shown = shown
+                     view.shownBelow = shownBelow
+                     view.onDrag = drag
+                     view.onReset = reset
+                     view.onEnd = ended
+                     view.needsDisplay = true
+                   },
+                   size: { room in
+                     axis == .vertical
+                       ? ViewSize(Self.thickness, room.height ?? 10)
+                       : ViewSize(room.width ?? 10, Self.thickness)
+                   })
       #else
         Rectangle()
-          .fill(Color(white: 0.09))
+          .fill(Color(srgbWhite: 0.094))
           .frame(width: axis == .vertical ? 1 : nil, height: axis == .horizontal ? 1 : nil)
       #endif
     }
   }
 
   #if os(macOS)
-    struct NativeAreaEdge: NSViewRepresentable
-    {
-      let axis: AreaEdge.Axis
-      let collapses: String?
-      let direction: CollapseDirection
-      let drag: (Double) -> Double
-      let reset: () -> Void
-      let ended: () -> Void
-
-      func makeNSView(context _: Context) -> AreaEdgeView
-      {
-        AreaEdgeView()
-      }
-
-      func updateNSView(_ view: AreaEdgeView, context _: Context)
-      {
-        view.vertical = axis == .vertical
-        view.collapses = collapses
-        view.direction = direction
-        view.onDrag = drag
-        view.onReset = reset
-        view.onEnd = ended
-        view.needsDisplay = true
-      }
-
-      func sizeThatFits(_ proposal: ProposedViewSize, nsView _: AreaEdgeView, context _: Context) -> ViewSize
-      {
-        axis == .vertical
-          ? ViewSize(AreaEdge.thickness, proposal.height ?? 10)
-          : ViewSize(proposal.width ?? 10, AreaEdge.thickness)
-      }
-    }
-
     final class AreaEdgeView: NSView
     {
       var vertical = true
-      var collapses: String?
-      var direction = CollapseDirection.down
-      var onDrag: (Double) -> Double = { _ in 0 }
+      var onDrag: (Double) -> Void = { _ in }
       var onReset: () -> Void = {}
-      var onEnd: () -> Void = {}
+      var onEnd: ((Bool) -> Void)?
+      var sizes: AreaSizes?
+      var shown: (() -> Double)?
+      var shownBelow = false
+      /// Set while any edge is dragged, so the status bar shows the drag's keys.
+      static var dragging = false
+      /// Whether this drag moves views directly.
+      private var native = false
+      /// The area size when the drag started.
+      private var shownAtStart: Double?
+      /// The sizes when the drag started, put back when it is cancelled.
+      private var sizesAtStart: [Double] = []
+      /// Where the pointer went down, and where it is now.
+      private var grab: NSPoint?
       private var last: NSPoint?
-      private var hovered = false
-      private var pending = 0.0
-      private var flushTimer: Timer?
+      /// Where the edge was when the drag started, from the top or left of the window.
+      private var edgeAtStart = 0.0
+      /// How far the edge has moved, which stays behind the pointer while an area is at its smallest or largest.
+      private var moved = 0.0
+      private var escape: Any?
+      /// Applies the drag once per display frame, in step with the screen's refresh rate.
+      private var frameLink: CADisplayLink?
 
       override var isFlipped: Bool
       {
@@ -148,159 +185,706 @@ extension Kraken
 
       override func resetCursorRects()
       {
-        addCursorRect(bounds, cursor: vertical ? .resizeLeftRight : .resizeUpDown)
-      }
-
-      override func updateTrackingAreas()
-      {
-        super.updateTrackingAreas()
-        for area in trackingAreas where area.owner === self { removeTrackingArea(area) }
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow],
-                                       owner: self, userInfo: nil))
-      }
-
-      override func mouseEntered(with _: NSEvent)
-      {
-        hovered = true
-        needsDisplay = true
-      }
-
-      override func mouseExited(with _: NSEvent)
-      {
-        hovered = false
-        needsDisplay = true
+        addCursorRect(bounds, cursor: vertical ? Cursors.columns : Cursors.rows)
       }
 
       override func mouseDown(with event: NSEvent)
       {
         if event.clickCount == 2
         {
-          last = nil
           onReset()
           return
         }
 
+        grab = event.locationInWindow
         last = event.locationInWindow
+        moved = 0
+        edgeAtStart = edgePosition()
+        sizesAtStart = sizes?.snapshot() ?? []
+        Self.dragging = true
         Akari.LabFXEngine.resizingArea = true
+        HeldDrawables.hold(in: window)
+        needsDisplay = true
 
-        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true)
-        { [weak self] _ in
-          MainActor.assumeIsolated
-          {
-            if NSEvent.pressedMouseButtons & 1 == 0 { self?.endDrag() } else { self?.flushPending() }
-          }
+        native = sizes != nil && shown != nil
+        if native
+        {
+          sizes?.holding = true
+          shownAtStart = shown?()
+          NativeAreas.begin()
         }
-        RunLoop.main.add(timer, forMode: .common)
-        flushTimer = timer
+
+        // Escape puts the areas back the way they were.
+        escape = NSEvent.addLocalMonitorForEvents(matching: .keyDown)
+        { [weak self] event in
+          guard event.keyCode == 53 else { return event }
+
+          MainActor.assumeIsolated { self?.endDrag(cancelled: true) }
+          return nil
+        }
+
+        // The mouse moves at its own rate, which beats against the screen's. The drag is gathered between frames and
+        // applied once per frame by the display link, so each frame moves the edge exactly once, at 120 Hz on a
+        // ProMotion display.
+        let link = displayLink(target: self, selector: #selector(frameArrived(_:)))
+        link.add(to: .main, forMode: .common)
+        frameLink = link
+      }
+
+      /// set while a script holds the button through posted events, which the hardware button state never sees
+      static var scriptHoldsButton = false
+
+      /// when each move of a scripted drag happened and how long it held the main thread, so a script can tell how
+      /// smoothly the edge followed the pointer
+      static var scriptMoves: [(at: CFTimeInterval, took: CFTimeInterval)] = []
+
+      @objc private func frameArrived(_: CADisplayLink)
+      {
+        let held = Self.scriptHoldsButton || NSEvent.pressedMouseButtons & 1 != 0
+        guard held
+        else
+        {
+          endDrag(cancelled: false)
+          return
+        }
+
+        let start = CACurrentMediaTime()
+        let before = moved
+        applyDrag()
+
+        // every area the edge touches lays out in the same frame, so nothing in them trails behind the edge
+        AreaLayouts.layOutWaiting()
+        if moved != before { window?.layoutIfNeeded() }
+        HeldDrawables.follow()
+
+        if Self.scriptHoldsButton, moved != before
+        {
+          Self.scriptMoves.append((start, CACurrentMediaTime() - start))
+        }
       }
 
       override func mouseDragged(with event: NSEvent)
       {
-        guard let start = last else { return }
-        let p = event.locationInWindow
-        pending += vertical ? Double(p.x - start.x) : Double(start.y - p.y)
-        last = p
+        guard grab != nil else { return }
+
+        // The pointer can run ahead of the edge while it drags, so the edge's cursor stays with it.
+        (vertical ? Cursors.columns : Cursors.rows).set()
+        last = event.locationInWindow
       }
 
       override func mouseUp(with _: NSEvent)
       {
-        endDrag()
+        endDrag(cancelled: false)
       }
 
       override func viewWillMove(toWindow newWindow: NSWindow?)
       {
         super.viewWillMove(toWindow: newWindow)
-        if newWindow == nil, last != nil { endDrag() }
+        if newWindow == nil, grab != nil { endDrag(cancelled: false) }
       }
 
-      private func endDrag()
+      private func endDrag(cancelled: Bool)
       {
-        guard last != nil else { return }
-        flushPending()
-        flushTimer?.invalidate()
-        flushTimer = nil
+        guard grab != nil else { return }
+        if cancelled { sizes?.restore(sizesAtStart) } else { applyDrag() }
+        frameLink?.invalidate()
+        frameLink = nil
+        if let escape { NSEvent.removeMonitor(escape) }
+        escape = nil
+        grab = nil
         last = nil
+        Self.dragging = false
         Akari.LabFXEngine.resizingArea = false
-        CollapseArrowPanel.shared.hide()
-        onEnd()
+        HeldDrawables.release()
+
+        // Lay out once where the drag ended, or put the views back if nothing changed.
+        if native, shownAtStart == shown?() { NativeAreas.restore() }
+        if !native
+        {
+          onEnd?(cancelled)
+          if let host = AreaHostView.around(self) { AreaLayouts.resized(host, always: true) }
+        }
+        AreaLayouts.layOutWaiting()
+        if native { sizes?.holding = false }
+        native = false
         needsDisplay = true
       }
 
-      private func flushPending()
+      /// The middle of the edge from the top or left of the window.
+      private func edgePosition() -> Double
       {
-        guard pending != 0 else { return }
-        let delta = pending.rounded()
+        let middle = convert(CGPoint(x: bounds.midX, y: bounds.midY), to: nil)
+        let height = window?.contentView?.bounds.height ?? 0
+        return vertical ? Double(middle.x) : Double(height - middle.y)
+      }
+
+      /// Moves the edge to follow the pointer. Holding control snaps it to a quarter, third or half of the window.
+      private func applyDrag()
+      {
+        guard let grab, let last else { return }
+
+        var want = vertical ? Double(last.x - grab.x) : Double(grab.y - last.y)
+        if NSEvent.modifierFlags.contains(.control), let size = window?.contentView?.bounds.size
+        {
+          let length = Double(vertical ? size.width : size.height)
+          let target = edgeAtStart + want
+          let snaps = [0.25, 1.0 / 3, 0.5, 2.0 / 3, 0.75].map { $0 * length }
+          if let snap = snaps.min(by: { abs($0 - target) < abs($1 - target) }), abs(snap - target) < 24
+          {
+            want = snap - edgeAtStart
+          }
+        }
+
+        let delta = (want - moved).rounded()
         guard delta != 0 else { return }
-        pending -= delta
-        let progress = onDrag(delta)
-        if let collapses { CollapseArrowPanel.shared.show(over: collapses, direction: direction, progress: progress) }
+
+        let before = shown?()
+        onDrag(delta)
+        guard native
+        else
+        {
+          moved += delta
+
+          // the area that was split divides its room again, and the areas inside it follow
+          if let host = AreaHostView.around(self) { AreaLayouts.resized(host, always: true) }
+          return
+        }
+        guard let before, let after = shown?(), after != before else { return }
+
+        // Positive moves right or down.
+        let step = (after - before) * (shownBelow ? -1 : 1)
+        moved += step
+        if !NativeAreas.moveBoundary(at: self,
+                                     by: CGFloat(step),
+                                     vertical: vertical)
+        {
+          // without native areas to move nothing else would follow the edge, so the areas lay out at once
+          NativeAreas.begin()
+          sizes?.flushHeld()
+        }
       }
 
       override func draw(_: NSRect)
       {
         AreaChromeView.gap.setFill()
         bounds.fill()
-        guard hovered || last != nil else { return }
-        NSColor(white: 0.32, alpha: 1).setFill()
+        guard grab != nil else { return }
+        NSColor(white: 0.45, alpha: 1).setFill()
         vertical
-          ? NSRect(x: bounds.midX - 0.5, y: 4, width: 1, height: max(bounds.height - 8, 0)).fill()
-          : NSRect(x: 4, y: bounds.midY - 0.5, width: max(bounds.width - 8, 0), height: 1).fill()
+          ? NSRect(x: bounds.midX - 1,
+                   y: 0,
+                   width: 2,
+                   height: bounds.height).fill()
+          : NSRect(x: 0,
+                   y: bounds.midY - 1,
+                   width: bounds.width,
+                   height: 2).fill()
       }
     }
 
-    /// rounds a workspace area's corners, and registers the area by name for the collapse arrow.
-    struct AreaChrome: NSViewRepresentable
+    /// Draws the viewports one frame at a time while an edge moves, so a heavy scene never holds the edge back. The
+    /// last frame fills the area without being squashed until the next one is ready.
+    @MainActor
+    enum HeldDrawables
     {
-      let name: String?
-
-      func makeNSView(context _: Context) -> AreaChromeView
+      private struct Held
       {
-        AreaChromeView()
+        let view: MTKView
+        let paused: Bool
+        let placement: NSView.LayerContentsPlacement
+        let clips: Bool
       }
 
-      func updateNSView(_ view: AreaChromeView, context _: Context)
+      private static var held: [Held] = []
+      private static var drawing = false
+      private weak static var layout: Layout?
+
+      static func listen(_ layout: Layout)
       {
-        view.name = name
-        view.attach()
+        self.layout = layout
       }
 
-      func sizeThatFits(_ proposal: ProposedViewSize, nsView _: AreaChromeView, context _: Context) -> ViewSize
+      /// Draws the viewports whose size changed, unless their last frame is still on its way.
+      static func follow()
       {
-        ViewSize(proposal.width ?? 0, proposal.height ?? 0)
+        // the sculpt draws itself, one frame at a time, without waiting for the scene
+        for item in held where !item.paused
+        {
+          guard let sculpt = item.view as? SculptView, !sculpt.isBusy else { continue }
+
+          let size = pixels(of: sculpt)
+          guard size.width >= 1,
+                size.height >= 1,
+                size != sculpt.drawableSize
+          else { continue }
+
+          sculpt.drawableSize = size
+          sculpt.draw()
+        }
+
+        guard !drawing, let layout else { return }
+
+        var drew = false
+        for item in held where !item.paused && item.view.delegate is Hydra.MTLRenderer
+        {
+          let size = pixels(of: item.view)
+          guard size.width >= 1,
+                size.height >= 1,
+                size != item.view.drawableSize
+          else { continue }
+
+          item.view.drawableSize = size
+          item.view.draw()
+          drew = true
+        }
+        guard drew else { return }
+
+        // every viewport draws on this queue, so the frames are through once it gets here
+        drawing = true
+        layout.hydra.performOnFrameQueue
+        {
+          DispatchQueue.main.async
+          {
+            MainActor.assumeIsolated { drawing = false }
+          }
+        }
+      }
+
+      private static func pixels(of view: MTKView) -> CGSize
+      {
+        let scale = view.window?.backingScaleFactor ?? 1
+        return CGSize(width: view.bounds.width * scale, height: view.bounds.height * scale)
+      }
+
+      static func hold(in window: NSWindow?)
+      {
+        release()
+        guard let root = window?.contentView else { return }
+
+        var stack: [NSView] = [root]
+        while let view = stack.popLast()
+        {
+          if let metal = view as? MTKView, metal.autoResizeDrawable
+          {
+            held.append(Held(view: metal,
+                             paused: metal.isPaused,
+                             placement: metal.layerContentsPlacement,
+                             clips: metal.clipsToBounds))
+            // a frame taller than its view would cover the header above it
+            metal.clipsToBounds = true
+            metal.autoResizeDrawable = false
+            metal.isPaused = true
+            metal.layerContentsPlacement = .scaleProportionallyToFill
+          }
+          stack.append(contentsOf: view.subviews)
+        }
+      }
+
+      static func release()
+      {
+        for item in held
+        {
+          item.view.autoResizeDrawable = true
+          item.view.drawableSize = pixels(of: item.view)
+          item.view.layerContentsPlacement = item.placement
+          item.view.clipsToBounds = item.clips
+          item.view.isPaused = item.paused
+          item.view.needsDisplay = true
+        }
+        held = []
       }
     }
 
+    /// Moves the boundary between two areas by editing the constraints around them, and leaves their contents to each
+    /// area's host.
+    @MainActor
+    enum NativeAreas
+    {
+      /// Constraints the drag changed, with their original constants.
+      private static var changed: [(constraint: NSLayoutConstraint, constant: CGFloat)] = []
+      /// the areas the drag resized
+      private static var hosts: [AreaHostView] = []
+
+      /// Starts a new drag.
+      static func begin()
+      {
+        changed = []
+        hosts = []
+        AreaLayouts.clear()
+      }
+
+      /// Puts back every constant the drag changed.
+      static func restore()
+      {
+        for change in changed
+        {
+          change.constraint.constant = change.constant
+        }
+        for host in hosts
+        {
+          AreaLayouts.resized(host)
+        }
+        changed = []
+        hosts = []
+      }
+
+      /// Moves a constant by `delta`, remembering the original.
+      private static func move(_ constraint: NSLayoutConstraint,
+                               by delta: CGFloat)
+      {
+        if !changed.contains(where: { $0.constraint === constraint })
+        {
+          changed.append((constraint, constraint.constant))
+        }
+        let sized = constraint.firstAttribute == .width || constraint.firstAttribute == .height
+        constraint.constant = sized ? max(constraint.constant + delta, 0) : constraint.constant + delta
+      }
+
+      /// Moves the boundary at `edge` by `delta`, right or down when positive. Returns false
+      /// without changing anything when the views are not laid out as areas.
+      static func moveBoundary(at edge: NSView,
+                               by delta: CGFloat,
+                               vertical: Bool) -> Bool
+      {
+        var chain: NSView = edge
+        while let stack = chain.superview
+        {
+          defer { chain = stack }
+          guard let i = stack.subviews.firstIndex(where: { $0 === chain }) else { continue }
+
+          // A side panel keeps its edge on the far side, so the area after it gives way.
+          if vertical,
+             let after = shownSibling(after: i,
+                                      in: stack,
+                                      vertical: vertical),
+             trails(edge,
+                    in: chain)
+          {
+            guard let chainStart = start(chain,
+                                         in: stack,
+                                         vertical: vertical),
+              let chainSize = size(chain, vertical: vertical),
+              let afterStart = start(after,
+                                     in: stack,
+                                     vertical: vertical),
+              size(after, vertical: vertical) != nil,
+              chainSize.constant > AreaEdge.thickness + 0.5,
+              abs(chainStart.constant + chainSize.constant - afterStart.constant) < 0.5
+            else { continue }
+
+            guard holdsArea(after) else { return false }
+
+            grow(chain,
+                 by: delta,
+                 holding: edge,
+                 vertical: vertical)
+            move(afterStart, by: delta)
+            stretch(after,
+                    by: -delta,
+                    vertical: vertical)
+            return true
+          }
+
+          guard let above = shownSibling(before: i,
+                                         in: stack,
+                                         vertical: vertical) else { continue }
+          guard let aboveSize = size(above, vertical: vertical),
+                let aboveStart = start(above,
+                                       in: stack,
+                                       vertical: vertical),
+                let chainStart = start(chain,
+                                       in: stack,
+                                       vertical: vertical),
+                let chainSize = size(chain, vertical: vertical),
+                abs(aboveStart.constant + aboveSize.constant - chainStart.constant) < 0.5
+          else { continue }
+
+          // Stop at the bars around the workspace.
+          guard holdsArea(above) else { return false }
+
+          // The edge is its own view between the two areas, or the top of the area below.
+          let below: NSView
+          if chainSize.constant <= AreaEdge.thickness + 0.5
+          {
+            // An edge at the end of a stack belongs to the area before it.
+            guard let next = shownSibling(after: i,
+                                          in: stack,
+                                          vertical: vertical)
+            else
+            {
+              if vertical { continue }
+              return false
+            }
+
+            below = next
+            guard let belowStart = start(below,
+                                         in: stack,
+                                         vertical: vertical),
+              size(below, vertical: vertical) != nil,
+              abs(chainStart.constant + chainSize.constant - belowStart.constant) < 0.5,
+              holdsArea(below)
+            else { return false }
+
+            move(chainStart, by: delta)
+          }
+          else
+          {
+            below = chain
+          }
+
+          stretch(above,
+                  by: delta,
+                  vertical: vertical)
+          if let belowStart = start(below,
+                                    in: stack,
+                                    vertical: vertical)
+          {
+            move(belowStart, by: delta)
+          }
+          stretch(below,
+                  by: -delta,
+                  vertical: vertical)
+          return true
+        }
+        return false
+      }
+
+      /// The nearest view before `index` that takes up room. Hidden areas leave empty views.
+      private static func shownSibling(before index: Int,
+                                       in stack: NSView,
+                                       vertical: Bool) -> NSView?
+      {
+        stack.subviews[..<index].last(where: { extent($0, vertical: vertical) > 0.5 })
+      }
+
+      /// The nearest view after `index` that takes up room.
+      private static func shownSibling(after index: Int,
+                                       in stack: NSView,
+                                       vertical: Bool) -> NSView?
+      {
+        stack.subviews[(index + 1)...].first(where: { extent($0, vertical: vertical) > 0.5 })
+      }
+
+      /// The size of a view along the drag axis.
+      private static func extent(_ view: NSView,
+                                 vertical: Bool) -> CGFloat
+      {
+        size(view, vertical: vertical)?.constant ?? (vertical ? view.frame.width : view.frame.height)
+      }
+
+      /// Whether a view is or holds a workspace area.
+      private static func holdsArea(_ view: NSView) -> Bool
+      {
+        var level = [view]
+        while !level.isEmpty
+        {
+          if level.contains(where: { $0 is AreaChromeView }) { return true }
+          level = level.flatMap(\.subviews)
+        }
+        return false
+      }
+
+      /// Whether `edge` is on the right side of `view`.
+      private static func trails(_ edge: NSView,
+                                 in view: NSView) -> Bool
+      {
+        guard edge !== view, edge.isDescendant(of: view) else { return false }
+
+        return abs(edge.convert(edge.bounds, to: nil).maxX - view.convert(view.bounds, to: nil).maxX) < 0.5
+      }
+
+      /// Resizes a view by `delta` and moves `edge` on its far side with it.
+      private static func grow(_ view: NSView,
+                               by delta: CGFloat,
+                               holding edge: NSView,
+                               vertical: Bool)
+      {
+        guard let constraint = size(view, vertical: vertical) else { return }
+
+        let old = constraint.constant
+        move(constraint, by: delta)
+
+        guard let holder = view.subviews.first(where: { $0 === edge || edge.isDescendant(of: $0) }) else { return }
+
+        var edgeStart: CGFloat?
+        if let holderSize = size(holder, vertical: vertical), holderSize.constant <= AreaEdge.thickness + 0.5
+        {
+          let place = start(holder,
+                            in: view,
+                            vertical: vertical)
+          edgeStart = place?.constant
+          if let place { move(place, by: delta) }
+        }
+        else
+        {
+          grow(holder,
+               by: delta,
+               holding: edge,
+               vertical: vertical)
+        }
+
+        for child in view.subviews where child !== holder
+        {
+          guard let childSize = size(child, vertical: vertical)
+          else
+          {
+            child.needsDisplay = true
+            continue
+          }
+
+          let childEnd = (start(child,
+                                in: view,
+                                vertical: vertical)?.constant ?? 0) + childSize.constant
+          if abs(childEnd - old) < 0.5 || edgeStart.map({ abs(childEnd - $0) < 0.5 }) == true
+          {
+            stretch(child,
+                    by: delta,
+                    vertical: vertical)
+          }
+        }
+      }
+
+      /// Resizes a view by `delta`, along with the views inside it that reach its far side.
+      private static func stretch(_ view: NSView,
+                                  by delta: CGFloat,
+                                  vertical: Bool)
+      {
+        guard let constraint = size(view, vertical: vertical) else { return }
+
+        let old = constraint.constant
+        move(constraint, by: delta)
+
+        if let host = view as? AreaHostView
+        {
+          if !hosts.contains(where: { $0 === host }) { hosts.append(host) }
+          AreaLayouts.resized(host)
+          return
+        }
+
+        for child in view.subviews
+        {
+          // Views pinned to their container follow it and only need a redraw.
+          guard let childSize = size(child, vertical: vertical)
+          else
+          {
+            child.needsDisplay = true
+            continue
+          }
+
+          let childStart = start(child,
+                                 in: view,
+                                 vertical: vertical)?.constant ?? 0
+          if abs(childStart + childSize.constant - old) < 0.5
+          {
+            stretch(child,
+                    by: delta,
+                    vertical: vertical)
+          }
+        }
+      }
+
+      /// The constant width or height of a view.
+      private static func size(_ view: NSView,
+                               vertical: Bool) -> NSLayoutConstraint?
+      {
+        let attribute: NSLayoutConstraint.Attribute = vertical ? .width : .height
+        return view.constraints.first
+        {
+          $0.isActive
+            && $0.firstItem === view
+            && $0.firstAttribute == attribute
+            && $0.secondItem == nil
+        }
+      }
+
+      /// The constant left or top of a view in `parent`.
+      private static func start(_ view: NSView,
+                                in parent: NSView,
+                                vertical: Bool) -> NSLayoutConstraint?
+      {
+        let attribute: NSLayoutConstraint.Attribute = vertical ? .left : .top
+        return parent.constraints.first
+        {
+          $0.isActive
+            && $0.firstItem === view
+            && $0.firstAttribute == attribute
+            && $0.secondItem === parent
+            && $0.secondAttribute == attribute
+        }
+      }
+    }
+
+    /// Rounds an area and registers it by name.
     final class AreaChromeView: NSView
     {
-      static let gap = NSColor(white: 0.09, alpha: 1)
+      static let gap = NSColor(white: 0.094, alpha: 1)
       static let radius: CGFloat = 6
 
-      /// the named areas' containers, for the collapse arrow to cover.
-      private static let areas = NSMapTable<NSString, NSView>.strongToWeakObjects()
+      /// Area containers by name, so keys can find the area under the pointer. Areas can share a name, like the
+      /// outliner and properties in the sidebar.
+      private static var areas: [String: NSHashTable<NSView>] = [:]
 
-      static func area(named name: String) -> NSView?
+      /// The window and combined frame of the areas named `name`.
+      static func frame(named name: String) -> (window: NSWindow, frame: NSRect)?
       {
-        areas.object(forKey: name as NSString)
+        let views = areas[name]?.allObjects.filter { $0.window != nil && !$0.isHiddenOrHasHiddenAncestor } ?? []
+        guard let window = views.first?.window else { return nil }
+
+        let frame = views.filter { $0.window === window }
+          .map { $0.convert($0.bounds, to: nil) }
+          .reduce(NSRect.null) { $0.union($1) }
+        return (window, frame)
       }
 
-      var name: String?
+      var names: [String] = []
+      private var tracking: NSTrackingArea?
 
       override func hitTest(_: NSPoint) -> NSView?
       {
         nil
       }
 
+      override func updateTrackingAreas()
+      {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: .zero,
+                                  options: [
+                                    .mouseEnteredAndExited,
+                                    .activeInKeyWindow,
+                                    .inVisibleRect,
+                                  ],
+                                  owner: self,
+                                  userInfo: nil)
+        addTrackingArea(area)
+        tracking = area
+      }
+
+      override func mouseEntered(with _: NSEvent)
+      {
+        if let container { AreaOutlinePanel.shared.show(over: container) }
+      }
+
+      override func mouseExited(with _: NSEvent)
+      {
+        if let container { AreaOutlinePanel.shared.hide(from: container) }
+      }
+
       override func viewDidMoveToWindow()
       {
         super.viewDidMoveToWindow()
+        if window == nil, let container { AreaOutlinePanel.shared.hide(from: container) }
         attach()
       }
 
-      /// the container shared with the area, skipping any wrappers around this view.
+      /// The container shared with the area, skipping any wrappers around this view.
       private var container: NSView?
       {
         var view: NSView = self
-        while let parent = view.superview, parent.subviews.count == 1 { view = parent }
+        while let parent = view.superview, parent.subviews.count == 1
+        {
+          view = parent
+        }
         return view.superview
       }
 
@@ -310,132 +894,238 @@ extension Kraken
         container.wantsLayer = true
         container.layer?.cornerRadius = Self.radius
         container.layer?.masksToBounds = true
-        if let name { Self.areas.setObject(container, forKey: name as NSString) }
+        for name in names
+        {
+          let views = Self.areas[name] ?? .weakObjects()
+          views.add(container)
+          Self.areas[name] = views
+        }
       }
     }
 
-    /// the collapse arrow, shown over an area while its edge drags it toward collapsing.
+    /// draws the border around the area under the pointer, above the editors and below every other popup
     @MainActor
-    final class CollapseArrowPanel
+    final class AreaOutlinePanel
     {
-      static let shared = CollapseArrowPanel()
+      static let shared = AreaOutlinePanel()
 
-      private let panel: NSPanel
-      private let view = CollapseArrowView()
-      private var watch: Timer?
+      private let view = AreaOutlineView()
+      private weak var area: NSView?
+      private var observer: NSObjectProtocol?
 
       private init()
+      {}
+
+      func show(over area: NSView)
       {
-        panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = false
-        panel.ignoresMouseEvents = true
-        panel.contentView = view
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        self.area = area
+        area.postsFrameChangedNotifications = true
+        observer = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification,
+                                                          object: area,
+                                                          queue: .main)
+        { [weak self] _ in
+          MainActor.assumeIsolated { self?.place() }
+        }
+        place()
       }
 
-      /// `progress` runs from 0 at the area's minimum to 1 when it collapses.
-      func show(over name: String, direction: CollapseDirection, progress: Double)
+      func hide(from area: NSView)
       {
-        guard progress > 0, progress < 1, let area = AreaChromeView.area(named: name), let window = area.window
-        else { return hide() }
+        guard area === self.area else { return }
 
-        panel.setFrame(window.convertToScreen(area.convert(area.bounds, to: nil)), display: false)
-        view.direction = direction
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        observer = nil
+        self.area = nil
+        close()
+      }
+
+      private func close()
+      {
+        view.removeFromSuperview()
+      }
+
+      /// Covers only the visible part of the area.
+      private func place()
+      {
+        guard let area, let window = area.window, let layer = PopupLayer.layer(for: window) else { return close() }
+
+        var frame = area.convert(area.bounds, to: nil)
+        var outer = area.superview
+        while let view = outer
+        {
+          frame = frame.intersection(view.convert(view.bounds, to: nil))
+          outer = view.superview
+        }
+        guard !frame.isEmpty else { return close() }
+
+        view.frame = layer.convert(frame, from: nil)
         view.needsDisplay = true
 
-        // visible as soon as the edge passes the minimum, and fully a little before the area collapses.
-        panel.alphaValue = CGFloat(0.3 + 0.7 * min(progress / 0.85, 1))
-        if panel.parent !== window { window.addChildWindow(panel, ordered: .above) }
+        guard view.superview !== layer else { return }
 
-        // hides once the mouse button is up, even if nothing else says the drag ended.
-        guard watch == nil else { return }
-        let timer = Timer(timeInterval: 0.1, repeats: true)
-        { [weak self] _ in
-          MainActor.assumeIsolated { if NSEvent.pressedMouseButtons & 1 == 0 { self?.hide() } }
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        watch = timer
-      }
-
-      func hide()
-      {
-        watch?.invalidate()
-        watch = nil
-        panel.parent?.removeChildWindow(panel)
-        panel.orderOut(nil)
+        // the outline goes below every menu, tooltip and splash screen that is already open
+        layer.addSubview(view,
+                         positioned: .below,
+                         relativeTo: nil)
       }
     }
 
-    final class CollapseArrowView: NSView
+    final class AreaOutlineView: PassthroughView
     {
-      var direction = CollapseDirection.down
-
-      override init(frame: NSRect)
-      {
-        super.init(frame: frame)
-        wantsLayer = true
-      }
-
-      required init?(coder: NSCoder)
-      {
-        super.init(coder: coder)
-        wantsLayer = true
-      }
-
-      override var isFlipped: Bool
-      {
-        true
-      }
-
-      override func hitTest(_: NSPoint) -> NSView?
-      {
-        nil
-      }
+      static let color = NSColor(white: 0.3, alpha: 1)
 
       override func draw(_: NSRect)
       {
-        NSColor(white: 0, alpha: 0.4).setFill()
-        bounds.fill()
-        let size = min(48, min(bounds.width, bounds.height) * 0.6)
-        guard size > 6 else { return }
-
-        let c = NSPoint(x: bounds.midX, y: bounds.midY)
-
-        // a down arrow, rotated to `direction`.
-        let points: [(CGFloat, CGFloat)] = [(-0.18, -0.5), (0.18, -0.5), (0.18, 0.0), (0.5, 0.0), (0.0, 0.5), (-0.5, 0.0), (-0.18, 0.0)]
-        let path = NSBezierPath()
-        for (i, p) in points.enumerated()
-        {
-          let (x, y): (CGFloat, CGFloat) = switch direction
-          {
-            case .down: (p.0, p.1)
-            case .up: (p.0, -p.1)
-            case .right: (p.1, p.0)
-            case .left: (-p.1, p.0)
-          }
-          let q = NSPoint(x: c.x + x * size, y: c.y + y * size)
-          i == 0 ? path.move(to: q) : path.line(to: q)
-        }
-        path.close()
-        NSColor(white: 1, alpha: 0.85).setFill()
-        path.fill()
+        let outline = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5),
+                                   xRadius: AreaChromeView.radius,
+                                   yRadius: AreaChromeView.radius)
+        outline.lineWidth = 1
+        Self.color.setStroke()
+        outline.stroke()
       }
     }
-  #endif
 
+  #endif
+}
+
+extension Kraken
+{
+  /// Follows how far a header row is scrolled sideways.
+  @MainActor
+  final class HeaderScroll
+  {
+    #if os(macOS)
+      fileprivate weak var view: NSScrollView?
+    #endif
+
+    init()
+    {}
+
+    /// How far the row is scrolled from its start, in points.
+    var offset: Double
+    {
+      #if os(macOS)
+        Double(view?.contentView.bounds.minX ?? 0)
+      #else
+        0
+      #endif
+    }
+  }
+
+  /// the environment key for the width a header row fills
+  struct HeaderWidthKey: EnvironmentKey
+  {
+    static let defaultValue = 0.0
+  }
+
+  /// lays out a header row as wide as its area, reading the width from the environment so a relayout never keeps an old one
+  struct HeaderFill<Row: View>: View
+  {
+    @Environment(\.headerWidth) var width
+
+    var row: Row
+    var height: Double
+
+    var body: some View
+    {
+      row
+        .frame(minWidth: width,
+               idealWidth: width,
+               alignment: .leading)
+        .frame(height: height)
+    }
+  }
+}
+
+extension EnvironmentValues
+{
+  /// the width a header row fills, which is the width of its area
+  var headerWidth: Double
+  {
+    get { self[Kraken.HeaderWidthKey.self] }
+    set { self[Kraken.HeaderWidthKey.self] = newValue }
+  }
 }
 
 extension View
 {
-  /// styles a view as a workspace area with rounded corners. a `name` lets an edge show its collapse arrow over it.
+  /// Styles a view as a rounded workspace area. Names let keys find it, and areas can share a name.
   @MainActor
-  func area(_ name: String? = nil) -> some View
+  func area(_ names: String...) -> some View
   {
     #if os(macOS)
-      background(Kraken.AreaChrome(name: name))
+      background(Kraken.NativeView(make: { Kraken.AreaChromeView() },
+                                   update: { view in
+                                     view.names = names
+                                     view.attach()
+                                   },
+                                   size: { ViewSize($0.width ?? 0, $0.height ?? 0) }))
     #else
       self
     #endif
+  }
+
+  /// Lays `content` over this view at `alignment`, but never lets it grow past `room`.
+  ///
+  /// A plain overlay that is wider or taller than the view it sits on makes the pair grow, which pushes the other
+  /// overlays and the view itself out of a narrow area. This one is cut at the edges of `room` instead, so the view
+  /// keeps the area's size and the overlay stays pinned to its corner.
+  @MainActor
+  func overlay(within room: ViewSize,
+               alignment: Alignment,
+               @ViewBuilder content: () -> some View) -> some View
+  {
+    overlay(alignment: alignment)
+    {
+      content()
+        .frame(maxWidth: room.width,
+               maxHeight: room.height,
+               alignment: alignment)
+        .cornerRadius(0)
+    }
+  }
+
+  /// Lays out an editor's header row, as tall as `height`, across the width of the area it is in.
+  ///
+  /// The row fills the area when it fits. In a narrower area its buttons keep their places from the area's leading
+  /// edge and run past the trailing edge, where they fade out, and the trackpad, or Shift with the wheel, scrolls the
+  /// row sideways to reach them. Every editor's header goes through this, wherever its area sits.
+  ///
+  /// `scroll`, when given, follows how far the row is scrolled, for a popup that opens under one of its buttons.
+  @MainActor
+  func headerRow(height: Double,
+                 scroll: Kraken.HeaderScroll? = nil) -> some View
+  {
+    GeometryReader
+    { proxy in
+      #if os(macOS)
+        ScrollView([.horizontal, .vertical])
+        {
+          Kraken.HeaderFill(row: self,
+                            height: height)
+        }
+        .inspect(.afterUpdate)
+        { view in
+          // the row scrolls without bars or bounce since a header shows its own edges
+          view.hasHorizontalScroller = false
+          view.hasVerticalScroller = false
+          view.horizontalScrollElasticity = .none
+          view.verticalScrollElasticity = .none
+
+          Kraken.EdgeFade.attach(to: view)
+          scroll?.view = view
+        }
+        .environment(\.headerWidth, proxy.size.width)
+      #else
+        ScrollView(.horizontal)
+        {
+          Kraken.HeaderFill(row: self,
+                            height: height)
+        }
+        .environment(\.headerWidth, proxy.size.width)
+      #endif
+    }
+    .frame(height: height)
   }
 }

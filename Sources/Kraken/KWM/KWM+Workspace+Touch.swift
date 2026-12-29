@@ -51,10 +51,12 @@ import SwiftCrossUI
 
 extension Kraken
 {
-  /// the panels the touch layout opens under the viewport, or beside it on a wide screen.
+  /// The panels the touch layout opens under the viewport, or beside it on a wide screen.
   enum TouchPanel: CaseIterable
   {
-    case scene, properties, add
+    case scene
+    case properties
+    case add
 
     var title: String
     {
@@ -67,12 +69,12 @@ extension Kraken
     }
   }
 
-  /// a panel's icon, the desktop's own for the scene and properties and a plus for adding.
+  /// A panel's icon. The scene and properties use the desktop's own icons, and adding uses a plus.
   @MainActor
   struct PanelIcon: View
   {
     let panel: TouchPanel
-    /// the add panel views assets rather than adding them
+    /// The add panel views assets rather than adding them.
     var viewing = false
     var background = 0.1
     var size = 22.0
@@ -82,18 +84,24 @@ extension Kraken
       switch panel
       {
         case .scene:
-          TabIcon(kind: .scene, background: background, size: size)
+          TabIcon(kind: .scene,
+                  background: background,
+                  size: size)
         case .properties:
-          TabIcon(kind: .properties, background: background, size: size)
+          TabIcon(kind: .properties,
+                  background: background,
+                  size: size)
         case .add:
-          SymbolIcon(viewing ? "eye" : "plus", size: (size * 0.64).rounded(), white: 1)
+          SymbolIcon(viewing ? "eye" : "plus",
+                     size: (size * 0.64).rounded(),
+                     white: 1)
             .frame(width: size + 4, height: size + 4)
-            .background(RoundedRectangle(cornerRadius: (size + 4) / 2).fill(viewing ? Color(white: 0.34) : Properties.accent))
+            .background(RoundedRectangle(cornerRadius: (size + 4) / 2).fill(viewing ? Color(srgbWhite: 0.34) : Properties.accent))
       }
     }
   }
 
-  /// the measurements and colors the touch layout shares.
+  /// The measurements and colors the touch layout shares.
   enum Touch
   {
     static let button = 44.0
@@ -103,25 +111,30 @@ extension Kraken
     static let rail = 68.0
     static let ruler = 34.0
     static let sideWidth = 372.0
-    /// the share of a tall screen an open panel takes.
+    /// The share of a tall screen that an open panel takes.
     static let panelShare = 0.4
-    static let chrome = Color(white: 0.1)
-    static let well = Color(white: 0.16, opacity: 0.94)
-    static let divider = Color(white: 0.06)
-    static let ink = Color(white: 0.92)
+    static let chrome = Color(srgbWhite: 0.1)
+    static let well = Color(srgbWhite: 0.16, opacity: 0.94)
+    static let divider = Color(srgbWhite: 0.06)
+    static let ink = Color(srgbWhite: 0.92)
 
-    /// a scene's file name and the font size that fits `width`, shrinking before the name is cut in the middle
+    /// A scene's file name and the font size that fits `width`, shrinking before the name is cut in the middle.
     @MainActor
-    static func fittedTitle(_ name: String, width: Double) -> (text: String, size: Double)
+    static func fittedTitle(_ name: String,
+                            width: Double) -> (text: String, size: Double)
     {
-      func fits(_ text: String, _ size: Double) -> Bool
+      func fits(_ text: String,
+                _ size: Double) -> Bool
       {
         let font = PlatformFont.systemFont(ofSize: size, weight: .semibold)
         return Double((text as NSString).size(withAttributes: [.font: font]).width) + 2 <= width
       }
 
       let stem = (name as NSString).deletingPathExtension
-      for text in [name, stem]
+      for text in [
+        name,
+        stem,
+      ]
       {
         for size in [14.0, 13] where fits(text, size)
         {
@@ -130,7 +143,9 @@ extension Kraken
       }
 
       let letters = Array(stem)
-      for keep in stride(from: letters.count - 1, through: 2, by: -1)
+      for keep in stride(from: letters.count - 1,
+                         through: 2,
+                         by: -1)
       {
         let head = (keep + 1) / 2
         let text = String(letters.prefix(head)) + "…" + String(letters.suffix(keep - head))
@@ -142,7 +157,7 @@ extension Kraken
   }
 
   #if !os(macOS)
-    /// an empty view behind the layout that reports the window's safe area each time it settles on a new one.
+    /// An empty view behind the layout that reports the window's safe area each time it settles on a new one.
     final class SafeAreaWatcher: UIView
     {
       var changed: (CGSize) -> Void = { _ in }
@@ -178,13 +193,13 @@ extension Kraken
         guard let size = window?.safeAreaLayoutGuide.layoutFrame.size, size != last else { return }
         last = size
 
-        // after this layout pass, SwiftCrossUI is mid update while the window turns.
+        // SwiftCrossUI is mid update after this layout pass while the window turns.
         DispatchQueue.main.async { [changed] in changed(size) }
       }
     }
   #endif
 
-  /// a rounded icon button sized for a finger.
+  /// A rounded icon button sized for a finger.
   @MainActor
   struct TouchButton: View
   {
@@ -193,7 +208,10 @@ extension Kraken
     var size = Touch.button
     let action: () -> Void
 
-    init(_ symbol: String, active: Bool = false, size: Double = Touch.button, action: @escaping () -> Void)
+    init(_ symbol: String,
+         active: Bool = false,
+         size: Double = Touch.button,
+         action: @escaping () -> Void)
     {
       self.symbol = symbol
       self.active = active
@@ -203,14 +221,16 @@ extension Kraken
 
     var body: some View
     {
-      SymbolIcon(symbol, size: size * 0.4, white: active ? 1 : 0.86)
+      SymbolIcon(symbol,
+                 size: size * 0.4,
+                 white: active ? 1 : 0.86)
         .frame(width: size, height: size)
         .background(RoundedRectangle(cornerRadius: size * 0.3).fill(active ? Properties.accent : Touch.well))
         .onTapGesture { action() }
     }
   }
 
-  /// the light probe bake's progress under the scene's title.
+  /// The light probe bake's progress, under the scene's title.
   @MainActor
   struct BakeProgress: View
   {
@@ -227,7 +247,7 @@ extension Kraken
         ZStack(alignment: .leading)
         {
           RoundedRectangle(cornerRadius: 1.5)
-            .fill(Color(white: 1, opacity: 0.12))
+            .fill(Color(srgbWhite: 1, opacity: 0.12))
             .frame(width: Self.width, height: 3)
           RoundedRectangle(cornerRadius: 1.5)
             .fill(Properties.accent)
@@ -237,7 +257,7 @@ extension Kraken
     }
   }
 
-  /// the bake progress when one runs, watching its own model so a tick doesn't lay out the whole workspace
+  /// The bake progress when one runs. It watches its own model so a tick doesn't lay out the whole workspace.
   @MainActor
   struct BakeLine: View
   {
@@ -249,18 +269,18 @@ extension Kraken
     }
   }
 
-  /// a dock tab with an icon over its name, a menu tab lays a clear menu button over itself
+  /// A dock tab with an icon over its name. A menu tab lays a clear menu button over itself.
   @MainActor
   struct DockTab<Icon: View>: View
   {
     let title: String
     var active = false
     let icon: Icon
-    /// the rail width at the side, an even share of the bar along the bottom
+    /// The rail width at the side, or an even share of the bar along the bottom.
     var width = Touch.rail
     var action: () -> Void = {}
     var menu: (@MainActor () -> [MenuEntry])?
-    /// a tap runs the action and the menu waits for a long press
+    /// A tap runs the action, and the menu waits for a long press.
     var holds = false
 
     private var face: some View
@@ -273,10 +293,10 @@ extension Kraken
           .foregroundColor(active ? Properties.text : Properties.label)
       }
       .frame(width: width, height: Touch.dock - 10)
-      .background(RoundedRectangle(cornerRadius: 12).fill(active ? Color(white: 0.22) : Color.clear))
+      .background(RoundedRectangle(cornerRadius: 12).fill(active ? Color(srgbWhite: 0.22) : Color.clear))
     }
 
-    /// what a tap runs when the menu waits for a long press
+    /// What a tap runs when the menu waits for a long press.
     private var tap: (@MainActor () -> Void)?
     {
       guard holds else { return nil }
@@ -288,7 +308,13 @@ extension Kraken
     {
       if let menu
       {
-        face.overlay { MenuButton(size: Touch.dock - 10, clear: true, tap: tap, entries: menu).frame(width: width) }
+        face.overlay
+        {
+          MenuButton(size: Touch.dock - 10,
+                     clear: true,
+                     tap: tap,
+                     entries: menu).frame(width: width)
+        }
       }
       else
       {
@@ -297,7 +323,7 @@ extension Kraken
     }
   }
 
-  /// playback, keys and the frame ruler, sized for fingers.
+  /// Playback, keys and the frame ruler, sized for fingers.
   @MainActor
   struct TouchTransport: View
   {
@@ -305,10 +331,13 @@ extension Kraken
     @State private var job: RenderJob
     @State private var keyframes: Keyframes
     let layout: Layout
-    /// one row beside the ruler on a wide screen, the ruler under the buttons on a tall one.
+    /// One row beside the ruler on a wide screen, or the ruler under the buttons on a tall one.
     let wide: Bool
 
-    init(timeline: Timeline, job: RenderJob, layout: Layout, wide: Bool)
+    init(timeline: Timeline,
+         job: RenderJob,
+         layout: Layout,
+         wide: Bool)
     {
       _timeline = State(wrappedValue: timeline)
       _job = State(wrappedValue: job)
@@ -323,7 +352,9 @@ extension Kraken
       {
         TouchButton("backward.end.fill", size: Touch.small) { timeline.jump(toEnd: false) }
         TouchButton("backward.fill", size: Touch.small) { keyframes.jumpToKey(forward: false) }
-        TouchButton(timeline.isPlaying ? "pause.fill" : "play.fill", active: timeline.isPlaying, size: Touch.small)
+        TouchButton(timeline.isPlaying ? "pause.fill" : "play.fill",
+                    active: timeline.isPlaying,
+                    size: Touch.small)
         {
           timeline.toggle()
         }
@@ -332,13 +363,17 @@ extension Kraken
         Spacer().frame(width: 6)
         TouchButton("plus.diamond", size: Touch.small) { keyframes.insertTransforms(layout.selection) }
         TouchButton("minus.diamond", size: Touch.small) { keyframes.deleteTransforms(layout.selection) }
-        TouchButton("record.circle", active: keyframes.autoKey, size: Touch.small) { keyframes.autoKey.toggle() }
+        TouchButton("record.circle",
+                    active: keyframes.autoKey,
+                    size: Touch.small) { keyframes.autoKey.toggle() }
       }
     }
 
     private var ruler: some View
     {
-      TimelineRuler(frame: timeline.frame, start: job.frameStart, end: job.frameEnd) { timeline.seek(to: $0) }
+      TimelineRuler(frame: timeline.frame,
+                    start: job.frameStart,
+                    end: job.frameEnd) { timeline.seek(to: $0) }
         .frame(height: Touch.ruler)
         .cornerRadius(8)
     }
@@ -378,12 +413,14 @@ extension Kraken
 
 extension Kraken.Workspace
 {
-  /// the touch layout, the viewport fills the screen with tools over it, playback along the bottom and panels in the dock
+  /// The touch layout. The viewport fills the screen with tools over it, with playback along the bottom and panels in
+  /// the dock.
   var touchBody: some View
   {
     GeometryReader
     { proxy in
-      // after a rotation the window is laid out at the whole screen, so the layout takes the smaller of it and the safe area
+      // After a rotation the window is laid out at the whole screen size, so the layout takes the smaller of that and
+      // the safe area.
       let safe = layout.safeArea ?? proxy.size
       let size = ViewSize(min(proxy.size.width, safe.width), min(proxy.size.height, safe.height))
       Group
@@ -399,19 +436,21 @@ extension Kraken.Workspace
       }
       .frame(width: size.width, height: size.height)
       .background(Touch.divider)
-      .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+      .frame(width: proxy.size.width,
+             height: proxy.size.height,
+             alignment: .topLeading)
     }
-    // what the safe area leaves around the layout matches the bars, like the window behind it
+    // What the safe area leaves around the layout matches the bars, like the window behind it.
     .background(Touch.chrome)
     .overlay { aboutLayer }
     .onAppear { watchScreen() }
   }
 
-  /// paints the strips under the status bar and home indicator and follows the safe area after the screen turns
+  /// Paints the strips under the status bar and home indicator, and follows the safe area after the screen turns.
   private func watchScreen()
   {
     #if !os(macOS)
-      guard let root = Kraken.Dialogs.window?.rootViewController?.view else { return }
+      guard let root = Kraken.Lib.Dialogs.window?.rootViewController?.view else { return }
       root.backgroundColor = UIColor(white: 0.1, alpha: 1)
       guard !root.subviews.contains(where: { $0 is Kraken.SafeAreaWatcher }) else { return }
       let watcher = Kraken.SafeAreaWatcher(frame: root.bounds)
@@ -421,7 +460,7 @@ extension Kraken.Workspace
     #endif
   }
 
-  // the shared views this layout is built from.
+  // The shared views this layout is built from.
   private typealias Touch = Kraken.Touch
   private typealias TouchButton = Kraken.TouchButton
   private typealias MenuButton = Kraken.MenuButton
@@ -440,15 +479,21 @@ extension Kraken.Workspace
       touchTopBar(width: size.width, wide: false)
       touchViewport
 
-      // sculpting has no use for playback, so the viewport takes its room
-      if layout.tab != .sculpting { Kraken.TouchTransport(timeline: timeline, job: renderJob, layout: layout, wide: false) }
+      // Sculpting has no use for playback, so the viewport takes its room.
+      if layout.tab != .sculpting
+      {
+        Kraken.TouchTransport(timeline: timeline,
+                              job: renderJob,
+                              layout: layout,
+                              wide: false)
+      }
       if let panel
       {
         panelView(panel, width: size.width)
           .frame(height: (size.height * Touch.panelShare).rounded())
       }
 
-      // the tabs share the whole width evenly like a tab bar
+      // The tabs share the whole width evenly, like a tab bar.
       HStack(spacing: 0)
       {
         dockItems(width: (Double(size.width) / Double(Self.dockTabCount)).rounded(.down))
@@ -482,32 +527,44 @@ extension Kraken.Workspace
         .background(Touch.chrome)
       }
 
-      if layout.tab != .sculpting { Kraken.TouchTransport(timeline: timeline, job: renderJob, layout: layout, wide: true) }
+      if layout.tab != .sculpting
+      {
+        Kraken.TouchTransport(timeline: timeline,
+                              job: renderJob,
+                              layout: layout,
+                              wide: true)
+      }
     }
   }
 
   // MARK: bars
 
-  /// the top bar, on an upright phone the mode shows as its icon so the scene name gets the width
-  private func touchTopBar(width: Double, wide: Bool) -> some View
+  /// The top bar. On an upright phone the mode shows as its icon, so the scene name gets the width.
+  private func touchTopBar(width: Double,
+                           wide: Bool) -> some View
   {
-    // read from the layout each update, the button keeps the closures it was first made with
+    // These are read from the layout on each update, since the button keeps the closures it was first made with.
     let mode = MenuButton(symbol: layout.modeSymbol,
-                          title: wide ? (layout.tab == .sculpting ? "Sculpt" : layout.mode == .edit ? "Edit" : "Object") : "")
+                          title: wide ? String(layout.modeName.dropLast(" Mode".count)) : "")
     {
-      // the sculpt viewport stands in for the layout one, so its modes are listed here too
+      // The sculpt viewport stands in for the layout viewport, so its modes are listed here too.
       layout.viewport?.entries(.mode) ?? {
         var object = Kraken.MenuEntry(title: "Object Mode") { layout.open(.layout) }
-        object.symbol = Kraken.Layout.objectSymbol
+        object.modeIcon = .object
         var editing = Kraken.MenuEntry(title: "Edit Mode") { layout.open(.modeling) }
-        editing.symbol = Kraken.Layout.editSymbol
+        editing.modeIcon = .edit
         var sculpt = Kraken.MenuEntry(title: "Sculpt Mode", checked: true) {}
-        sculpt.symbol = Kraken.Layout.sculptSymbol
-        return [object, editing, sculpt]
+        sculpt.modeIcon = .sculpt
+        return [
+          object,
+          editing,
+          sculpt,
+        ]
       }()
     }
 
-    let spacing = 8, padding = 10
+    let spacing = 8
+    let padding = 10
     let taken = Touch.button * 3 + mode.width + Double(padding * 2 + spacing * 4)
     let title = Touch.fittedTitle(scene.wrappedValue.title, width: max(width - taken, 0))
     return HStack(spacing: spacing)
@@ -531,7 +588,7 @@ extension Kraken.Workspace
     .background(Touch.chrome)
   }
 
-  /// file, edit, render, view and help in one menu, the desktop's top bar folded up.
+  /// File, edit, render, view and help in one menu, which is the desktop's top bar folded up.
   private var appMenu: [Kraken.MenuEntry]
   {
     Kraken.TopMenu.allCases.map
@@ -541,26 +598,33 @@ extension Kraken.Workspace
     }
   }
 
-  /// the view menu without the desktop's areas, which the touch layout doesn't have.
+  /// The view menu without the desktop's areas, which the touch layout doesn't have.
   private var touchViewEntries: [Kraken.MenuEntry]
   {
-    [Kraken.MenuEntry(title: "Camera", checked: renderJob.lookingThrough) { renderJob.toggleCameraView() },
-     Kraken.MenuEntry(title: "Statistics", checked: showsStatistics) { showsStatistics.toggle() },
-     Kraken.MenuEntry(title: "Toolbar", checked: layout.showsToolbar) { layout.showsToolbar.toggle() }]
+    [
+      Kraken.MenuEntry(title: "Camera", checked: renderJob.lookingThrough) { renderJob.toggleCameraView() },
+      Kraken.MenuEntry(title: "Statistics", checked: showsStatistics) { showsStatistics.toggle() },
+      Kraken.MenuEntry(title: "Toolbar", checked: layout.showsToolbar) { layout.showsToolbar.toggle() },
+    ]
   }
 
-  /// adding library assets to the scene, or viewing them in a studio without touching it
+  /// Adds library assets to the scene, or views them in a studio without touching the scene.
   private var addModes: [Kraken.MenuEntry]
   {
     let layout = layout
-    var add = Kraken.MenuEntry(title: "Add to Scene", checked: !layout.viewsAssets) { layout.viewsAssets = false }
+    var add = Kraken.MenuEntry(title: "Add to Scene",
+                               checked: !layout.viewsAssets) { layout.viewsAssets = false }
     add.symbol = "plus"
-    var view = Kraken.MenuEntry(title: "View Assets", checked: layout.viewsAssets) { layout.viewsAssets = true }
+    var view = Kraken.MenuEntry(title: "View Assets",
+                                checked: layout.viewsAssets) { layout.viewsAssets = true }
     view.symbol = "eye"
-    return [add, view]
+    return [
+      add,
+      view,
+    ]
   }
 
-  /// the panels plus the render tab
+  /// The panels, plus the render tab.
   private static let dockTabCount = Kraken.TouchPanel.allCases.count + 1
 
   private func dockItems(width: Double) -> some View
@@ -569,19 +633,29 @@ extension Kraken.Workspace
     let iconSize = 22.0
     func panelTab(_ item: Kraken.TouchPanel) -> some View
     {
-      Kraken.DockTab(title: item.title, active: panel == item,
-                     icon: Kraken.PanelIcon(panel: item, background: panel == item ? 0.22 : 0.1, size: iconSize), width: width)
+      Kraken.DockTab(title: item.title,
+                     active: panel == item,
+                     icon: Kraken.PanelIcon(panel: item,
+                                            background: panel == item ? 0.22 : 0.1,
+                                            size: iconSize),
+                     width: width)
       {
         panel = panel == item ? nil : item
       }
     }
 
-    // holding the add tab switches it between adding to the scene and viewing assets
+    // Holding the add tab switches it between adding to the scene and viewing assets.
     let viewing = layout.viewsAssets
-    let addTab = Kraken.DockTab(title: viewing ? "View" : "Add", active: panel == .add,
-                                icon: Kraken.PanelIcon(panel: .add, viewing: viewing, background: panel == .add ? 0.22 : 0.1,
+    let addTab = Kraken.DockTab(title: viewing ? "View" : "Add",
+                                active: panel == .add,
+                                icon: Kraken.PanelIcon(panel: .add,
+                                                       viewing: viewing,
+                                                       background: panel == .add ? 0.22 : 0.1,
                                                        size: iconSize),
-                                width: width, action: { panel = panel == .add ? nil : .add }, menu: { addModes }, holds: true)
+                                width: width,
+                                action: { panel = panel == .add ? nil : .add },
+                                menu: { addModes },
+                                holds: true)
 
     return Group
     {
@@ -589,38 +663,45 @@ extension Kraken.Workspace
       panelTab(.properties)
       addTab
 
-      Kraken.DockTab(title: "Render", active: renderJob.showsResult,
-                     icon: Kraken.TabIcon(kind: .render, background: renderJob.showsResult ? 0.22 : 0.1, size: iconSize),
+      Kraken.DockTab(title: "Render",
+                     active: renderJob.showsResult,
+                     icon: Kraken.TabIcon(kind: .render,
+                                          background: renderJob.showsResult ? 0.22 : 0.1,
+                                          size: iconSize),
                      width: width,
                      menu: {
-                       entries(for: .render) + [.separator,
-                                                Kraken.MenuEntry(title: "View Render", checked: renderJob.showsResult)
-                                                { renderJob.toggleResult() }]
+                       entries(for: .render) + [
+                         .separator,
+                         Kraken.MenuEntry(title: "View Render", checked: renderJob.showsResult)
+                         { renderJob.toggleResult() },
+                       ]
                      })
     }
   }
 
   // MARK: viewport
 
-  /// the viewport with tools down its left, view and selection controls down its right and selection modes along its top
+  /// The viewport, with tools down its left, view and selection controls down its right, and selection modes along its
+  /// top.
   private var touchViewport: some View
   {
     layoutViewport
       .overlay
       {
-        // the sculpt viewport lies over the scene's, which pauses while it shows
+        // The sculpt viewport lies over the scene's viewport, which pauses while it shows.
         if layout.tab == .sculpting { sculptViewport }
       }
       .overlay { Kraken.AssetViewerView(viewer: layout.viewer, layout: layout) }
   }
 
-  /// the sculpt viewport with its brushes down the left, the look and view down the right and size and strength below
+  /// The sculpt viewport, with its brushes down the left, the look and view down the right, and size and strength
+  /// below.
   private var sculptViewport: some View
   {
     let sculpt = layout.sculpt
     return GeometryReader
     { proxy in
-      // the brush bar takes the width the viewport really has, beside the shelf rather than under it
+      // The brush bar takes the width the viewport really has, beside the shelf rather than under it.
       let shelf = layout.showsToolbar ? Kraken.SculptToolShelf.width : 0
       Kraken.SculptCanvas(sculpt: sculpt)
         .overlay(alignment: .leading) { Kraken.SculptToolShelf(layout: layout) }
@@ -633,7 +714,7 @@ extension Kraken.Workspace
     }
   }
 
-  /// the look, the shapes to add, remeshing and framing, down the sculpt viewport's right
+  /// The look, the shapes to add, remeshing and framing, down the sculpt viewport's right side.
   private var sculptControls: some View
   {
     let sculpt = layout.sculpt
@@ -643,7 +724,8 @@ extension Kraken.Workspace
       {
         Kraken.SculptShading.allCases.map
         { shading in
-          Kraken.MenuEntry(title: shading.rawValue, checked: sculpt.shading == shading) { sculpt.shading = shading }
+          Kraken.MenuEntry(title: shading.rawValue,
+                           checked: sculpt.shading == shading) { sculpt.shading = shading }
         }
       }
       MenuButton(symbol: "plus.square.on.square")
@@ -676,6 +758,7 @@ extension Kraken.Workspace
       {
         if layout.mode == .edit { selectModes }
       }
+      .overlay(alignment: .bottom) { Kraken.PoseBar(layout: layout) }
       .overlay
       {
         if renderJob.showsResult { RenderResult(job: renderJob) }
@@ -691,7 +774,7 @@ extension Kraken.Workspace
       MenuButton(symbol: "eye") { layout.viewport?.entries(.view) ?? [] }
       MenuButton(symbol: "cursorarrow.rays") { selectEntries }
 
-      // the mode is read when the button updates and when the menu opens, not when the button was made
+      // The mode is read when the button updates and when the menu opens, not when the button was made.
       MenuButton(symbol: layout.mode == .edit ? "hammer" : "slider.horizontal.below.square.and.square.filled")
       {
         layout.viewport?.entries(layout.mode == .edit ? .mesh : .object) ?? []
@@ -701,7 +784,7 @@ extension Kraken.Workspace
     .padding(10)
   }
 
-  /// the shading modes with the x-ray and overlay toggles.
+  /// The shading modes, with the x-ray and overlay toggles.
   private var shadingEntries: [Kraken.MenuEntry]
   {
     let layout = layout
@@ -712,22 +795,30 @@ extension Kraken.Workspace
     ]
   }
 
-  /// the select menu, with the toggle that makes taps add to the selection.
+  /// The select menu, with the toggle that makes taps add to the selection.
   private var selectEntries: [Kraken.MenuEntry]
   {
     let layout = layout
-    return [Kraken.MenuEntry(title: "Add to Selection", checked: layout.extendsSelection) { layout.extendsSelection.toggle() },
-            .separator] + (layout.viewport?.entries(.select) ?? [])
+    return [
+      Kraken.MenuEntry(title: "Add to Selection",
+                       checked: layout.extendsSelection) { layout.extendsSelection.toggle() },
+      .separator,
+    ] + (layout.viewport?.entries(.select) ?? [])
   }
 
   private var selectModes: some View
   {
     HStack(spacing: 4)
     {
-      ForEach([("Vertex", Kraken.SelectMode.vertex, "circle.grid.2x2"), ("Edge", .edge, "line.diagonal"),
-               ("Face", .face, "square.fill")], id: \.0)
+      ForEach([
+        ("Vertex", Kraken.SelectMode.vertex, "circle.grid.2x2"),
+        ("Edge", .edge, "line.diagonal"),
+        ("Face", .face, "square.fill"),
+      ], id: \.0)
       { item in
-        TouchButton(item.2, active: layout.selectMode == item.1, size: Touch.small) { layout.setSelectMode(item.1) }
+        TouchButton(item.2,
+                    active: layout.selectMode == item.1,
+                    size: Touch.small) { layout.setSelectMode(item.1) }
       }
     }
     .padding(4)
@@ -737,7 +828,8 @@ extension Kraken.Workspace
 
   // MARK: panels
 
-  private func panelView(_ panel: Kraken.TouchPanel, width: Double) -> some View
+  private func panelView(_ panel: Kraken.TouchPanel,
+                         width: Double) -> some View
   {
     VStack(spacing: 0)
     {
@@ -745,12 +837,16 @@ extension Kraken.Workspace
       {
         if panel == .add
         {
-          // the panel's own title switches between adding and viewing, as holding its tab does
-          MenuButton(symbol: layout.viewsAssets ? "eye" : "plus", title: layout.viewsAssets ? "View" : "Add", size: 32) { addModes }
+          // The panel's own title switches between adding and viewing, as holding its tab does.
+          MenuButton(symbol: layout.viewsAssets ? "eye" : "plus",
+                     title: layout.viewsAssets ? "View" : "Add",
+                     size: 32) { addModes }
         }
         else
         {
-          Kraken.PanelIcon(panel: panel, background: 0.188, size: 16)
+          Kraken.PanelIcon(panel: panel,
+                           background: 0.188,
+                           size: 16)
           Text(panel.title)
             .font(.system(size: 15, weight: .semibold))
             .foregroundColor(Properties.text)
@@ -775,7 +871,10 @@ extension Kraken.Workspace
           }
           else
           {
-            HUD(state: settings, job: renderJob, inspector: layout.inspector, width: Int(width) - 30)
+            HUD(state: settings,
+                job: renderJob,
+                inspector: layout.inspector,
+                width: Int(width) - 30)
               .frame(width: width, alignment: .leading)
           }
       }

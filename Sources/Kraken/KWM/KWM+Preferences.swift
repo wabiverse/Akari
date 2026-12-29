@@ -45,15 +45,20 @@ import SwiftCrossUI
 
 extension Kraken
 {
-  /// the pages of the preferences, grouped down the sidebar
+  /// The pages of the preferences, grouped down the sidebar.
   enum PreferencesCategory: String, CaseIterable, Equatable
   {
+    case interface = "Interface"
     case system = "System"
     case saveLoad = "Save & Load"
     case filePaths = "File Paths"
 
-    /// the categories as the sidebar groups them, a gap between each group
+    /// The categories as the sidebar groups them, with a gap between each group. How the app looks and reads comes
+    /// first, and how it runs and keeps its files comes after.
     static let groups: [[PreferencesCategory]] = [
+      [
+        .interface,
+      ],
       [
         .system,
         .saveLoad,
@@ -62,7 +67,7 @@ extension Kraken
     ]
   }
 
-  /// one collapsible panel of a page, and the words a search finds it by
+  /// One collapsible panel of a page, and the words a search finds it by.
   struct PreferencesSection: Identifiable
   {
     let id: String
@@ -78,6 +83,34 @@ extension Kraken
     }
 
     static let all: [PreferencesSection] = [
+      PreferencesSection(id: "Display",
+                         category: .interface,
+                         keywords: [
+                           "splash screen",
+                           "startup",
+                           "launch",
+                           "welcome",
+                           "recent files",
+                         ]),
+      PreferencesSection(id: "Tooltips",
+                         category: .interface,
+                         keywords: [
+                           "tooltips",
+                           "hover",
+                           "help",
+                           "swift",
+                           "script",
+                         ]),
+      PreferencesSection(id: "Sound",
+                         category: .system,
+                         keywords: [
+                           "volume",
+                           "mute",
+                           "audio",
+                           "effects",
+                           "music",
+                           "game",
+                         ]),
       PreferencesSection(id: "Shadow Cache",
                          category: .system,
                          keywords: [
@@ -122,19 +155,21 @@ extension Kraken
     ]
   }
 
-  /// what the user sets once for every scene, a sidebar of pages beside their panels
+  /// What the user sets once for every scene, shown as a sidebar of pages beside their panels.
   @MainActor
   struct PreferencesView: View
   {
     @State var preferences = Preferences.shared
-    @State var category = PreferencesCategory.system
+    @State var category = PreferencesCategory.interface
     @State var search = ""
     @State var showsMenu = false
 
     static let windowID = "preferences"
     static let sidebarWidth = 168
     static let labelWidth = 190
-    static let controlWidth = 200
+    /// The width of the control column, which stretches with the window so every control fills it. The panel column
+    /// sets it from its own width before it lays out its rows.
+    static var controlWidth = 200
     static let defaultWidth = 720
     static let defaultHeight = 520
 
@@ -144,19 +179,23 @@ extension Kraken
       {
         sidebar
         Rectangle()
-          .fill(Color(white: 0.09))
+          .fill(Color(srgbWhite: 0.09))
           .frame(width: 1)
-        ScrollView
-        {
-          VStack(alignment: .leading, spacing: 6)
+        GeometryReader
+        { proxy in
+          let _ = Self.controlWidth = Self.controlWidth(in: proxy.size.width)
+          ScrollView
           {
-            ForEach(shownSections)
-            { section in
-              panel(section)
+            VStack(alignment: .leading, spacing: 6)
+            {
+              ForEach(shownSections)
+              { section in
+                panel(section)
+              }
             }
+            .padding(10)
+            .frame(minWidth: 0.0, maxWidth: .infinity, alignment: .leading)
           }
-          .padding(10)
-          .frame(minWidth: 0.0, maxWidth: .infinity, alignment: .leading)
         }
         .frame(minWidth: 0.0, maxWidth: .infinity, maxHeight: .infinity)
         .background(Properties.region)
@@ -167,7 +206,16 @@ extension Kraken
       .onAppear { preferences.measureCaches() }
     }
 
-    /// the sections the panel column shows, every page's matches while searching
+    /// The controls fill what the column leaves after its padding, the panel's inset, the label and the gap. While a
+    /// window opens, its first layouts can ask with no real width, and the column keeps the one it has.
+    private static func controlWidth(in column: Double) -> Int
+    {
+      guard column.isFinite else { return controlWidth }
+
+      return max(Int(column) - 20 - 12 - labelWidth - 8 - 8, 80)
+    }
+
+    /// The sections the panel column shows. While searching, these are every page's matches.
     private var shownSections: [PreferencesSection]
     {
       let searching = !search.trimmingCharacters(in: .whitespaces).isEmpty
@@ -180,9 +228,8 @@ extension Kraken
     {
       VStack(alignment: .leading, spacing: 10)
       {
-        TextField("Search", text: $search)
-          .font(Properties.font)
-          .frame(width: Double(Self.sidebarWidth - 16))
+        SearchField(text: $search,
+                    width: Double(Self.sidebarWidth - 16))
 
         ForEach(Array(PreferencesCategory.groups.indices), id: \.self)
         { group in
@@ -217,7 +264,7 @@ extension Kraken
       .frame(maxHeight: .infinity)
     }
 
-    /// the menu the button under the sidebar opens
+    /// The menu that the button under the sidebar opens.
     @ViewBuilder
     private var menuLayer: some View
     {
@@ -225,12 +272,55 @@ extension Kraken
       {
         VStack(alignment: .leading, spacing: 0)
         {
-          PreferencesMenuItem(title: "Load Factory Preferences")
+          PreferencesMenuItem(title: "Auto-Save Preferences",
+                              checked: preferences.values.autoSave,
+                              help: PropertyHelp(name: "Auto-Save Preferences",
+                                                 summary: "Save every change to the preferences as it is made",
+                                                 swift: "preferences.autoSave"))
+          {
+            preferences.binding(\.autoSave).wrappedValue.toggle()
+          }
+
+          Rectangle()
+            .fill(Color(srgbWhite: 0.25))
+            .frame(height: 1)
+            .padding(.vertical, 3)
+
+          PreferencesMenuItem(title: "Save Preferences",
+                              enabled: preferences.hasUnsavedChanges,
+                              help: PropertyHelp(name: "Save Preferences",
+                                                 summary: "Save the changes made while auto-save is turned off",
+                                                 swift: "preferences.save()"))
+          {
+            preferences.save()
+            showsMenu = false
+          }
+          PreferencesMenuItem(title: "Revert to Saved Preferences",
+                              enabled: preferences.hasUnsavedChanges,
+                              help: PropertyHelp(name: "Revert to Saved Preferences",
+                                                 summary: "Throw away the changes that haven't been saved",
+                                                 swift: "preferences.revert()"))
+          {
+            preferences.revert()
+            showsMenu = false
+          }
+          PreferencesMenuItem(title: "Load Factory Preferences",
+                              help: PropertyHelp(name: "Load Factory Preferences",
+                                                 summary: "Set every preference back to what a fresh install starts with",
+                                                 swift: "preferences.loadFactory()"))
           {
             preferences.loadFactory()
             showsMenu = false
           }
-          PreferencesMenuItem(title: "Show Preferences File")
+
+          Rectangle()
+            .fill(Color(srgbWhite: 0.25))
+            .frame(height: 1)
+            .padding(.vertical, 3)
+
+          PreferencesMenuItem(title: "Show Preferences File",
+                              help: PropertyHelp(name: "Show Preferences File",
+                                                 summary: "Show the usd file that the preferences are saved in"))
           {
             preferences.reveal(Preferences.file)
             showsMenu = false
@@ -250,6 +340,9 @@ extension Kraken
     {
       switch section.id
       {
+        case "Display": display
+        case "Tooltips": tooltips
+        case "Sound": sound
         case "Shadow Cache": shadowCache
         case "Sculpt Cache": sculptCache
         case "Recovery": recovery
@@ -258,31 +351,136 @@ extension Kraken
       }
     }
 
+    private var display: some View
+    {
+      PropertiesPanel("Display")
+      {
+        Self.check("Splash Screen",
+                   preferences.binding(\.splashScreen),
+                   help: PropertyHelp(name: "Splash Screen",
+                                      summary: "Show the splash screen, with new scenes and recent files, when Kraken starts",
+                                      swift: "preferences.splashScreen"),
+                   fallback: Self.factory.splashScreen)
+      }
+    }
+
+    private var tooltips: some View
+    {
+      PropertiesPanel("Tooltips")
+      {
+        Self.check("User Tooltips",
+                   preferences.binding(\.userTooltips),
+                   help: PropertyHelp(name: "User Tooltips",
+                                      summary: "Explain what a property or setting does when the pointer rests on it",
+                                      swift: "preferences.userTooltips"),
+                   fallback: Self.factory.userTooltips)
+        Self.check("Swift Tooltips",
+                   preferences.binding(\.swiftTooltips),
+                   help: PropertyHelp(name: "Swift Tooltips",
+                                      summary: "Show the typed Swift a script reads and writes a property with in its tooltip",
+                                      swift: "preferences.swiftTooltips"),
+                   fallback: Self.factory.swiftTooltips)
+      }
+    }
+
+    private var sound: some View
+    {
+      PropertiesPanel("Sound")
+      {
+        Self.check("Mute",
+                   preferences.binding(\.sound.isMuted),
+                   help: PropertyHelp(name: "Mute",
+                                      summary: "Silence games and soundtracks",
+                                      swift: "preferences.isMuted"),
+                   fallback: Self.factory.sound.isMuted)
+        Self.check("Vibration",
+                   preferences.binding(\.sound.vibrates),
+                   help: PropertyHelp(name: "Vibration",
+                                      summary: "Shake the controller along with the game",
+                                      swift: "preferences.vibrates"),
+                   fallback: Self.factory.sound.vibrates)
+        volume("Volume",
+               \.sound.volume,
+               help: PropertyHelp(name: "Volume",
+                                  summary: "How loud games and soundtracks play",
+                                  swift: "preferences.volume"))
+        volume("Effects",
+               \.sound.effects,
+               help: PropertyHelp(name: "Effects",
+                                  summary: "How loud a game's sound effects are",
+                                  swift: "preferences.effectsVolume"))
+        volume("Music",
+               \.sound.music,
+               help: PropertyHelp(name: "Music",
+                                  summary: "How loud a game's music is",
+                                  swift: "preferences.musicVolume"))
+      }
+    }
+
+    private func volume(_ label: String,
+                        _ keyPath: WritableKeyPath<PreferenceValues, Double>,
+                        help: PropertyHelp) -> some View
+    {
+      Self.row(label)
+      {
+        NumberField(value: preferences.binding(keyPath),
+                    range: 0 ... 1,
+                    step: 0.05,
+                    width: Self.controlWidth,
+                    help: help,
+                    fallback: Self.factory[keyPath: keyPath]) { String(format: "%.0f%%", $0 * 100) }
+      }
+    }
+
+    /// The values a fresh install starts with, which every setting's reset goes back to.
+    static let factory = PreferenceValues()
+
     private var shadowCache: some View
     {
       PropertiesPanel("Shadow Cache")
       {
-        Self.check("Keep Between Sessions", preferences.binding(\.keepsShadowPages))
+        Self.check("Keep Between Sessions",
+                   preferences.binding(\.keepsShadowPages),
+                   help: PropertyHelp(name: "Keep Between Sessions",
+                                      summary: "Keep the shadow pages drawn for a scene on disk, so the next session streams them back",
+                                      swift: "preferences.keepsShadowPages"),
+                   fallback: Self.factory.keepsShadowPages)
         Self.row("Max Size")
         {
           NumberField(value: preferences.gigabytes(\.shadowCache),
                       range: 0.25 ... 256,
                       step: 0.25,
-                      width: Self.controlWidth) { String(format: "%.2f GB", $0) }
+                      width: Self.controlWidth,
+                      help: PropertyHelp(name: "Max Size",
+                                         summary: "The most disk space the shadow cache takes before it drops its oldest scenes",
+                                         swift: "preferences.shadowCacheSize"),
+                      fallback: Double(Self.factory.shadowCache.bytes) / 1e9)
+          {
+            String(format: "%.2f GB",
+                   $0)
+          }
         }
         Self.row("Max Scenes")
         {
           NumberField(value: preferences.count(\.shadowCache),
                       range: 1 ... 512,
                       step: 1,
-                      width: Self.controlWidth) { "\(Int($0))" }
+                      width: Self.controlWidth,
+                      help: PropertyHelp(name: "Max Scenes",
+                                         summary: "How many scenes the shadow cache keeps pages for",
+                                         swift: "preferences.shadowCacheScenes"),
+                      fallback: Double(Self.factory.shadowCache.count)) { "\(Int($0))" }
         }
         Self.row("Expire After")
         {
           NumberField(value: preferences.days(\.shadowCache),
                       range: 1 ... 365,
                       step: 1,
-                      width: Self.controlWidth) { Self.days($0) }
+                      width: Self.controlWidth,
+                      help: PropertyHelp(name: "Expire After",
+                                         summary: "How long a scene's shadow pages stay on disk after it was last opened",
+                                         swift: "preferences.shadowCacheDays"),
+                      fallback: Self.factory.shadowCache.age / Akari.CacheLimits.days(1)) { Self.days($0) }
         }
         Self.row("Disk Usage")
         {
@@ -307,21 +505,37 @@ extension Kraken
           NumberField(value: preferences.gigabytes(\.sculptCache),
                       range: 0.25 ... 256,
                       step: 0.25,
-                      width: Self.controlWidth) { String(format: "%.2f GB", $0) }
+                      width: Self.controlWidth,
+                      help: PropertyHelp(name: "Max Size",
+                                         summary: "The most disk space the sculpt cache takes before it drops its oldest volumes",
+                                         swift: "preferences.sculptCacheSize"),
+                      fallback: Double(Self.factory.sculptCache.bytes) / 1e9)
+          {
+            String(format: "%.2f GB",
+                   $0)
+          }
         }
         Self.row("Max Volumes")
         {
           NumberField(value: preferences.count(\.sculptCache),
                       range: 1 ... 4096,
                       step: 1,
-                      width: Self.controlWidth) { "\(Int($0))" }
+                      width: Self.controlWidth,
+                      help: PropertyHelp(name: "Max Volumes",
+                                         summary: "How many sculpt volumes the cache keeps before it rebuilds them from their surfaces",
+                                         swift: "preferences.sculptCacheVolumes"),
+                      fallback: Double(Self.factory.sculptCache.count)) { "\(Int($0))" }
         }
         Self.row("Expire After")
         {
           NumberField(value: preferences.days(\.sculptCache),
                       range: 1 ... 365,
                       step: 1,
-                      width: Self.controlWidth) { Self.days($0) }
+                      width: Self.controlWidth,
+                      help: PropertyHelp(name: "Expire After",
+                                         summary: "How long a sculpt volume stays on disk after it was last used",
+                                         swift: "preferences.sculptCacheDays"),
+                      fallback: Self.factory.sculptCache.age / Akari.CacheLimits.days(1)) { Self.days($0) }
         }
         Self.row("Disk Usage")
         {
@@ -344,14 +558,22 @@ extension Kraken
           NumberField(value: preferences.binding(\.recoveryInterval),
                       range: 1 ... 60,
                       step: 1,
-                      width: Self.controlWidth) { String(format: "%.0f s", $0) }
+                      width: Self.controlWidth,
+                      help: PropertyHelp(name: "Check Every",
+                                         summary: "How often unsaved work is checked for a recovery copy",
+                                         swift: "preferences.recoveryInterval"),
+                      fallback: Self.factory.recoveryInterval) { String(format: "%.0f s", $0) }
         }
         Self.row("Copy At Least Every")
         {
           NumberField(value: preferences.binding(\.recoveryLongest),
                       range: 5 ... 600,
                       step: 5,
-                      width: Self.controlWidth) { String(format: "%.0f s", $0) }
+                      width: Self.controlWidth,
+                      help: PropertyHelp(name: "Copy At Least Every",
+                                         summary: "The longest edits go without a recovery copy, even while they keep coming",
+                                         swift: "preferences.recoveryLongest"),
+                      fallback: Self.factory.recoveryLongest) { String(format: "%.0f s", $0) }
         }
         Self.note("unsaved work is copied aside so a crash can restore it")
       }
@@ -374,7 +596,7 @@ extension Kraken
       {
         HStack(spacing: 4)
         {
-          Self.readout(url.path, width: Self.controlWidth + 60)
+          Self.readout(url.path, width: Self.controlWidth - 48)
           PanelButton("Show", width: 44) { preferences.reveal(url) }
         }
       }
@@ -382,7 +604,7 @@ extension Kraken
 
     // MARK: rows
 
-    /// a right aligned label beside its control, wider than the sidebar's rows
+    /// A right aligned label beside its control, wider than the sidebar's rows.
     static func row(_ label: String,
                     @ViewBuilder _ control: () -> some View) -> some View
     {
@@ -396,13 +618,17 @@ extension Kraken
       }
     }
 
+    /// A checkbox in the control column. Its tooltip says what it does, and its menu can set it back to `fallback`.
     static func check(_ label: String,
-                      _ isOn: Binding<Bool>) -> some View
+                      _ isOn: Binding<Bool>,
+                      help: PropertyHelp? = nil,
+                      fallback: Bool? = nil) -> some View
     {
       HStack(spacing: 8)
       {
         Spacer().frame(width: Double(labelWidth))
         Checkbox(label: label, isOn: isOn)
+          .propertyHelp(help) { PropertyDocs.toggle($0, help: help, isOn: isOn, fallback: fallback) }
       }
     }
 
@@ -413,7 +639,7 @@ extension Kraken
         Spacer().frame(width: Double(labelWidth))
         Text(text)
           .font(.system(size: 10))
-          .foregroundColor(Color(white: 0.55))
+          .foregroundColor(Color(srgbWhite: 0.55))
       }
     }
 
@@ -432,7 +658,7 @@ extension Kraken
     }
   }
 
-  /// a page in the preferences sidebar, blue while it shows
+  /// A page in the preferences sidebar, blue while it shows.
   @MainActor
   struct CategoryButton: View
   {
@@ -456,27 +682,47 @@ extension Kraken
     }
   }
 
-  /// an entry of the menu under the preferences sidebar
+  /// An entry of the menu under the preferences sidebar.
   @MainActor
   struct PreferencesMenuItem: View
   {
     let title: String
+    /// Whether the item shows a check mark. It is nil for an item that only runs an action.
+    var checked: Bool?
+    var enabled = true
+    var help: PropertyHelp?
     let action: () -> Void
 
     @State private var hovered = false
 
     var body: some View
     {
-      Text(title)
-        .font(Properties.font)
-        .foregroundColor(Properties.text)
-        .padding(.horizontal, 8)
-        .frame(width: 200,
-               height: Double(Properties.rowHeight),
-               alignment: .leading)
-        .background(Rectangle().fill(hovered ? Properties.menuHover : Color.clear))
-        .onHover { hovered = $0 }
-        .onTapGesture { action() }
+      HStack(spacing: 6)
+      {
+        // Every item leaves room for the check mark, so that the titles line up.
+        ZStack
+        {
+          if checked == true
+          {
+            CheckMark()
+              .stroke(Properties.text, style: StrokeStyle(width: 1.6))
+              .frame(width: 8, height: 7)
+          }
+        }
+        .frame(width: 14, height: 14)
+
+        Text(title)
+          .font(Properties.font)
+          .foregroundColor(enabled ? Properties.text : Color(srgbWhite: 0.45))
+      }
+      .padding(.horizontal, 6)
+      .frame(width: 220,
+             height: Double(Properties.rowHeight),
+             alignment: .leading)
+      .background(Rectangle().fill(hovered && enabled ? Properties.menuHover : Color.clear))
+      .propertyHelp(help)
+      .onHover { hovered = $0 }
+      .onTapGesture { if enabled { action() } }
     }
   }
 }

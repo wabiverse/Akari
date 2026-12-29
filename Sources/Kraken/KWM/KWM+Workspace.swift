@@ -50,70 +50,49 @@ import SwiftCrossUI
 
 extension Kraken
 {
-  /// the window's layout.
+  /// The window's layout.
   @MainActor
   struct Workspace: View
   {
     static let sidebarDefault = Double(Properties.width + 30)
-    /// the properties' controls don't fit in a narrower sidebar, so it collapses instead.
-    static let sidebarMinimum = Double(Properties.width + 30)
-    static let timelineMinimum = 24.0
-    static let outlinerMinimum = 48.0
+    /// Areas get as small as a header, so their edges can still be grabbed. Anything that doesn't fit is cut off.
+    static let sidebarMinimum = 40.0
+    static let timelineMinimum = 0.0
+    static let outlinerMinimum = 26.0
 
-    /// how far an edge has to be dragged past an area's minimum size before the area collapses.
-    static let collapseDistance = 80.0
-
-    /// how close an area is to collapsing, from 0 at its minimum size to 1 once it collapses.
-    static func overshoot(_ size: Double,
-                          minimum: Double) -> Double
-    {
-      min(max((minimum - size) / collapseDistance, 0), 1)
-    }
-
-    /// the size an area is drawn at, between its minimum and `max`, or 0 once collapsed.
+    /// The size an area is drawn at, between its minimum and `max`.
     static func shown(_ size: Double,
                       minimum: Double,
                       max: Double) -> Double
     {
-      overshoot(size, minimum: minimum) >= 1 ? 0 : min(Swift.max(size, minimum), max)
-    }
-
-    /// the size an area keeps when a drag ends, so the next drag starts from its edge.
-    static func settled(_ size: Double,
-                        minimum: Double) -> Double
-    {
-      overshoot(size, minimum: minimum) >= 1 ? minimum - collapseDistance : max(size, minimum)
+      min(Swift.max(size, minimum), max)
     }
 
     let engine: Akari.RenderEngine
     let hydra: Hydra.RenderEngine
     let driver: any Akari.HydraFrameDriver
     let scene: Binding<Kraken.SceneFile>
-    /// observed so switching the editor under the viewport swaps the view there, it publishes no per frame changes
+    /// Observed so that switching the editor under the viewport swaps the view there. It publishes no per frame
+    /// changes.
     @State var timeline: Kraken.Timeline
 
     @State var settings: Kraken.HUDState
     @State var renderJob: Kraken.RenderJob
     @State var showsTimeline = true
-    /// the swift session, which lives as long as the window so switching editors keeps its names
+    /// The swift session, which lives as long as the window, so switching editors keeps its names.
     @State var console = Kraken.SwiftConsole()
-    @State var showsPlaybackMenu = false
+    /// The script of the open stage, which keeps its text while other editors show.
+    @State var script = Kraken.ScriptEditor()
     @State var openMenu: TopMenu?
     @State var showsProperties = true
-    /// area sizes as their edges are dragged. below an area's minimum, it's on its way to collapsing.
-    @State var sidebarWidth = Kraken.Workspace.sidebarDefault
-    @State var outlinerHeight = Kraken.PrimOutliner.height
-    @State var timelineBody = Double(Kraken.TimelineView.rulerHeight)
     @State var showsAssets = true
-    @State var assetsHeight = Kraken.Workspace.assetsDefault
     static let assetsDefault = 200.0
-    static let assetsMinimum = 120.0
+    static let assetsMinimum = 26.0
     @State var showsObjects = true
-    @State var objectsWidth = Kraken.Workspace.objectsDefault
     static let objectsDefault = 330.0
-    static let objectsMinimum = 240.0
+    static let objectsMinimum = 40.0
 
-    /// the window's content size. areas are capped to it so they can't push the window past the screen.
+    /// The window's content size. Areas are capped to it so they can't push the window past the screen.
     private static var room: (width: Double, height: Double)
     {
       #if os(macOS)
@@ -125,19 +104,35 @@ extension Kraken
       return (1600, 1000)
     }
 
-    /// leaves room for the viewport header and the timeline controls.
+    /// The narrowest the middle column gets beside the side areas, the same small minimum every area has. Its view
+    /// still fits that width, and its header runs past the edge and scrolls.
+    static let middleMinimum = sidebarMinimum
+
+    /// Leaves the middle column its minimum width.
     private static var sidebarMaximum: Double
     {
-      max(room.width - 790, sidebarMinimum)
+      max(room.width - middleMinimum, sidebarMinimum)
     }
 
-    /// leaves the viewport at least 160 points, plus the bars around it.
+    /// Leaves the viewport a header tall, plus the bars around it.
     private static var timelineMaximum: Double
     {
-      max(room.height - 290, timelineMinimum)
+      max(room.height - 156, timelineMinimum)
     }
 
-    /// the height an editor under the viewport needs to be useful
+    /// The widest a side area can get next to an area `beside` wide on the other side.
+    private static func sideMaximum(beside: Double) -> Double
+    {
+      max(sidebarMaximum - beside, sidebarMinimum)
+    }
+
+    /// The tallest an area under the viewport can get above or below an area `beside` tall.
+    private static func bottomMaximum(beside: Double) -> Double
+    {
+      max(timelineMaximum - beside, timelineMinimum)
+    }
+
+    /// The height an editor under the viewport needs to be useful.
     private static func room(for editor: Timeline.Editor) -> Double
     {
       switch editor
@@ -150,66 +145,232 @@ extension Kraken
           #else
             220
           #endif
+        case .splines:
+          #if os(macOS)
+            Double(SplineEditorView.height)
+          #else
+            300
+          #endif
         case .console:
           230
+        case .script:
+          320
       }
     }
 
-    /// grows the area under the viewport when the editor switched to needs more room
+    /// Grows the area under the viewport when the editor switched to needs more room.
     private func editorChanged(_ editor: Timeline.Editor)
     {
       let room = Self.room(for: editor)
-      if timelineBody < room { timelineBody = room }
+      if areas.timelineBody < room { areas.timelineBody = room }
     }
 
-    /// shows an editor under the viewport, or hides the area when that editor is already showing
+    /// Shows an editor under the viewport, or hides the area when that editor is already showing.
     private func toggle(_ editor: Timeline.Editor)
     {
-      if showsTimeline, timeline.editor == editor
+      if showsTimeline, layout.areaKind(in: .bottom) == Kraken.AreaKind(editor)
       {
         showsTimeline = false
         return
       }
 
-      showsTimeline = true
-      timeline.editor = editor
-      editorChanged(editor)
+      reveal(editor)
     }
 
-    /// leaves the properties panel at least 160 points.
+    /// Shows an editor under the viewport with room for it, even when it is already showing.
+    private func reveal(_ editor: Timeline.Editor)
+    {
+      pick(Kraken.AreaKind(editor), in: .bottom)
+    }
+
+    /// Shows an editor in an area. The bottom area opens with room for it.
+    private func pick(_ kind: Kraken.AreaKind,
+                      in slot: Kraken.AreaSlot)
+    {
+      layout.setAreaKind(kind, in: slot)
+      guard slot == .bottom else { return }
+
+      showsTimeline = true
+      if let editor = kind.editor { editorChanged(editor) }
+      else
+      {
+        // nodes need more room than a list does
+        let room = kind == .nodes ? 360 : Self.room(for: .console)
+        if areas.timelineBody < room { areas.timelineBody = room }
+      }
+    }
+
+    /// The width of the area left of the viewport, or 0 when there is none.
+    private var leftWidth: Double
+    {
+      guard layout.isShown(.left), layout.isShown(.center) else { return 0 }
+
+      return Self.shown(areas.objectsWidth,
+                        minimum: Self.objectsMinimum,
+                        max: Self.sidebarMaximum)
+    }
+
+    /// The width of the sidebar, or 0 when it is hidden.
+    private var rightWidth: Double
+    {
+      layout.isShown(.top) || layout.isShown(.side) ? Self.sidebarShown(areas) : 0
+    }
+
+    /// The height of the assets under the viewport, or 0 when they are hidden.
+    private var assetsShown: Double
+    {
+      layout.isShown(.shelf)
+        ? Self.shown(areas.assetsHeight,
+                     minimum: Self.assetsMinimum,
+                     max: Self.timelineMaximum)
+        : 0
+    }
+
+    /// The height of the area under the viewport with its header, or 0 when it is hidden.
+    private var bottomShown: Double
+    {
+      layout.isShown(.bottom) ? Self.timelineShown(areas) + Double(TimelineView.headerHeight) : 0
+    }
+
+    /// The editor an area shows, at the width the area has. A nil `height` fills the room the area is given.
+    @ViewBuilder
+    private func areaContent(_ slot: Kraken.AreaSlot,
+                             width: Double,
+                             height: Double?) -> some View
+    {
+      let kind = layout.areaKind(in: slot)
+      let below = height.map { max($0 - Kraken.AreaHeader.height, 0) }
+      let rows = height.map { max($0 - Double(TimelineView.headerHeight), 0) }
+      switch kind
+      {
+        case .viewport:
+          Kraken.ExtraViewportView(layout: layout, slot: slot)
+        case .assets:
+          AssetBrowser(layout: layout,
+                       shelf: slot.isTall ? AssetShelf.objects : AssetShelf.materials,
+                       slot: slot)
+        case .timeline,
+             .dopeSheet,
+             .graph:
+          TimelineView(timeline: timeline,
+                       job: renderJob,
+                       layout: layout,
+                       bodyHeight: rows,
+                       slot: slot,
+                       shown: slot == .bottom ? nil : kind.editor)
+        case .nodes:
+          NodeEditor(layout: layout,
+                     slot: slot,
+                     height: below)
+        case .console:
+          SwiftConsoleView(console: console,
+                           timeline: timeline,
+                           layout: layout,
+                           bodyHeight: rows,
+                           slot: slot)
+        case .script:
+          ScriptEditorView(script: script,
+                           timeline: timeline,
+                           layout: layout,
+                           bodyHeight: rows,
+                           slot: slot)
+        case .animation:
+          VStack(spacing: 0)
+          {
+            AreaHeader(layout: layout, slot: slot)
+            if (below ?? 1) > 0
+            {
+              AnimationBrowser(layout: layout,
+                               job: renderJob,
+                               width: width)
+                .frame(height: below)
+            }
+          }
+        case .info:
+          VStack(spacing: 0)
+          {
+            AreaHeader(layout: layout, slot: slot)
+            #if os(macOS)
+              if (below ?? 1) > 0
+              {
+                NativeView(make: { InfoLogView() })
+                  .frame(height: below)
+              }
+            #endif
+          }
+        case .outliner:
+          PrimOutliner(layout: layout, slot: slot)
+        case .properties:
+          Strip(.vertical,
+                alignment: .leading,
+                fill: 1)
+          {
+            AreaHeader(layout: layout, slot: slot)
+            if layout.tab == .sculpting
+            {
+              SculptProperties(layout: layout, width: max(Int(width) - 30, 0))
+            }
+            else
+            {
+              HUD(state: settings,
+                  job: renderJob,
+                  inspector: layout.inspector,
+                  width: max(Int(width) - 30, 0))
+            }
+          }
+        case .preferences:
+          VStack(spacing: 0)
+          {
+            AreaHeader(layout: layout, slot: slot)
+            if (below ?? 1) > 0
+            {
+              PreferencesView()
+                .frame(height: below)
+            }
+          }
+      }
+    }
+
+    /// Leaves the properties panel a header tall.
     private static var outlinerMaximum: Double
     {
-      max(room.height - 230, outlinerMinimum)
+      max(room.height - 96, outlinerMinimum)
     }
 
-    private var timelineShown: Double
+    /// The area sizes that the edges drag. The workspace itself never watches them.
+    private var areas: Kraken.AreaSizes
     {
-      Self.shown(timelineBody,
-                 minimum: Self.timelineMinimum,
-                 max: Self.timelineMaximum)
+      layout.areas
     }
 
-    private var sidebarShown: Double
+    private static func timelineShown(_ areas: Kraken.AreaSizes) -> Double
     {
-      Self.shown(sidebarWidth,
-                 minimum: Self.sidebarMinimum,
-                 max: Self.sidebarMaximum)
+      shown(areas.timelineBody,
+            minimum: timelineMinimum,
+            max: timelineMaximum)
     }
 
-    private var outlinerShown: Double
+    private static func sidebarShown(_ areas: Kraken.AreaSizes) -> Double
     {
-      Self.shown(outlinerHeight,
-                 minimum: Self.outlinerMinimum,
-                 max: Self.outlinerMaximum)
+      shown(areas.sidebarWidth,
+            minimum: sidebarMinimum,
+            max: sidebarMaximum)
+    }
+
+    private static func outlinerShown(_ areas: Kraken.AreaSizes) -> Double
+    {
+      shown(areas.outlinerHeight,
+            minimum: outlinerMinimum,
+            max: outlinerMaximum)
     }
 
     @State var showsStatistics = true
     @State var showsAbout = false
-    /// the preferences over the workspace, where the platform has only the one window
+    /// The preferences shown over the workspace, where the platform has only the one window.
     @State var showsPreferences = false
     @Environment(\.openWindow) var openWindow
     @State var layout: Kraken.Layout
-    /// the panel the touch layout shows under or beside the viewport, none for the viewport alone.
+    /// The panel the touch layout shows under or beside the viewport, or none for the viewport alone.
     @State var panel: Kraken.TouchPanel?
 
     init(engine: Akari.RenderEngine,
@@ -229,6 +390,7 @@ extension Kraken
       _renderJob = State(wrappedValue: renderJob)
       _timeline = State(wrappedValue: timeline)
       layout.sceneURL = scene.wrappedValue.fileURL
+      if let url = scene.wrappedValue.fileURL { Kraken.RecentScenes.note(url) }
       let playback = timeline.playback
       layout.adoptStage =
       { url, probeTimes in
@@ -240,9 +402,11 @@ extension Kraken
       }
 
       layout.toggleCamera = { [renderJob] in renderJob.toggleCameraView() }
+      layout.looksThroughCamera = { [renderJob] in renderJob.lookingThrough }
 
-      // the save writes the frame range and rate, and changing them leaves the scene with unsaved changes
+      // The save writes the frame range and rate, so changing them leaves the scene with unsaved changes.
       layout.timelineToSave = { [renderJob] in renderJob.timelineToSave }
+      layout.adoptTimeCodes = { [renderJob] in renderJob.adoptTimeCodes($0) }
       renderJob.onTimelineEdit =
       { [weak layout] text in
         layout?.edited = true
@@ -256,10 +420,10 @@ extension Kraken
 
     var body: some View
     {
-      if FormFactor.isTouch { followingScenes(touchBody) } else { followingScenes(desktopBody) }
+      if Lib.FormFactor.isTouch { followingScenes(touchBody) } else { followingScenes(desktopBody) }
     }
 
-    /// starts a render asked for at launch, and opens scenes handed to the app.
+    /// Starts a render asked for at launch, and opens scenes handed to the app.
     private func followingScenes(_ content: some View) -> some View
     {
       content
@@ -269,26 +433,56 @@ extension Kraken
           renderJob.startPendingJob()
           startSculptingIfAsked()
           layout.showPreferences = { openPreferences() }
+          timeline.reveal = { editor in reveal(editor) }
+          layout.pickArea = { kind, slot in pick(kind, in: slot) }
+          layout.openScript =
+          { [script] file in
+            script.open(file)
+            pick(.script, in: .bottom)
+          }
+          #if os(macOS)
+            AreaKindMenu.listen(layout)
+            AreaCorners.listen(layout)
+            HeldDrawables.listen(layout)
+
+            // shows the splash screen once the window is up when kraken launches without a scene
+            if !Lib.FormFactor.isTouch, layout.sceneURL == nil
+            {
+              DispatchQueue.main.asyncAfter(deadline: .now() + 0.4)
+              {
+                MainActor.assumeIsolated { Kraken.Splash.showAtLaunch(layout) }
+              }
+            }
+          #endif
         }
         .onOpenURL
         { url in
           guard url.isFileURL else { return }
 
-          // leaves the open event and comes to the front first, a save prompt behind the finder used to block every later open
+          // Leaves the open event and comes to the front first. A save prompt behind the Finder used to block every
+          // later open.
           DispatchQueue.main.async
           {
             #if os(macOS)
               NSApp.activate()
               NSApp.windows.first { $0.isVisible && $0.canBecomeMain }?.makeKeyAndOrderFront(nil)
+              Kraken.Splash.dismiss()
             #endif
 
-            // a scene from the files app needs its folder too, or its references stay out of reach
-            Kraken.Dialogs.openHanded(url) { layout.replaceStage(with: $0, asking: true) }
+            // A file that isn't usd imports into the open scene the way a drop from the Finder does.
+            if Kraken.FileFormat(of: url) != nil
+            {
+              layout.importMesh(url)
+              return
+            }
+
+            // A scene from the Files app needs its folder too, or its references stay out of reach.
+            Kraken.Lib.Dialogs.openHanded(url) { layout.replaceStage(with: $0, asking: true) }
           }
         }
     }
 
-    /// opens the sculpting tab in the look the launch asked for, once
+    /// Opens the sculpting tab once, in the look the launch asked for.
     private func startSculptingIfAsked()
     {
       let args = Kraken.parseArgs()
@@ -301,220 +495,554 @@ extension Kraken
       }
     }
 
-    /// the hydra viewport with the passepartout and the tools drawn over it, shared by both layouts.
+    /// The hydra viewport with the passepartout and the tools drawn over it, shared by both layouts.
     var viewportCanvas: some View
     {
       Hydra.Viewport(layout.viewportRenderer)
-        .frame(minWidth: FormFactor.isTouch ? 160 : 240, minHeight: 160)
+        .frame(minWidth: Lib.FormFactor.isTouch ? 160 : 40, minHeight: Lib.FormFactor.isTouch ? 160 : 26)
         .overlay
         {
-          if renderJob.showsPassepartout { Passepartout(aspect: renderJob.aspect) }
+          // A game shows only what it plays, so the camera's frame stays out of the game tab and every running game.
+          if renderJob.showsPassepartout, !layout.playsGame, layout.tab != .game
+          {
+            Passepartout(aspect: renderJob.aspect, over: renderJob.cameraView)
+          }
         }
         .overlay { layoutOverlay }
     }
 
-    /// the desktop layout: menus along the top, the viewport and timeline, the outliner and properties beside them.
+    /// The desktop layout, with menus along the top, the viewport and timeline, and the outliner and properties beside
+    /// them.
     private var desktopBody: some View
     {
-      VStack(spacing: 0)
+      // A game filling the screen keeps only its viewport, and every bar and panel steps aside.
+      let fills = layout.gameFillsScreen
+
+      // Joining an area into the timeline, the assets or the object list's neighbour hides it, the same as its
+      // toggle does.
+      let tab = layout.tab
+      layout.hidesArea =
+      { [timeline = $showsTimeline, assets = $showsAssets, objects = $showsObjects] slot in
+        switch slot
+        {
+          case .bottom: timeline.wrappedValue = false
+          case .shelf where tab == .assets: assets.wrappedValue = false
+          case .left where tab == .assets: objects.wrappedValue = false
+          default: return false
+        }
+        return true
+      }
+      layout.showsArea =
+      { [timeline = showsTimeline, assets = showsAssets, objects = showsObjects, properties = showsProperties] slot in
+        switch slot
+        {
+          case .left: tab == .assets && objects
+          case .shelf: tab == .assets && assets
+          case .bottom: timeline
+          case .top,
+               .side: properties
+          default: true
+        }
+      }
+
+      return VStack(spacing: 0)
       {
-        topBar
-        Rectangle()
-          .fill(Color(white: 0.09))
-          .frame(height: 1)
+        if !fills
+        {
+          topBar
+          Rectangle()
+            .fill(TopMenu.bar)
+            .frame(height: 1)
+        }
+        Group
+        {
+          if let slot = layout.maximized, !fills
+          {
+            maximizedArea(slot)
+          }
+          else
+          {
+            areaRow(fills: fills)
+          }
+        }
+        .padding(fills ? 0 : 3)
+        .background(TopMenu.bar)
+        .overlay(alignment: .topLeading) { menuLayer }
+        .overlay { aboutLayer }
+        if !fills
+        {
+          StatusBar(layout: layout)
+        }
+      }
+    }
+
+    /// The areas side by side, sized by their edges. The middle column and the sidebar each fill the window when
+    /// joins took in every area of the other, and a game filling the screen keeps only its viewport.
+    @ViewBuilder
+    private func areaRow(fills: Bool) -> some View
+    {
+      let column = [
+        Kraken.AreaSlot.left,
+        .center,
+        .shelf,
+        .bottom,
+      ].contains(where: layout.isShown)
+      let sidebar = layout.isShown(.top) || layout.isShown(.side)
+      if fills
+      {
+        viewportArea(fills: true, slot: layout.mainViewportArea ?? .center)
+      }
+      else
+      {
         HStack(spacing: 0)
         {
-          VStack(spacing: 0)
+          // The middle column takes whatever width the sidebar leaves, and never asks for more. Its editors have bars
+          // of fixed width, like the timeline's transport buttons, and a column sized from them would push the window
+          // past the edge of the screen as the sidebar grows. A host takes exactly the width it is given.
+          if column
           {
-            HStack(spacing: 0)
-            {
-              if showsObjects, layout.tab == .assets
-              {
-                let shown = Self.shown(objectsWidth,
-                                       minimum: Self.objectsMinimum,
-                                       max: Self.sidebarMaximum)
-                if shown > 0
-                {
-                  AssetBrowser(layout: layout, shelf: AssetShelf.objects)
-                    .frame(width: shown)
-                    .area("objects")
-                }
-                AreaEdge(axis: .vertical,
-                         collapses: "objects",
-                         direction: .left)
-                { dx in
-                  objectsWidth = min(max(objectsWidth + dx, -200), Self.sidebarMaximum)
-                  return Self.overshoot(objectsWidth, minimum: Self.objectsMinimum)
-                }
-                reset: { objectsWidth = Self.objectsDefault }
-                ended: { objectsWidth = Self.settled(objectsWidth, minimum: Self.objectsMinimum) }
-              }
-              VStack(spacing: 0)
-              {
-                LayoutHeader(layout: layout)
-                if layout.tab == .sculpting
-                {
-                  Rectangle()
-                    .fill(Color(white: 0.09))
-                    .frame(height: 1)
-                  SculptHeader(sculpt: layout.sculpt)
-                }
+            AreaHost { room in middleColumn(width: room.width) }
+          }
 
-                Rectangle()
-                  .fill(Color(white: 0.09))
-                  .frame(height: 1)
-                viewportCanvas
-                  .overlay(alignment: .topLeading)
-                  {
-                    if showsStatistics, layout.tab != .sculpting { ViewportOverlay(driver: driver) }
-                  }
-                  .overlay(alignment: .topLeading)
-                  {
-                    if layout.tab != .sculpting { LayoutToolbar(layout: layout) }
-                  }
-                  .overlay(alignment: .topTrailing)
-                  {
-                    if layout.tab != .sculpting { OutlineButton(engine: engine, hydra: hydra).padding(16) }
-                  }
-                  .overlay
-                  {
-                    if renderJob.showsResult { RenderResult(job: renderJob) }
-                  }
-                  .overlay
-                  {
-                    // the sculpt viewport lies over the scene's, which pauses while it shows
-                    if layout.tab == .sculpting
-                    {
-                      let sculpt = layout.sculpt
-                      SculptCanvas(sculpt: sculpt)
-                        .overlay(alignment: .topLeading) { SculptInfo(layout: layout) }
-                        .overlay(alignment: .topLeading) { SculptToolShelf(layout: layout) }
-                    }
-                  }
-                if layout.tab == .sculpting { SculptShelf(sculpt: layout.sculpt) }
-              }
-              .area()
-            }
-            if showsAssets, layout.tab == .assets
-            {
-              AreaEdge(axis: .horizontal,
-                       collapses: "assets",
-                       direction: .down)
-              { dy in
-                assetsHeight = min(max(assetsHeight - dy, -200), Self.timelineMaximum)
-                return Self.overshoot(assetsHeight, minimum: Self.assetsMinimum)
-              }
-              reset: { assetsHeight = Self.assetsDefault }
-              ended: { assetsHeight = Self.settled(assetsHeight, minimum: Self.assetsMinimum) }
-              let shown = Self.shown(assetsHeight,
-                                     minimum: Self.assetsMinimum,
-                                     max: Self.timelineMaximum)
-              if shown > 0
+          if sidebar, column
+          {
+            AreaSized(areas, watching: areas.sidebar)
+            { sizes in
+              HStack(spacing: 0)
               {
-                AssetBrowser(layout: layout, shelf: AssetShelf.materials)
-                  .frame(height: shown)
-                  .area("assets")
-              }
-            }
-            if showsTimeline
-            {
-              AreaEdge(axis: .horizontal,
-                       collapses: "timeline",
-                       direction: .down)
-              { dy in
-                timelineBody = min(max(timelineBody - dy, -200), Self.timelineMaximum)
-                return Self.overshoot(timelineBody, minimum: Self.timelineMinimum)
-              }
-              reset: { timelineBody = Self.room(for: timeline.editor) }
-              ended: { timelineBody = Self.settled(timelineBody, minimum: Self.timelineMinimum) }
-              if timeline.editor == .console
-              {
-                SwiftConsoleView(console: console,
-                                 timeline: timeline,
-                                 layout: layout,
-                                 bodyHeight: timelineShown,
-                                 editorChanged: editorChanged)
-                  .area("timeline")
-              }
-              else
-              {
-                TimelineView(timeline: timeline,
-                             job: renderJob,
-                             layout: layout,
-                             bodyHeight: timelineShown,
-                             editorChanged: editorChanged)
-                { showsPlaybackMenu.toggle() }
-                  .area("timeline")
+                AreaEdge(axis: .vertical,
+                         sizes: sizes,
+                         shown: { Self.sidebarShown(sizes) },
+                         shownBelow: true)
+                { dx in
+                  let most = Self.sideMaximum(beside: leftWidth)
+                  sizes.sidebarWidth = min(max(sizes.sidebarWidth - dx, Self.sidebarMinimum), most)
+                }
+                reset: {
+                  sizes.sidebarWidth = Self.sidebarDefault
+                  sizes.outlinerHeight = PrimOutliner.height
+                }
+                sidebarColumn(width: Self.sidebarShown(sizes), sizes: sizes)
               }
             }
           }
-
-          if showsProperties
+          else if sidebar
           {
-            AreaEdge(axis: .vertical,
-                     collapses: "sidebar",
-                     direction: .right)
-            { dx in
-              sidebarWidth = min(max(sidebarWidth - dx, 0), Self.sidebarMaximum)
-              return Self.overshoot(sidebarWidth, minimum: Self.sidebarMinimum)
-            }
-            reset: {
-              sidebarWidth = Self.sidebarDefault
-              outlinerHeight = PrimOutliner.height
-            }
-            ended: { sidebarWidth = Self.settled(sidebarWidth, minimum: Self.sidebarMinimum) }
-            if sidebarShown > 0
+            AreaHost { room in sidebarColumn(width: room.width, sizes: areas) }
+          }
+        }
+      }
+    }
+
+    /// The outliner area above the properties area, `width` wide. Either one fills the sidebar when a join took in
+    /// the other.
+    @ViewBuilder
+    private func sidebarColumn(width: Double,
+                               sizes: Kraken.AreaSizes) -> some View
+    {
+      let top = layout.isShown(.top)
+      let side = layout.isShown(.side)
+      VStack(alignment: .leading, spacing: 0)
+      {
+        if top, side
+        {
+          let outliner = Self.outlinerShown(sizes)
+          areaTree(.top, fills: false)
+            .frame(width: width, height: outliner)
+            .area("outliner", "sidebar")
+          AreaEdge(axis: .horizontal,
+                   sizes: sizes,
+                   shown: { Self.outlinerShown(sizes) })
+          { dy in
+            sizes.outlinerHeight = min(max(sizes.outlinerHeight + dy, Self.outlinerMinimum), Self.outlinerMaximum)
+          }
+          reset: { sizes.outlinerHeight = PrimOutliner.height }
+          .frame(width: width)
+          areaTree(.side, fills: true)
+            .frame(width: width, alignment: .leading)
+            .area("sidebar", "properties")
+        }
+        else if top
+        {
+          filling(.top, "outliner", "sidebar")
+        }
+        else if side
+        {
+          filling(.side, "sidebar", "properties")
+        }
+      }
+    }
+
+    /// The viewport with the areas beside and under it. The areas under the viewport are held to the column's `width`,
+    /// so a bar wider than the column is cut off at the area's edge rather than widening the window. Whichever areas
+    /// joins left fill the column: the area beside the middle takes the middle's place, and the areas under it take
+    /// the whole column when the areas above them are gone.
+    private func middleColumn(width: Double) -> some View
+    {
+      let left = layout.isShown(.left)
+      let center = layout.isShown(.center)
+      let shelf = layout.isShown(.shelf)
+      let bottom = layout.isShown(.bottom)
+      let upper = left || center
+      return VStack(spacing: 0)
+      {
+        if upper
+        {
+          HStack(spacing: 0)
+          {
+            if left, center
             {
-              VStack(alignment: .leading, spacing: 0)
-              {
-                let outliner = outlinerShown
-                if outliner > 0
-                {
-                  PrimOutliner(layout: layout)
-                    .frame(width: sidebarShown, height: outliner)
-                    .area("outliner")
-                }
-                AreaEdge(axis: .horizontal,
-                         collapses: "outliner",
-                         direction: .up)
-                { dy in
-                  outlinerHeight = min(max(outlinerHeight + dy, -200), Self.outlinerMaximum)
-                  return Self.overshoot(outlinerHeight, minimum: Self.outlinerMinimum)
-                }
-                reset: { outlinerHeight = PrimOutliner.height }
-                ended: { outlinerHeight = Self.settled(outlinerHeight, minimum: Self.outlinerMinimum) }
-                .frame(width: sidebarShown)
-                Group
-                {
-                  if layout.tab == .sculpting
-                  {
-                    SculptProperties(layout: layout, width: Int(sidebarShown) - 30)
-                  }
-                  else
-                  {
-                    HUD(state: settings,
-                        job: renderJob,
-                        inspector: layout.inspector,
-                        width: Int(sidebarShown) - 30)
-                  }
-                }
-                .frame(width: sidebarShown, alignment: .leading)
-                .area()
-              }
-              .area("sidebar")
+              leftArea()
+            }
+            else if left
+            {
+              filling(.left, "objects")
+            }
+            if center
+            {
+              // The editor in the middle takes the width that the area and edge on its left leave.
+              areaTree(.center, fills: true)
             }
           }
         }
-        .padding(3)
-        .background(Color(white: 0.09))
-        .overlay(alignment: .topLeading) { menuLayer }
-        .overlay(alignment: .bottomLeading) { playbackMenuLayer }
-        .overlay { aboutLayer }
-        Rectangle()
-          .fill(Color(white: 0.09))
-          .frame(height: 1)
-        StatusBar(layout: layout)
+        if shelf, upper
+        {
+          AreaSized(areas, watching: areas.assets)
+          { sizes in
+            VStack(spacing: 0)
+            {
+              AreaEdge(axis: .horizontal,
+                       sizes: sizes,
+                       shown: {
+                         Self.shown(sizes.assetsHeight,
+                                    minimum: Self.assetsMinimum,
+                                    max: Self.timelineMaximum)
+                       },
+                       shownBelow: true)
+              { dy in
+                let most = Self.bottomMaximum(beside: bottomShown)
+                sizes.assetsHeight = min(max(sizes.assetsHeight - dy, Self.assetsMinimum), most)
+              }
+              reset: { sizes.assetsHeight = Self.assetsDefault }
+              let shown = Self.shown(sizes.assetsHeight,
+                                     minimum: Self.assetsMinimum,
+                                     max: Self.timelineMaximum)
+              areaTree(.shelf, fills: false)
+                .frame(width: width,
+                       height: shown,
+                       alignment: .topLeading)
+                .area("assets")
+            }
+          }
+        }
+        else if shelf
+        {
+          // With nothing above it, the assets area takes the room that the area under it leaves.
+          filling(.shelf, "assets")
+        }
+        if bottom, upper || shelf
+        {
+          AreaSized(areas, watching: areas.timeline)
+          { sizes in
+            VStack(spacing: 0)
+            {
+              AreaEdge(axis: .horizontal,
+                       sizes: sizes,
+                       shown: { Self.timelineShown(sizes) },
+                       shownBelow: true)
+              { dy in
+                let most = Self.bottomMaximum(beside: assetsShown) - Double(TimelineView.headerHeight)
+                sizes.timelineBody = min(max(sizes.timelineBody - dy, Self.timelineMinimum), max(most, 0))
+              }
+              reset: { sizes.timelineBody = Self.room(for: layout.areaKind(in: .bottom).editor ?? .console) }
+              let height = Self.timelineShown(sizes) + Double(TimelineView.headerHeight)
+              areaTree(.bottom, fills: false)
+                .frame(width: width,
+                       height: height,
+                       alignment: .topLeading)
+                .area("timeline")
+            }
+          }
+        }
+        else if bottom
+        {
+          filling(.bottom, "timeline")
+        }
       }
+    }
+
+    /// A workspace area that takes all the room it is given, because joins took in the areas beside it. `name` and
+    /// `other` are the names the pointer finds it by.
+    private func filling(_ base: Kraken.AreaSlot,
+                         _ name: String,
+                         _ other: String? = nil) -> some View
+    {
+      areaTree(base, fills: false)
+        .area(name, other ?? name)
+    }
+
+    /// The object assets left of the middle in the assets tab, at the width their edge drags.
+    private func leftArea() -> some View
+    {
+      AreaSized(areas, watching: areas.objects)
+      { sizes in
+        HStack(spacing: 0)
+        {
+          let shown = Self.shown(sizes.objectsWidth,
+                                 minimum: Self.objectsMinimum,
+                                 max: Self.sidebarMaximum)
+          areaTree(.left, fills: true)
+            .frame(width: shown)
+            .area("objects")
+          AreaEdge(axis: .vertical,
+                   sizes: sizes,
+                   shown: {
+                     Self.shown(sizes.objectsWidth,
+                                minimum: Self.objectsMinimum,
+                                max: Self.sidebarMaximum)
+                   })
+          { dx in
+            let most = Self.sideMaximum(beside: rightWidth)
+            sizes.objectsWidth = min(max(sizes.objectsWidth + dx, Self.objectsMinimum), most)
+          }
+          reset: { sizes.objectsWidth = Self.objectsDefault }
+        }
+      }
+    }
+
+    /// One area filling the window, with the others hidden.
+    @ViewBuilder
+    private func maximizedArea(_ slot: Kraken.AreaSlot) -> some View
+    {
+      if slot.isMade || slot == .center
+      {
+        leaf(slot,
+             width: Self.room.width - 6,
+             height: nil)
+      }
+      else
+      {
+        areaTree(slot, fills: true)
+          .area(slot.names[0])
+      }
+    }
+
+    /// A workspace area, or the areas that splitting it made, laid out across the room it is given. An area that
+    /// `fills` leaves its editor to take the height by itself.
+    private func areaTree(_ base: Kraken.AreaSlot,
+                          fills: Bool) -> some View
+    {
+      let layout = layout
+      return AreaHost
+      { room in
+        // the tree is read here so that dragging a split only lays out this area
+        let tree = layout.areaTree(in: base)
+        if tree == .leaf(base)
+        {
+          leaf(base,
+               width: room.width,
+               height: fills ? nil : room.height)
+        }
+        else
+        {
+          areaNode(tree,
+                   in: base,
+                   path: [],
+                   width: room.width,
+                   height: room.height)
+        }
+      }
+    }
+
+    /// One area's editor. The area that holds the main viewport shows it, which is the middle area unless a join
+    /// took the middle in or it shows something else, and any other area shows its editor, which is an extra
+    /// viewport for a viewport.
+    @ViewBuilder
+    private func leaf(_ slot: Kraken.AreaSlot,
+                      width: Double,
+                      height: Double?) -> some View
+    {
+      if slot == layout.mainViewportArea
+      {
+        viewportArea(fills: false, slot: slot)
+      }
+      else if slot == .center
+      {
+        areaContent(.center,
+                    width: width,
+                    height: height)
+          .frame(width: width, alignment: .topLeading)
+          .area("viewport")
+      }
+      else
+      {
+        areaContent(slot,
+                    width: width,
+                    height: height)
+      }
+    }
+
+    /// The areas of a split tree, each laid out at its share of `width` and `height`, with an edge between the two
+    /// halves of every split that drags their share. `path` is where `node` sits in the tree of `base`.
+    private func areaNode(_ node: Kraken.AreaNode,
+                          in base: Kraken.AreaSlot,
+                          path: [Bool],
+                          width: Double,
+                          height: Double) -> AnyView
+    {
+      switch node
+      {
+        case let .leaf(slot):
+          return AnyView(AreaHost
+          { room in
+            leaf(slot,
+                 width: room.width,
+                 height: room.height)
+          }
+          .frame(width: width,
+                 height: height,
+                 alignment: .topLeading)
+          .area(slot.isMade ? slot.names[0] : "area." + slot.rawValue))
+
+        case let .split(sideBySide,
+                        fraction,
+                        first,
+                        second):
+          let length = sideBySide ? width : height
+          let room = length.isFinite ? max(length - AreaEdge.thickness, 0) : 0
+          let a = fraction.isFinite ? (room * fraction).rounded() : (room / 2).rounded()
+          let b = max(room - a, 0)
+          let layout = layout
+          let edge = AreaEdge(axis: sideBySide ? .vertical : .horizontal)
+          { delta in
+            // The share is read again on every move, so moves that come before the next layout all count.
+            guard room > 0 else { return }
+
+            let now = layout.splitFraction(in: base, at: path)
+            layout.dragSplit(in: base,
+                             at: path,
+                             to: (room * now + delta) / room)
+          }
+          reset: { layout.resizeSplit(in: base, at: path, to: 0.5) }
+          ended: { layout.endSplitDrag(cancelled: $0) }
+
+          if sideBySide
+          {
+            return AnyView(HStack(spacing: 0)
+            {
+              areaNode(first,
+                       in: base,
+                       path: path + [false],
+                       width: a,
+                       height: height)
+              edge
+              areaNode(second,
+                       in: base,
+                       path: path + [true],
+                       width: b,
+                       height: height)
+            })
+          }
+          return AnyView(VStack(spacing: 0)
+          {
+            areaNode(first,
+                     in: base,
+                     path: path + [false],
+                     width: width,
+                     height: a)
+            edge
+            areaNode(second,
+                     in: base,
+                     path: path + [true],
+                     width: width,
+                     height: b)
+          })
+      }
+    }
+
+    /// The main viewport with its header and tools, in the area `slot`.
+    private func viewportArea(fills: Bool,
+                              slot: Kraken.AreaSlot) -> some View
+    {
+      Strip(.vertical, fill: 1)
+      {
+        if !fills
+        {
+          LayoutHeader(layout: layout, slot: slot)
+          if layout.tab == .sculpting
+          {
+            Rectangle()
+              .fill(Color(srgbWhite: 0.09))
+              .frame(height: 1)
+            SculptHeader(sculpt: layout.sculpt)
+          }
+          else if layout.tab == .animation
+          {
+            PoseHeader(posing: layout.posing)
+          }
+
+          Rectangle()
+            .fill(Color(srgbWhite: 0.09))
+            .frame(height: 1)
+        }
+        // The canvas takes exactly the room the area gives it. Each overlay is cut at the canvas's
+        // edges rather than widening it, so a narrow area keeps its whole view and every button
+        // stays pinned to its own corner.
+        GeometryReader
+        { proxy in
+          let room = proxy.size
+          viewportCanvas
+            .frame(width: room.width, height: room.height)
+            .overlay(within: room, alignment: .topLeading)
+            {
+              if showsStatistics, layout.tab != .sculpting { ViewportOverlay(driver: driver) }
+            }
+            .overlay(within: room, alignment: .topLeading)
+            {
+              if layout.tab != .sculpting, !layout.playsGame
+              {
+                LayoutToolbar(layout: layout,
+                              room: room.height)
+              }
+            }
+            .overlay(within: room, alignment: .bottomLeading)
+            {
+              if layout.tab != .sculpting, !layout.playsGame { AdjustBevel(layout: layout) }
+            }
+            .overlay(within: room, alignment: .topTrailing)
+            {
+              if layout.tab != .sculpting, !layout.playsGame
+              {
+                OutlineButton(engine: engine,
+                              hydra: hydra).padding(16)
+              }
+            }
+            .overlay(within: room, alignment: .top)
+            {
+              if layout.tab == .game { GameBar(game: layout.game, settings: settings) }
+            }
+            .overlay(within: room, alignment: .center)
+            {
+              if renderJob.showsResult { RenderResult(job: renderJob) }
+            }
+            .overlay(within: room, alignment: .center)
+            {
+              // The sculpt viewport lies over the scene's viewport, which pauses while it shows.
+              if layout.tab == .sculpting
+              {
+                let sculpt = layout.sculpt
+                SculptCanvas(sculpt: sculpt)
+                  .overlay(alignment: .topLeading) { SculptInfo(layout: layout) }
+                  .overlay(alignment: .topLeading) { SculptToolShelf(layout: layout) }
+              }
+            }
+        }
+        if layout.tab == .sculpting
+        {
+          SculptShelf(sculpt: layout.sculpt)
+        }
+      }
+      .area(slot == .center ? "viewport" : "main." + slot.rawValue)
     }
 
     private var topBar: some View
@@ -523,10 +1051,22 @@ extension Kraken
       {
         if let logo = Self.logo
         {
-          Image(logo)
-            .resizable()
-            .frame(width: 12, height: 18)
-            .frame(width: Double(TopMenu.logoWidth), height: Double(26))
+          // Let the bar show through to draw the orca light gray.
+          #if os(macOS)
+            NativeView(make: {
+                         let view = NSImageView(image: NSImage(contentsOf: logo) ?? NSImage())
+                         view.imageScaling = .scaleProportionallyUpOrDown
+                         view.alphaValue = 0.85
+                         return view
+                       },
+                       size: { _ in ViewSize(12, 18) })
+              .frame(width: Double(TopMenu.logoWidth), height: Double(26))
+          #else
+            Image(logo)
+              .resizable()
+              .frame(width: 12, height: 18)
+              .frame(width: Double(TopMenu.logoWidth), height: Double(26))
+          #endif
         }
 
         ForEach(TopMenu.allCases, id: \.self)
@@ -539,9 +1079,11 @@ extension Kraken
           }
         }
 
+        // A hairline sets the menus apart from the workspace tabs.
         Rectangle()
-          .fill(Color.clear)
-          .frame(width: 12, height: 1)
+          .fill(Color(srgbWhite: 1, opacity: 0.12))
+          .frame(width: 1, height: 14)
+          .padding(.horizontal, 6)
         ForEach(Kraken.Layout.Tab.allCases, id: \.self)
         { tab in
           WorkspaceTab(title: tab.rawValue, selected: layout.tab == tab) { layout.open(tab) }
@@ -557,12 +1099,21 @@ extension Kraken
           .padding(.horizontal, 8)
           .frame(height: 20)
           .background(RoundedRectangle(cornerRadius: 4).fill(Properties.menu))
-        ReloadButton(reload: { renderJob.reloadStage() }, status: { renderJob.reloadStatus })
+        ReloadButton(reload:
+          {
+            let layout = layout
+            renderJob.reloadStage { _ in DispatchQueue.main.async { layout.posing.reload() } }
+          },
+          status: { renderJob.reloadStatus })
       }
       .padding(.horizontal, TopMenu.barPadding)
-      .frame(height: 28)
-      .background(Properties.popup)
+      // In a narrow window the bar keeps its menus and tabs in place, fades out at the edges and scrolls sideways.
+      .headerRow(height: 28, scroll: Self.topBarScroll)
+      .background(TopMenu.bar)
     }
+
+    /// How far the top bar is scrolled, so a menu opens under its title wherever the bar has scrolled to.
+    private static let topBarScroll = Kraken.HeaderScroll()
 
     @ViewBuilder
     private var menuLayer: some View
@@ -575,7 +1126,7 @@ extension Kraken
             .fill(Color.clear)
             .onTapGesture { openMenu = nil }
           MenuList(entries: entries(for: menu)) { openMenu = nil }
-            .padding(.leading, menu.x)
+            .padding(.leading, max(menu.x - Int(Self.topBarScroll.offset), 0))
         }
       }
     }
@@ -583,37 +1134,10 @@ extension Kraken
     private var layoutOverlay: some View
     {
       LayoutOverlay(layout: layout,
-                    isPicking: { [settings] in settings.pickingFocus },
-                    isMenuOpen: { openMenu != nil || showsPlaybackMenu },
+                    isPicking: { [settings, layout] in settings.pickingFocus || layout.posing.pickingChain || layout.cloth.picking },
+                    isMenuOpen: { openMenu != nil },
+                    closeMenu: { openMenu = nil },
                     toggleCamera: { [renderJob] in renderJob.toggleCameraView() })
-    }
-
-    /// the playback menu opens just above the timeline's header.
-    private var playbackMenuInset: Double
-    {
-      Double(TimelineView.headerHeight) + timelineShown - 4
-    }
-
-    @ViewBuilder
-    private var playbackMenuLayer: some View
-    {
-      if showsPlaybackMenu
-      {
-        ZStack(alignment: .bottomLeading)
-        {
-          Rectangle()
-            .fill(Color.clear)
-            .onTapGesture { showsPlaybackMenu = false }
-          MenuList(entries: [
-            MenuEntry(title: "Mute Audio", checked: timeline.playback.isMuted)
-            {
-              timeline.playback.isMuted.toggle()
-            },
-          ]) { showsPlaybackMenu = false }
-            .padding(.leading, 6)
-            .padding(.bottom, Int(playbackMenuInset))
-        }
-      }
     }
 
     @ViewBuilder
@@ -624,7 +1148,7 @@ extension Kraken
         ZStack
         {
           Rectangle()
-            .fill(Color(white: 0, opacity: 0.35))
+            .fill(Color(srgbWhite: 0, opacity: 0.35))
             .onTapGesture { showsAbout = false }
           VStack(spacing: 6)
           {
@@ -643,7 +1167,7 @@ extension Kraken
               .foregroundColor(Properties.label)
             Text("© 2026 Wabi Foundation")
               .font(.system(size: 10))
-              .foregroundColor(Color(white: 0.55))
+              .foregroundColor(Color(srgbWhite: 0.55))
           }
           .padding(24)
           .background(RoundedRectangle(cornerRadius: 6).fill(Properties.panel))
@@ -652,7 +1176,7 @@ extension Kraken
       }
     }
 
-    /// opens the preferences window, or shows them over the workspace where there is only the one window
+    /// Opens the preferences window, or shows the preferences over the workspace where there is only the one window.
     func openPreferences()
     {
       #if canImport(UIKit)
@@ -672,7 +1196,7 @@ extension Kraken
         ZStack
         {
           Rectangle()
-            .fill(Color(white: 0, opacity: 0.35))
+            .fill(Color(srgbWhite: 0, opacity: 0.35))
             .onTapGesture { showsPreferences = false }
           PreferencesView()
             .frame(width: Double(PreferencesView.defaultWidth),
@@ -682,21 +1206,32 @@ extension Kraken
       }
     }
 
-    /// the view menu entries that pick what shows under the viewport, the swift console only where it can run
+    /// The view menu entries that pick what shows under the viewport. The swift console is only listed where it can
+    /// run.
     private var editorEntries: [MenuEntry]
     {
-      let timelineEntry = MenuEntry(title: "Timeline", checked: showsTimeline && timeline.editor != .console)
+      let bottom = layout.areaKind(in: .bottom)
+      let plays = bottom.editor != nil
+        && bottom != .console
+        && bottom != .script
+      let timelineEntry = MenuEntry(title: "Timeline", checked: showsTimeline && plays)
       {
-        toggle(timeline.editor == .console ? .ruler : timeline.editor)
+        toggle(plays ? timeline.editor : .ruler)
       }
       let consoleEntry = MenuEntry(title: "Swift Console",
-                                   checked: showsTimeline && timeline.editor == .console)
+                                   checked: showsTimeline && bottom == .console)
       {
         toggle(.console)
+      }
+      let scriptEntry = MenuEntry(title: "Script Editor",
+                                  checked: showsTimeline && bottom == .script)
+      {
+        toggle(.script)
       }
       return SwiftConsole.isAvailable ? [
         timelineEntry,
         consoleEntry,
+        scriptEntry,
       ] : [
         timelineEntry,
       ]
@@ -712,12 +1247,19 @@ extension Kraken
             MenuEntry(title: "New", shortcut: "⌘N") { layout.newScene() },
             MenuEntry(title: "Open…", shortcut: "⌘O") { layout.openScene() },
             MenuEntry.separator,
+            MenuEntry.submenu("Import",
+                              Kraken.FileFormat.allCases.map
+                              { format in
+                                MenuEntry(title: format.label + "…") { layout.askImport(format) }
+                              }),
+            MenuEntry.separator,
             MenuEntry(title: "Save", shortcut: "⌘S") { layout.save() },
           ]
           #if os(macOS)
             entries.append(MenuEntry(title: "Save As…", shortcut: "⇧⌘S") { layout.askSaveAs() })
             entries.append(MenuEntry.separator)
             entries.append(MenuEntry(title: "Run Script…") { Kraken.ScriptHost.choose(layout: layout) })
+            entries.append(MenuEntry(title: "Stop Scripts") { Kraken.ScriptHost.stopScripts() })
           #endif
           return entries + [
             MenuEntry.separator,
@@ -758,7 +1300,13 @@ extension Kraken
             }
           }
 
+          let generation = MenuEntry(title: "Frame Generation", checked: settings.current.generatesFrames)
+          {
+            settings.edit { $0.generatesFrames.toggle() }
+          }
+
           return renders + qualities + [MenuEntry.separator] + upscalers
+            + (Akari.FrameDriver.canGenerateFrames ? [generation] : [])
         case .view:
           return [
             MenuEntry(title: "Camera",
@@ -774,24 +1322,42 @@ extension Kraken
               layout.toggleOrthographic()
             },
             MenuEntry.separator,
-            MenuEntry(title: "Properties", checked: showsProperties) { showsProperties.toggle() },
+            MenuEntry(title: "Properties", checked: layout.isShown(.top) || layout.isShown(.side))
+            {
+              if layout.isShown(.top) || layout.isShown(.side)
+              {
+                showsProperties = false
+              }
+              else
+              {
+                showsProperties = true
+                layout.bringBack([.top, .side])
+              }
+            },
           ] + editorEntries + [
             MenuEntry(title: "Object Assets", checked: showsObjects)
             {
               showsObjects.toggle()
-              if showsObjects, objectsWidth < Self.objectsMinimum { objectsWidth = Self.objectsDefault }
+              if showsObjects, areas.objectsWidth < Self.objectsMinimum { areas.objectsWidth = Self.objectsDefault }
             },
             MenuEntry(title: "Material Assets", checked: showsAssets)
             {
               showsAssets.toggle()
-              if showsAssets, assetsHeight < Self.assetsMinimum { assetsHeight = Self.assetsDefault }
+              if showsAssets, areas.assetsHeight < Self.assetsMinimum { areas.assetsHeight = Self.assetsDefault }
             },
             MenuEntry(title: "Statistics", checked: showsStatistics) { showsStatistics.toggle() },
             MenuEntry.separator,
             MenuEntry(title: "Info Log") { Kraken.InfoLog.show() },
           ]
         case .help:
-          return [MenuEntry(title: "About Akari") { showsAbout = true }]
+          #if os(macOS)
+            return [
+              MenuEntry(title: "Splash Screen") { Kraken.Splash.show(layout) },
+              MenuEntry(title: "About Akari") { showsAbout = true },
+            ]
+          #else
+            return [MenuEntry(title: "About Akari") { showsAbout = true }]
+          #endif
       }
     }
 
@@ -805,7 +1371,7 @@ extension Kraken
     static let logo: URL? = Bundle.akari.url(forResource: "WabiLogo", withExtension: "png")
   }
 
-  /// the top bar's menus.
+  /// The top bar's menus.
   enum TopMenu: String, CaseIterable
   {
     case file = "File"
@@ -815,6 +1381,12 @@ extension Kraken
     case help = "Help"
 
     static let barPadding = 8
+    /// Top bar colors.
+    static let bar = Color(srgbWhite: 0.094)
+    static let title = Color(srgbWhite: 0.855)
+    static let tab = Color(srgbWhite: 0.6)
+    static let selectedTab = Color(srgbWhite: 0.19)
+    static let hoveredTab = Color(srgbWhite: 0.14)
     static let logoWidth = 28
     static let spacing = 2
 
@@ -830,7 +1402,7 @@ extension Kraken
       }
     }
 
-    /// where its dropdown opens, under its title.
+    /// Where its dropdown opens, under its title.
     var x: Int
     {
       Self.allCases.prefix { $0 != self }
@@ -865,17 +1437,17 @@ extension Kraken
       {
         Text(title)
           .font(Properties.font)
-          .foregroundColor(Properties.text)
+          .foregroundColor(TopMenu.title)
           .frame(width: Double(width), height: Double(22))
           .background(RoundedRectangle(cornerRadius: 4)
-            .fill(open || hovered ? Color(white: 0.28) : Color.clear))
+            .fill(open || hovered ? Color(srgbWhite: 0.28) : Color.clear))
           .onHover { hovered = $0 }
           .onTapGesture { tap() }
       }
     }
   }
 
-  /// a workspace tab along the top bar: layout, modeling, shading or sculpting.
+  /// A workspace tab along the top bar: layout, modeling, shading or sculpting.
   @MainActor
   struct WorkspaceTab: View
   {
@@ -898,22 +1470,24 @@ extension Kraken
     {
       Text(title)
         .font(Properties.font)
-        .foregroundColor(selected ? Properties.text : Properties.label)
+        .foregroundColor(selected ? Color.white : hovered ? TopMenu.title : TopMenu.tab)
         .padding(.horizontal, 10)
         .frame(height: 22)
         .background(RoundedRectangle(cornerRadius: 4)
-          .fill(selected ? Color(white: 0.24) : hovered ? Color(white: 0.18) : Color.clear))
+          .fill(selected ? TopMenu.selectedTab : hovered ? TopMenu.hoveredTab : Color.clear))
         .onHover { hovered = $0 }
         .onTapGesture { tap() }
     }
   }
 
-  /// a dropdown of menu entries, each closing it once it runs
+  /// A dropdown of menu entries, each of which closes it once it runs.
   @MainActor
   struct MenuList: View
   {
     let entries: [MenuEntry]
     let dismiss: () -> Void
+    /// The entry whose submenu is open beside the list.
+    @State private var opened: Int?
 
     init(entries: [MenuEntry],
          dismiss: @escaping () -> Void)
@@ -924,11 +1498,29 @@ extension Kraken
 
     var body: some View
     {
+      HStack(alignment: .top, spacing: 2)
+      {
+        column(entries, opened: opened) { opened = entries[$0].isSubmenu ? $0 : nil }
+        if let opened, opened < entries.count
+        {
+          column(entries[opened].children)
+            .padding(.top, entries[..<opened].reduce(0) { $0 + MenuRow.height(of: $1) })
+        }
+      }
+    }
+
+    private func column(_ entries: [MenuEntry],
+                        opened: Int? = nil,
+                        entered: @escaping (Int) -> Void = { _ in }) -> some View
+    {
       VStack(alignment: .leading, spacing: 0)
       {
         ForEach(Array(entries.indices), id: \.self)
         { i in
-          MenuRow(entry: entries[i], dismiss: dismiss)
+          MenuRow(entry: entries[i],
+                  isOpen: opened == i,
+                  entered: { entered(i) },
+                  dismiss: dismiss)
         }
       }
       .padding(4)
@@ -940,16 +1532,28 @@ extension Kraken
   struct MenuRow: View
   {
     let entry: MenuEntry
+    /// Whether the entry's submenu is open.
+    let isOpen: Bool
+    let entered: () -> Void
     let dismiss: () -> Void
 
     @State var hovered = false
 
     private static let width = 200
 
+    static func height(of entry: MenuEntry) -> Int
+    {
+      entry.isSeparator ? 9 : 22
+    }
+
     init(entry: MenuEntry,
+         isOpen: Bool,
+         entered: @escaping () -> Void,
          dismiss: @escaping () -> Void)
     {
       self.entry = entry
+      self.isOpen = isOpen
+      self.entered = entered
       self.dismiss = dismiss
     }
 
@@ -960,7 +1564,7 @@ extension Kraken
         if entry.isSeparator
         {
           Rectangle()
-            .fill(Color(white: 0.24))
+            .fill(Color(srgbWhite: 0.24))
             .frame(width: Double(Self.width - 12), height: Double(1))
             .padding(.vertical, 4)
         }
@@ -984,16 +1588,34 @@ extension Kraken
               .frame(minWidth: 0.0, maxWidth: .infinity, alignment: .leading)
             Text(entry.shortcutText)
               .font(Properties.font)
-              .foregroundColor(Color(white: 0.55))
+              .foregroundColor(Color(srgbWhite: 0.55))
+            if entry.isSubmenu
+            {
+              DisclosureChevron(expanded: false)
+                .stroke(Properties.label, style: StrokeStyle(width: 1.2))
+                .frame(width: 8, height: 8)
+            }
           }
           .padding(.horizontal, 6)
           .frame(width: Double(Self.width), height: Double(22))
-          .background(RoundedRectangle(cornerRadius: 3).fill(hovered ? Properties.accent : Color.clear))
-          .onHover { hovered = $0 }
+          .background(RoundedRectangle(cornerRadius: 3).fill(hovered
+              || isOpen ? Properties.accent : Color.clear))
+          .onHover
+          { inside in
+            hovered = inside
+            if inside { entered() }
+          }
           .onTapGesture
           {
-            entry.action()
+            guard !entry.isSubmenu else { return entered() }
+
             dismiss()
+
+            // The menu is off the screen before its command runs, which may hold everything up with a dialog. A timer is
+            // used because a dialog opened from the main queue would keep the queue from running until it closed.
+            nonisolated(unsafe) let action = entry.action
+            _ = Timer.scheduledTimer(withTimeInterval: 0.03, repeats: false)
+            { _ in MainActor.assumeIsolated { action() } }
           }
         }
       }

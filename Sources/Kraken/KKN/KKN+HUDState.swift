@@ -52,7 +52,7 @@ import class SwiftCrossUI.Published
 
 extension Kraken
 {
-  /// a hydra renderer plugin as the render engine dropdown lists it
+  /// A hydra renderer plugin, as the render engine dropdown lists it.
   struct Renderer: Equatable, CustomStringConvertible
   {
     var id: String
@@ -64,44 +64,65 @@ extension Kraken
     }
   }
 
-  /// the render settings the hud edits. the ones a scene can keep are authored on its render settings prim, and the
-  /// engine's own settings keep the rest along with the defaults the stage falls back to.
+  /// The render settings the HUD edits. The ones a scene can keep are authored on its render settings prim, and the
+  /// engine's own settings keep the rest, along with the defaults the stage falls back to.
   @MainActor
   final class HUDState: ObservableObject
   {
-    /// the settings the frame draws with, the engine's own with what the stage authors laid over them.
+    /// The settings the frame draws with: the engine's own, with what the stage authors laid over them.
     @Published private(set) var current: RenderSettings
-    /// the eyedropper is waiting for a click in the viewport.
+    /// Whether the eyedropper is waiting for a click in the viewport.
     @Published var pickingFocus = false
 
-    /// the world tab's state, which authors the settings on the stage and reads them back at each frame.
+    /// The world tab's state, which authors the settings on the stage and reads them back at each frame.
     weak var world: WorldState?
 
     private let engine: Akari.RenderEngine
     private let hydra: Hydra.RenderEngine
     let planet: PlanetPropertiesState
 
-    /// what the stage authors at the current frame, as the world tab last read it.
+    /// What the stage authors at the current frame, as the world tab last read it.
     private var stageWorld = Akari.StageWorld()
 
-    /// the newest settings during playback, unpublished so the panel isn't laid out again every frame.
+    /// The newest settings during playback, left unpublished so that the panel isn't laid out again every frame.
     private var live: RenderSettings?
 
-    /// the subdivision level hydra was last told about, so a frame that leaves it alone doesn't touch hydra.
+    /// The subdivision level hydra was last told about, so that a frame that leaves it alone doesn't touch hydra.
     private var complexitySubdivision: Int?
 
-    /// the sun and its override are the world tab's to author, so the render tab leaves them to the engine.
+    /// The sun and its override are the world tab's to author, so the render tab leaves them to the engine. Generated
+    /// frames are about this screen rather than the scene, and the engine's own settings reach a running game right away.
     private static let engineOnly: Set<String> = [
-      "akari:sun:override", "akari:sun:height", "akari:sun:angle", "akari:sun:azimuth",
+      "akari:frameGeneration",
+      "akari:sun:override",
+      "akari:sun:height",
+      "akari:sun:angle",
+      "akari:sun:azimuth",
+      "akari:sun:moonHeight",
+      "akari:sun:moonStrength",
+      "akari:sun:moonTemperature",
+      "akari:clouds:enable",
+      "akari:clouds:coverage",
+      "akari:clouds:altitude",
+      "akari:clouds:size",
+      "akari:clouds:density",
+      "akari:clouds:softness",
+      "akari:clouds:tear",
+      "akari:clouds:drift",
+      "akari:clouds:shadows",
+      "akari:clouds:glow",
+      "akari:clouds:detail",
     ]
 
-    init(engine: Akari.RenderEngine, hydra: Hydra.RenderEngine)
+    init(engine: Akari.RenderEngine,
+         hydra: Hydra.RenderEngine)
     {
       self.engine = engine
       self.hydra = hydra
       planet = PlanetPropertiesState(hydra: hydra)
       current = engine.settings
-      engine.labfx.onAuthoredSun = { [weak self] height, angle in
+      engine.labfx.onAuthoredSun =
+      { [weak self] height, angle in
         DispatchQueue.main.async
         {
           self?.editEngine
@@ -115,20 +136,23 @@ extension Kraken
       }
     }
 
-    /// the settings the controls show, the live ones while playback animates them.
+    /// The settings the controls show, which are the live ones while playback animates them.
     var shown: RenderSettings
     {
       live ?? current
     }
 
-    /// rereads the engine's settings after something other than the hud changed them, like a scene adopting its color management
+    /// Rereads the engine's settings after something other than the HUD changed them, like a scene adopting its color
+    /// management.
     func refresh()
     {
       adopt(stageWorld, live: false)
     }
 
-    /// takes what the stage authors at the current frame, `live` during playback so the panel isn't laid out every frame
-    func adopt(_ world: Akari.StageWorld, live isLive: Bool)
+    /// Takes what the stage authors at the current frame. `live` is set during playback, so that the panel isn't laid
+    /// out every frame.
+    func adopt(_ world: Akari.StageWorld,
+               live isLive: Bool)
     {
       stageWorld = world
 
@@ -144,8 +168,8 @@ extension Kraken
       updateComplexity(settings)
     }
 
-    /// changes the settings as they are now. what the stage can keep is authored there, keyed where it animates, and the
-    /// engine's own copy of those settings stays as it was, so undoing the stage edit brings the old value back.
+    /// Changes the settings as they are now. What the stage can keep is authored there, keyed where it animates, and
+    /// the engine's own copy of those settings stays as it was, so undoing the stage edit brings the old value back.
     func edit(_ change: (inout RenderSettings) -> Void)
     {
       let before = shown
@@ -156,7 +180,8 @@ extension Kraken
       var changed = original
       change(&changed)
 
-      guard let world, world.layout != nil else
+      guard let world, world.layout != nil
+      else
       {
         engine.settings = changed
         adopt(stageWorld, live: false)
@@ -170,7 +195,7 @@ extension Kraken
         if value != setting.get(before) { authored.append((setting.key, value)) }
       }
 
-      // the settings go back in table order, so a quality tier that resets the features lands before them
+      // The settings go back in table order, so that a quality tier that resets the features lands before them.
       let keys = Set(authored.map(\.key))
       var restored = changed
       for setting in Akari.RenderEngine.HydraSetting.all
@@ -184,7 +209,7 @@ extension Kraken
       else { world.setSettings(authored) }
     }
 
-    /// changes only the engine's own settings, for what the stage itself reports, like the sun it authors
+    /// Changes only the engine's own settings, for what the stage itself reports, like the sun it authors.
     func editEngine(_ change: (inout RenderSettings) -> Void)
     {
       var settings = engine.settings
@@ -200,19 +225,13 @@ extension Kraken
       hydra.complexity = RenderSettings.complexity(subdivision: settings.subdivision)
     }
 
-    /// a control's binding to a setting, `scale` converting units and `marking` a flag the edit sets
-    func binding(_ keyPath: WritableKeyPath<RenderSettings, Float>, scale: Double = 1,
-                 marking flag: WritableKeyPath<RenderSettings, Bool>? = nil) -> Binding<Double>
+    /// returns a control binding to a setting, where scale converts the units
+    func binding(_ keyPath: WritableKeyPath<RenderSettings, Float>,
+                 scale: Double = 1) -> Binding<Double>
     {
       Binding(
         get: { Double(self.shown[keyPath: keyPath]) * scale },
-        set: { value in
-          self.edit
-          {
-            $0[keyPath: keyPath] = Float(value / scale)
-            if let flag { $0[keyPath: flag] = true }
-          }
-        }
+        set: { value in self.edit { $0[keyPath: keyPath] = Float(value / scale) } }
       )
     }
 
@@ -232,7 +251,47 @@ extension Kraken
       )
     }
 
-    /// a dropdown's binding, clearing it leaves the setting as it is.
+    /// The quality tier Kraken opens with.
+    nonisolated static let openingQuality = RenderQuality.high
+
+    /// The engine's own default render settings for the current quality tier, which Reset to Default goes back to.
+    var defaults: RenderSettings
+    {
+      RenderSettings(quality: shown.quality)
+    }
+
+    /// Returns the engine's default for a setting a slider edits, in the units the slider shows.
+    func fallback(_ keyPath: KeyPath<RenderSettings, Float>,
+                  scale: Double = 1) -> Double
+    {
+      Double(defaults[keyPath: keyPath]) * scale
+    }
+
+    /// Returns the engine's default for a setting a slider edits that is kept as a double.
+    func fallback(_ keyPath: KeyPath<RenderSettings, Double>) -> Double
+    {
+      defaults[keyPath: keyPath]
+    }
+
+    /// Returns the engine's default for a whole number setting a slider edits.
+    func fallback(_ keyPath: KeyPath<RenderSettings, Int>) -> Double
+    {
+      Double(defaults[keyPath: keyPath])
+    }
+
+    /// Returns the engine's default for a setting that is on or off.
+    func fallback(_ keyPath: KeyPath<RenderSettings, Bool>) -> Bool
+    {
+      defaults[keyPath: keyPath]
+    }
+
+    /// Returns whether the engine turns a render feature on by default at the current quality tier.
+    func fallback(for feature: RenderFeatures) -> Bool
+    {
+      defaults.features.contains(feature)
+    }
+
+    /// Returns a dropdown's binding. Clearing it leaves the setting as it is.
     func selection<Value>(_ keyPath: WritableKeyPath<RenderSettings, Value>) -> Binding<Value?>
     {
       Binding(
@@ -244,7 +303,7 @@ extension Kraken
       )
     }
 
-    /// a binding the hud toggles write through for one feature.
+    /// Returns a binding that the HUD toggles write through for one feature.
     func binding(for feature: RenderFeatures) -> Binding<Bool>
     {
       Binding(
@@ -259,7 +318,7 @@ extension Kraken
       )
     }
 
-    /// volume shadows only tune the fog.
+    /// Volume shadows only tune the fog.
     var volumeShadowsBinding: Binding<Bool>
     {
       Binding(
@@ -274,7 +333,7 @@ extension Kraken
       )
     }
 
-    /// snap the feature toggles to a quality tier's default feature set.
+    /// Snaps the feature toggles to a quality tier's default feature set.
     func applyPreset(_ quality: RenderQuality)
     {
       edit
@@ -284,7 +343,7 @@ extension Kraken
       }
     }
 
-    /// the quality dropdown, picking a tier snaps the features to its defaults.
+    /// The quality dropdown. Picking a tier snaps the features to its defaults.
     var qualitySelection: Binding<RenderQuality?>
     {
       Binding(
@@ -296,16 +355,23 @@ extension Kraken
       )
     }
 
-    /// the hydra renderers this build registered, by the name each plugin gives itself
+    /// The hydra renderers this build registered, by the name each plugin gives itself.
     let renderers: [Renderer] = Pixar.UsdImagingGLEngine.GetRendererPlugins().map
     {
       Renderer(id: $0.string, name: String(Pixar.UsdImagingGLEngine.GetRendererDisplayName($0)))
     }
 
-    /// the renderer the viewport draws with
+    /// Akari, as the render engine dropdown lists it.
+    var defaultRenderer: Renderer
+    {
+      renderers.first { $0.id == Akari.rendererPluginId } ?? Renderer(id: Akari.rendererPluginId,
+                                                                      name: "Akari")
+    }
+
+    /// The renderer the viewport draws with.
     @Published private(set) var renderer = Renderer(id: Akari.rendererPluginId, name: "Akari")
 
-    /// the render engine dropdown, picking one hands the viewport's hydra engine to that renderer
+    /// The render engine dropdown. Picking one hands the viewport's hydra engine to that renderer.
     var rendererSelection: Binding<Renderer?>
     {
       Binding(
@@ -318,53 +384,74 @@ extension Kraken
       )
     }
 
-    /// a scene open makes a new hydra engine that always starts on akari, so the dropdown follows it there
+    /// Opening a scene makes a new hydra engine that always starts on Akari, so the dropdown follows it there.
     func sceneReplaced()
     {
       guard renderer.id != Akari.rendererPluginId else { return }
-      renderer = renderers.first { $0.id == Akari.rendererPluginId } ?? Renderer(id: Akari.rendererPluginId, name: "Akari")
+      renderer = defaultRenderer
       let hydra = hydra
       hydra.performOnFrameQueue { hydra.drawsSelectionOutline = false }
     }
 
-    /// the new renderer starts from a fresh task controller, so presentation and the aovs the viewport reads are set again
+    /// Whether the viewport outlines the selection, which it doesn't while a game plays.
+    var outlinesSelection = true
+    {
+      didSet
+      {
+        let hydra = hydra
+        let drawn = drawsHydraOutline
+        hydra.performOnFrameQueue { hydra.drawsSelectionOutline = drawn }
+      }
+    }
+
+    /// Akari outlines the selection itself, and any other renderer gets hydra's outline.
+    private var drawsHydraOutline: Bool
+    {
+      outlinesSelection && renderer.id != Akari.rendererPluginId
+    }
+
+    /// The new renderer starts from a fresh task controller, so presentation and the aovs the viewport reads are set
+    /// again.
     private func use(_ renderer: Renderer)
     {
       let hydra = hydra
       nonisolated(unsafe) let akari = engine
       let id = renderer.id
+      let drawsOutline = drawsHydraOutline
       hydra.performOnFrameQueue
       {
         let imaging = hydra.getEngine()
         let switched = withAkariRenderer(akari) { imaging.SetRendererPlugin(Tf.Token(id)) }
         guard switched else { return }
 
-        // the viewport presents the color aov itself, left on hydra would hand it to a gl context there isn't
+        // The viewport presents the color aov itself. Left to hydra, it would be handed to a GL context that doesn't
+        // exist.
         imaging.setEnablePresentation(false)
         imaging.setRendererAovs([.color, .primId, .instanceId, .depth])
         imaging.setViewportRenderOutput(.color)
         imaging.setSelectionColor(hydra.selectionOutlineColor)
 
-        // every renderer lights the scene with its own usd lights, no light is added at the camera
+        // Every renderer lights the scene with its own usd lights, and no light is added at the camera.
         let lights = Pixar.GlfSimpleLightVector()
         var material = Pixar.GlfSimpleMaterial()
         material.SetAmbient(Pixar.GfVec4f(0.2, 0.2, 0.2, 1))
         material.SetSpecular(Pixar.GfVec4f(0.1, 0.1, 0.1, 1))
         material.SetShininess(32)
-        imaging.setLightingState(lights: lights, material: material, sceneAmbient: Pixar.GfVec4f(0.01, 0.01, 0.01, 1))
+        imaging.setLightingState(lights: lights,
+                                 material: material,
+                                 sceneAmbient: Pixar.GfVec4f(0.01, 0.01, 0.01, 1))
 
-        // akari outlines the selection itself, any other renderer gets hydra's outline
-        hydra.drawsSelectionOutline = id != Akari.rendererPluginId
+        hydra.drawsSelectionOutline = drawsOutline
       }
     }
 
-    /// the focus object's name, as the field shows it.
+    /// The focus object's name, as the field shows it.
     var focusObjectName: String
     {
       shown.depthOfField.focusObject.split(separator: "/").last.map(String.init) ?? ""
     }
 
-    /// arms the eyedropper, the next click in the viewport picks the focus object.
+    /// Arms the eyedropper, so that the next click in the viewport picks the focus object.
     func pickFocusObject()
     {
       guard !pickingFocus
@@ -378,19 +465,28 @@ extension Kraken
       #if os(macOS)
         NSCursor.crosshair.push()
       #endif
-      hydra.onPick = { [weak self] result in
+      hydra.onPick =
+      { [weak self] result in
         MainActor.assumeIsolated
         {
           guard let self else { return }
           self.endPicking()
           if let result
           {
-            // an instance holds still in its instancer, so the point follows the instancer.
+            // An instance holds still in its instancer, so the point follows the instancer.
             let path = String((result.isInstance ? result.instancerPath : result.primPath).GetAsString())
 
-            // a prim hydra made up has no place on the stage, its point stays where it was picked.
-            var p = [result.worldPoint[0], result.worldPoint[1], result.worldPoint[2]]
-            _ = Pixar.HdAkariPrimTransformPoint(self.hydra.stage, std.string(path), self.hydra.currentTimeCode, true, &p)
+            // A prim that hydra made up has no place on the stage, so its point stays where it was picked.
+            var p = [
+              result.worldPoint[0],
+              result.worldPoint[1],
+              result.worldPoint[2],
+            ]
+            _ = Pixar.HdAkariPrimTransformPoint(self.hydra.stage,
+                                                std.string(path),
+                                                self.hydra.currentTimeCode,
+                                                true,
+                                                &p)
             self.setFocusObject(path, at: SIMD3(p[0], p[1], p[2]))
           }
           else
@@ -401,7 +497,7 @@ extension Kraken
       }
     }
 
-    /// akari answers a click from its prim id buffer a frame later, focusing on the prim's middle.
+    /// Akari answers a click from its prim id buffer a frame later, focusing on the prim's middle.
     private func focusOnAovPick(tries: Int)
     {
       guard let path = hydra.lastPickedPath.map({ String($0.GetAsString()) })
@@ -413,27 +509,26 @@ extension Kraken
       }
 
       var p = [0.0, 0.0, 0.0]
-      _ = Pixar.HdAkariPrimLocalCenter(hydra.stage, std.string(path), hydra.currentTimeCode, &p)
+      _ = Pixar.HdAkariPrimLocalCenter(hydra.stage,
+                                       std.string(path),
+                                       hydra.currentTimeCode,
+                                       &p)
       setFocusObject(path, at: SIMD3(p[0], p[1], p[2]))
     }
 
-    private func setFocusObject(_ path: String, at point: SIMD3<Double>)
+    private func setFocusObject(_ path: String,
+                                at point: SIMD3<Double>)
     {
       edit
       {
         $0.depthOfField.focusObject = path
         $0.depthOfField.focusPoint = point
-        $0.depthOfField.overridesCamera = true
       }
     }
 
     func clearFocusObject()
     {
-      edit
-      {
-        $0.depthOfField.focusObject = ""
-        $0.depthOfField.overridesCamera = true
-      }
+      edit { $0.depthOfField.focusObject = "" }
     }
 
     private func endPicking()
@@ -446,7 +541,7 @@ extension Kraken
       #endif
     }
 
-    /// how many frame graph passes the engine currently runs.
+    /// The number of frame graph passes the engine currently runs.
     var activePassCount: Int
     {
       engine.activePasses.count
