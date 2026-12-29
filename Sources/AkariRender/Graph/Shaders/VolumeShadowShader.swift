@@ -42,7 +42,7 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// drawn by the `volume shadow` pass.
+  /// The shader drawn by the `volume shadow` pass.
   struct VolumeShadowShader: FullscreenShader
   {
     let name = "volume-shadow"

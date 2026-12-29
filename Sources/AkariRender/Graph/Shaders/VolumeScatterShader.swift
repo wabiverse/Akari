@@ -42,7 +42,7 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// drawn by the `volume scatter` pass.
+  /// The shader drawn by the `volume scatter` pass.
   struct VolumeScatterShader: FullscreenShader
   {
     let name = "volume-scatter"
@@ -91,6 +91,9 @@ extension Akari.RenderGraph
       Samplers.fogDisturbers
       Samplers.fogSim
       Uniforms.volumeLook
+      Uniforms.skyClouds
+      Uniforms.skyCloudLook
+      Uniforms.skyCloudScale
       Uniforms.fogSimMin
       Uniforms.fogSimMax
       Samplers.pointLightData
@@ -99,6 +102,7 @@ extension Akari.RenderGraph
 
     let fragmentGLSL = #"""
       \#(ShaderLibrary.cameraGLSL)
+      \#(ShaderLibrary.skyCloudsGLSL)
       const float PI = 3.14159265358979;
 
       vec3 toSkySpace(vec3 v)
@@ -123,6 +127,9 @@ extension Akari.RenderGraph
           if (b0[i] < 0.0) t = min(t, max(a0[i], 0.0) / -b0[i]);
           if (b1[i] < 0.0) t = min(t, max(a1[i], 0.0) / -b1[i]);
         }
+
+        // the fog ends at its own range, well before the camera's far plane
+        if (dirEye.z < 0.0) t = min(t, max(u_volumeRange.y + posEye.z, 0.0) / -dirEye.z);
         return t;
       }
 
@@ -170,6 +177,7 @@ extension Akari.RenderGraph
       float volumePointShadow(int lightIdx, vec3 lL, int startLod)
       {
         if (u_punctualShadowEnabled < 0.5) return 1.0;
+        lL += texelFetch(u_shadow_data, ivec2(4, lightIdx * 6), 0).xyz;
         vec3 aL = abs(lL);
         int face = aL.x > aL.y && aL.x > aL.z ? (lL.x > 0.0 ? 1 : 2)
                  : aL.y > aL.x && aL.y > aL.z ? (lL.y > 0.0 ? 3 : 4) : (lL.z > 0.0 ? 5 : 0);
@@ -209,7 +217,7 @@ extension Akari.RenderGraph
       vec4 volumeHistory(vec3 worldPos, ivec2 grid)
       {
         vec4 c = u_volumePrevViewProj * vec4(worldPos, 1.0);
-        if (u_volumeHistory < 0.5 || c.w <= u_volumeRange.x) return vec4(0.0);
+        if (u_volumeHistory <= 0.0 || c.w <= u_volumeRange.x) return vec4(0.0);
         vec3 f = vec3((c.xy / c.w * 0.5 + 0.5) * vec2(grid),
                       sqrt((c.w - u_volumeRange.x) / (u_volumeRange.y - u_volumeRange.x)) * 64.0) - 0.5;
         if (any(lessThan(f, vec3(-0.5))) || any(greaterThan(f, vec3(vec2(grid), 64.0) - 0.5))) return vec4(0.0);
@@ -253,6 +261,7 @@ extension Akari.RenderGraph
 
         vec3 L = normalize(u_sunDirection.xyz);
         vec3 light = u_sunIrradiance.rgb * phaseHG(dot(L, rayDir), u_volume.y) * volumeSunShadow(posEye)
+                   * skyCloudShadow(toSkySpace(worldPos) * u_skyCloudScale, toSkySpace(L), u_skyClouds, u_skyCloudLook)
                    * volumeTransmittance(frustumExitDistance(posEye, mat3(u_view) * L))
                    + volumeWorldLight(rayDir);
 
@@ -279,7 +288,7 @@ extension Akari.RenderGraph
         }
         vec3 centerEye = froxelEye((vec2(froxel) + 0.5) / vec2(grid), (float(s) + 0.5) / 64.0);
         vec4 history = volumeHistory(invRot * (centerEye - u_view[3].xyz), grid);
-        light = mix(history.rgb / max(history.a, 1e-4), light, mix(1.0, 0.1, history.a));
+        light = mix(history.rgb / max(history.a, 1e-4), light, mix(1.0, u_volumeHistory, history.a));
 
         float stretch = length(posEye) / depth * (u_volumeRange.y - u_volumeRange.x);
         float slab = exp(-u_volume.x * (t1 * t1 - t0 * t0) * stretch);
@@ -290,6 +299,7 @@ extension Akari.RenderGraph
     let fragmentMSL = #"""
       \#(ShaderLibrary.cameraMSL)
       \#(ShaderLibrary.lightShapingMSL)
+      \#(ShaderLibrary.skyCloudsMSL)
       constexpr constant float PI = 3.14159265358979;
 
       float phaseHG(float cosTheta, float g)
@@ -309,6 +319,9 @@ extension Akari.RenderGraph
           if (b0[i] < 0.0) t = min(t, max(a0[i], 0.0) / -b0[i]);
           if (b1[i] < 0.0) t = min(t, max(a1[i], 0.0) / -b1[i]);
         }
+
+        // the fog ends at its own range, well before the camera's far plane
+        if (dirEye.z < 0.0) t = min(t, max(u.u_volumeRange.y + posEye.z, 0.0) / -dirEye.z);
         return t;
       }
 
@@ -323,6 +336,7 @@ extension Akari.RenderGraph
                               texture2d<float> dataTex, texture2d<float> pageTableTex, constant Uniforms& u)
       {
         if (u.u_punctualShadowEnabled < 0.5) return 1.0;
+        lL += dataTex.read(uint2(4, lightIdx * 6)).xyz;
         float3 aL = abs(lL);
         int face = aL.x > aL.y && aL.x > aL.z ? (lL.x > 0.0 ? 1 : 2)
                  : aL.y > aL.x && aL.y > aL.z ? (lL.y > 0.0 ? 3 : 4) : (lL.z > 0.0 ? 5 : 0);
@@ -362,7 +376,7 @@ extension Akari.RenderGraph
       float4 volumeHistory(float3 worldPos, int2 grid, texture2d<float> scatterTex, constant Uniforms& u)
       {
         float4 c = u.u_volumePrevViewProj * float4(worldPos, 1.0);
-        if (u.u_volumeHistory < 0.5 || c.w <= u.u_volumeRange.x) return float4(0.0);
+        if (u.u_volumeHistory <= 0.0 || c.w <= u.u_volumeRange.x) return float4(0.0);
         float3 f = float3((c.xy / c.w * 0.5 + 0.5) * float2(grid),
                           sqrt((c.w - u.u_volumeRange.x) / (u.u_volumeRange.y - u.u_volumeRange.x)) * 64.0) - 0.5;
         if (any(f < float3(-0.5)) || any(f > float3(float2(grid), 64.0) - 0.5)) return float4(0.0);
@@ -409,9 +423,26 @@ extension Akari.RenderGraph
 
           float3 L = normalize(u_sunDirection.xyz);
           float3x3 viewRot = float3x3(u_view[0].xyz, u_view[1].xyz, u_view[2].xyz);
+
+          // fog with little history behind it looks toward the sun from all over its cell, so a cut or a strike of
+          // lightning starts out smooth
+          int looks = u_volumeHistory <= 0.0 ? 12 : u_volumeHistory > 0.2 ? 4 : 1;
+          float sunSeen = 0.0;
+          for (int i = 0; i < looks; ++i) {
+            float3 j = fract(jitter + float(i) * float3(0.8191725, 0.6710436, 0.5497005));
+            float3 p = i == 0 ? posEye : froxelEye((float2(froxel) + j.xy) / float2(grid), (float(s) + j.z) / 64.0, _u);
+            sunSeen += sunVisibility(p, int(u_volumeSunLevelBias), u_shadow_atlas, u_shadow_data, u_shadow_pagetable, _u);
+          }
+          sunSeen /= float(looks);
+
           float3 light = u_sunIrradiance.rgb * u_volumeLook.y * phaseHG(dot(L, rayDir), u_volume.y)
-                       * sunVisibility(posEye, int(u_volumeSunLevelBias), u_shadow_atlas, u_shadow_data, u_shadow_pagetable, _u)
+                       * sunSeen
                        * volumeTransmittance(frustumExitDistance(posEye, viewRot * L, _u), _u);
+
+          // the clouds of the default sky shade the fog as they shade the stage
+          float3 skyPos = mix(worldPos, float3(worldPos.x, worldPos.z, -worldPos.y), u_zUp);
+          float3 skyL = mix(L, float3(L.x, L.z, -L.y), u_zUp);
+          light *= skyCloudShadow(skyPos * u_skyCloudScale, skyL, u_skyClouds, u_skyCloudLook);
 
           float3 worldAhead = texture(u_irradiance_texture, mix(rayDir, float3(rayDir.x, rayDir.z, -rayDir.y), u_zUp)).rgb * u_iblTint.rgb;
           float3 worldBehind = texture(u_irradiance_texture, mix(-rayDir, float3(-rayDir.x, -rayDir.z, rayDir.y), u_zUp)).rgb * u_iblTint.rgb;
@@ -428,7 +459,7 @@ extension Akari.RenderGraph
             float3 toLight = toCenter;
             float4 tube = u_pointLightData.read(uint2(3, i));
 
-            // a tube lights from its nearest point, so a blade casts a sheath of light rather than a ball.
+            // A tube lights from its nearest point, so a blade casts a sheath of light rather than a ball.
             if (tube.w > 0.0) toLight -= tube.xyz * clamp(dot(-toCenter, tube.xyz) / max(dot(tube.xyz, tube.xyz), 1e-12), -1.0, 1.0);
             float dSqr = dot(toLight, toLight);
             float d = sqrt(dSqr);
@@ -440,13 +471,13 @@ extension Akari.RenderGraph
             float ratio = clamp(2.0 * 1.4142135 / 8192.0 / max(froxelFootprint / max(faceDistance, 1e-6), 1e-8), 1e-8, 1.0);
             int startLod = int(clamp(-log2(ratio), 0.0, 5.0));
 
-            // a light kept from the camera lights the fog around it, but not the hot core that reads as its shape.
+            // A light hidden from the camera lights the fog around it, but not the hot core that reads as its shape.
             float shown = u_pointLightData.read(uint2(5, i)).x > 0.5 ? 1.0
                         : smoothstep(2.0 * colorRadius.w, 2.0 * colorRadius.w + max(3.0 * colorRadius.w, 0.6), d);
             light += shown * colorRadius.xyz * lightShaping(u_pointLightData, i, -toCenter / max(length(toCenter), 1e-6))
                    * posIntensity.w * PI * rSqr * falloff
 
-                   // a strong forward lobe for the rims and shafts toward the light, a little back scatter.
+                   // A strong forward lobe gives the rims and shafts toward the light, with a little back scatter.
                    * mix(phaseHG(dot(toLight / max(d, 1e-6), rayDir), u_volume.y), phaseHG(dot(toLight / max(d, 1e-6), rayDir), -0.3), 0.2)
                    * volumePointShadow(i, -toCenter, startLod, u_shadow_atlas, u_shadow_data, u_shadow_pagetable, _u)
                    * volumeTransmittance(d, _u);
@@ -454,10 +485,14 @@ extension Akari.RenderGraph
           float3 centerEye = froxelEye((float2(froxel) + 0.5) / float2(grid), (float(s) + 0.5) / 64.0, _u);
           float3 centerWorld = invView * (centerEye - float3(u_view[3][0], u_view[3][1], u_view[3][2]));
           float4 history = volumeHistory(centerWorld, grid, u_froxelHistory, _u);
-          light = mix(history.rgb / max(history.a, 1e-4), light, mix(1.0, 0.1, history.a));
+          light = mix(history.rgb / max(history.a, 1e-4), light, mix(1.0, u_volumeHistory, history.a));
 
           float stretch = length(posEye) / depth * (u_volumeRange.y - u_volumeRange.x);
-          float local = fogDensity(worldPos, u_volume.x, u_volumeNoise, u_volumeFlow, u_volumeLayer, u_zUp, u_fogDisturbers,
+
+          // the haze stays thin up to where it starts, so what stands nearer keeps its contrast, and thickens behind it
+          float4 layer = u_volumeLayer;
+          if (u_volumeLook.z > 0.0) layer.z *= mix(0.1, 1.0, smoothstep(u_volumeLook.z, 1.6 * u_volumeLook.z, length(posEye)));
+          float local = fogDensity(worldPos, u_volume.x, u_volumeNoise, u_volumeFlow, layer, u_zUp, u_fogDisturbers,
                                      u_fogSim, u_fogSim_smp, u_fogSimMin, u_fogSimMax);
           float slab = exp(-local * (t1 * t1 - t0 * t0) * stretch);
           o_volumeScatter_texture = float4(light, slab);

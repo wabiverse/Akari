@@ -42,7 +42,7 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// drawn by the `atmosphere transmittance` pass.
+  /// The shader drawn by the `atmosphere transmittance` pass.
   struct AtmosphereTransmittanceShader: FullscreenShader
   {
     let name = "atmosphere-transmittance"

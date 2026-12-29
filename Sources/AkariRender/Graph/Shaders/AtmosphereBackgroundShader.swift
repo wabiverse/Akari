@@ -42,7 +42,7 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// drawn by the `atmosphere background` pass.
+  /// The shader drawn by the `atmosphere background` pass.
   struct AtmosphereBackgroundShader: FullscreenShader
   {
     let name = "atmosphere-background"
@@ -96,16 +96,11 @@ extension Akari.RenderGraph
     let fragmentGLSL = #"""
       \#(ShaderLibrary.cameraGLSL)
       \#(ShaderLibrary.atmosphereGLSL)
-      vec4 volumeBoundary(int b, vec2 f, vec2 grid, vec2 atlasSize)
-      {
-        if (b == 0) return vec4(0.0, 0.0, 0.0, 1.0);
-        vec2 origin = vec2(float((b - 1) % 8), float((b - 1) / 8)) * grid;
-        return texture(u_volumeIntegrated_texture, (origin + f) / atlasSize);
-      }
+      \#(ShaderLibrary.volumeBoundaryGLSL)
 
       void main()
       {
-        if (texelFetch(u_normal_texture, ivec2(gl_FragCoord.xy), 0).a >= 0.5 || u_iblEnabled < 0.5) discard;
+        if (texelFetch(u_normal_texture, ivec2(gl_FragCoord.xy), 0).a >= 0.5 || u_iblEnabled <= 0.0) discard;
         vec3 rayEye = eyeRay(var.texCoord * 2.0 - 1.0, u_invProj);
         vec3 worldDir = transpose(mat3(u_view)) * rayEye;
         vec3 stars = vec3(0.0);
@@ -136,16 +131,11 @@ extension Akari.RenderGraph
     let fragmentMSL = #"""
       \#(ShaderLibrary.cameraMSL)
       \#(ShaderLibrary.atmosphereMSL)
-      float4 volumeBoundary(int b, float2 f, float2 grid, float2 atlasSize, texture2d<float> integrated, sampler smp)
-      {
-        if (b == 0) return float4(0.0, 0.0, 0.0, 1.0);
-        float2 origin = float2(float((b - 1) % 8), float((b - 1) / 8)) * grid;
-        return integrated.sample(smp, (origin + f) / atlasSize);
-      }
+      \#(ShaderLibrary.volumeBoundaryMSL)
 
       //@main
       {
-        if (u_normal_texture.read(uint2(gl_FragCoord.xy)).a >= 0.5 || u_iblEnabled < 0.5) discard_fragment();
+        if (u_normal_texture.read(uint2(gl_FragCoord.xy)).a >= 0.5 || u_iblEnabled <= 0.0) discard_fragment();
         float3 rayEye = eyeRay(var.texCoord * 2.0 - 1.0, u_invProj);
         float3x3 invView = float3x3(
           float3(u_view[0][0], u_view[1][0], u_view[2][0]),

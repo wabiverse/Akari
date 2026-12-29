@@ -42,7 +42,7 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// drawn by the `atmosphere env` pass.
+  /// The shader drawn by the `atmosphere env` pass.
   struct AtmosphereEnvShader: ShaderProgram
   {
     let name = "atmosphere-env"
@@ -85,7 +85,9 @@ extension Akari.RenderGraph
 
     var stages: [Stage]
     {
-      Stage(.compute, glsl: computeGLSL, msl: computeMSL)
+      Stage(.compute,
+            glsl: computeGLSL,
+            msl: computeMSL)
     }
 
     let computeGLSL = #"""

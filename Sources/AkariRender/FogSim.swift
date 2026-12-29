@@ -43,10 +43,10 @@ import LabGL
 
 public extension Akari
 {
-  /// a gpu smoke simulation with velocity and density on a grid over the bounds the stage authors
+  /// A GPU smoke simulation with velocity and density on a grid over the bounds the stage authors.
   final class FogSim
   {
-    /// what a frame of the simulation sees, in meters and seconds
+    /// What a frame of the simulation sees, in meters and seconds.
     public struct Frame
     {
       public var enable = false
@@ -56,14 +56,14 @@ public extension Akari
       public var startFrame = 1.0
       public var substeps = 2
       public var pressureIterations = 24
-      /// how many frames are simulated toward a frame a little ahead, the rest are skipped
+      /// How many frames are simulated toward a frame a little ahead. The rest are skipped.
       public var catchUp = Int.max
       public var vorticity: Float = 2.5
       public var dissipation: Float = 0.15
       public var settle: Float = 0.12
       public var replenish: Float = 0.6
       public var damping: Float = 0.4
-      /// the deck layer base density per meter, its floor and falloff, and its noise amount and scale
+      /// The deck layer's base density per meter, its floor and falloff, and its noise amount and scale.
       public var density: Float = 0.6
       public var floorHeight: Float = 0
       public var heightFalloff: Float = 0.15
@@ -75,16 +75,16 @@ public extension Akari
       public init() {}
     }
 
-    /// the simulated density as a 3d texture from `boundsMin` to `boundsMax`, 0 when not running
+    /// The simulated density as a 3D texture from `boundsMin` to `boundsMax`, or 0 when the simulation isn't running.
     public private(set) var texture: GLuint = 0
-    /// the simulated velocity in world units per second as a 3d texture over the same bounds
+    /// The simulated velocity in world units per second, as a 3D texture over the same bounds.
     public private(set) var velocityTexture: GLuint = 0
-    /// per velocity cell, the share of the nearby lights that reaches it through the fog
+    /// The share of the nearby lights that reaches each velocity cell through the fog.
     public private(set) var visibilityTexture: GLuint = 0
     public private(set) var boundsMin = SIMD3<Float>(repeating: 0)
     public private(set) var boundsMax = SIMD3<Float>(repeating: 0)
     public private(set) var isActive = false
-    /// the density grid cell size in world units
+    /// The cell size of the density grid in world units.
     public var densityCellSize: Float
     {
       densCell
@@ -92,7 +92,7 @@ public extension Akari
 
     private var dims = SIMD3<Int>(0, 0, 0)
     private var cellSize: Float = 0
-    /// the density grid is `detail` times finer than the velocity grid
+    /// The density grid is `detail` times finer than the velocity grid.
     private var densDims = SIMD3<Int>(0, 0, 0)
     private var densCell: Float = 0
     private var hat: GLuint = 0
@@ -108,8 +108,19 @@ public extension Akari
     private var layoutKey: [Double] = []
     private enum Kernel: Akari.ComputeKernelName
     {
-      case advect, curl, confine, divergence, jacobi, project, reset, resetDensity, export, densityPredict, densityCorrect
-      case exportVelocity, visibility
+      case advect
+      case curl
+      case confine
+      case divergence
+      case jacobi
+      case project
+      case reset
+      case resetDensity
+      case export
+      case densityPredict
+      case densityCorrect
+      case exportVelocity
+      case visibility
 
       static let label = "fogsim"
 
@@ -149,8 +160,10 @@ public extension Akari
       release()
     }
 
-    /// brings the simulation to `target`, restarting from its first frame when it hasn't run or an earlier frame is asked for, else carrying on
-    public func advance(to target: Double, framesPerSecond: Double,
+    /// Brings the simulation to `target`. It restarts from its first frame when it hasn't run or when an earlier frame
+    /// is asked for, and otherwise carries on.
+    public func advance(to target: Double,
+                        framesPerSecond: Double,
                         frameAt: (Double) -> Frame,
                         disturbersAt: (_ time: Double, _ window: Double) -> [Float])
     {
@@ -162,10 +175,19 @@ public extension Akari
         return
       }
 
-      let key = [Double(first.boundsMin.x), Double(first.boundsMin.y), Double(first.boundsMin.z),
-                 Double(first.boundsMax.x), Double(first.boundsMax.y), Double(first.boundsMax.z),
-                 Double(first.resolution), first.startFrame, Double(first.substeps), first.zUp ? 1 : 0,
-                 Double(first.pressureIterations)]
+      let key = [
+        Double(first.boundsMin.x),
+        Double(first.boundsMin.y),
+        Double(first.boundsMin.z),
+        Double(first.boundsMax.x),
+        Double(first.boundsMax.y),
+        Double(first.boundsMax.z),
+        Double(first.resolution),
+        first.startFrame,
+        Double(first.substeps),
+        first.zUp ? 1 : 0,
+        Double(first.pressureIterations),
+      ]
 
       if key != layoutKey
       {
@@ -205,13 +227,15 @@ public extension Akari
         for k in 0 ..< substeps
         {
           let time = at + Double(k + 1) / Double(substeps)
-          step(settings, dt: dt, seconds: time / framesPerSecond,
+          step(settings,
+               dt: dt,
+               seconds: time / framesPerSecond,
                disturbers: disturbersAt(time, 1 / Double(substeps)))
         }
 
         frame = next
 
-        // a warm up of hundreds of frames goes to the gpu one frame at a time
+        // A warm up of hundreds of frames goes to the GPU one frame at a time.
         guard warmUp else { continue }
 
         if Int(next) % 8 == 0
@@ -280,34 +304,55 @@ public extension Akari
       return vel.allSatisfy { $0 != 0 } && texture != 0
     }
 
-    private func grid(_ kernel: Akari.ComputeKernel, zUp: Bool, density: Bool = false)
+    private func grid(_ kernel: Akari.ComputeKernel,
+                      zUp: Bool,
+                      density: Bool = false)
     {
       let d = density ? densDims : dims
-      kernel.set(.grid, SIMD4<Float>(Float(d.x), Float(d.y), Float(d.z), density ? densCell : cellSize))
+      kernel.set(.grid, SIMD4<Float>(Float(d.x),
+                                     Float(d.y),
+                                     Float(d.z),
+                                     density ? densCell : cellSize))
       kernel.set(.origin, SIMD4<Float>(boundsMin, zUp ? 1 : 0))
     }
 
-    private func makeVolume(_ internalFormat: GLint, _ format: GLenum, size: SIMD3<Int>) -> GLuint
+    private func makeVolume(_ internalFormat: GLint,
+                            _ format: GLenum,
+                            size: SIMD3<Int>) -> GLuint
     {
       var texture: GLuint = 0
       gl.genTextures(count: 1, textures: &texture)
       gl.bindTexture(target: GLenum(GL_TEXTURE_3D), texture: texture)
 
-      for (pname, param) in [(GL_TEXTURE_MIN_FILTER, GL_LINEAR), (GL_TEXTURE_MAG_FILTER, GL_LINEAR),
-                             (GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE), (GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE),
-                             (GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE)]
+      for (pname, param) in [
+        (GL_TEXTURE_MIN_FILTER, GL_LINEAR),
+        (GL_TEXTURE_MAG_FILTER, GL_LINEAR),
+        (GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE),
+        (GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE),
+        (GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE),
+      ]
       {
-        gl.texParameter(target: GLenum(GL_TEXTURE_3D), pname: GLenum(pname), param: GLint(param))
+        gl.texParameter(target: GLenum(GL_TEXTURE_3D),
+                        pname: GLenum(pname),
+                        param: GLint(param))
       }
 
-      gl.texImage3D(target: GLenum(GL_TEXTURE_3D), level: 0, internalFormat: internalFormat,
-                    width: GLsizei(size.x), height: GLsizei(size.y), depth: GLsizei(size.z), border: 0,
-                    format: format, type: GLenum(GL_HALF_FLOAT), pixels: nil)
+      gl.texImage3D(target: GLenum(GL_TEXTURE_3D),
+                    level: 0,
+                    internalFormat: internalFormat,
+                    width: GLsizei(size.x),
+                    height: GLsizei(size.y),
+                    depth: GLsizei(size.z),
+                    border: 0,
+                    format: format,
+                    type: GLenum(GL_HALF_FLOAT),
+                    pixels: nil)
 
       return texture
     }
 
-    private func dispatch(_ kernel: Akari.ComputeKernel, density: Bool = false)
+    private func dispatch(_ kernel: Akari.ComputeKernel,
+                          density: Bool = false)
     {
       let d = density ? densDims : dims
       kernel.dispatch((d.x + 7) / 8, (d.y + 7) / 8, (d.z + 3) / 4)
@@ -315,34 +360,55 @@ public extension Akari
 
     private func layer(_ s: Frame) -> SIMD4<Float>
     {
-      SIMD4(s.floorHeight - (s.zUp ? boundsMin.z : boundsMin.y), s.heightFalloff, s.density, s.replenish)
+      SIMD4(s.floorHeight - (s.zUp ? boundsMin.z : boundsMin.y),
+            s.heightFalloff,
+            s.density,
+            s.replenish)
     }
 
-    private func reset(_ s: Frame, seconds: Double)
+    private func reset(_ s: Frame,
+                       seconds: Double)
     {
       let k = kernels[.reset]
       current = 0
       grid(k, zUp: s.zUp)
-      k.set(.step, SIMD4(0, Float(seconds), 0, 0))
+      k.set(.step, SIMD4(0,
+                         Float(seconds),
+                         0,
+                         0))
       k.set(.wind, SIMD4(s.wind, 0.3))
       k.set(.layer, layer(s))
-      k.set(.noise, SIMD4(s.noiseAmount, s.noiseScale, 0, 0))
+      k.set(.noise, SIMD4(s.noiseAmount,
+                          s.noiseScale,
+                          0,
+                          0))
       k.bind(vel[0])
       k.bind(pressure[0], at: 2)
       dispatch(k)
 
       let kd = kernels[.resetDensity]
-      grid(kd, zUp: s.zUp, density: true)
-      kd.set(.step, SIMD4(0, Float(seconds), 0, 0))
+      grid(kd,
+           zUp: s.zUp,
+           density: true)
+      kd.set(.step, SIMD4(0,
+                          Float(seconds),
+                          0,
+                          0))
       kd.set(.wind, SIMD4(s.wind, 0.3))
       kd.set(.layer, layer(s))
-      kd.set(.noise, SIMD4(s.noiseAmount, s.noiseScale, 0, 0))
+      kd.set(.noise, SIMD4(s.noiseAmount,
+                           s.noiseScale,
+                           0,
+                           0))
       kd.bind(dens[0], at: 1)
       dispatch(kd, density: true)
       densCurrent = 0
     }
 
-    private func step(_ s: Frame, dt: Float, seconds: Double, disturbers: [Float])
+    private func step(_ s: Frame,
+                      dt: Float,
+                      seconds: Double,
+                      disturbers: [Float])
     {
       let advect = kernels[.advect]
       let curlK = kernels[.curl]
@@ -355,18 +421,30 @@ public extension Akari
 
       grid(advect, zUp: s.zUp)
       let count = min(disturbers.count / 8, Self.maxDisturbers)
-      advect.set(.step, SIMD4(dt, Float(seconds), Float(count), 0))
+      advect.set(.step, SIMD4(dt,
+                              Float(seconds),
+                              Float(count),
+                              0))
       advect.set(.wind, SIMD4(s.wind, 0.3))
       advect.set(.layer, layer(s))
-      advect.set(.noise, SIMD4(s.noiseAmount, s.noiseScale, 0, 0))
-      advect.set(.sim, SIMD4(s.vorticity, s.dissipation, s.settle, s.damping))
+      advect.set(.noise, SIMD4(s.noiseAmount,
+                               s.noiseScale,
+                               0,
+                               0))
+      advect.set(.sim, SIMD4(s.vorticity,
+                             s.dissipation,
+                             s.settle,
+                             s.damping))
 
-      // uniforms pack in the order they are first set so the sixteen slots fill `d[16]`
+      // Uniforms pack in the order they are first set, so the sixteen slots fill `d[16]`.
       for slot in 0 ..< Self.maxDisturbers * 2
       {
         let o = slot * 4
         let value = o + 3 < count * 8
-          ? SIMD4(disturbers[o], disturbers[o + 1], disturbers[o + 2], disturbers[o + 3]) : SIMD4<Float>(repeating: 0)
+          ? SIMD4(disturbers[o],
+                  disturbers[o + 1],
+                  disturbers[o + 2],
+                  disturbers[o + 3]) : SIMD4<Float>(repeating: 0)
         advect.set(.d, index: slot, value)
       }
 
@@ -379,7 +457,10 @@ public extension Akari
       dispatch(curlK)
 
       grid(confine, zUp: s.zUp)
-      confine.set(.step, SIMD4(dt, s.vorticity, 0, 0))
+      confine.set(.step, SIMD4(dt,
+                               s.vorticity,
+                               0,
+                               0))
       confine.bind(curl, vel[b])
       dispatch(confine)
 
@@ -401,25 +482,50 @@ public extension Akari
 
       let predict = kernels[.densityPredict]
       let correct = kernels[.densityCorrect]
-      let vgrid = SIMD4<Float>(Float(dims.x), Float(dims.y), Float(dims.z), cellSize)
+      let vgrid = SIMD4<Float>(Float(dims.x),
+                               Float(dims.y),
+                               Float(dims.z),
+                               cellSize)
       let da = densCurrent
       let db = 1 - densCurrent
 
-      grid(predict, zUp: s.zUp, density: true)
+      grid(predict,
+           zUp: s.zUp,
+           density: true)
       predict.set(.vgrid, vgrid)
-      predict.set(.step, SIMD4(dt, Float(seconds), 0, 0))
-      predict.set(.sim, SIMD4(s.vorticity, s.dissipation, s.settle, s.damping))
+      predict.set(.step, SIMD4(dt,
+                               Float(seconds),
+                               0,
+                               0))
+      predict.set(.sim, SIMD4(s.vorticity,
+                              s.dissipation,
+                              s.settle,
+                              s.damping))
       predict.bind(vel[b], dens[da], hat)
       dispatch(predict, density: true)
 
-      grid(correct, zUp: s.zUp, density: true)
+      grid(correct,
+           zUp: s.zUp,
+           density: true)
       correct.set(.vgrid, vgrid)
-      correct.set(.step, SIMD4(dt, Float(seconds), 0, 0))
-      correct.set(.sim, SIMD4(s.vorticity, s.dissipation, s.settle, s.damping))
+      correct.set(.step, SIMD4(dt,
+                               Float(seconds),
+                               0,
+                               0))
+      correct.set(.sim, SIMD4(s.vorticity,
+                              s.dissipation,
+                              s.settle,
+                              s.damping))
       correct.set(.wind, SIMD4(s.wind, 0.3))
       correct.set(.layer, layer(s))
-      correct.set(.noise, SIMD4(s.noiseAmount, s.noiseScale, 0, 0))
-      correct.bind(vel[b], dens[da], hat, dens[db])
+      correct.set(.noise, SIMD4(s.noiseAmount,
+                                s.noiseScale,
+                                0,
+                                0))
+      correct.bind(vel[b],
+                   dens[da],
+                   hat,
+                   dens[db])
       dispatch(correct, density: true)
       densCurrent = db
     }
@@ -427,42 +533,62 @@ public extension Akari
     private func export()
     {
       let k = kernels[.export]
-      grid(k, zUp: true, density: true)
+      grid(k,
+           zUp: true,
+           density: true)
       k.bind(dens[densCurrent])
-      k.image(texture, at: 0, format: GLenum(GL_R16F))
+      k.image(texture,
+              at: 0,
+              format: GLenum(GL_R16F))
       dispatch(k, density: true)
 
       let kv = kernels[.exportVelocity]
       grid(kv, zUp: layoutKey.last == 1)
       kv.bind(vel[current])
-      kv.image(velocityTexture, at: 0, format: GLenum(GL_RGBA16F))
+      kv.image(velocityTexture,
+               at: 0,
+               format: GLenum(GL_RGBA16F))
       dispatch(kv)
     }
 
-    /// computes the fog shadowing of up to four `lights` at their positions this frame
+    /// Computes the fog shadowing of up to four `lights` at their positions this frame.
     public func computeVisibility(lights: [Akari.Lux.PointLight])
     {
       guard isActive, visibilityTexture != 0 else { return }
 
       let k = kernels[.visibility]
       grid(k, zUp: layoutKey.last == 1)
-      k.set(.dgrid, SIMD4(Float(densDims.x), Float(densDims.y), Float(densDims.z), densCell))
+      k.set(.dgrid, SIMD4(Float(densDims.x),
+                          Float(densDims.y),
+                          Float(densDims.z),
+                          densCell))
       for slot in 0 ..< 4
       {
         let light = slot < lights.count ? lights[slot] : nil
-        k.set(.l, index: slot * 2, SIMD4(light?.position ?? .zero, light.map { $0.intensity * $0.color.max() } ?? 0))
+        k.set(.l,
+              index: slot * 2,
+              SIMD4(light?.position ?? .zero, light.map { $0.intensity * $0.color.max() } ?? 0))
         k.set(.l, index: slot * 2 + 1, SIMD4(light?.color ?? .zero, light?.radius ?? 1))
       }
 
-      k.set(.count, SIMD4(Float(min(lights.count, 4)), 0, 0, 0))
+      k.set(.count, SIMD4(Float(min(lights.count, 4)),
+                          0,
+                          0,
+                          0))
       k.bind(dens[densCurrent])
-      k.image(visibilityTexture, at: 0, format: GLenum(GL_R16F))
+      k.image(visibilityTexture,
+              at: 0,
+              format: GLenum(GL_R16F))
       dispatch(k)
     }
 
     private func releaseBuffers()
     {
-      for buffer in vel + dens + pressure + [divergence, curl, hat] where buffer != 0
+      for buffer in vel + dens + pressure + [
+        divergence,
+        curl,
+        hat,
+      ] where buffer != 0
       {
         gl.deleteBuffer(buffer)
       }

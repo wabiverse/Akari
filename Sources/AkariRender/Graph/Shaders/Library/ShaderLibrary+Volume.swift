@@ -54,7 +54,7 @@ extension Akari.RenderGraph.ShaderLibrary
       return mix(volumeHG(c, -0.3 * g), volumeHG(c, g), 0.85);
     }
 
-    /// a tricubic b spline lookup from eight trilinear taps after sigg and hadwiger, so a magnified grid reads smooth
+    /// A tricubic B spline lookup from eight trilinear taps, after Sigg and Hadwiger, so a magnified grid reads smooth.
     float volumeCubic(texture3d<float> density, sampler smp, float3 uvw)
     {
       float3 size = float3(density.get_width(), density.get_height(), density.get_depth());
@@ -83,7 +83,7 @@ extension Akari.RenderGraph.ShaderLibrary
       return g0.z * z0 + g1.z * z1;
     }
 
-    /// hashes a lattice point to a value from 0 to 1, exact at any distance
+    /// Hashes a lattice point to a value from 0 to 1 that is exact at any distance.
     float volumeHash(int3 c)
     {
       uint3 v = uint3(c) * uint3(1597334673u, 3812015801u, 2798796415u);
@@ -106,7 +106,8 @@ extension Akari.RenderGraph.ShaderLibrary
       return mix(mix(a, b, f.y), mix(d, e, f.y), f.z);
     }
 
-    /// cloud density at `p`, the smooth grid with its edges eroded by noise finer than a voxel for close ups
+    /// Returns the cloud density at `p`, which is the smooth grid with its edges eroded by noise finer than a voxel for
+    /// close ups.
     float volumeSample(texture3d<float> density, sampler smp, float3 p, float voxels)
     {
       float d = volumeCubic(density, smp, p);
@@ -118,7 +119,8 @@ extension Akari.RenderGraph.ShaderLibrary
       return max(d - edge * n * 0.12, 0.0);
     }
 
-    /// the span where the texture space ray `o + d t` is inside the unit box, t0 is past t1 when it misses
+    /// Returns the span where the texture space ray `o + d t` is inside the unit box. t0 is past t1 when the ray
+    /// misses.
     float2 volumeBox(float3 o, float3 d)
     {
       float3 inv = 1.0 / select(d, float3(1e-9), abs(d) < 1e-9);
@@ -127,7 +129,7 @@ extension Akari.RenderGraph.ShaderLibrary
       return float2(max(max(lo.x, lo.y), lo.z), min(min(hi.x, hi.y), hi.z));
     }
 
-    /// extinction integrated from `world` along `dir` to the edge of the volume
+    /// Returns the extinction integrated from `world` along `dir` to the edge of the volume.
     float volumeOpticalDepth(texture3d<float> density, sampler smp, float4x4 textureFromWorld, float3 world, float3 dir,
                              float4 params, int steps)
     {
@@ -144,7 +146,8 @@ extension Akari.RenderGraph.ShaderLibrary
       return depth * dt * params.x;
     }
 
-    /// optical depth toward the sun in r and straight up in g at `uvw`, read from an atlas of 16x8 slices of 128x128
+    /// Returns the optical depth toward the sun in r and straight up in g at `uvw`, read from an atlas of 16x8 slices
+    /// of 128x128.
     float2 volumeShadowDepth(texture2d<float> atlas, sampler smp, float3 uvw)
     {
       float z = clamp(uvw.z * 128.0 - 0.5, 0.0, 127.0);
@@ -156,7 +159,7 @@ extension Akari.RenderGraph.ShaderLibrary
       return mix(atlas.sample(smp, a, level(0.0)).rg, atlas.sample(smp, b, level(0.0)).rg, z - float(z0));
     }
 
-    /// extinction from `p` toward `q` in texture space over `steps` taps, for a light inside the volume
+    /// Returns the extinction from `p` toward `q` in texture space over `steps` taps, for a light inside the volume.
     float volumeDepthTo(texture3d<float> density, sampler smp, float3 p, float3 q, float worldLength, int steps)
     {
       float sum = 0.0;
@@ -167,7 +170,8 @@ extension Akari.RenderGraph.ShaderLibrary
       return sum * worldLength / float(steps);
     }
 
-    /// wrenninge's multiple scattering octaves through optical depth `tau`, each order with half the extinction, energy and peak
+    /// Wrenninge's multiple scattering octaves through optical depth `tau`, where each order has half the extinction,
+    /// energy and peak.
     float volumeOctaves(float tau, float c, float g)
     {
       float sum = 0.0, b = 1.0, a = 1.0, gk = g;
@@ -176,11 +180,12 @@ extension Akari.RenderGraph.ShaderLibrary
         b *= 0.5; a *= 0.5; gk *= 0.5;
       }
 
-      // deep in a thick cloud light diffuses instead of decaying
+      // Deep in a thick cloud, light diffuses instead of decaying.
       return sum + 0.25 / (4.0 * 3.14159265) / (1.0 + 0.75 * (1.0 - g) * tau);
     }
 
-    /// marches the volume from `eye` along `dir` lit by the sun, the sky and up to four point lights with their own shadow marches
+    /// Marches the volume from `eye` along `dir`, lit by the sun, the sky, and up to four point lights with their own
+    /// shadow marches.
     float4 volumeMarch(texture3d<float> density, sampler densitySmp, texture2d<float> shadow, sampler shadowSmp,
                        float4x4 textureFromWorld, float3 eye, float3 dir, float tMax, float noise,
                        float4 params, float3 albedo, float3 sunDir, float3 sun, float3 sky,
@@ -200,7 +205,7 @@ extension Akari.RenderGraph.ShaderLibrary
       float3 sunT = (textureFromWorld * float4(sunDir, 0.0)).xyz;
       float voxel = 1.0 / (max(length(sunT), 1e-9) * params.w);
 
-      // pick the four lights that are brightest where they pass closest to the ray through the volume
+      // Pick the four lights that are brightest where they pass closest to the ray through the volume.
       int lit[4] = { -1, -1, -1, -1 };
       float litScore[4] = { 0.0, 0.0, 0.0, 0.0 };
       float3 w0 = eye + dir * t0, w1 = eye + dir * t1;
@@ -232,7 +237,7 @@ extension Akari.RenderGraph.ShaderLibrary
         float tt = t0 + dt * (float(i) + noise);
         float3 p = o + d * tt;
 
-        // empty space costs one plain tap, the filtered lookup and lighting only run inside the cloud
+        // Empty space costs one plain tap. The filtered lookup and lighting only run inside the cloud.
         if (density.sample(densitySmp, p, level(0.0)).r * params.x <= 1e-5) continue;
         float sigma = volumeSample(density, densitySmp, p, params.w) * params.x;
         if (sigma <= 1e-6) continue;
@@ -248,7 +253,7 @@ extension Akari.RenderGraph.ShaderLibrary
         float2 tau = volumeShadowDepth(shadow, shadowSmp, p);
         float tauSun = local * params.x + (all(far >= 0.0) && all(far <= 1.0) ? volumeShadowDepth(shadow, shadowSmp, far).x : 0.0);
 
-        // the atlas is coarse so the fine march near the sample sets the light's edge
+        // The atlas is coarse, so the fine march near the sample sets the light's edge.
         tauSun = mix(tauSun, tau.x, 0.25);
 
         float3 Ls = sun * volumeOctaves(tauSun, c, params.y);

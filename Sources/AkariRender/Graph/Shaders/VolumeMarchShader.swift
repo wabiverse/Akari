@@ -42,7 +42,7 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// drawn by the `volume march` pass.
+  /// The shader drawn by the `volume march` pass.
   struct VolumeMarchShader: FullscreenShader
   {
     let name = "volume-march"
@@ -77,7 +77,7 @@ extension Akari.RenderGraph
       \#(ShaderLibrary.cameraGLSL)
       void main()
       {
-        // each ray starts on the camera plane under its pixel, which is the eye itself for perspective
+        // Each ray starts on the camera plane under its pixel, which is the eye itself for perspective.
         vec2 ndc = var.texCoord * 2.0 - 1.0;
         vec3 startEye = eyeAtDepth(ndc, 0.0, u_invProj);
         mat3 invView = transpose(mat3(u_view));
@@ -109,7 +109,7 @@ extension Akari.RenderGraph
           float3(u_view[0][2], u_view[1][2], u_view[2][2])
         );
 
-        // each ray starts on the camera plane under its pixel, which is the eye itself for perspective
+        // Each ray starts on the camera plane under its pixel, which is the eye itself for perspective.
         float2 ndc = var.texCoord * 2.0 - 1.0;
         float3 startEye = eyeAtDepth(ndc, 0.0, u_invProj);
         float3 eye = invView * (startEye - float3(u_view[3][0], u_view[3][1], u_view[3][2]));

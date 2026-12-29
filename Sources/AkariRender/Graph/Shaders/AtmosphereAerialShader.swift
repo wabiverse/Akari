@@ -42,7 +42,7 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// drawn by the `atmosphere aerial` pass.
+  /// The shader drawn by the `atmosphere aerial` pass.
   struct AtmosphereAerialShader: FullscreenShader
   {
     let name = "atmosphere-aerial"

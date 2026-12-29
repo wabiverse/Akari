@@ -42,7 +42,7 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// drawn by the `planet cloud map` pass
+  /// The shader drawn by the `planet cloud map` pass.
   struct PlanetCloudMapShader: FullscreenShader
   {
     let name = "planet-cloud-map"
@@ -74,7 +74,7 @@ extension Akari.RenderGraph
 
       //@main
       {
-        // bakes the planet's cloud cover toward every direction whenever the cloud settings change
+        // Bakes the planet's cloud cover toward every direction whenever the cloud settings change.
         Planet pl = makePlanet(u_planet, u_planetTerrain, u_planetOcean, u_planetClouds, u_planetCity, u_planetCloudShape,
                                u_planetPaletteA, u_planetPaletteB, u_planetLook, u_planetStyle);
 

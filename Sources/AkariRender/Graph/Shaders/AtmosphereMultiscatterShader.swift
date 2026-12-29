@@ -42,7 +42,7 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// drawn by the `atmosphere multiscatter` pass.
+  /// The shader drawn by the `atmosphere multiscatter` pass.
   struct AtmosphereMultiscatterShader: FullscreenShader
   {
     let name = "atmosphere-multiscatter"

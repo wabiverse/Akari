@@ -42,7 +42,7 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// drawn by the `fog sim march` pass.
+  /// The shader drawn by the `fog sim march` pass.
   struct FogSimMarchShader: FullscreenShader
   {
     let name = "fog-sim-march"
@@ -73,7 +73,8 @@ extension Akari.RenderGraph
       \#(ShaderLibrary.cameraMSL)
       \#(ShaderLibrary.fogMSL)
 
-      /// the froxel fog's scattered light at `posEye` per unit of density, smooth so the simulated detail rides on it
+      /// Returns the froxel fog's scattered light at `posEye` per unit of density. It is smooth, so the simulated
+      /// detail rides on it.
       float3 froxelLight(texture2d<float> scatter, sampler smp, float3 posEye, constant Uniforms& u)
       {
         float4 c = u.u_proj * float4(posEye, 1.0);
@@ -90,7 +91,7 @@ extension Akari.RenderGraph
         float4 a = scatter.sample(smp, (float2(float(s0 % 8), float(s0 / 8)) * grid + inTile) / size, level(0.0));
         float4 b = scatter.sample(smp, (float2(float(s1 % 8), float(s1 / 8)) * grid + inTile) / size, level(0.0));
 
-        // a slice behind the surface holds no light, take the other.
+        // A slice behind the surface holds no light, so take the other one.
         if (a.a > 1.5) a = b;
         if (b.a > 1.5) b = a;
 
@@ -107,7 +108,7 @@ extension Akari.RenderGraph
           float3(u_view[0][2], u_view[1][2], u_view[2][2])
         );
 
-        // each ray starts on the camera plane under its pixel, which is the eye itself for perspective
+        // Each ray starts on the camera plane under its pixel, which is the eye itself for a perspective camera.
         float2 ndc = var.texCoord * 2.0 - 1.0;
         float3 startEye = eyeAtDepth(ndc, 0.0, u_invProj);
         float3 eye = invView * (startEye - float3(u_view[3][0], u_view[3][1], u_view[3][2]));
@@ -130,7 +131,7 @@ extension Akari.RenderGraph
         float3 L = float3(0.0);
         float T = 1.0;
 
-        // steps are two and a half cells long near the eye and grow with distance as the fog shrinks on screen.
+        // Steps are two and a half cells long near the eye, and they grow with distance as the fog shrinks on screen.
         float t = t0;
         for (int i = 0; i < 128 && t < t1; ++i) {
           float dt = min(cellSize * 2.5 * (1.0 + 0.04 * t), t1 - t);
@@ -141,7 +142,8 @@ extension Akari.RenderGraph
           float d = u_fogSim.sample(u_fogSim_smp, uvw, level(0.0)).r;
           if (d < 1e-4) continue;
 
-          // detail finer than the grid rides the simulated flow in two phases half a period apart, neyret's advected textures
+          // Detail finer than the grid rides the simulated flow in two phases half a period apart, using Neyret's
+          // advected textures.
           if (u_volumeNoise.x > 0.0) {
             float3 v = u_fogSimVelocity.sample(u_fogSim_smp, uvw, level(0.0)).xyz;
             float period = 1.5;

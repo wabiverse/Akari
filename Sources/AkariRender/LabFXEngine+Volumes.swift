@@ -43,35 +43,34 @@ import Foundation
 import HdAkari
 import LabGL
 import OpenUSDKit
-import simd
 
 extension Akari.LabFXEngine
 {
-  /// the stage's `UsdVolVolume`, its density in a 3D texture, ray marched over the resolve.
+  /// The stage's `UsdVolVolume`, with its density in a 3D texture, ray marched over the resolve.
   struct Volumes
   {
     struct Grid
     {
       var texture: GLuint
       var dims: SIMD3<Int>
-      var localFromTexture: simd_double4x4
+      var localFromTexture: Akari.Math.Double4x4
     }
 
     struct Hero
     {
       var key: String
-      var worldFromTexture: simd_double4x4
+      var worldFromTexture: Akari.Math.Double4x4
       var densityScale: Float
       var albedo: SIMD3<Float>
       var anisotropy: Float
     }
 
-    /// a density field read off the render thread, waiting for its texture.
+    /// A density field read off the render thread, waiting for its texture.
     struct Voxels: @unchecked Sendable
     {
       var dims: SIMD3<Int>
       var half: [UInt16]
-      var localFromTexture: simd_double4x4
+      var localFromTexture: Akari.Math.Double4x4
     }
 
     var revision: UInt64 = .max
@@ -93,7 +92,7 @@ extension Akari.LabFXEngine
 
   static let volumePasses: [Pass] = [.volumeShadow, .volumeMarch]
 
-  /// picks up the first visible volume and loads its density field once per file.
+  /// Picks up the first visible volume, and loads its density field once per file.
   func syncVolumes(_ scene: Pixar.HdAkariScene)
   {
     let revision = scene.VolumeRevision()
@@ -107,22 +106,27 @@ extension Akari.LabFXEngine
       return
     }
 
-    let file = String(data.densityFile), name = String(data.densityName)
+    let file = String(data.densityFile)
+    let name = String(data.densityName)
     let resolution = max(Int(data.maxResolution), 8)
     let key = "\(file)|\(name)|\(resolution)"
     if volumes.grids[key] == nil, !loadsInBackground
     {
-      volumes.grids[key] = Self.readVolumeGrid(file: file, name: name, resolution: resolution).map(Self.uploadVolumeGrid)
+      volumes.grids[key] = Self.readVolumeGrid(file: file,
+                                               name: name,
+                                               resolution: resolution).map(Self.uploadVolumeGrid)
     }
     else if volumes.grids[key] == nil
     {
-      // the viewport reads it off the render thread and draws without it until it's in.
+      // The viewport reads it off the render thread, and draws without it until it's in.
       let loaded = volumes.loaded
       if volumes.loading.insert(key).inserted
       {
         DispatchQueue.global(qos: .userInitiated).async
         {
-          let voxels = Self.readVolumeGrid(file: file, name: name, resolution: resolution)
+          let voxels = Self.readVolumeGrid(file: file,
+                                           name: name,
+                                           resolution: resolution)
           loaded.lock.withLock { loaded.voxels[key] = .some(voxels) }
         }
       }
@@ -145,7 +149,7 @@ extension Akari.LabFXEngine
       return
     }
 
-    let world = simd_double4x4(rows: (0 ..< 4).map { r in SIMD4((0 ..< 4).map { p[r * 4 + $0] }) })
+    let world = Akari.Math.Double4x4(rows: (0 ..< 4).map { r in SIMD4((0 ..< 4).map { p[r * 4 + $0] }) })
     volumes.hero = Volumes.Hero(key: key,
                                 worldFromTexture: world.transpose * grid.localFromTexture.transpose,
                                 densityScale: max(data.densityScale, 0),
@@ -153,7 +157,7 @@ extension Akari.LabFXEngine
                                 anisotropy: min(max(data.anisotropy, -0.95), 0.95))
   }
 
-  /// binds the volume for the frame and rebakes its sun shadow when the sun or the volume moved.
+  /// Binds the volume for the frame, and rebakes its sun shadow when the sun or the volume moved.
   func applyVolumes(sun: SIMD3<Float>)
   {
     let active = volumes.hero != nil
@@ -173,18 +177,29 @@ extension Akari.LabFXEngine
     }
 
     let m = hero.worldFromTexture
-    let toWorld = simd_float4x4(columns: (SIMD4<Float>(m.columns.0), SIMD4<Float>(m.columns.1), SIMD4<Float>(m.columns.2), SIMD4<Float>(m.columns.3)))
+    let toWorld = Akari.Math.Float4x4(columns: (SIMD4<Float>(m.columns.0), SIMD4<Float>(m.columns.1), SIMD4<Float>(m.columns.2), SIMD4<Float>(m.columns.3)))
     setMatrix(.volumeWorldFromTexture, Akari.Matrix4(toWorld))
     setMatrix(.volumeTextureFromWorld, Akari.Matrix4(toWorld.inverse))
     var texture = grid.texture
-    runtime.setUniform(.volumeDensity, type: GLenum(GL_SAMPLER_3D), data: &texture)
-    setVector(.volumeParams, SIMD4(hero.densityScale, hero.anisotropy, 1, Float(max(grid.dims.x, max(grid.dims.y, grid.dims.z)))))
+    runtime.setUniform(.volumeDensity,
+                       type: GLenum(GL_SAMPLER_3D),
+                       data: &texture)
+    setVector(.volumeParams, SIMD4(hero.densityScale,
+                                   hero.anisotropy,
+                                   1,
+                                   Float(max(grid.dims.x, max(grid.dims.y, grid.dims.z)))))
     setVector(.volumeAlbedo, SIMD4(hero.albedo, 0))
     let direction = Akari.Math.normalize(sun)
     setVector(.volumeSun, SIMD4(direction, 0))
 
-    // the shadow is baked in the volume's own space, moving it changes nothing, turning or scaling it does.
-    let key = [direction.x, direction.y, direction.z, hero.densityScale]
+    // The shadow is baked in the volume's own space, so moving the volume changes nothing, but turning or scaling it
+    // does.
+    let key = [
+      direction.x,
+      direction.y,
+      direction.z,
+      hero.densityScale,
+    ]
       + (0 ..< 3).flatMap { c in (0 ..< 3).map { Float(hero.worldFromTexture[c][$0]) } }
     let bake = key != volumes.bakedShadow
     volumes.bakedShadow = key
@@ -195,7 +210,9 @@ extension Akari.LabFXEngine
     }
   }
 
-  private static func readVolumeGrid(file: String, name: String, resolution: Int) -> Volumes.Voxels?
+  private static func readVolumeGrid(file: String,
+                                     name: String,
+                                     resolution: Int) -> Volumes.Voxels?
   {
     guard !file.isEmpty, let grid = Pixar.HdAkariLoadVolumeGrid(std.string(file), std.string(name), Int32(resolution))
     else
@@ -210,8 +227,9 @@ extension Akari.LabFXEngine
     let voxels = UnsafeBufferPointer(start: Pixar.HdAkariVolumeGridVoxels(grid), count: count)
     let m = (0 ..< 16).map { Pixar.HdAkariVolumeGridMatrix(grid, Int32($0)) }
     print("[akari] volume: \(name) from \((file as NSString).lastPathComponent), \(dims.x)x\(dims.y)x\(dims.z)")
-    return Volumes.Voxels(dims: dims, half: voxels.map { Float16($0).bitPattern },
-                          localFromTexture: simd_double4x4(rows: (0 ..< 4).map { r in SIMD4((0 ..< 4).map { m[r * 4 + $0] }) }))
+    return Volumes.Voxels(dims: dims,
+                          half: voxels.map { Float16($0).bitPattern },
+                          localFromTexture: Akari.Math.Double4x4(rows: (0 ..< 4).map { r in SIMD4((0 ..< 4).map { m[r * 4 + $0] }) }))
   }
 
   private static func uploadVolumeGrid(_ voxels: Volumes.Voxels) -> Volumes.Grid
@@ -220,17 +238,33 @@ extension Akari.LabFXEngine
     gl.genTextures(count: 1, textures: &texture)
     gl.bindTexture(target: GLenum(GL_TEXTURE_3D), texture: texture)
 
-    // trilinear and clamped, a nearest lookup shows every voxel once the camera is inside the cloud.
-    for (pname, param) in [(GL_TEXTURE_MIN_FILTER, GL_LINEAR), (GL_TEXTURE_MAG_FILTER, GL_LINEAR),
-                           (GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE), (GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE),
-                           (GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE)]
+    // The lookup is trilinear and clamped, since a nearest lookup shows every voxel once the camera is inside the
+    // cloud.
+    for (pname, param) in [
+      (GL_TEXTURE_MIN_FILTER, GL_LINEAR),
+      (GL_TEXTURE_MAG_FILTER, GL_LINEAR),
+      (GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE),
+      (GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE),
+      (GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE),
+    ]
     {
-      gl.texParameter(target: GLenum(GL_TEXTURE_3D), pname: GLenum(pname), param: GLint(param))
+      gl.texParameter(target: GLenum(GL_TEXTURE_3D),
+                      pname: GLenum(pname),
+                      param: GLint(param))
     }
 
-    gl.texImage3D(target: GLenum(GL_TEXTURE_3D), level: 0, internalFormat: GLint(GL_R16F),
-                  width: GLsizei(voxels.dims.x), height: GLsizei(voxels.dims.y), depth: GLsizei(voxels.dims.z), border: 0,
-                  format: GLenum(GL_RED), type: GLenum(GL_HALF_FLOAT), pixels: voxels.half)
-    return Volumes.Grid(texture: texture, dims: voxels.dims, localFromTexture: voxels.localFromTexture)
+    gl.texImage3D(target: GLenum(GL_TEXTURE_3D),
+                  level: 0,
+                  internalFormat: GLint(GL_R16F),
+                  width: GLsizei(voxels.dims.x),
+                  height: GLsizei(voxels.dims.y),
+                  depth: GLsizei(voxels.dims.z),
+                  border: 0,
+                  format: GLenum(GL_RED),
+                  type: GLenum(GL_HALF_FLOAT),
+                  pixels: voxels.half)
+    return Volumes.Grid(texture: texture,
+                        dims: voxels.dims,
+                        localFromTexture: voxels.localFromTexture)
   }
 }

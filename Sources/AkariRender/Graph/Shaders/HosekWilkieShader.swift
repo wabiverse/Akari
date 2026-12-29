@@ -39,34 +39,66 @@
  * ----------------------------------------------------------------- */
 
 import AkariCore
+import Foundation
 
 extension Akari.RenderGraph
 {
-  /// cooks the hosek wilkie clear sky into the environment cube, from meshula's clear sky models under the bsd 3 clause license
+  /// Cooks the Hosek Wilkie clear sky into the environment cube, using meshula's clear sky models under the BSD 3
+  /// clause license.
   struct HosekWilkieShader: ShaderProgram
   {
-    let name = "hosek-wilkie"
+    /// Whether this bakes the sky without its clouds, into the clear copy the background lays its clouds over.
+    var clear = false
+
+    /// The runtime hands the model's table to a shader named for the model, bare or with the labfx_sky_ prefix, so the
+    /// clear bake takes the prefixed spelling of the same model.
+    var name: String
+    {
+      clear ? "labfx_sky_hosek-wilkie" : "hosek-wilkie"
+    }
 
     var uniforms: [Declaration]
     {
       Uniforms.sunHeight
       Uniforms.sunAzimuth
+      Uniforms.moonHighest
+      Uniforms.moonTint
+      Uniforms.skySunDirection
+      Uniforms.skySunIrradiance
+      Uniforms.zUp
+      Uniforms.skyClouds
+      Uniforms.skyCloudLook
+      Uniforms.skyCloudGlow
+      Uniforms.skyCloudDetail
     }
 
     var stages: [Stage]
     {
-      Stage(.compute, glsl: computeGLSL, msl: computeMSL)
+      Stage(.compute,
+            glsl: variant(Self.computeGLSL),
+            msl: variant(Self.computeMSL))
     }
 
-    let computeGLSL = #"""
+    /// The bake as written, or the clear one that skips the clouds and writes the clear copy.
+    private func variant(_ source: String) -> String
+    {
+      guard clear else { return source }
+
+      return source
+        .replacingOccurrences(of: "bool CLEAR_SKY = false;", with: "bool CLEAR_SKY = true;")
+        .replacingOccurrences(of: "o_envCube_texture", with: "o_skyClear_texture")
+    }
+
+    static let computeGLSL = #"""
+      const bool CLEAR_SKY = false;
+      \#(ShaderLibrary.skyCloudsGLSL)
       const float PI = 3.14159265358979323846;
       const float SKY_SCALE = 0.02;
       const float SKY_CEILING = 4.0;
       const vec3 MOON_SKY = vec3(0.0825, 0.0825, 0.0868);  // skyMoonIrradiance over skySunIrradiance
       const float MOON_START = -0.09;  // LightSettings.moonRise
-      const float HIGHEST_MOON = 25.0;  // LightSettings.highestMoon
 
-      // `sunAzimuth` turns the sun from its original bearing, zero keeps the sky as it was
+      // `sunAzimuth` turns the sun from its original bearing, and zero keeps the sky as it was.
       const float SUN_AZ0= 0.674742;      // atan2(0.4, 0.5)
       const float SUN_R0  = 0.640312;      // length(vec2(0.4, 0.5))
 
@@ -108,10 +140,13 @@ extension Akari.RenderGraph
         float v = (float(texel.y) + 0.5) / float(size.y);
         vec3 dir = cubeFaceDir(vec2(u, v), face);
 
-        // the sky fades out as the sun sinks below the horizon, and the moon lights it from the other side
+        // The sky fades out as the sun sinks below the horizon, and the moon lights it from the other side.
         float nightFade = smoothstep(-0.3, 0.05, sunHeight);
-        vec3 lights[2] = vec3[2](vec3(nightFade), MOON_SKY * smoothstep(0.0, 0.05, MOON_START - sunHeight) * (1.0 - nightFade));
+        vec3 lights[2] = vec3[2](vec3(nightFade), MOON_SKY * moonTint.rgb * smoothstep(0.0, 0.05, MOON_START - sunHeight) * (1.0 - nightFade));
         vec3 total = vec3(0.0);
+        // the sky high overhead, which lights the clouds from above
+        vec3 overhead = vec3(0.0);
+        vec3 overheadDir = normalize(vec3(0.15, 1.0, 0.1));
 
         float skyCosTheta = max(dir.y, 0.001);
         vec3 horizonDir = normalize(vec3(dir.x, 0.0, dir.z));
@@ -123,10 +158,11 @@ extension Akari.RenderGraph
         for (int light = 0; light < 2; light++) {
           if (lights[light].z <= 0.0) continue;
 
-          // the moon comes up once the sun is six degrees down, from just under the horizon to its highest at midnight
-          float moon = clamp((MOON_START - sunHeight) / (1.0 + MOON_START), 0.0, 1.0) * (HIGHEST_MOON + 0.5) - 0.5;
+          // The moon comes up once the sun is six degrees down, rising from just under the horizon to its highest point
+          // at midnight.
+          float moon = clamp((MOON_START - sunHeight) / (1.0 + MOON_START), 0.0, 1.0) * (moonHighest + 0.5) - 0.5;
 
-          // the height runs from the horizon at 0 to 75 degrees up at 1
+          // The height runs from the horizon at 0 to 75 degrees up at 1.
           float height = light == 0 ? sunHeight : moon / 75.0 - 0.01;
           float elevation = clamp(height + 0.01, 0.0, 1.0) * 75.0 * PI / 180.0;
           float azimuth = SUN_AZ0 + sunAzimuth + (light == 0 ? 0.0 : PI);
@@ -135,8 +171,9 @@ extension Akari.RenderGraph
 
           float gammaSky = acos(clamp(dot(dir, lightDir), -1.0, 1.0));
           float gammaHorizon = acos(clamp(dot(horizonDir, lightDir), -1.0, 1.0));
+          float gammaOverhead = acos(clamp(dot(overheadDir, lightDir), -1.0, 1.0));
 
-          // blend the model's coefficients for this elevation.
+          // Blend the model's coefficients for this elevation.
           float se = pow(clamp(height, 0.0, 1.0), 1.0 / 3.0);
           float remE = 1.0 - se;
           float e0 = remE*remE*remE*remE*remE;
@@ -146,7 +183,7 @@ extension Akari.RenderGraph
           float e4 = 5.0*remE*se*se*se*se;
           float e5 = se*se*se*se*se;
 
-          vec3 skyColor = vec3(0.0), horizonColor = vec3(0.0);
+          vec3 skyColor = vec3(0.0), horizonColor = vec3(0.0), overheadColor = vec3(0.0);
 
           for (int ch = 0; ch < 3; ch++) {
             int chOff = ch * 1080;
@@ -178,25 +215,40 @@ extension Akari.RenderGraph
 
             skyColor[ch] = hosekWilkieSkyRadiance(cfg, skyCosTheta, gammaSky) * rad;
             horizonColor[ch] = hosekWilkieSkyRadiance(cfg, horizonCosTheta, gammaHorizon) * rad;
+            overheadColor[ch] = hosekWilkieSkyRadiance(cfg, overheadDir.y, gammaOverhead) * rad;
           }
 
           total += mix(skyColor, horizonColor, gaussianFactor * 0.5) * lights[light];
+          overhead += overheadColor * lights[light];
+        }
+
+        vec3 color = total * SKY_SCALE;
+
+        // the clouds lie over the sky here for the lighting and the reflections, and the background draws them again
+        // sharp over the clear copy
+        if (!CLEAR_SKY && u_skyCloudLook.w > 0.5) {
+          vec3 light = mix(u_skySunDirection.xyz, vec3(u_skySunDirection.x, u_skySunDirection.z, -u_skySunDirection.y), u_zUp);
+          vec3 above = skyOvercast(overhead * SKY_SCALE, u_skySunIrradiance.rgb, u_skyClouds);
+          vec4 clouds = skyClouds(dir, light, u_skySunIrradiance.rgb, above, 2.0 / float(size.x), u_skyClouds, u_skyCloudLook,
+                                  u_skyCloudGlow, u_skyCloudDetail);
+          color = skyOvercast(color, u_skySunIrradiance.rgb, u_skyClouds) * clouds.a + clouds.rgb;
         }
 
         imageStore(o_envCube_texture, ivec3(texel, face),
-                   vec4(clamp(total * SKY_SCALE, vec3(0.0), vec3(SKY_CEILING)), 1.0));
+                   vec4(clamp(color, vec3(0.0), vec3(SKY_CEILING)), 1.0));
       }
       """#
 
-    let computeMSL = #"""
+    static let computeMSL = #"""
+      constexpr constant bool CLEAR_SKY = false;
+      \#(ShaderLibrary.skyCloudsMSL)
       constexpr constant float PI = 3.14159265358979323846;
       constexpr constant float SKY_SCALE = 0.02;
       constexpr constant float SKY_CEILING = 4.0;
       constexpr constant float3 MOON_SKY = float3(0.0825, 0.0825, 0.0868);  // skyMoonIrradiance over skySunIrradiance
       constexpr constant float MOON_START = -0.09;  // LightSettings.moonRise
-      constexpr constant float HIGHEST_MOON = 25.0;  // LightSettings.highestMoon
 
-      // `sunAzimuth` turns the sun from its original bearing, zero keeps the sky as it was
+      // `sunAzimuth` turns the sun from its original bearing, and zero keeps the sky as it was.
       constexpr constant float SUN_AZ0 = 0.674742;      // atan2(0.4, 0.5)
       constexpr constant float SUN_R0  = 0.640312;      // length(float2(0.4, 0.5))
 
@@ -237,10 +289,13 @@ extension Akari.RenderGraph
         float v = (float(texel.y) + 0.5) / float(size.y);
         float3 dir = cubeFaceDir(float2(u, v), int(face));
 
-        // the sky fades out as the sun sinks below the horizon, and the moon lights it from the other side
+        // The sky fades out as the sun sinks below the horizon, and the moon lights it from the other side.
         float nightFade = smoothstep(-0.3, 0.05, sunHeight);
-        float3 lights[2] = { float3(nightFade), MOON_SKY * smoothstep(0.0, 0.05, MOON_START - sunHeight) * (1.0 - nightFade) };
+        float3 lights[2] = { float3(nightFade), MOON_SKY * moonTint.rgb * smoothstep(0.0, 0.05, MOON_START - sunHeight) * (1.0 - nightFade) };
         float3 total = float3(0.0);
+        // the sky high overhead, which lights the clouds from above
+        float3 overhead = float3(0.0);
+        float3 overheadDir = normalize(float3(0.15, 1.0, 0.1));
 
         float skyCosTheta = max(dir.y, 0.001);
         float3 horizonDir = normalize(float3(dir.x, 0.0, dir.z));
@@ -252,10 +307,11 @@ extension Akari.RenderGraph
         for (int light = 0; light < 2; light++) {
           if (lights[light].z <= 0.0) continue;
 
-          // the moon comes up once the sun is six degrees down, from just under the horizon to its highest at midnight
-          float moon = clamp((MOON_START - sunHeight) / (1.0 + MOON_START), 0.0, 1.0) * (HIGHEST_MOON + 0.5) - 0.5;
+          // The moon comes up once the sun is six degrees down, rising from just under the horizon to its highest point
+          // at midnight.
+          float moon = clamp((MOON_START - sunHeight) / (1.0 + MOON_START), 0.0, 1.0) * (moonHighest + 0.5) - 0.5;
 
-          // the height runs from the horizon at 0 to 75 degrees up at 1
+          // The height runs from the horizon at 0 to 75 degrees up at 1.
           float height = light == 0 ? sunHeight : moon / 75.0 - 0.01;
           float elevation = clamp(height + 0.01, 0.0, 1.0) * 75.0 * PI / 180.0;
           float azimuth = SUN_AZ0 + sunAzimuth + (light == 0 ? 0.0 : PI);
@@ -264,8 +320,9 @@ extension Akari.RenderGraph
 
           float gammaSky = acos(clamp(dot(dir, lightDir), -1.0, 1.0));
           float gammaHorizon = acos(clamp(dot(horizonDir, lightDir), -1.0, 1.0));
+          float gammaOverhead = acos(clamp(dot(overheadDir, lightDir), -1.0, 1.0));
 
-          // blend the model's coefficients for this elevation.
+          // Blend the model's coefficients for this elevation.
           float se = pow(clamp(height, 0.0, 1.0), 1.0 / 3.0);
           float remE = 1.0 - se;
           float e0 = remE*remE*remE*remE*remE;
@@ -275,7 +332,7 @@ extension Akari.RenderGraph
           float e4 = 5.0*remE*se*se*se*se;
           float e5 = se*se*se*se*se;
 
-          float3 skyColor = float3(0.0), horizonColor = float3(0.0);
+          float3 skyColor = float3(0.0), horizonColor = float3(0.0), overheadColor = float3(0.0);
 
           for (int ch = 0; ch < 3; ch++) {
             int chOff = ch * 1080;
@@ -303,13 +360,27 @@ extension Akari.RenderGraph
 
             skyColor[ch] = hosekWilkieSkyRadiance(cfg, skyCosTheta, gammaSky) * rad;
             horizonColor[ch] = hosekWilkieSkyRadiance(cfg, horizonCosTheta, gammaHorizon) * rad;
+            overheadColor[ch] = hosekWilkieSkyRadiance(cfg, overheadDir.y, gammaOverhead) * rad;
           }
 
           total += mix(skyColor, horizonColor, gaussianFactor * 0.5) * lights[light];
+          overhead += overheadColor * lights[light];
+        }
+
+        float3 color = total * SKY_SCALE;
+
+        // the clouds lie over the sky here for the lighting and the reflections, and the background draws them again
+        // sharp over the clear copy
+        if (!CLEAR_SKY && u_skyCloudLook.w > 0.5) {
+          float3 light = mix(u_skySunDirection.xyz, float3(u_skySunDirection.x, u_skySunDirection.z, -u_skySunDirection.y), u_zUp);
+          float3 above = skyOvercast(overhead * SKY_SCALE, u_skySunIrradiance.rgb, u_skyClouds);
+          float4 clouds = skyClouds(dir, light, u_skySunIrradiance.rgb, above, 2.0 / float(size.x), u_skyClouds, u_skyCloudLook,
+                                    u_skyCloudGlow, u_skyCloudDetail);
+          color = skyOvercast(color, u_skySunIrradiance.rgb, u_skyClouds) * clouds.a + clouds.rgb;
         }
 
         o_envCube_texture.write(
-            half4(half3(clamp(total * SKY_SCALE, float3(0.0), float3(SKY_CEILING))), 1.0h),
+            half4(half3(clamp(color, float3(0.0), float3(SKY_CEILING))), 1.0h),
             ushort2(texel), ushort(face));
       }
       """#

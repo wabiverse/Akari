@@ -42,7 +42,7 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// drawn by the `atmosphere sky view` pass.
+  /// The shader drawn by the `atmosphere sky view` pass.
   struct AtmosphereSkyViewShader: FullscreenShader
   {
     let name = "atmosphere-sky-view"

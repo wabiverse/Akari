@@ -43,11 +43,10 @@ import Foundation
 import HdAkari
 import LabGL
 import OpenUSDKit
-import simd
 
 extension Akari.LabFXEngine
 {
-  /// the stage sun and image based lighting, and what they were last baked from.
+  /// The stage sun and image based lighting, and what they were last baked from.
   struct Environment
   {
     enum PlaybackBakePhase
@@ -57,78 +56,86 @@ extension Akari.LabFXEngine
       case irradiance
     }
 
-    /// the brightest distant light on the stage, used as the sun instead of the dome or sky sun.
+    /// The brightest distant light on the stage, which is used as the sun instead of the dome or the sky sun.
     var distantSun: (direction: SIMD3<Float>, irradiance: SIMD3<Float>, angle: Float)?
-    /// false when the light standing in as `distantSun` is hidden from what is seen through glass
+    /// This is false when the light standing in as `distantSun` is hidden from what is seen through glass.
     var distantSunRefractionVisible = true
-    /// how much of the stage dome and sun show through the sun height sky, all of it by day and none after sunset.
+    /// How much of the stage dome and sun shows through the sun height sky. All of it shows by day and none of it after
+    /// sunset.
     var domeWeight: Float = 1
-    /// the stage sun the hud sun sliders were last started from.
+    /// The stage sun the hud sun sliders were last started from.
     var authoredSun = StageSun.none
-    /// the rect light used as `distantSun` and left out of the local lights.
+    /// The rect light used as `distantSun`, which is left out of the local lights.
     var rectSunKey: LightKey?
-    /// union of every bounds the chosen geometry has had, a rect light far outside it counts as the sun.
+    /// The union of every bounds the chosen geometry has had. A rect light far outside it counts as the sun.
     var sunSceneBounds: (min: SIMD3<Float>, max: SIMD3<Float>)?
     var domeRevision: UInt64 = .max
-    /// whether the procedural sky was on at the last dome sync, the flat world stands in for it when off
+    /// Whether the procedural sky was on at the last dome sync. The flat world stands in for it when it is off.
     var domeShowedSky = true
-    /// the dome file, its color space and frame the image based lighting was last baked from.
+    /// The dome file, color space and frame the image based lighting was last baked from.
     var domeBakeKey: (file: String, acesCg: Bool, values: [Float]) = ("\u{0}", false, [])
-    /// the dome color rounded to a sixteenth of a stop, the light probes relight when it changes
+    /// The dome color rounded to a sixteenth of a stop. The light probes relight when it changes.
     var domeColorBand: [Float] = []
-    /// the dome color the image based lighting was baked with, color changes rescale it instead of rebaking.
+    /// The dome color the image based lighting was baked with. Color changes rescale the lighting instead of rebaking
+    /// it.
     var bakedDomeColor = SIMD3<Float>(repeating: 1)
-    /// bumped when the environment changes so the light probes relight.
+    /// This is bumped when the environment changes, so the light probes relight.
     var revision: UInt64 = 0
-    /// ibl is expensive, so this flags it to bake once.
+    /// The ibl is expensive, so this flags it to bake once.
     var iblNeedsBake = true
-    /// the dfg table only depends on the brdf, so it only bakes again after the buffers are rebuilt.
+    /// The dfg table only depends on the brdf, so it only bakes again after the buffers are rebuilt.
     var dfgNeedsBake = true
-    /// revision the env cube was last baked at
+    /// The revision the env cube was last baked at.
     var bakedRevision: UInt64 = .max
-    /// the sun height the env cube was last baked at
+    /// The sun height the env cube was last baked at.
     var bakedSunHeight: Float = 0
-    /// the sun azimuth the sky cubemap was last drawn with
+    /// The sun azimuth the sky cubemap was last drawn with.
     var bakedSunAzimuth: Float = 0
-    /// the sun direction used to bake the light probe sky layer
+    /// The shape and look of the clouds the sky cubemap was last drawn with.
+    var bakedClouds: [SIMD4<Float>] = []
+    /// How high the moon rode when the sky cubemap was last drawn.
+    var bakedHighestMoon = LightSettings.defaultHighestMoon
+    /// The moon's strength and tint when the sky cubemap was last drawn.
+    var bakedMoonTint = SIMD3<Float>.one
+    /// The sun direction used to bake the light probe sky layer.
     var probeSunHeight: Float = 0
     var probeSunAzimuth: Float = 0
-    /// playback rebakes one filtered environment pass per frame
+    /// Playback rebakes one filtered environment pass per frame.
     var playbackBakePhase = PlaybackBakePhase.idle
-    /// the sky cube follows the animated sun even between filtered environment updates
+    /// The sky cube follows the animated sun, even between filtered environment updates.
     var skyNeedsUpdate = false
-    /// the dome's camera and glass visibility read from the stage at this frame's time code
+    /// The dome's camera and glass visibility, read from the stage at this frame's time code.
     var stageDomeVisibility: (camera: Bool, glass: Bool)?
   }
 
-  /// a dome light environment, uploaded when it changes.
+  /// A dome light environment, which is uploaded when it changes.
   struct Dome
   {
     var file: String
-    /// the image is tagged acescg and was turned to the rec.709 primaries when it loaded
+    /// The image is tagged acescg and was converted to the rec.709 primaries when it loaded.
     var acesCg = false
     var map: GLuint
-    /// the box filtered copy the environment cube bakes from, with its sun taken out to shade as the sun.
+    /// The box filtered copy the environment cube bakes from, with its sun taken out so it can be shaded as the sun.
     var small: [UInt16]
-    /// the same copy with the sun left in, baked while a distant light acts as the sun instead.
+    /// The same copy with the sun left in, which is baked while a distant light acts as the sun instead.
     var smallFull: [UInt16]
     var smallSize: SIMD2<Int>
     var fromWorld: Akari.Matrix4
     var fromSky: Akari.Matrix4
     var color: SIMD3<Float>
-    /// the sun extracted from the dome in dome space, with irradiance before `color` and its spread angle.
+    /// The sun extracted from the dome, in dome space, with its irradiance before `color` and its spread angle.
     var sun: (direction: SIMD3<Float>, irradiance: SIMD3<Float>, angle: Float)?
     var sunDirection: SIMD3<Float>?
-    /// shown behind the scene, a dome kept out of it still lights
+    /// Whether the dome is shown behind the scene. A dome kept out of the view still lights it.
     var cameraVisible = true
-    /// false hides the dome itself from what is seen through glass, it still lights what lies behind the glass
+    /// False hides the dome itself from what is seen through glass, but it still lights what lies behind the glass.
     var refractionVisible = true
-    /// the dome light's prim, to read its keyed visibility at the frame the camera is posed at
+    /// The dome light's prim, used to read its keyed visibility at the frame the camera is posed at.
     var path = Sdf.Path()
   }
 
-  /// takes the dome's keyed camera and glass visibility straight from the stage at the camera's time code,
-  /// hydra hands the light over a frame later, which showed the shot before a cut lit the old way
+  /// Takes the dome's keyed camera and glass visibility straight from the stage at the camera's time code. Hydra hands
+  /// the light over a frame later, which made the shot before a cut show lit the old way.
   func syncDomeVisibility(_ stage: UsdStage,
                           at timeCode: Double)
   {
@@ -143,12 +150,12 @@ extension Akari.LabFXEngine
     environment.stageDomeVisibility = rays
   }
 
-  /// default world sun threshold.
+  /// The default world sun threshold.
   static let domeSunThreshold = Pixar.HdAkariDomeSunThreshold
 
   static let domeSmallWidth = Int(Pixar.HdAkariDomeSmallWidth)
 
-  /// picks up the stage dome light, which replaces the procedural sky while it exists.
+  /// Picks up the stage dome light, which replaces the procedural sky while it exists.
   func syncDome(_ scene: Pixar.HdAkariScene,
                 showsSky: Bool = true)
   {
@@ -175,7 +182,7 @@ extension Akari.LabFXEngine
     guard scene.DomeSnapshot(&data)
     else
     {
-      // with the sky off and no dome on the stage a flat grey world lights the scene and shows behind it
+      // With the sky off and no dome on the stage, a flat grey world lights the scene and shows behind it.
       if !showsSky { return adoptWorld() }
 
       if let dome
@@ -186,8 +193,8 @@ extension Akari.LabFXEngine
         domeChanged()
       }
 
-      // the environment now bakes from the sky, so the bake key forgets the dome. Otherwise the same dome coming back would
-      // match the old key and keep the sky's lighting in the environment cube and the light probes.
+      // The environment now bakes from the sky, so the bake key forgets the dome. Otherwise the same dome coming back
+      // would match the old key and keep the sky's lighting in the environment cube and the light probes.
       environment.domeBakeKey = ("\u{0}", false, [])
       environment.domeColorBand = []
 
@@ -200,8 +207,8 @@ extension Akari.LabFXEngine
                             small: [],
                             smallFull: [],
                             smallSize: .zero,
-                            fromWorld: Akari.Matrix4(matrix_identity_float4x4),
-                            fromSky: Akari.Matrix4(matrix_identity_float4x4),
+                            fromWorld: .identity,
+                            fromSky: .identity,
                             color: .one,
                             sun: nil,
                             sunDirection: nil)
@@ -251,8 +258,8 @@ extension Akari.LabFXEngine
         }
       }
 
-      // the full size image is freed but the allocator would otherwise hold on to it.
-      malloc_zone_pressure_relief(nil, 0)
+      // The full size image is freed, since the allocator would otherwise hold on to it.
+      Self.relieveMemoryPressure()
 
       gl.genTextures(count: 1, textures: &next.map)
       gl.bindTexture(target: GL_TEXTURE_2D, texture: next.map)
@@ -277,20 +284,20 @@ extension Akari.LabFXEngine
     if let p = m.GetArray()
     {
       let rows = (0 ..< 3).map { Akari.Math.normalize(SIMD3(p[$0 * 4], p[$0 * 4 + 1], p[$0 * 4 + 2])) }
-      let fromWorld = simd_float3x3(rows: rows)
-      let skyToWorld = stageIsZUp ? simd_float3x3(rows: [
+      let fromWorld = Akari.Math.Float3x3(rows: rows)
+      let skyToWorld = stageIsZUp ? Akari.Math.Float3x3(rows: [
         SIMD3(1, 0, 0),
         SIMD3(0, 0, -1),
         SIMD3(0, 1, 0),
       ])
-        : matrix_identity_float3x3
+        : .identity
       next.fromWorld = Akari.Matrix4(Self.expand(fromWorld))
       next.fromSky = Akari.Matrix4(Self.expand(fromWorld * skyToWorld))
       next.sunDirection = next.sun.map { Akari.Math.normalize(fromWorld.transpose * $0.direction) }
     }
 
     next.color = SIMD3(data.colorR, data.colorG, data.colorB) * data.intensity * exp2(data.exposure)
-    // the stage's value at the camera's time code wins over hydra's, which can be a frame behind
+    // The stage's value at the camera's time code wins over hydra's, which can be a frame behind.
     let path = data.id
     let staged = next.path == path ? environment.stageDomeVisibility : nil
     next.path = path
@@ -298,7 +305,8 @@ extension Akari.LabFXEngine
     next.refractionVisible = staged?.glass ?? data.refractionVisible
     dome = next
 
-    // baked lighting scales with the dome color so a color change only updates the tint, a new image or frame rebakes
+    // The baked lighting scales with the dome color, so a color change only updates the tint, while a new image or
+    // frame rebakes.
     var values: [Float] = []
     next.fromWorld.withUnsafeFloats { values = $0.map { ($0 * 1000).rounded() } }
     let key = (file: next.file, acesCg: next.acesCg, values: values)
@@ -319,13 +327,13 @@ extension Akari.LabFXEngine
     }
   }
 
-  /// `value` in bands of a sixteenth of a stop.
+  /// Returns `value` in bands of a sixteenth of a stop.
   static func band(_ value: Float) -> Float
   {
     value <= 0 ? -1e9 : (log2(value) * 16).rounded()
   }
 
-  /// the flat world that stands in for the sky when it is turned off, a dome with no sun in it
+  /// The flat world that stands in for the sky when it is turned off, which is a dome with no sun in it.
   private func adoptWorld()
   {
     guard dome?.file != Self.worldFile else { return }
@@ -344,8 +352,8 @@ extension Akari.LabFXEngine
                     small: small,
                     smallFull: small,
                     smallSize: size,
-                    fromWorld: Akari.Matrix4(matrix_identity_float4x4),
-                    fromSky: Akari.Matrix4(matrix_identity_float4x4),
+                    fromWorld: .identity,
+                    fromSky: .identity,
                     color: .one,
                     sun: nil,
                     sunDirection: nil)
@@ -374,12 +382,12 @@ extension Akari.LabFXEngine
     domeChanged()
   }
 
-  /// the name the flat world goes by in place of a dome file, no file on disk is called this
+  /// The name the flat world goes by in place of a dome file. No file on disk is called this.
   static let worldFile = "\u{1}world"
-  /// the flat world's grey as a half float, 0.05 linear like an empty world elsewhere
+  /// The flat world's grey as a half float, which is 0.05 linear like an empty world elsewhere.
   private static let worldGrey: UInt16 = 0x2A66
 
-  /// the sun the light probes bounce, w is 2 so they bake it white and color it afterwards
+  /// The sun the light probes bounce. Its w is 2, so they bake it white and color it afterwards.
   func sunColor(_ light: LightSettings,
                 iblEnabled: Bool) -> SIMD4<Float>
   {
@@ -387,7 +395,7 @@ extension Akari.LabFXEngine
     return SIMD4((environment.distantSun?.irradiance ?? Self.atmosphereDefaultSun) * atmosphere.sunTransmittance, 2)
   }
 
-  /// picks up the brightest distant light on the stage, the sun every surface sees from one direction.
+  /// Picks up the brightest distant light on the stage, which is the sun every surface sees from one direction.
   func syncDistant(_ scene: Pixar.HdAkariScene)
   {
     var data = Pixar.HdAkariDistantData()
@@ -407,9 +415,9 @@ extension Akari.LabFXEngine
       let bounds = environment.sunSceneBounds.map { (min: pointwiseMin($0.min, chosen.min), max: pointwiseMax($0.max, chosen.max)) } ?? chosen
       environment.sunSceneBounds = bounds
 
-      // a rect light aimed in from far outside the scene is a sun shining down its own axis.
+      // A rect light aimed in from far outside the scene is a sun shining down its own axis.
       let center = (bounds.min + bounds.max) * 0.5
-      let radius = simd_length(bounds.max - bounds.min) * 0.5
+      let radius = Akari.Math.length(bounds.max - bounds.min) * 0.5
       var best: Float = 0
 
       for light in scene.LightSnapshot() where light.visible
@@ -418,13 +426,13 @@ extension Akari.LabFXEngine
       {
         guard let p = Pixar.GfMatrix4f(light.transform).GetArray() else { continue }
         let offset = SIMD3(p[12], p[13], p[14]) - center
-        let d = simd_length(offset)
+        let d = Akari.Math.length(offset)
         guard d > radius * 2 else { continue }
 
         let toward = offset / d
-        let area = light.width * light.height * simd_length(SIMD3(p[0], p[1], p[2])) * simd_length(SIMD3(p[4], p[5], p[6]))
+        let area = light.width * light.height * Akari.Math.length(SIMD3(p[0], p[1], p[2])) * Akari.Math.length(SIMD3(p[4], p[5], p[6]))
         let axis = Akari.Math.normalize(SIMD3(p[8], p[9], p[10]))
-        let facing = simd_dot(axis, toward)
+        let facing = Akari.Math.dot(axis, toward)
         guard facing > 0.5 else { continue }
 
         let irradiance = SIMD3(light.colorR, light.colorG, light.colorB) * light.intensity * exp2(light.exposure)
@@ -438,7 +446,7 @@ extension Akari.LabFXEngine
       }
     }
 
-    // the dome bakes with its own sun left in while a distant light takes over as the sun.
+    // The dome bakes with its own sun left in while a distant light takes over as the sun.
     if (next == nil) != (environment.distantSun == nil), dome?.sun != nil
     {
       environment.iblNeedsBake = true
@@ -448,7 +456,7 @@ extension Akari.LabFXEngine
     environment.distantSun = next
   }
 
-  /// rereads the dome image on the next sync after it changed on disk.
+  /// Rereads the dome image on the next sync after it changed on disk.
   public func reloadTextures()
   {
     reloadProgress = 0
@@ -456,19 +464,19 @@ extension Akari.LabFXEngine
     forceDomeReload = true
   }
 
-  /// binds the dome for the frame, or turns it off.
+  /// Binds the dome for the frame, or turns it off.
   func applyDome(_ light: LightSettings)
   {
     setFloat(.domeEnabled, dome == nil ? 0 : environment.domeWeight)
     setFloat(.domeBackground, dome?.cameraVisible == false ? 0 : 1)
-    setVector(.iblTint, SIMD4(iblTint, 1))
+    setVector(.iblTint, SIMD4(iblTint(light), 1))
     guard let dome else { return }
 
-    // turned so the sun the dome was shot with sits where sun height puts it.
+    // The dome is turned so the sun it was shot with sits where the sun height puts it.
     var fromWorld = dome.fromWorld
     if let authored = authoredSunDirection, let swung = swungSun(light)
     {
-      let turn = Akari.Matrix4(simd_float4x4(simd_quatf(from: authored, to: swung.sun)))
+      let turn = Akari.Matrix4(Akari.Math.Float4x4(Akari.Math.QuaternionFloat(from: authored, to: swung.sun)))
       fromWorld = dome.fromWorld * turn.inverse()
     }
 
@@ -478,7 +486,7 @@ extension Akari.LabFXEngine
     setVector(.domeColor, SIMD4(dome.color, 1))
   }
 
-  /// whether the environment is baked from the dome instead of the procedural sky.
+  /// Returns whether the environment is baked from the dome instead of the procedural sky.
   var bakesDome: Bool
   {
     dome != nil
@@ -486,25 +494,43 @@ extension Akari.LabFXEngine
       && atmosphere.planet == nil
   }
 
-  /// the current dome color relative to the baked color, or 1 without a dome.
-  var iblTint: SIMD3<Float>
+  /// Returns the current dome color relative to the baked color, or the default sky's own color without a dome.
+  func iblTint(_ light: LightSettings) -> SIMD3<Float>
   {
-    guard bakesDome, let dome else { return SIMD3(repeating: 1) }
+    guard bakesDome, let dome else { return defaultSkyColor(light) }
     return dome.color / pointwiseMax(environment.bakedDomeColor, SIMD3(repeating: 1e-6))
   }
 
-  /// the ibl tint rounded to a sixteenth of a stop for the light probes
-  var probeSkyTint: SIMD3<Float>
+  /// Returns the color laid over the default sky, which a dome or a planet has none of.
+  private func defaultSkyColor(_ light: LightSettings) -> SIMD3<Float>
   {
-    guard bakesDome, environment.domeColorBand.count == 3 else { return SIMD3(repeating: 1) }
+    dome == nil && atmosphere.planet == nil ? light.skyColor : SIMD3(repeating: 1)
+  }
+
+  /// How strong the light around the scene is. A dome or a planet sets its own, while the default sky and the plain world
+  /// that stands in when it's switched off go by the setting.
+  func surroundingLight(_ light: LightSettings) -> Float
+  {
+    guard atmosphere.planet == nil, dome == nil || dome?.file == Self.worldFile else { return 1 }
+    return light.skyLight
+  }
+
+  /// Returns the ibl tint rounded to a sixteenth of a stop, for the light probes.
+  func probeSkyTint(_ light: LightSettings) -> SIMD3<Float>
+  {
+    guard bakesDome, environment.domeColorBand.count == 3
+    else
+    {
+      return defaultSkyColor(light) * surroundingLight(light)
+    }
 
     let banded = SIMD3(exp2(environment.domeColorBand[0] / 16),
                        exp2(environment.domeColorBand[1] / 16),
                        exp2(environment.domeColorBand[2] / 16))
-    return banded / pointwiseMax(environment.bakedDomeColor, SIMD3(repeating: 1e-6))
+    return banded / pointwiseMax(environment.bakedDomeColor, SIMD3(repeating: 1e-6)) * surroundingLight(light)
   }
 
-  /// the passes an ibl bake runs, using the dome instead of the procedural sky when there is one.
+  /// Returns the passes an ibl bake runs, using the dome instead of the procedural sky when there is one.
   func setIBLPasses(active: Bool)
   {
     let playback = isPlaying && !isFinalRender
@@ -517,9 +543,12 @@ extension Akari.LabFXEngine
     setPasses([.irradiance], active: active && (fullBake || environment.playbackBakePhase == .irradiance))
     runtime.setPassActive(.dfg, active: active && environment.dfgNeedsBake)
 
-    // the environment bakes from the procedural sky while the dome is handing over to it.
+    // The environment bakes from the procedural sky while the dome is handing over to it.
     let bakesDome = dome != nil && environment.domeWeight >= 1
     runtime.setPassActive(.sky, active: active
+      && !bakesDome
+      && atmosphere.planet == nil)
+    runtime.setPassActive(.skyClear, active: active
       && !bakesDome
       && atmosphere.planet == nil)
     runtime.setPassActive(.dome, active: active
@@ -529,7 +558,7 @@ extension Akari.LabFXEngine
 
     guard active, bakesDome, let dome else { return }
 
-    // the bake draws the dome with the color of this frame.
+    // The bake draws the dome with this frame's color.
     environment.bakedDomeColor = dome.color
     setVector(.iblTint, SIMD4(1, 1, 1, 1))
 
@@ -553,8 +582,8 @@ extension Akari.LabFXEngine
 
   private static let halfOne: UInt16 = 0x3C00
 
-  private static func expand(_ m: simd_float3x3) -> simd_float4x4
+  private static func expand(_ m: Akari.Math.Float3x3) -> Akari.Math.Float4x4
   {
-    simd_float4x4(columns: (SIMD4(m.columns.0, 0), SIMD4(m.columns.1, 0), SIMD4(m.columns.2, 0), SIMD4(0, 0, 0, 1)))
+    Akari.Math.Float4x4(columns: (SIMD4(m.columns.0, 0), SIMD4(m.columns.1, 0), SIMD4(m.columns.2, 0), SIMD4(0, 0, 0, 1)))
   }
 }

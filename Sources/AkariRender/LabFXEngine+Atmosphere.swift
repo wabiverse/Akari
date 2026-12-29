@@ -43,20 +43,19 @@ import Foundation
 import HdAkari
 import LabGL
 import OpenUSDKit
-import simd
 
 extension Akari.LabFXEngine
 {
-  /// the stage planet, a sphere with `primvars:akari:atmosphere` lit by the sun.
+  /// The stage planet, which is a sphere with `primvars:akari:atmosphere` lit by the sun.
   struct Atmosphere
   {
     struct Planet: Equatable
     {
-      /// the ground center and radius in stage units.
+      /// The ground center and radius, in stage units.
       var center: SIMD3<Double>
       var radius: Double
-      var fromWorld: simd_float3x3
-      /// thickness and every length after it are in kilometers, coefficients are per kilometer.
+      var fromWorld: Akari.Math.Float3x3
+      /// The thickness and every length after it are in kilometers, and the coefficients are per kilometer.
       var thickness: Float
       var rayleigh: SIMD4<Float>
       var mie: SIMD4<Float>
@@ -68,20 +67,22 @@ extension Akari.LabFXEngine
       var nightIntensity: Float
       var groundTexture: String
       var nightTexture: String
-      /// the procedural surface, `procedural.x` is zero when the planet uses its albedo or textures.
+      /// The procedural surface. `procedural.x` is zero when the planet uses its albedo or textures.
       var procedural: SIMD4<Float>
       var terrain: SIMD4<Float>
       var ocean: SIMD4<Float>
       var clouds: SIMD4<Float>
       var cities: SIMD4<Float>
-      /// cloud thickness in km, swirl, detail and softness.
+      /// The cloud thickness in km, followed by the swirl, detail and softness.
       var cloudShape: SIMD4<Float>
-      /// the surface palette, a color per column with w 1 where authored, the last column's w is the bloom amount
-      var paletteA: simd_float4x4
-      var paletteB: simd_float4x4
-      /// columns are halo color and strength, halo radius as a fraction of the planet with streaks and night shadow, fill, and rim.
-      var look: simd_float4x4
-      /// wave strength, wave time in seconds and cloud shading.
+      /// The surface palette, with one color per column and w set to 1 where it is authored. The last column's w is the
+      /// bloom amount.
+      var paletteA: Akari.Math.Float4x4
+      var paletteB: Akari.Math.Float4x4
+      /// The columns are the halo color and strength, the halo radius as a fraction of the planet with streaks and
+      /// night shadow, the fill, and the rim.
+      var look: Akari.Math.Float4x4
+      /// The wave strength, the wave time in seconds, and the cloud shading.
       var style: SIMD4<Float>
 
       var air: Air
@@ -96,7 +97,7 @@ extension Akari.LabFXEngine
       }
     }
 
-    /// what dims the sun on its way down, per kilometer with the scale height or the ozone's center in w
+    /// What dims the sun on its way down, per kilometer, with the scale height or the ozone's center in w.
     struct Air
     {
       var rayleigh: SIMD4<Float>
@@ -104,7 +105,7 @@ extension Akari.LabFXEngine
       var ozone: SIMD4<Float>
       var ozoneWidth: Float
 
-      /// the clear air of earth
+      /// The clear air of earth.
       static let earth = Air(rayleigh: SIMD4(0.005802, 0.013558, 0.0331, 8),
                              mie: SIMD4(0.008396, 0.008396, 0.008396, 1.2),
                              ozone: SIMD4(0.00065, 0.001881, 0.000085, 25),
@@ -124,7 +125,7 @@ extension Akari.LabFXEngine
     var night = Map()
     var placeholder: GLuint = 0
     var bakedLUTs: [Float] = []
-    /// what the cloud map was last baked from, and whether it bakes this frame.
+    /// What the cloud map was last baked from, and whether it bakes this frame.
     var bakedCloudMap: [Float] = []
     var cloudMapThisFrame = true
     var lutsThisFrame = true
@@ -132,7 +133,7 @@ extension Akari.LabFXEngine
     var aerialActive = true
     var bakedAltitude = Double.nan
     var bakedSun = SIMD3<Int32>(repeating: .min)
-    /// the sun transmittance down to the eye, for lighting that skips the per pixel lookup.
+    /// The sun transmittance down to the eye, for lighting that skips the per pixel lookup.
     var sunTransmittance = SIMD3<Float>(repeating: 1)
   }
 
@@ -141,10 +142,10 @@ extension Akari.LabFXEngine
     .atmosphereMultiscatter,
   ]
 
-  /// sun illuminance used when the stage has an atmosphere but no distant light.
+  /// The sun illuminance used when the stage has an atmosphere but no distant light.
   static let atmosphereDefaultSun = SIMD3<Float>(repeating: 3)
 
-  /// picks up the stage planet, `eye` is where the camera sits in the world this frame.
+  /// Picks up the stage planet. `eye` is where the camera sits in the world this frame.
   func syncAtmosphere(_ scene: Pixar.HdAkariScene,
                       eye: SIMD3<Float>,
                       cloudMarchSteps: Int)
@@ -167,7 +168,7 @@ extension Akari.LabFXEngine
 
     let rows = (0 ..< 3).map { SIMD3(p[$0 * 4], p[$0 * 4 + 1], p[$0 * 4 + 2]) }
     let scale = Akari.Math.length(rows[0])
-    let fromWorld = simd_float3x3(rows: rows.map { SIMD3<Float>(Akari.Math.normalize($0)) })
+    let fromWorld = Akari.Math.Float3x3(rows: rows.map { SIMD3<Float>(Akari.Math.normalize($0)) })
 
     atmosphere.planet = Atmosphere.Planet(
       center: SIMD3(p[12], p[13], p[14]),
@@ -223,30 +224,30 @@ extension Akari.LabFXEngine
                         max(data.cloudSwirl, 0),
                         max(data.detail, 0),
                         min(max(data.cloudSoftness, 0), 1)),
-      paletteA: simd_float4x4(columns: (Self.paletteColor(data.landColorLow), Self.paletteColor(data.landColorHigh),
-                                        Self.paletteColor(data.forestColor), Self.paletteColor(data.desertColor))),
-      paletteB: simd_float4x4(columns: (Self.paletteColor(data.shallowColor), Self.paletteColor(data.rockColor),
-                                        Self.paletteColor(data.snowColor),
-                                        Self.paletteColor(data.bloomColor) * SIMD4(1, 1, 1, 0) + SIMD4(0,
-                                                                                                       0,
-                                                                                                       0,
-                                                                                                       max(data.bloomAmount, 0)))),
-      look: simd_float4x4(columns: (SIMD4(data.haloColor.0,
-                                          data.haloColor.1,
-                                          data.haloColor.2,
-                                          max(data.haloIntensity, 0)),
-                                    SIMD4(max(data.haloRadius, 1e-3),
-                                          min(max(data.haloStreaks, 0), 1),
-                                          min(max(data.haloShadow, 0), 1),
-                                          0),
-                                    SIMD4(data.fillColor.0,
-                                          data.fillColor.1,
-                                          data.fillColor.2,
-                                          max(data.fillIntensity, 0)),
-                                    SIMD4(data.rimColor.0,
-                                          data.rimColor.1,
-                                          data.rimColor.2,
-                                          max(data.rimIntensity, 0)))),
+      paletteA: Akari.Math.Float4x4(columns: (Self.paletteColor(data.landColorLow), Self.paletteColor(data.landColorHigh),
+                                              Self.paletteColor(data.forestColor), Self.paletteColor(data.desertColor))),
+      paletteB: Akari.Math.Float4x4(columns: (Self.paletteColor(data.shallowColor), Self.paletteColor(data.rockColor),
+                                              Self.paletteColor(data.snowColor),
+                                              Self.paletteColor(data.bloomColor) * SIMD4(1, 1, 1, 0) + SIMD4(0,
+                                                                                                             0,
+                                                                                                             0,
+                                                                                                             max(data.bloomAmount, 0)))),
+      look: Akari.Math.Float4x4(columns: (SIMD4(data.haloColor.0,
+                                                data.haloColor.1,
+                                                data.haloColor.2,
+                                                max(data.haloIntensity, 0)),
+                                          SIMD4(max(data.haloRadius, 1e-3),
+                                                min(max(data.haloStreaks, 0), 1),
+                                                min(max(data.haloShadow, 0), 1),
+                                                0),
+                                          SIMD4(data.fillColor.0,
+                                                data.fillColor.1,
+                                                data.fillColor.2,
+                                                max(data.fillIntensity, 0)),
+                                          SIMD4(data.rimColor.0,
+                                                data.rimColor.1,
+                                                data.rimColor.2,
+                                                max(data.rimIntensity, 0)))),
       style: SIMD4(max(data.waves, 0),
                    data.waveTime,
                    min(max(data.cloudShading, 0), 1),
@@ -254,14 +255,14 @@ extension Akari.LabFXEngine
     )
   }
 
-  /// whether `key` differs from the baked key by more than the rounding a held usd key interpolates with.
+  /// Returns whether `key` differs from the baked key by more than the rounding a held usd key interpolates with.
   private static func moved(_ key: [Float],
                             from baked: [Float]) -> Bool
   {
     key.count != baked.count || zip(key, baked).contains { abs($0 - $1) > 1e-5 * max(abs($0), abs($1)) }
   }
 
-  /// a palette color from its usd triple, w is 1 when authored.
+  /// Returns a palette color from its usd triple, with w set to 1 when it is authored.
   private static func paletteColor(_ c: (Float, Float, Float)) -> SIMD4<Float>
   {
     c.0 < 0 ? .zero : SIMD4(c.0,
@@ -270,7 +271,8 @@ extension Akari.LabFXEngine
                             1)
   }
 
-  /// binds the planet for the frame, toggles its passes and rebakes once the atmosphere, sun or eye altitude moves enough
+  /// Binds the planet for the frame, toggles its passes, and rebakes once the atmosphere, the sun or the eye altitude
+  /// moves enough.
   func applyAtmosphere(sun: SIMD3<Float>)
   {
     guard let planet = atmosphere.planet
@@ -315,7 +317,7 @@ extension Akari.LabFXEngine
     let luts = Self.moved(lutKey, from: atmosphere.bakedLUTs)
     if luts { atmosphere.bakedLUTs = lutKey }
 
-    // the cloud cover only changes with its own settings, not with the camera.
+    // The cloud cover only changes with its own settings, not with the camera.
     let cloudKey = [bottom] + [
       planet.procedural,
       planet.clouds,
@@ -360,10 +362,10 @@ extension Akari.LabFXEngine
                                  atmosphere.ground.texture != 0 ? 1 : 0,
                                  atmosphere.night.texture != 0 ? 1 : 0,
                                  planet.nightIntensity))
-    setMatrix(.atmosPlanetFromWorld, Akari.Matrix4(simd_float4x4(columns: (SIMD4(planet.fromWorld.columns.0, 0),
-                                                                           SIMD4(planet.fromWorld.columns.1, 0),
-                                                                           SIMD4(planet.fromWorld.columns.2, 0),
-                                                                           SIMD4(0, 0, 0, 1)))))
+    setMatrix(.atmosPlanetFromWorld, Akari.Matrix4(Akari.Math.Float4x4(columns: (SIMD4(planet.fromWorld.columns.0, 0),
+                                                                                 SIMD4(planet.fromWorld.columns.1, 0),
+                                                                                 SIMD4(planet.fromWorld.columns.2, 0),
+                                                                                 SIMD4(0, 0, 0, 1)))))
 
     atmosphere.sunTransmittance = Self.sunTransmittance(planet.air,
                                                         bottom: bottom,
@@ -376,7 +378,8 @@ extension Akari.LabFXEngine
                         skyView: bottom + Float(height) < top,
                         aerial: true)
 
-    // the sky rebakes when the camera crosses a fixed altitude band or the sun turns a little, so every frame bakes the same sky
+    // The sky rebakes when the camera crosses a fixed altitude band or the sun turns a little, so every frame bakes the
+    // same sky.
     let thickness = Double(top - bottom)
     let band = altitude < thickness
       ? (log((max(altitude, 0) + 2) / 2) / 0.03).rounded(.down)
@@ -394,7 +397,7 @@ extension Akari.LabFXEngine
     }
   }
 
-  /// the luts bake once, on the frame after they changed.
+  /// The luts bake once, on the frame after they changed.
   func finishAtmosphereFrame()
   {
     if volumes.shadowThisFrame
@@ -522,7 +525,7 @@ extension Akari.LabFXEngine
     return next
   }
 
-  /// the sun transmittance from `r` km toward `mu`, zero behind the planet.
+  /// Returns the sun transmittance from `r` km toward `mu`, which is zero behind the planet.
   static func sunTransmittance(_ air: Atmosphere.Air,
                                bottom: Float,
                                top: Float,

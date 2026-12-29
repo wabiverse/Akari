@@ -49,7 +49,8 @@ extension Akari.LabFXEngine
 {
   static let interactiveSunBakeThreshold = 2 * Float.pi / 180
 
-  func sunBakeDistance(height: Float, azimuth: Float) -> Float
+  func sunBakeDistance(height: Float,
+                       azimuth: Float) -> Float
   {
     var current = LightSettings()
     current.sunHeight = height
@@ -64,26 +65,49 @@ extension Akari.LabFXEngine
     return acos(min(max(Akari.Math.dot(currentDirection, bakedDirection), -1), 1))
   }
 
-  /// call once right after opening the usd stage
+  /// Follows the usd stage's up axis. Call it after opening the stage, and again whenever the up axis changes.
   public func setStageUpAxis(isZUp: Bool)
   {
+    guard isZUp != stageIsZUp else { return }
+
     stageIsZUp = isZUp
+    stageMetricsChanged()
   }
 
-  /// call once right after opening the usd stage
+  /// Follows the usd stage's meters per unit. Call it after opening the stage, and again whenever its units change.
   public func setStageMetersPerUnit(_ metersPerUnit: Double)
   {
-    stageMetersPerUnit = metersPerUnit > 0 ? Float(metersPerUnit) : 1
+    let units = metersPerUnit > 0 ? Float(metersPerUnit) : 1
+    guard units != stageMetersPerUnit else { return }
+
+    stageMetersPerUnit = units
+    stageMetricsChanged()
   }
 
-  /// the sun direction in world space, following the opened usd stage's up axis
+  /// Drops what was worked out along the stage's old up axis or in its old units: the shadow pages, the light probes,
+  /// the glass caustics, the sky, the fog and the frames blended so far. Each is worked out again on the next frames.
+  private func stageMetricsChanged()
+  {
+    forceDomeReload = true
+    atmosphere.revision = .max
+    volumes.revision = .max
+    probes.structuralRevision = 0
+    environment.sunSceneBounds = nil
+    forgetGlassCaustics()
+    shadowAtlas.forgetScene()
+    if ownsScene { lightProbes.forgetScene() }
+    glassCaustics.forgetRays()
+    resetHistory()
+  }
+
+  /// The sun direction in world space, following the opened usd stage's up axis.
   func worldSpaceSunDirection(_ light: LightSettings) -> SIMD3<Float>
   {
     if !light.overridesStageSun, let authored = authoredSunDirection { return Akari.Math.normalize(authored) }
     return skyLight(light).direction
   }
 
-  /// the stage's own sun, from its distant light or its dome
+  /// The stage's own sun, from its distant light or its dome.
   var authoredSunDirection: SIMD3<Float>?
   {
     environment.distantSun?.direction ?? dome?.sunDirection
@@ -94,7 +118,7 @@ extension Akari.LabFXEngine
     stageIsZUp ? SIMD3(0, 0, 1) : SIMD3(0, 1, 0)
   }
 
-  /// the stage sun's bearing raised to the sun height elevation, plus the moon rising opposite it
+  /// The stage sun's bearing raised to the sun height elevation, plus the moon rising opposite it.
   func swungSun(_ light: LightSettings) -> (sun: SIMD3<Float>, moon: SIMD3<Float>)?
   {
     guard light.overridesStageSun, let authored = authoredSunDirection else { return nil }
@@ -102,12 +126,14 @@ extension Akari.LabFXEngine
     let up = stageUp
     let level = authored - up * Akari.Math.dot(authored, up)
     let authoredBearing = Akari.Math.length(level) > 1e-4 ? Akari.Math.normalize(level) : (stageIsZUp ? SIMD3(0, -1, 0) : SIMD3(0, 0, 1))
-    let bearing = LightSettings.turn(authoredBearing, by: light.sunAzimuth, around: up)
+    let bearing = LightSettings.turn(authoredBearing,
+                                     by: light.sunAzimuth,
+                                     around: up)
     return (bearing * cos(light.sunElevation) + up * sin(light.sunElevation),
             -bearing * cos(light.moonElevation) + up * sin(light.moonElevation))
   }
 
-  /// the sky's own sun and moon in stage space, turned to the stage sun's bearing when the sliders replace one
+  /// The sky's own sun and moon in stage space, turned to the stage sun's bearing when the sliders replace one of them.
   private func skySunAndMoon(_ light: LightSettings) -> (sun: SIMD3<Float>, moon: SIMD3<Float>)
   {
     if let swung = swungSun(light) { return swung }
@@ -116,43 +142,60 @@ extension Akari.LabFXEngine
     return stageIsZUp ? (SIMD3(sun.x, -sun.z, sun.y), SIMD3(moon.x, -moon.z, moon.y)) : (sun, moon)
   }
 
-  /// the sun above the air, with the sky it adds up to a neutral white on level ground
+  /// The sun above the air. Together with the sky it adds up to a neutral white on level ground.
   static let skySunIrradiance: Float = 3.456
 
-  /// the moon at its highest
+  /// The moon at its highest.
   static let skyMoonIrradiance = SIMD3<Float>(0.95, 0.95, 1) * 0.3
 
-  /// how much of the sun's or moon's light gets through the air at an elevation in radians
+  /// Returns how much of the sun's or moon's light gets through the air at an elevation in radians.
   private static func skyTransmittance(_ elevation: Float) -> SIMD3<Float>
   {
-    sunTransmittance(.earth, bottom: 6360, top: 6460, r: 6360.002, mu: max(sin(elevation), 0))
+    sunTransmittance(.earth,
+                     bottom: 6360,
+                     top: 6460,
+                     r: 6360.002,
+                     mu: max(sin(elevation), 0))
   }
 
-  /// the same for the moon at its highest
-  private static let highestMoonTransmittance = skyTransmittance(LightSettings.highestMoon * .pi / 180)
+  /// The same value for the moon at its highest.
+  private static let highestMoonTransmittance = skyTransmittance(LightSettings.defaultHighestMoon * .pi / 180)
 
-  /// the distant light the default sky shines, its sun until the whole disk has set and its moon after that
+  /// The distant light the default sky shines, which is its sun until the whole disk has set, and its moon after that.
   func skyLight(_ light: LightSettings) -> (direction: SIMD3<Float>, irradiance: SIMD3<Float>)
   {
     let (sun, moon) = skySunAndMoon(light)
     let elevation = asin(min(max(Akari.Math.dot(sun, stageUp), -1), 1))
     let radius = max(effectiveSunAngle(light), LightSettings.realSunAngle) * 0.5
 
-    // the sun sinks all the way under the horizon before the moon takes over, a planet lights both of its sides by itself
-    if elevation > -radius || !light.moonIsUp || atmosphere.planet != nil
+    // The sun sinks all the way under the horizon before the moon takes over. A planet lights both of its sides by
+    // itself.
+    if elevation > -radius
+      || !light.moonIsUp
+      || atmosphere.planet != nil
     {
       return (sun, Self.skyTransmittance(elevation) * Self.skySunIrradiance * Akari.Math.smoothstep(-radius, radius, elevation))
     }
 
-    // the moon brightens as its disk clears the horizon
+    // The moon brightens as its disk clears the horizon.
     let night = 1 - Akari.Math.smoothstep(-0.3, 0.05, light.sunHeight)
     let risen = Akari.Math.smoothstep(-radius, radius, light.moonElevation)
     let air = Self.skyTransmittance(light.moonElevation) / Self.highestMoonTransmittance
-    return (moon, Self.skyMoonIrradiance * air * night * risen)
+    return (moon, Self.skyMoonIrradiance * Self.moonTint(light) * air * night * risen)
   }
 
-  /// what a surface facing the sun takes from it, from the stage's distant light, its dome or the default sky
-  func sunIrradiance(_ light: LightSettings, iblEnabled: Bool) -> SIMD3<Float>
+  /// The moon's strength and the color of its light, over a white full moon.
+  static func moonTint(_ light: LightSettings) -> SIMD3<Float>
+  {
+    guard light.moonTemperature != LightSettings.whiteMoon else { return SIMD3(repeating: light.moonStrength) }
+    let color = Pixar.UsdLuxBlackbodyTemperatureAsRgb(light.moonTemperature)
+    let white = Pixar.UsdLuxBlackbodyTemperatureAsRgb(LightSettings.whiteMoon)
+    return SIMD3(color[0] / white[0], color[1] / white[1], color[2] / white[2]) * light.moonStrength
+  }
+
+  /// What a surface facing the sun takes from it, from the stage's distant light, its dome or the default sky.
+  func sunIrradiance(_ light: LightSettings,
+                     iblEnabled: Bool) -> SIMD3<Float>
   {
     let weight = environment.domeWeight
     let domeSun = iblEnabled ? (dome?.sun?.irradiance ?? .zero) * (dome?.color ?? .zero) : .zero
@@ -164,22 +207,24 @@ extension Akari.LabFXEngine
     return stage.map { sky + ($0 - sky) * weight } ?? sky
   }
 
-  /// the brightest the sky's sun is drawn, far past white but low enough to bloom and upscale cleanly
+  /// The brightest the sky's sun is drawn, which is far past white but low enough to bloom and upscale cleanly.
   static let skyDiskCeiling: Float = 300
 
-  /// the radiance of the sun or moon disk drawn in the default sky, none behind a stage dome or beside a stage sun
-  func skyDisk(_ light: LightSettings, iblEnabled: Bool) -> SIMD4<Float>
+  /// The radiance of the sun or moon disk drawn in the default sky. There is none behind a stage dome or beside a stage
+  /// sun.
+  func skyDisk(_ light: LightSettings,
+               iblEnabled: Bool) -> SIMD4<Float>
   {
     let weight = authoredSunDirection == nil && dome == nil ? 1 : 1 - environment.domeWeight
     guard iblEnabled, weight > 0, atmosphere.planet == nil else { return .zero }
 
-    // the limb darkening in the shader averages 0.8 over the disk
+    // The limb darkening in the shader averages 0.8 over the disk.
     let sine = sin(max(effectiveSunAngle(light) * 0.5, 1e-4))
     let radiance = skyLight(light).irradiance * weight / (.pi * sine * sine * 0.8)
     return SIMD4(radiance * min(1, Self.skyDiskCeiling / max(radiance.max(), 1e-6)), 1)
   }
 
-  /// the sun height of the stage's own sun unless the hud sliders replace it
+  /// The sun height of the stage's own sun, unless the hud sliders replace it.
   func effectiveSunHeight(_ light: LightSettings) -> Float
   {
     guard !light.overridesStageSun, let authored = authoredSunDirection else { return light.sunHeight }
@@ -187,7 +232,7 @@ extension Akari.LabFXEngine
     return min(max(elevation / 75 - 0.01, 0.01), 1)
   }
 
-  /// the sun disk's angular diameter from the stage's distant light or dome unless the hud sliders replace it
+  /// The sun disk's angular diameter from the stage's distant light or dome, unless the hud sliders replace it.
   func effectiveSunAngle(_ light: LightSettings) -> Float
   {
     guard !light.overridesStageSun, !light.overridesSunAngle else { return light.sunAngle }
@@ -196,7 +241,7 @@ extension Akari.LabFXEngine
     return light.sunAngle
   }
 
-  /// where the stage's sun comes from, a rect light far outside the scene or the dome's file
+  /// Where the stage's sun comes from, which is either a rect light far outside the scene or the dome's file.
   enum StageSun: Equatable
   {
     case none
@@ -204,7 +249,7 @@ extension Akari.LabFXEngine
     case dome(String)
   }
 
-  /// starts the hud sun sliders where the stage authored its sun, on the first frame each stage sun shows
+  /// Starts the hud sun sliders where the stage authored its sun, on the first frame each stage sun shows.
   func adoptAuthoredSun()
   {
     guard let authored = authoredSunDirection else { return }

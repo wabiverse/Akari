@@ -42,7 +42,7 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// drawn by the `dome` pass.
+  /// The shader drawn by the `dome` pass.
   struct DomeSkyShader: ShaderProgram
   {
     let name = "dome-sky"
@@ -56,7 +56,9 @@ extension Akari.RenderGraph
 
     var stages: [Stage]
     {
-      Stage(.compute, glsl: computeGLSL, msl: computeMSL)
+      Stage(.compute,
+            glsl: computeGLSL,
+            msl: computeMSL)
     }
 
     let computeGLSL = #"""

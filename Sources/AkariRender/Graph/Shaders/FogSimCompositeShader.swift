@@ -42,7 +42,7 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// drawn by the `fog sim composite` pass.
+  /// The shader drawn by the `fog sim composite` pass.
   struct FogSimCompositeShader: FullscreenShader
   {
     let name = "fog-sim-composite"
@@ -72,7 +72,7 @@ extension Akari.RenderGraph
         uint2 px = uint2(gl_FragCoord.xy);
         float z = fogSimViewDepth(u_position_texture, u_normal_texture, px);
 
-        // weigh the four half resolution texels by how close their depth is to this pixel's.
+        // Weigh the four half resolution texels by how close their depth is to this pixel's depth.
         float2 h = float2(px) * 0.5;
         uint2 h0 = uint2(floor(h));
         float2 f = h - floor(h);

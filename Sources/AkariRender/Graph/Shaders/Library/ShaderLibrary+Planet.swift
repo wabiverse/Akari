@@ -70,7 +70,8 @@ extension Akari.RenderGraph.ShaderLibrary
       float4x4 paletteA;
       float4x4 paletteB;
 
-      // rows after mcguire's tiny planet are halo color and strength, halo radius streaks and shadow, fill, and rim
+      // Following McGuire's tiny planet, the rows hold the halo color and strength, the halo radius, streaks and
+      // shadow, the fill, and the rim.
       float4x4 look;
       float waves;
       float waveTime;
@@ -121,7 +122,7 @@ extension Akari.RenderGraph.ShaderLibrary
       return float3(v & 0x00FFFFFFu) / 16777215.0;
     }
 
-    /// gradient noise roughly in [-1, 1] along with its gradient
+    /// Returns gradient noise, roughly in [-1, 1], along with its gradient.
     float4 planetNoise(float3 x)
     {
       float3 fi = floor(x);
@@ -161,7 +162,7 @@ extension Akari.RenderGraph.ShaderLibrary
       return float4(v, g) * 1.6;
     }
 
-    /// twists `d` around a few storm centers into cyclone spirals along each hemisphere's storm track
+    /// Twists `d` around a few storm centers into cyclone spirals along each hemisphere's storm track.
     float3 planetCyclones(float3 d, float3 seed, float strength)
     {
       float3 p = d * 3.0 + seed;
@@ -177,7 +178,7 @@ extension Akari.RenderGraph.ShaderLibrary
         float dist = acos(clamp(dot(result, center), -1.0, 1.0));
         float radius = 0.06 + 0.08 * h.y;
 
-        // fade to zero before the neighborhood ends or swirl tails just out of reach cut straight seams
+        // Fade to zero before the neighborhood ends, otherwise swirl tails just out of reach cut straight seams.
         float window = 1.0 - smoothstep(0.18, 0.3, dist);
         float angle = strength * track * (center.y > 0.0 ? 1.0 : -1.0) * (2.5 + 3.0 * h.z) * exp(-dist * dist / (radius * radius)) * window;
         float ca = cos(angle), sa = sin(angle);
@@ -188,7 +189,7 @@ extension Akari.RenderGraph.ShaderLibrary
 
     constant float3x3 PLANET_OCTAVE = float3x3(float3(0.00, 0.80, 0.60), float3(-0.80, 0.36, -0.48), float3(-0.60, -0.48, 0.64));
 
-    /// fbm value and gradient over `octaves` with the last octave faded by `fade`
+    /// Returns the fbm value and gradient over `octaves`, with the last octave faded by `fade`.
     float4 planetFbm(float3 p, int octaves, float fade)
     {
       float4 sum = float4(0.0);
@@ -205,7 +206,7 @@ extension Akari.RenderGraph.ShaderLibrary
       return sum;
     }
 
-    /// erosion style fbm where each octave is damped by the slope the earlier ones built
+    /// Erosion style fbm, where each octave is damped by the slope that the earlier ones built.
     float4 planetErosion(float3 p, int octaves, float fade)
     {
       float4 sum = float4(0.0);
@@ -226,7 +227,8 @@ extension Akari.RenderGraph.ShaderLibrary
       return sum;
     }
 
-    /// how many octaves above `f` are worth evaluating at a footprint on a planet of `radius`, `fade` says how much of the last
+    /// Returns how many octaves above `f` are worth evaluating at a footprint on a planet of `radius`. `fade` says how
+    /// much of the last one to keep.
     int planetOctaves(float f, float footprint, float radius, int maxOctaves, thread float& fade)
     {
       float wanted = log2(max(radius / (max(footprint, 1e-4) * 2.0 * f), 1.0));
@@ -245,12 +247,12 @@ extension Akari.RenderGraph.ShaderLibrary
       float3 emission;
     };
 
-    /// procedural ground toward the planet local unit direction `d` with +y at the pole, heights in km
+    /// Returns the procedural ground toward the planet local unit direction `d`, with +y at the pole and heights in km.
     PlanetSample planetSurface(Planet pl, float3 d, float radius, float footprint, float muSun)
     {
       PlanetSample s;
 
-      // keep the seed within 50 of zero or the fine octaves lose float precision and the coasts turn blocky
+      // Keep the seed within 50 of zero, otherwise the fine octaves lose float precision and the coasts turn blocky.
       float3 seed = fract(float3(17.13, -31.7, 5.29) * (fract(pl.seed * 0.618034) + 0.37) * 9.73) * 100.0 - 50.0;
       float fc = pl.continentScale;
 
@@ -306,7 +308,7 @@ extension Akari.RenderGraph.ShaderLibrary
       float3 rock = mix(float3(0.17, 0.15, 0.13), float3(0.11, 0.1, 0.095), saturate(0.5 + vary));
       float3 snowColor = float3(0.82, 0.85, 0.88);
 
-      // an authored palette replaces the built in colors but keeps their variation
+      // An authored palette replaces the built in colors but keeps their variation.
       float4 lowC = pl.paletteA[0], highC = pl.paletteA[1], forestC = pl.paletteA[2], desertC = pl.paletteA[3];
       float4 rockC = pl.paletteB[1], snowC = pl.paletteB[2];
       if (desertC.w > 0.5) sand = desertC.rgb * mix(1.15, 0.8, saturate(0.5 + vary * 1.2));
@@ -345,7 +347,7 @@ extension Akari.RenderGraph.ShaderLibrary
       float3 water = mix(shallows, pl.oceanColor, smoothstep(0.0, shallowC.w > 0.5 ? 0.15 : 0.08, depth));
       float seaIce = smoothstep(iceLat - 0.02, iceLat + 0.04, lat + vary * 0.03);
 
-      // waves after mcguire's tiny planet, they only bend the normal for glints and shading
+      // The waves follow McGuire's tiny planet, and they only bend the normal for glints and shading.
       const float wl = 0.01;
       float waves = pl.waves * s.ocean * saturate(wl * radius / (footprint * 3.0) - 0.5);
       if (waves > 0.0) {
@@ -381,7 +383,7 @@ extension Akari.RenderGraph.ShaderLibrary
       return s;
     }
 
-    /// cloud opacity in [0, 1] toward the planet local unit direction `d`
+    /// Returns the cloud opacity in [0, 1] toward the planet local unit direction `d`.
     float planetClouds(Planet pl, float3 d, float radius, float footprint)
     {
       if (pl.cloudCoverage <= 0.0) return 0.0;
@@ -396,7 +398,7 @@ extension Akari.RenderGraph.ShaderLibrary
       float3 w1 = planetFbm(r * f * 0.4 + seed.yzx, 4, 1.0).yzw;
       float3 rw = r + float3(w1.x, w1.y * 0.3, w1.z) * 0.02;
 
-      // noise fed back into itself turns the weather into swirls
+      // Noise fed back into itself turns the weather into swirls.
       if (pl.cloudSwirl > 0.0) {
         float3 q = float3(planetFbm(r * f * 0.5 + seed.zxy, 3, 1.0).x, planetFbm(r * f * 0.5 + seed.yzx + 3.1, 3, 1.0).x,
                           planetFbm(r * f * 0.5 + seed.xzy - 1.7, 3, 1.0).x);
@@ -423,7 +425,7 @@ extension Akari.RenderGraph.ShaderLibrary
       return saturate(mix(density * density * (3.0 - 2.0 * density), density, soft) * pl.cloudOpacity);
     }
 
-    /// how far up the slab, from 0 to 1, the cloud column at planet local `km` tops out under `cover`
+    /// Returns how far up the slab, from 0 to 1, the cloud column at planet local `km` tops out under `cover`.
     float planetCloudTop(Planet pl, float cover, float3 km)
     {
       float3 seed = float3(pl.seed, -pl.seed, pl.cloudEvolution);
@@ -431,7 +433,8 @@ extension Akari.RenderGraph.ShaderLibrary
       return (0.2 + 0.8 * sqrt(cover)) * mix(0.45, 1.0, towers);
     }
 
-    /// cloud density a fraction `h` up the slab under `cover`, flat bases, rounder tops with more cover and eroded billowy edges
+    /// Returns the cloud density a fraction `h` up the slab under `cover`, with flat bases, rounder tops with more
+    /// cover, and eroded billowy edges.
     float planetCloudDensity(Planet pl, float cover, float h, float3 km, float footprint)
     {
       if (cover <= 0.0 || h < 0.0 || h > 1.0) return 0.0;
@@ -446,7 +449,7 @@ extension Akari.RenderGraph.ShaderLibrary
       return density * mix(1.0, saturate(0.3 + 1.4 * billow), 1.0 - cover);
     }
 
-    /// lat long coordinate of a planet local unit direction with +y at the pole
+    /// Returns the lat long coordinate of a planet local unit direction, with +y at the pole.
     float2 planetLatLong(float3 d)
     {
       return float2(atan2(d.z, d.x) / (2.0 * 3.14159265) + 0.5, acos(clamp(d.y, -1.0, 1.0)) / 3.14159265);
@@ -458,7 +461,7 @@ extension Akari.RenderGraph.ShaderLibrary
       return float3(sin(lat) * cos(lon), cos(lat), sin(lat) * sin(lon));
     }
 
-    /// cloud cover toward `d` read from the baked `planetClouds` map
+    /// Returns the cloud cover toward `d`, read from the baked `planetClouds` map.
     float planetCloudsMapped(texture2d<float> map, sampler smp, float3 d)
     {
       return map.sample(smp, planetLatLong(d), level(0.0)).r;

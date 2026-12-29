@@ -50,7 +50,9 @@ public extension Akari.LabFXEngine
   {
     var stage: Pixar.HdAkariStageVolume?
     var world = Akari.StageWorld()
-    /// the fog disturbers this frame, eight floats each like `HdAkariFogDisturbersAt` writes
+    /// The render settings a game asked for in place of the stage's own.
+    var place: Akari.LabFXEngine.Place?
+    /// The fog disturbers this frame, eight floats each, in the layout `HdAkariFogDisturbersAt` writes.
     var disturbers: [Float] = []
     var disturberTexture: GLuint = 0
     var emptySim: GLuint = 0
@@ -58,9 +60,9 @@ public extension Akari.LabFXEngine
     var simPassActive = true
     var thisFrame = false
     var passesActive = true
-    /// this frame's froxel grid, for the shadow pass volume usage tagging.
+    /// This frame's froxel grid, for the shadow pass volume usage tagging.
     var froxels: Akari.ShadowAtlas.VolumeFroxels?
-    /// the volume uniforms this frame wants and what the graph last got
+    /// The volume uniforms this frame wants, and what the graph last got.
     var pending = SIMD4<Float>(repeating: 0)
     var pendingRange = SIMD4<Float>(repeating: 0)
     var uploaded = SIMD4<Float>(repeating: .nan)
@@ -68,13 +70,15 @@ public extension Akari.LabFXEngine
     var pendingSunLevelBias: Float = 0
     var uploadedSunLevelBias: Float = .nan
     var boundFroxelDepth: GLuint = 0
-    /// read by the `volume-integrate` callback.
+    /// This is read by the `volume-integrate` callback.
     var grid = SIMD2<Int>(0, 0)
     var scatterTexture: GLuint = 0
     var integratedTexture: GLuint = 0
-    /// this frame's view projection, and last frame's while its scatter is still valid history.
+    /// This frame's view projection, and last frame's while its scatter is still valid history.
     var viewProjection = Akari.Matrix4.identity
     var previousViewProjection: Akari.Matrix4?
+    /// The frames since the fog last started its history over.
+    var sinceRestart = 0
   }
 
   private static let volumePassNames: [Pass] = [
@@ -82,11 +86,11 @@ public extension Akari.LabFXEngine
     .volumeIntegrate,
   ]
 
-  /// the froxel grid is 8x8 depth slices packed into the half resolution volume atlas.
+  /// The froxel grid is 8x8 depth slices packed into the half resolution volume atlas.
   private static let volumeSliceColumns = 8
   private static let volumeAtlasScale = 2
 
-  /// turns on froxel volumetrics for this frame.
+  /// Turns on froxel volumetrics for this frame.
   func setVolumetrics(camera: Akari.Camera,
                       volume: VolumeSettings)
   {
@@ -110,7 +114,9 @@ public extension Akari.LabFXEngine
     let density = max(volume.density, 0) / unitsPerMeter
     let haze = Float(max(usdVolume?.hazeDensity ?? 0, 0)) / unitsPerMeter
     guard density > 0 || haze > 0 else { return }
-    applyFogShape(unitsPerMeter: unitsPerMeter, haze: haze)
+    applyFogShape(unitsPerMeter: unitsPerMeter,
+                  haze: haze,
+                  hazeStart: max(volume.hazeStart, 0) * unitsPerMeter)
 
     let gridSize = SIMD2<Int>(Int(grid.x), Int(grid.y))
     let gbufferPosition = runtime.texture(.gbuffer, named: .position)
@@ -149,9 +155,10 @@ public extension Akari.LabFXEngine
                                                           sunLevelBias: sunLevelBias)
   }
 
-  /// the fog's noise, flow, ground layer and disturbers for the scatter pass, all in world units.
+  /// The fog's noise, flow, ground layer and disturbers for the scatter pass, all in world units.
   private func applyFogShape(unitsPerMeter: Float,
-                             haze: Float)
+                             haze: Float,
+                             hazeStart: Float)
   {
     let stage = usdVolume
     let amount = Float(min(max(stage?.noiseAmount ?? 0, 0), 1))
@@ -172,7 +179,7 @@ public extension Akari.LabFXEngine
                                   Float(count)))
     setVector(.volumeLook, SIMD4(Float(max(stage?.ambient ?? 1, 0)),
                                  Float(max(stage?.sunScatter ?? 1, 0)),
-                                 0,
+                                 hazeStart,
                                  0))
     fogSim.computeVisibility(lights: Array(pointLights.lit.prefix(4)))
 
@@ -201,7 +208,7 @@ public extension Akari.LabFXEngine
     {
       var texels = Array(volumetrics.disturbers.prefix(count * 8))
 
-      // radii arrive in meters.
+      // The radii arrive in meters.
       for i in 0 ..< count
       {
         texels[i * 8 + 3] *= unitsPerMeter
@@ -268,42 +275,114 @@ public extension Akari.LabFXEngine
 
   internal static let maxFogDisturbers = 8
 
-  /// brings the fog simulation to this frame, run inside the next render once the gpu is up.
+  /// Brings the fog simulation to this frame. It runs inside the next render once the gpu is up.
   var fogSimRequest: (() -> Void)?
   {
     get { volumetrics.simRequest }
     set { volumetrics.simRequest = newValue }
   }
 
-  /// the fog disturbers the stage authors this frame, eight floats each.
+  /// The fog disturbers the stage authors this frame, eight floats each.
   var usdFogDisturbers: [Float]
   {
     get { volumetrics.disturbers }
     set { volumetrics.disturbers = newValue }
   }
 
-  /// the shape of the fog the stage's render settings prim authors this frame, over the render settings own.
+  /// The shape of the fog that the stage's render settings prim authors this frame, which takes precedence over the
+  /// render settings' own.
   var usdVolume: Pixar.HdAkariStageVolume?
   {
     get { volumetrics.stage }
     set { volumetrics.stage = newValue }
   }
 
-  /// the sky and fog the stage authors this frame, over the render settings own.
+  /// The sky and fog the stage authors this frame, which take precedence over the render settings' own.
   var usdWorld: Akari.StageWorld
   {
     get { volumetrics.world }
     set { volumetrics.world = newValue }
   }
 
-  /// takes the sky and fog the stage authors at `timeCode`
+  /// The render settings prim of the place a game has gone to, and how far it is on its way to the next one.
+  struct Place: Equatable, Sendable
+  {
+    public var settings: String
+    public var next: String?
+    /// How far the settings have blended into the next place's, from 0 to 1.
+    public var share: Float
+
+    public init(settings: String,
+                next: String? = nil,
+                share: Float = 0)
+    {
+      self.settings = settings
+      self.next = next
+      self.share = share
+    }
+  }
+
+  /// The place the sky, the fog and the rest are read for, or nil for the render settings the stage names.
+  var place: Place?
+  {
+    get { volumetrics.place }
+    set { volumetrics.place = newValue }
+  }
+
+  /// Takes the sky and fog the stage authors at `timeCode`.
   func syncWorld(_ stage: UsdStage,
                  at timeCode: Double)
   {
-    let settings = Akari.StageWorld.settingsPath(stage)
-    usdWorld = Akari.StageWorld(stage, settings, at: timeCode)
-    usdVolume = Pixar.HdAkariStageVolumeAt(stage, settings ?? Sdf.Path(), timeCode)
+    func prim(_ path: String?) -> Sdf.Path?
+    {
+      path.map { Sdf.Path($0) }.flatMap { stage.GetPrimAtPath($0).IsValid() ? $0 : nil }
+    }
+    let settings = prim(place?.settings) ?? Akari.StageWorld.settingsPath(stage)
+    var world = Akari.StageWorld(stage, settings, at: timeCode)
+    var volume = Pixar.HdAkariStageVolumeAt(stage, settings ?? Sdf.Path(), timeCode)
+    if let place, place.share > 0, let next = prim(place.next)
+    {
+      world = world.mixed(toward: Akari.StageWorld(stage, next, at: timeCode),
+                          by: place.share)
+      volume = Self.mixed(volume,
+                          toward: Pixar.HdAkariStageVolumeAt(stage, next, timeCode),
+                          by: Double(place.share))
+    }
+    worldTime = timeCode
+    usdWorld = world
+    usdVolume = volume
     syncDomeVisibility(stage, at: timeCode)
+  }
+
+  /// Returns the fog `share` of the way from one shape to another, with whatever isn't a number from the nearer one.
+  private static func mixed(_ a: Pixar.HdAkariStageVolume,
+                            toward b: Pixar.HdAkariStageVolume,
+                            by share: Double) -> Pixar.HdAkariStageVolume
+  {
+    let numbers: [WritableKeyPath<Pixar.HdAkariStageVolume, Double>] = [
+      \.density,
+      \.anisotropy,
+      \.maxDistance,
+      \.noiseAmount,
+      \.noiseScale,
+      \.noiseOctaves,
+      \.windX,
+      \.windY,
+      \.windZ,
+      \.swirl,
+      \.heightFalloff,
+      \.floorHeight,
+      \.hazeDensity,
+      \.ambient,
+      \.sunScatter,
+      \.seconds,
+    ]
+    var out = share < 0.5 ? a : b
+    for number in numbers
+    {
+      out[keyPath: number] = a[keyPath: number] + (b[keyPath: number] - a[keyPath: number]) * share
+    }
+    return out
   }
 
   internal func attachVolumetrics()
@@ -313,7 +392,7 @@ public extension Akari.LabFXEngine
                             userdata: Unmanaged.passUnretained(self).toOpaque())
   }
 
-  /// pushes this frame's volume state into the graph before it renders.
+  /// Pushes this frame's volume state into the graph before it renders.
   internal func syncVolumetrics()
   {
     let thisFrame = volumetrics.thisFrame
@@ -348,7 +427,10 @@ public extension Akari.LabFXEngine
       let previous = froxelVolume.hasHistory ? volumetrics.previousViewProjection : nil
       setSampler(.froxelHistory, froxelVolume.historyTexture)
       setMatrix(.volumePrevViewProj, previous ?? volumetrics.viewProjection)
-      setFloat(.volumeHistory, previous == nil ? 0 : 1)
+
+      // the first frames after a restart average evenly, so the noise of the first one is gone within a few
+      volumetrics.sinceRestart = previous == nil ? 0 : volumetrics.sinceRestart + 1
+      setFloat(.volumeHistory, previous == nil ? 0 : max(0.1, 1 / Float(volumetrics.sinceRestart + 1)))
       volumetrics.previousViewProjection = volumetrics.viewProjection
       volumetrics.scatterTexture = runtime.texture(.volumeScatter, named: .volumeScatter)
       volumetrics.integratedTexture = runtime.texture(.volumeIntegrated, named: .volumeIntegrated)

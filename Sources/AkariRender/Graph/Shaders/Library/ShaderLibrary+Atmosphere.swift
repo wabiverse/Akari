@@ -201,7 +201,8 @@ extension Akari.RenderGraph.ShaderLibrary
       vec3 multiScatterAs1;
     };
 
-    /// single scattering along `d` from `p` in km from the planet center up to `tMax` or the ground, entering from above when outside
+    /// Integrates single scattering along `d` from `p`, in km from the planet center, up to `tMax` or the ground,
+    /// entering from above when `p` is outside.
     AtmosphereScatter atmosphereIntegrate(Atmosphere a, vec3 p, vec3 d, vec3 sun, float tMax, int samples,
                                           bool uniformPhase, bool ground, bool multiScatter,
                                           sampler2D transmittanceLut,
@@ -265,7 +266,8 @@ extension Akari.RenderGraph.ShaderLibrary
       return result;
     }
 
-    /// the sky view table coordinates for a view zenith and sun azimuth cosine, the horizon at the middle seen from altitude `h`
+    /// Returns the sky view table coordinates for a view zenith and sun azimuth cosine, with the horizon in the middle
+    /// as seen from altitude `h`.
     vec2 atmosphereSkyViewUv(Atmosphere a, float h, float viewZenith, float sunAzimuth)
     {
       float r = a.bottom + h;
@@ -325,7 +327,7 @@ extension Akari.RenderGraph.ShaderLibrary
       return textureLod(lut, (origin + xy) / vec2(256.0, 128.0), 0.0);
     }
 
-    /// the in scattering for a unit sun and the mean transmittance from the eye to `t` km along the pixel
+    /// Returns the in scattering for a unit sun and the mean transmittance from the eye to `t` km along the pixel.
     vec4 atmosphereAerial(sampler2D lut, vec2 screenUv, float t, float maxDistance)
     {
       vec2 local = screenUv * 32.0;
@@ -346,7 +348,8 @@ extension Akari.RenderGraph.ShaderLibrary
       float pixelAngle;
     };
 
-    /// what the eye sees toward `d`, the sky's in scattering and the lit planet behind it, `transmittance` reaching the eye from beyond
+    /// Returns what the eye sees toward `d`, which is the sky's in scattering and the lit planet behind it, with
+    /// `transmittance` reaching the eye from beyond.
     vec3 atmosphereRadiance(Atmosphere a, vec3 up, float altitude, vec3 d, vec3 sun, vec3 sunE, float skyScale,
                               bool skyView, AtmosphereSurface surface, out vec3 transmittance,
                               sampler2D transmittanceLut,
@@ -424,7 +427,7 @@ extension Akari.RenderGraph.ShaderLibrary
       return L;
     }
 
-    /// the sun's disk toward `d`, limb darkened, for a sun of illuminance `sunE` and angular radius `radius`.
+    /// Returns the sun's limb darkened disk toward `d`, for a sun of illuminance `sunE` and angular radius `radius`.
     vec3 atmosphereSunDisk(vec3 d, vec3 sun, vec3 sunE, float radius)
     {
       float cosR = cos(max(radius, 1e-4));
@@ -594,7 +597,8 @@ extension Akari.RenderGraph.ShaderLibrary
       float3 multiScatterAs1;
     };
 
-    /// single scattering along `d` from `p` in km from the planet center up to `tMax` or the ground, entering from above when outside
+    /// Integrates single scattering along `d` from `p`, in km from the planet center, up to `tMax` or the ground,
+    /// entering from above when `p` is outside.
     AtmosphereScatter atmosphereIntegrate(Atmosphere a, float3 p, float3 d, float3 sun, float tMax, int samples,
                                           bool uniformPhase, bool ground, bool multiScatter,
                                           texture2d<float> transmittanceLut, sampler transmittanceSmp,
@@ -658,7 +662,8 @@ extension Akari.RenderGraph.ShaderLibrary
       return result;
     }
 
-    /// the sky view table coordinates for a view zenith and sun azimuth cosine, the horizon at the middle seen from altitude `h`
+    /// Returns the sky view table coordinates for a view zenith and sun azimuth cosine, with the horizon in the middle
+    /// as seen from altitude `h`.
     float2 atmosphereSkyViewUv(Atmosphere a, float h, float viewZenith, float sunAzimuth)
     {
       float r = a.bottom + h;
@@ -718,7 +723,7 @@ extension Akari.RenderGraph.ShaderLibrary
       return lut.sample(smp, (origin + xy) / float2(256.0, 128.0), level(0.0));
     }
 
-    /// the in scattering for a unit sun and the mean transmittance from the eye to `t` km along the pixel
+    /// Returns the in scattering for a unit sun and the mean transmittance from the eye to `t` km along the pixel.
     float4 atmosphereAerial(texture2d<float> lut, sampler smp, float2 screenUv, float t, float maxDistance)
     {
       float2 local = screenUv * 32.0;
@@ -752,7 +757,7 @@ extension Akari.RenderGraph.ShaderLibrary
       return transpose(surface.planetFromWorld) * v;
     }
 
-    /// where the ray from `r` km along `mu` meets the cloud shell, negative when it doesn't.
+    /// Returns where the ray from `r` km along `mu` meets the cloud shell, or a negative value when it doesn't.
     float atmosphereCloudDistance(float r, float mu, float rc)
     {
       float disc = r * r * mu * mu - (r - rc) * (r + rc);
@@ -761,7 +766,8 @@ extension Akari.RenderGraph.ShaderLibrary
       return (r - rc) * (r + rc) / max(-r * mu + sqrt(disc), 1e-9);
     }
 
-    /// where the ray from radius `r` along `mu` runs inside the shell between radii `r0` and `r1`, x >= y when it doesn't.
+    /// Returns where the ray from radius `r` along `mu` runs inside the shell between radii `r0` and `r1`, with x >= y
+    /// when it doesn't.
     float2 atmosphereShell(float r, float mu, float r0, float r1)
     {
       float b = r * mu;
@@ -789,7 +795,8 @@ extension Akari.RenderGraph.ShaderLibrary
       return (1.0 - g * g) / (4.0 * ATMOS_PI * d * sqrt(max(d, 1e-6)));
     }
 
-    /// marches the cloud slab along `d`, the light it scatters toward the eye and what it lets through, with wrenninge's octaves and two lobes
+    /// Marches the cloud slab along `d`, returning the light it scatters toward the eye and what it lets through, using
+    /// Wrenninge's octaves and two lobes.
     float4 atmosphereCloudSlab(Atmosphere a, AtmosphereSurface surface, float3 p, float3 d, float tMax, float3 sun,
                                float3 sunE, float skyScale, texture2d<float> transmittanceLut, sampler transmittanceSmp,
                                texture2d<float> irradianceLut, sampler irradianceSmp,
@@ -829,7 +836,8 @@ extension Akari.RenderGraph.ShaderLibrary
         if (density <= 1e-3) continue;
         float sigma = 12.0 * density;
 
-        // toward the sun in growing steps, so at a grazing sun a tower shades the cloud tens of km behind it.
+        // March toward the sun in growing steps, so that with a grazing sun a tower shades the cloud tens of km behind
+        // it.
         float tau = 0.0, along = 0.0;
         for (int j = 0; j < 5; ++j) {
           float step = thick * 0.15 * pow(2.2, float(j));
@@ -845,7 +853,7 @@ extension Akari.RenderGraph.ShaderLibrary
 
         float muSun = dot(up, sun);
 
-        // taller columns toward a low sun shade this one, the relief that reads from orbit.
+        // Taller columns toward a low sun shade this one, which gives the relief that reads from orbit.
         float3 across = sun - up * muSun;
         float acrossLength = length(across);
         if (acrossLength > 1e-4 && muSun > -0.05) {
@@ -871,7 +879,7 @@ extension Akari.RenderGraph.ShaderLibrary
         float3 sky = irradianceLut.sample(irradianceSmp, atmosphereMultiScatterUv(a, rq, muSun, float(irradianceLut.get_width())),
                                           level(0.0)).rgb * skyScale;
 
-        // mcguire's cloud shading, lit where density falls off toward the sun and darker underneath
+        // McGuire's cloud shading, which is lit where density falls off toward the sun and darker underneath.
         float ao = 1.0;
         if (pl.cloudShading > 0.0) {
           float3 qs = q + sun * thick * 0.15;
@@ -892,7 +900,7 @@ extension Akari.RenderGraph.ShaderLibrary
       return float4(L, T);
     }
 
-    /// how much sun the cloud layer lets through to `p`
+    /// Returns how much sun the cloud layer lets through to `p`.
     float atmosphereCloudShadow(Atmosphere a, AtmosphereSurface surface, float3 p, float3 sun,
                                 texture2d<float> cloudMap, sampler cloudSmp)
     {
@@ -901,7 +909,7 @@ extension Akari.RenderGraph.ShaderLibrary
       float rc = a.bottom + surface.planet.cloudAltitude;
       if (r > rc) return 1.0;
 
-      // the slab's own density along the sun through it, a few taps.
+      // Sample the slab's own density along the sun through it, with a few taps.
       float thick = max(surface.planet.cloudThickness, 0.05);
       float2 seg = atmosphereShell(r, dot(p, sun) / r, rc, rc + thick);
       if (seg.x >= seg.y) return 1.0;
@@ -932,7 +940,8 @@ extension Akari.RenderGraph.ShaderLibrary
       return D * G * F * nl * 0.25;
     }
 
-    /// what the eye sees toward `d`, the sky's in scattering and the lit planet behind it, `transmittance` reaching the eye from beyond
+    /// Returns what the eye sees toward `d`, which is the sky's in scattering and the lit planet behind it, with
+    /// `transmittance` reaching the eye from beyond.
     float3 atmosphereRadiance(Atmosphere a, float3 up, float altitude, float3 d, float3 sun, float3 sunE, float skyScale,
                               bool skyView, AtmosphereSurface surface, thread float3& transmittance,
                               texture2d<float> transmittanceLut, sampler transmittanceSmp,
@@ -1022,7 +1031,8 @@ extension Akari.RenderGraph.ShaderLibrary
           behind += ocean * (direct * atmosphereGGX(shade, -d, sun, alpha) + F * sunE * sky / ATMOS_PI);
         }
 
-        // an unshadowed fill from the eye's side away from the sun, so the night side reads as land and sea, not a black disk.
+        // Add an unshadowed fill from the eye's side away from the sun, so the night side reads as land and sea rather
+        // than a black disk.
         float4 fill = surface.planet.look[2];
         if (fill.w > 0.0)
           behind += albedo / ATMOS_PI * fill.rgb * fill.w * sunE * saturate(dot(shade, normalize(-d - sun * 0.6)) * 0.6 + 0.4);
@@ -1035,7 +1045,8 @@ extension Akari.RenderGraph.ShaderLibrary
         slab = atmosphereCloudSlab(a, surface, p, d, tGround, sun, sunE, skyScale, transmittanceLut, transmittanceSmp,
                                    irradianceLut, irradianceSmp, cloudMap, cloudSmp, cloudSteps);
 
-        // the clouds sit above the thickest air, so they're dimmed by the air between the eye and them, not the ground.
+        // The clouds sit above the thickest air, so they're dimmed by the air between the eye and them, not by the air
+        // down to the ground.
         if (slab.w < 0.999) {
           float2 seg = atmosphereShell(r, mu, rc, rc + max(surface.planet.cloudThickness, 0.05));
           float3 x = p + d * seg.x;
@@ -1056,7 +1067,7 @@ extension Akari.RenderGraph.ShaderLibrary
         L += slabT * slab.rgb + T * slab.w * behind;
       }
 
-      // toward the limb the planet and its clouds dissolve into the shadowed sky color around them
+      // Toward the limb, the planet and its clouds dissolve into the shadowed sky color around them.
       float4 rim = surface.planet.look[3];
       if (hitGround && rim.w > 0.0) {
         float3 n0 = normalize(p + d * tGround);
@@ -1065,7 +1076,8 @@ extension Akari.RenderGraph.ShaderLibrary
         L = mix(L, rim.rgb * sunE * shadow, min(0.8, edge * edge) * saturate(rim.w));
       }
 
-      // the halo of terrestrial sky the planet sits in, with streaks out from it and its own shadow on the far side.
+      // The halo of terrestrial sky that the planet sits in, with streaks out from it and its own shadow on the far
+      // side.
       float4 halo = surface.planet.look[0], haloShape = surface.planet.look[1];
       if (halo.w > 0.0 && !hitGround && r > a.top) {
         float3 q = p + d * max(-dot(p, d), 0.0);
@@ -1083,7 +1095,7 @@ extension Akari.RenderGraph.ShaderLibrary
       return L;
     }
 
-    /// the sun's disk toward `d`, limb darkened, for a sun of illuminance `sunE` and angular radius `radius`.
+    /// Returns the sun's limb darkened disk toward `d`, for a sun of illuminance `sunE` and angular radius `radius`.
     float3 atmosphereSunDisk(float3 d, float3 sun, float3 sunE, float radius)
     {
       float cosR = cos(max(radius, 1e-4));

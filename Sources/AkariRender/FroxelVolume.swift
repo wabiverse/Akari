@@ -45,9 +45,9 @@ public extension Akari
 {
   final class FroxelVolume
   {
-    /// the farthest view depth each froxel column shows
+    /// The farthest view depth that each froxel column shows.
     public private(set) var depthTexture: GLuint = 0
-    /// whether `historyTexture` holds the scatter from last frame
+    /// Whether `historyTexture` holds the scatter from the last frame.
     public private(set) var hasHistory = false
     private var depthSize = SIMD2<Int>(0, 0)
     private var history: [GLuint] = [0, 0]
@@ -58,7 +58,8 @@ public extension Akari
 
     private enum Kernel: Akari.ComputeKernelName
     {
-      case depth, integrate
+      case depth
+      case integrate
 
       static let label = "froxel"
 
@@ -86,7 +87,7 @@ public extension Akari
       release()
     }
 
-    /// starts the kernels compiling in the background
+    /// Starts the kernels compiling in the background.
     public func precompileShaders()
     {
       guard kernels.isEmpty, !failed else { return }
@@ -94,7 +95,7 @@ public extension Akari
       kernels = .precompile()
     }
 
-    /// waits for the kernels the first time it is called
+    /// Waits for the kernels the first time it is called.
     public func prepare() -> Bool
     {
       if built { return true }
@@ -114,7 +115,7 @@ public extension Akari
       return true
     }
 
-    /// reduces the gbuffer to `depthTexture` with one threadgroup per froxel column
+    /// Reduces the gbuffer to `depthTexture` with one threadgroup per froxel column.
     public func reduceDepth(gbufferPosition: GLuint,
                             gridWidth: Int,
                             gridHeight: Int,
@@ -129,22 +130,31 @@ public extension Akari
         ensureTextures(width: gridWidth, height: gridHeight)
       else { return false }
 
-      kernels[.depth].set(.params, SIMD4<Float>(Float(gridWidth), Float(gridHeight), Float(screenWidth), Float(screenHeight)))
-      kernels[.depth].image(depthTexture, at: 0, format: GL_RGBA32F)
+      kernels[.depth].set(.params, SIMD4<Float>(Float(gridWidth),
+                                                Float(gridHeight),
+                                                Float(screenWidth),
+                                                Float(screenHeight)))
+      kernels[.depth].image(depthTexture,
+                            at: 0,
+                            format: GL_RGBA32F)
       kernels[.depth].sample(gbufferPosition, at: 1)
       kernels[.depth].dispatch(gridWidth, gridHeight)
 
       return true
     }
 
-    /// the scatter atlas from last frame, which the scatter pass reprojects
+    /// The scatter atlas from the last frame, which the scatter pass reprojects.
     public var historyTexture: GLuint
     {
       history[historyRead]
     }
 
-    /// composites each column's slabs front to back into the atlas the deferred resolve samples, and keeps the scatter as history
-    public func integrate(scatter: GLuint, integrated: GLuint, gridWidth: Int, gridHeight: Int)
+    /// Composites each column's slabs front to back into the atlas that the deferred resolve samples, and keeps the
+    /// scatter as history.
+    public func integrate(scatter: GLuint,
+                          integrated: GLuint,
+                          gridWidth: Int,
+                          gridHeight: Int)
     {
       let historyWrite = history[1 - historyRead]
 
@@ -157,10 +167,17 @@ public extension Akari
         gridHeight > 0
       else { return }
 
-      kernels[.integrate].set(.params, SIMD4<Float>(Float(gridWidth), Float(gridHeight), 0, 0))
-      kernels[.integrate].image(integrated, at: 0, format: GLenum(GL_RGBA16F))
+      kernels[.integrate].set(.params, SIMD4<Float>(Float(gridWidth),
+                                                    Float(gridHeight),
+                                                    0,
+                                                    0))
+      kernels[.integrate].image(integrated,
+                                at: 0,
+                                format: GLenum(GL_RGBA16F))
       kernels[.integrate].sample(scatter, at: 1)
-      kernels[.integrate].image(historyWrite, at: 2, format: GLenum(GL_RGBA16F))
+      kernels[.integrate].image(historyWrite,
+                                at: 2,
+                                format: GLenum(GL_RGBA16F))
       kernels[.integrate].dispatch((gridWidth + 7) / 8, (gridHeight + 7) / 8)
 
       historyRead = 1 - historyRead
@@ -174,17 +191,22 @@ public extension Akari
       built = false
     }
 
-    /// only reallocates when the froxel grid itself changes size
-    private func ensureTextures(width: Int, height: Int) -> Bool
+    /// Only reallocates when the froxel grid itself changes size.
+    private func ensureTextures(width: Int,
+                                height: Int) -> Bool
     {
       if depthTexture != 0, depthSize == SIMD2(width, height) { return true }
 
       releaseTextures()
 
-      depthTexture = makeTexture(width: width, height: height, internalFormat: GL_RGBA32F)
+      depthTexture = makeTexture(width: width,
+                                 height: height,
+                                 internalFormat: GL_RGBA32F)
       history = history.map
       { _ in
-        makeTexture(width: width * 8, height: height * 8, internalFormat: GLint(GL_RGBA16F))
+        makeTexture(width: width * 8,
+                    height: height * 8,
+                    internalFormat: GLint(GL_RGBA16F))
       }
 
       guard depthTexture != 0, !history.contains(0)
@@ -211,17 +233,27 @@ public extension Akari
       depthSize = .zero
     }
 
-    private func makeTexture(width: Int, height: Int, internalFormat: GLint) -> GLuint
+    private func makeTexture(width: Int,
+                             height: Int,
+                             internalFormat: GLint) -> GLuint
     {
       var tex: GLuint = 0
       gl.genTextures(count: 1, textures: &tex)
       guard tex != 0 else { return 0 }
 
       gl.bindTexture(target: GL_TEXTURE_2D, texture: tex)
-      gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_MIN_FILTER, param: GLint(GL_NEAREST))
-      gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_MAG_FILTER, param: GLint(GL_NEAREST))
-      gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_WRAP_S, param: GLint(GL_CLAMP_TO_EDGE))
-      gl.texParameter(target: GL_TEXTURE_2D, pname: GL_TEXTURE_WRAP_T, param: GLint(GL_CLAMP_TO_EDGE))
+      gl.texParameter(target: GL_TEXTURE_2D,
+                      pname: GL_TEXTURE_MIN_FILTER,
+                      param: GLint(GL_NEAREST))
+      gl.texParameter(target: GL_TEXTURE_2D,
+                      pname: GL_TEXTURE_MAG_FILTER,
+                      param: GLint(GL_NEAREST))
+      gl.texParameter(target: GL_TEXTURE_2D,
+                      pname: GL_TEXTURE_WRAP_S,
+                      param: GLint(GL_CLAMP_TO_EDGE))
+      gl.texParameter(target: GL_TEXTURE_2D,
+                      pname: GL_TEXTURE_WRAP_T,
+                      param: GLint(GL_CLAMP_TO_EDGE))
       gl.texImage2D(target: GL_TEXTURE_2D,
                     level: 0,
                     internalFormat: internalFormat,
@@ -236,7 +268,7 @@ public extension Akari
       return tex
     }
 
-    /// the farthest view depth under each froxel column
+    /// Finds the farthest view depth under each froxel column.
     private static let depthCommon = """
       ivec2 regionStart(ivec2 froxel, ivec2 grid, ivec2 screen)
       {
@@ -325,7 +357,7 @@ public extension Akari
       }
       """
 
-    /// one thread per froxel column
+    /// Runs one thread per froxel column.
     private static let integrateGLSL = """
       #version 430
       layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
