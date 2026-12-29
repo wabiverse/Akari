@@ -1,0 +1,5 @@
+module CGodot [system] [extern_c] {
+  header "libgodot.h"
+  link "godotkit"
+  export *
+}
