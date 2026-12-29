@@ -1,0 +1,123 @@
+#usda 1.0
+(
+    defaultPrim = "CastleHallLights"
+    doc = "The candle light of the castle's great hall."
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "CastleHallLights"
+{
+    def SphereLight "Altar0" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 2900
+        bool inputs:enableColorTemperature = 1
+        float inputs:intensity = 130
+        float inputs:radius = 0.12
+        bool inputs:shadow:enable = 0
+        double3 xformOp:translate = (-3.1, 0.92, -21.4)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def SphereLight "Altar1" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 2900
+        bool inputs:enableColorTemperature = 1
+        float inputs:intensity = 130
+        float inputs:radius = 0.12
+        bool inputs:shadow:enable = 0
+        double3 xformOp:translate = (3.1, 0.92, -21.4)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def SphereLight "Pier0" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 2900
+        bool inputs:enableColorTemperature = 1
+        float inputs:intensity = 60
+        float inputs:radius = 0.12
+        bool inputs:shadow:enable = 0
+        double3 xformOp:translate = (-8.55, 0.62, -14.4)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def SphereLight "Pier1" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 2900
+        bool inputs:enableColorTemperature = 1
+        float inputs:intensity = 60
+        float inputs:radius = 0.12
+        bool inputs:shadow:enable = 0
+        double3 xformOp:translate = (8.55, 0.62, -4.8)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def SphereLight "Pier2" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 2900
+        bool inputs:enableColorTemperature = 1
+        float inputs:intensity = 60
+        float inputs:radius = 0.12
+        bool inputs:shadow:enable = 0
+        double3 xformOp:translate = (-8.55, 0.62, 4.8)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def SphereLight "Pier3" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 2900
+        bool inputs:enableColorTemperature = 1
+        float inputs:intensity = 60
+        float inputs:radius = 0.12
+        bool inputs:shadow:enable = 0
+        double3 xformOp:translate = (8.55, 0.62, 14.4)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def SphereLight "Crown0" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 2900
+        bool inputs:enableColorTemperature = 1
+        float inputs:intensity = 120
+        float inputs:radius = 0.5
+        bool inputs:shadow:enable = 1
+        double3 xformOp:translate = (0, 8.15, -9.6)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def SphereLight "Crown1" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 2900
+        bool inputs:enableColorTemperature = 1
+        float inputs:intensity = 120
+        float inputs:radius = 0.5
+        bool inputs:shadow:enable = 1
+        double3 xformOp:translate = (0, 8.15, 9.6)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+}
+

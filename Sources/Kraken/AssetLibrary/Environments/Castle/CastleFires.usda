@@ -1,0 +1,600 @@
+#usda 1.0
+(
+    defaultPrim = "CastleFires"
+    doc = "The fires along the castle's bridge, its stair and its terrace."
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "CastleFires"
+{
+    def Xform "Fire0"
+    {
+        custom token akari:game:behavior = "Flame"
+        double3 xformOp:translate = (-3.37, 1.98, 12.8)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Xform "Fire"
+        {
+            float3 xformOp:scale = (1.7, 1.7, 1.7)
+            uniform token[] xformOpOrder = ["xformOp:scale"]
+
+            def SkelRoot "Rig" (
+                prepend references = @../../Effects/TorchFire.usdc@
+            )
+            {
+            }
+
+            def SphereLight "Light" (
+                prepend apiSchemas = ["ShadowAPI"]
+            )
+            {
+                color3f inputs:color = (1, 0.5, 0.18)
+                float inputs:intensity = 420
+                float inputs:radius = 0.05
+                bool inputs:shadow:enable = 1
+                double3 xformOp:translate = (0, 0.16, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+        }
+    }
+
+    def Xform "Fire1"
+    {
+        custom token akari:game:behavior = "Flame"
+        double3 xformOp:translate = (-3.37, 1.98, -3.46667)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Xform "Fire"
+        {
+            float3 xformOp:scale = (1.7, 1.7, 1.7)
+            uniform token[] xformOpOrder = ["xformOp:scale"]
+
+            def SkelRoot "Rig" (
+                prepend references = @../../Effects/TorchFire.usdc@
+            )
+            {
+            }
+
+            def SphereLight "Light" (
+                prepend apiSchemas = ["ShadowAPI"]
+            )
+            {
+                color3f inputs:color = (1, 0.5, 0.18)
+                float inputs:intensity = 420
+                float inputs:radius = 0.05
+                bool inputs:shadow:enable = 0
+                double3 xformOp:translate = (0, 0.16, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+        }
+    }
+
+    def Xform "Fire2"
+    {
+        custom token akari:game:behavior = "Flame"
+        double3 xformOp:translate = (-3.37, 1.98, -19.73333)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Xform "Fire"
+        {
+            float3 xformOp:scale = (1.7, 1.7, 1.7)
+            uniform token[] xformOpOrder = ["xformOp:scale"]
+
+            def SkelRoot "Rig" (
+                prepend references = @../../Effects/TorchFire.usdc@
+            )
+            {
+            }
+
+            def SphereLight "Light" (
+                prepend apiSchemas = ["ShadowAPI"]
+            )
+            {
+                color3f inputs:color = (1, 0.5, 0.18)
+                float inputs:intensity = 420
+                float inputs:radius = 0.05
+                bool inputs:shadow:enable = 0
+                double3 xformOp:translate = (0, 0.16, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+        }
+    }
+
+    def Xform "Fire3"
+    {
+        custom token akari:game:behavior = "Flame"
+        double3 xformOp:translate = (3.37, 1.98, 20.93333)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Xform "Fire"
+        {
+            float3 xformOp:scale = (1.7, 1.7, 1.7)
+            uniform token[] xformOpOrder = ["xformOp:scale"]
+
+            def SkelRoot "Rig" (
+                prepend references = @../../Effects/TorchFire.usdc@
+            )
+            {
+            }
+
+            def SphereLight "Light" (
+                prepend apiSchemas = ["ShadowAPI"]
+            )
+            {
+                color3f inputs:color = (1, 0.5, 0.18)
+                float inputs:intensity = 420
+                float inputs:radius = 0.05
+                bool inputs:shadow:enable = 1
+                double3 xformOp:translate = (0, 0.16, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+        }
+    }
+
+    def Xform "Fire4"
+    {
+        custom token akari:game:behavior = "Flame"
+        double3 xformOp:translate = (3.37, 1.98, 4.66667)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Xform "Fire"
+        {
+            float3 xformOp:scale = (1.7, 1.7, 1.7)
+            uniform token[] xformOpOrder = ["xformOp:scale"]
+
+            def SkelRoot "Rig" (
+                prepend references = @../../Effects/TorchFire.usdc@
+            )
+            {
+            }
+
+            def SphereLight "Light" (
+                prepend apiSchemas = ["ShadowAPI"]
+            )
+            {
+                color3f inputs:color = (1, 0.5, 0.18)
+                float inputs:intensity = 420
+                float inputs:radius = 0.05
+                bool inputs:shadow:enable = 0
+                double3 xformOp:translate = (0, 0.16, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+        }
+    }
+
+    def Xform "Fire5"
+    {
+        custom token akari:game:behavior = "Flame"
+        double3 xformOp:translate = (3.37, 1.98, -11.6)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Xform "Fire"
+        {
+            float3 xformOp:scale = (1.7, 1.7, 1.7)
+            uniform token[] xformOpOrder = ["xformOp:scale"]
+
+            def SkelRoot "Rig" (
+                prepend references = @../../Effects/TorchFire.usdc@
+            )
+            {
+            }
+
+            def SphereLight "Light" (
+                prepend apiSchemas = ["ShadowAPI"]
+            )
+            {
+                color3f inputs:color = (1, 0.5, 0.18)
+                float inputs:intensity = 420
+                float inputs:radius = 0.05
+                bool inputs:shadow:enable = 0
+                double3 xformOp:translate = (0, 0.16, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+        }
+    }
+
+    def Xform "Fire6"
+    {
+        custom token akari:game:behavior = "Flame"
+        double3 xformOp:translate = (3.37, 1.98, -27.86667)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Xform "Fire"
+        {
+            float3 xformOp:scale = (1.7, 1.7, 1.7)
+            uniform token[] xformOpOrder = ["xformOp:scale"]
+
+            def SkelRoot "Rig" (
+                prepend references = @../../Effects/TorchFire.usdc@
+            )
+            {
+            }
+
+            def SphereLight "Light" (
+                prepend apiSchemas = ["ShadowAPI"]
+            )
+            {
+                color3f inputs:color = (1, 0.5, 0.18)
+                float inputs:intensity = 420
+                float inputs:radius = 0.05
+                bool inputs:shadow:enable = 1
+                double3 xformOp:translate = (0, 0.16, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+        }
+    }
+
+    def Xform "Fire7"
+    {
+        custom token akari:game:behavior = "Flame"
+        double3 xformOp:translate = (-3.37, 1.98, -36.33)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Xform "Fire"
+        {
+            float3 xformOp:scale = (1.7, 1.7, 1.7)
+            uniform token[] xformOpOrder = ["xformOp:scale"]
+
+            def SkelRoot "Rig" (
+                prepend references = @../../Effects/TorchFire.usdc@
+            )
+            {
+            }
+
+            def SphereLight "Light" (
+                prepend apiSchemas = ["ShadowAPI"]
+            )
+            {
+                color3f inputs:color = (1, 0.5, 0.18)
+                float inputs:intensity = 420
+                float inputs:radius = 0.05
+                bool inputs:shadow:enable = 0
+                double3 xformOp:translate = (0, 0.16, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+        }
+    }
+
+    def Xform "Fire8"
+    {
+        custom token akari:game:behavior = "Flame"
+        double3 xformOp:translate = (3.37, 1.98, -36.33)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Xform "Fire"
+        {
+            float3 xformOp:scale = (1.7, 1.7, 1.7)
+            uniform token[] xformOpOrder = ["xformOp:scale"]
+
+            def SkelRoot "Rig" (
+                prepend references = @../../Effects/TorchFire.usdc@
+            )
+            {
+            }
+
+            def SphereLight "Light" (
+                prepend apiSchemas = ["ShadowAPI"]
+            )
+            {
+                color3f inputs:color = (1, 0.5, 0.18)
+                float inputs:intensity = 420
+                float inputs:radius = 0.05
+                bool inputs:shadow:enable = 0
+                double3 xformOp:translate = (0, 0.16, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+        }
+    }
+
+    def Xform "Fire9"
+    {
+        custom token akari:game:behavior = "Flame"
+        double3 xformOp:translate = (-3.37, 4.8, -45.33)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Xform "Fire"
+        {
+            float3 xformOp:scale = (1.7, 1.7, 1.7)
+            uniform token[] xformOpOrder = ["xformOp:scale"]
+
+            def SkelRoot "Rig" (
+                prepend references = @../../Effects/TorchFire.usdc@
+            )
+            {
+            }
+
+            def SphereLight "Light" (
+                prepend apiSchemas = ["ShadowAPI"]
+            )
+            {
+                color3f inputs:color = (1, 0.5, 0.18)
+                float inputs:intensity = 420
+                float inputs:radius = 0.05
+                bool inputs:shadow:enable = 1
+                double3 xformOp:translate = (0, 0.16, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+        }
+    }
+
+    def Xform "Fire10"
+    {
+        custom token akari:game:behavior = "Flame"
+        double3 xformOp:translate = (3.37, 4.8, -45.33)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Xform "Fire"
+        {
+            float3 xformOp:scale = (1.7, 1.7, 1.7)
+            uniform token[] xformOpOrder = ["xformOp:scale"]
+
+            def SkelRoot "Rig" (
+                prepend references = @../../Effects/TorchFire.usdc@
+            )
+            {
+            }
+
+            def SphereLight "Light" (
+                prepend apiSchemas = ["ShadowAPI"]
+            )
+            {
+                color3f inputs:color = (1, 0.5, 0.18)
+                float inputs:intensity = 420
+                float inputs:radius = 0.05
+                bool inputs:shadow:enable = 0
+                double3 xformOp:translate = (0, 0.16, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+        }
+    }
+
+    def Xform "Fire11"
+    {
+        custom token akari:game:behavior = "Flame"
+        double3 xformOp:translate = (-3.37, 7.62, -54.33)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Xform "Fire"
+        {
+            float3 xformOp:scale = (1.7, 1.7, 1.7)
+            uniform token[] xformOpOrder = ["xformOp:scale"]
+
+            def SkelRoot "Rig" (
+                prepend references = @../../Effects/TorchFire.usdc@
+            )
+            {
+            }
+
+            def SphereLight "Light" (
+                prepend apiSchemas = ["ShadowAPI"]
+            )
+            {
+                color3f inputs:color = (1, 0.5, 0.18)
+                float inputs:intensity = 420
+                float inputs:radius = 0.05
+                bool inputs:shadow:enable = 0
+                double3 xformOp:translate = (0, 0.16, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+        }
+    }
+
+    def Xform "Fire12"
+    {
+        custom token akari:game:behavior = "Flame"
+        double3 xformOp:translate = (3.37, 7.62, -54.33)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Xform "Fire"
+        {
+            float3 xformOp:scale = (1.7, 1.7, 1.7)
+            uniform token[] xformOpOrder = ["xformOp:scale"]
+
+            def SkelRoot "Rig" (
+                prepend references = @../../Effects/TorchFire.usdc@
+            )
+            {
+            }
+
+            def SphereLight "Light" (
+                prepend apiSchemas = ["ShadowAPI"]
+            )
+            {
+                color3f inputs:color = (1, 0.5, 0.18)
+                float inputs:intensity = 420
+                float inputs:radius = 0.05
+                bool inputs:shadow:enable = 1
+                double3 xformOp:translate = (0, 0.16, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+        }
+    }
+
+    def Xform "Fire13"
+    {
+        custom token akari:game:behavior = "Flame"
+        double3 xformOp:translate = (-3.37, 10.44, -61.1)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Xform "Fire"
+        {
+            float3 xformOp:scale = (1.7, 1.7, 1.7)
+            uniform token[] xformOpOrder = ["xformOp:scale"]
+
+            def SkelRoot "Rig" (
+                prepend references = @../../Effects/TorchFire.usdc@
+            )
+            {
+            }
+
+            def SphereLight "Light" (
+                prepend apiSchemas = ["ShadowAPI"]
+            )
+            {
+                color3f inputs:color = (1, 0.5, 0.18)
+                float inputs:intensity = 420
+                float inputs:radius = 0.05
+                bool inputs:shadow:enable = 0
+                double3 xformOp:translate = (0, 0.16, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+        }
+    }
+
+    def Xform "Fire14"
+    {
+        custom token akari:game:behavior = "Flame"
+        double3 xformOp:translate = (-11.7, 10.44, -61.1)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Xform "Fire"
+        {
+            float3 xformOp:scale = (1.7, 1.7, 1.7)
+            uniform token[] xformOpOrder = ["xformOp:scale"]
+
+            def SkelRoot "Rig" (
+                prepend references = @../../Effects/TorchFire.usdc@
+            )
+            {
+            }
+
+            def SphereLight "Light" (
+                prepend apiSchemas = ["ShadowAPI"]
+            )
+            {
+                color3f inputs:color = (1, 0.5, 0.18)
+                float inputs:intensity = 420
+                float inputs:radius = 0.05
+                bool inputs:shadow:enable = 0
+                double3 xformOp:translate = (0, 0.16, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+        }
+    }
+
+    def Xform "Fire15"
+    {
+        custom token akari:game:behavior = "Flame"
+        double3 xformOp:translate = (-11.7, 10.44, -72.8)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Xform "Fire"
+        {
+            float3 xformOp:scale = (1.7, 1.7, 1.7)
+            uniform token[] xformOpOrder = ["xformOp:scale"]
+
+            def SkelRoot "Rig" (
+                prepend references = @../../Effects/TorchFire.usdc@
+            )
+            {
+            }
+
+            def SphereLight "Light" (
+                prepend apiSchemas = ["ShadowAPI"]
+            )
+            {
+                color3f inputs:color = (1, 0.5, 0.18)
+                float inputs:intensity = 420
+                float inputs:radius = 0.05
+                bool inputs:shadow:enable = 1
+                double3 xformOp:translate = (0, 0.16, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+        }
+    }
+
+    def Xform "Fire16"
+    {
+        custom token akari:game:behavior = "Flame"
+        double3 xformOp:translate = (3.37, 10.44, -61.1)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Xform "Fire"
+        {
+            float3 xformOp:scale = (1.7, 1.7, 1.7)
+            uniform token[] xformOpOrder = ["xformOp:scale"]
+
+            def SkelRoot "Rig" (
+                prepend references = @../../Effects/TorchFire.usdc@
+            )
+            {
+            }
+
+            def SphereLight "Light" (
+                prepend apiSchemas = ["ShadowAPI"]
+            )
+            {
+                color3f inputs:color = (1, 0.5, 0.18)
+                float inputs:intensity = 420
+                float inputs:radius = 0.05
+                bool inputs:shadow:enable = 0
+                double3 xformOp:translate = (0, 0.16, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+        }
+    }
+
+    def Xform "Fire17"
+    {
+        custom token akari:game:behavior = "Flame"
+        double3 xformOp:translate = (11.7, 10.44, -61.1)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Xform "Fire"
+        {
+            float3 xformOp:scale = (1.7, 1.7, 1.7)
+            uniform token[] xformOpOrder = ["xformOp:scale"]
+
+            def SkelRoot "Rig" (
+                prepend references = @../../Effects/TorchFire.usdc@
+            )
+            {
+            }
+
+            def SphereLight "Light" (
+                prepend apiSchemas = ["ShadowAPI"]
+            )
+            {
+                color3f inputs:color = (1, 0.5, 0.18)
+                float inputs:intensity = 420
+                float inputs:radius = 0.05
+                bool inputs:shadow:enable = 0
+                double3 xformOp:translate = (0, 0.16, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+        }
+    }
+
+    def Xform "Fire18"
+    {
+        custom token akari:game:behavior = "Flame"
+        double3 xformOp:translate = (11.7, 10.44, -72.8)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Xform "Fire"
+        {
+            float3 xformOp:scale = (1.7, 1.7, 1.7)
+            uniform token[] xformOpOrder = ["xformOp:scale"]
+
+            def SkelRoot "Rig" (
+                prepend references = @../../Effects/TorchFire.usdc@
+            )
+            {
+            }
+
+            def SphereLight "Light" (
+                prepend apiSchemas = ["ShadowAPI"]
+            )
+            {
+                color3f inputs:color = (1, 0.5, 0.18)
+                float inputs:intensity = 420
+                float inputs:radius = 0.05
+                bool inputs:shadow:enable = 1
+                double3 xformOp:translate = (0, 0.16, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+        }
+    }
+}
+

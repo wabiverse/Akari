@@ -1,0 +1,2311 @@
+#usda 1.0
+(
+    defaultPrim = "CastleKeepLights"
+    doc = "The lit rooms of the castle over its bridge."
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "CastleKeepLights"
+{
+    float xformOp:rotateY = 22
+    double3 xformOp:translate = (0, 8.46, -73)
+    double3 xformOp:translate:foot = (-0.9, 0, -20.4)
+    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateY", "xformOp:translate:foot"]
+
+    def RectLight "Pane0" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 4.6265
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.00699
+        matrix4d xformOp:transform = ( (-0.92718, 0, -0.37461, 0), (0, 1, 0, 0), (0.37461, 0, -0.92718, 0), (-8.79837, 2.6488, 19.85828, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane1" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 4.6265
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.00699
+        matrix4d xformOp:transform = ( (-0.92718, 0, -0.37461, 0), (0, 1, 0, 0), (0.37461, 0, -0.92718, 0), (-7.13852, 2.6488, 20.5289, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane2" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 4.6265
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.00699
+        matrix4d xformOp:transform = ( (-0.37461, 0, 0.92718, 0), (0, 1, 0, 0), (-0.92718, 0, -0.37461, 0), (-4.74883, 2.6488, 19.51454, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane3" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 4.6265
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.00699
+        matrix4d xformOp:transform = ( (-0.37461, 0, 0.92718, 0), (0, 1, 0, 0), (-0.92718, 0, -0.37461, 0), (-4.0782, 2.6488, 17.85469, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane8" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 8.4905
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.9072
+        matrix4d xformOp:transform = ( (-0.92718, 0, -0.37461, 0), (0, 1, 0, 0), (0.37461, 0, -0.92718, 0), (-8.62217, 13.7488, 19.65897, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane9" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 8.4905
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.9072
+        matrix4d xformOp:transform = ( (-0.92718, 0, -0.37461, 0), (0, 1, 0, 0), (0.37461, 0, -0.92718, 0), (-7.12681, 13.7488, 20.26314, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane10" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 8.4905
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.9072
+        matrix4d xformOp:transform = ( (-0.37461, 0, 0.92718, 0), (0, 1, 0, 0), (-0.92718, 0, -0.37461, 0), (-4.94814, 13.7488, 19.33834, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane11" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 8.4905
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.9072
+        matrix4d xformOp:transform = ( (-0.37461, 0, 0.92718, 0), (0, 1, 0, 0), (-0.92718, 0, -0.37461, 0), (-4.34397, 13.7488, 17.84298, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane16" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 4.6265
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.00699
+        matrix4d xformOp:transform = ( (-0.92718, 0, -0.37461, 0), (0, 1, 0, 0), (0.37461, 0, -0.92718, 0), (6.59288, 2.6488, 26.07675, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane17" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 4.6265
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.00699
+        matrix4d xformOp:transform = ( (-0.92718, 0, -0.37461, 0), (0, 1, 0, 0), (0.37461, 0, -0.92718, 0), (8.25273, 2.6488, 26.74737, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane18" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 4.6265
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.00699
+        matrix4d xformOp:transform = ( (-0.37461, 0, 0.92718, 0), (0, 1, 0, 0), (-0.92718, 0, -0.37461, 0), (10.64243, 2.6488, 25.73301, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane19" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 4.6265
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.00699
+        matrix4d xformOp:transform = ( (-0.37461, 0, 0.92718, 0), (0, 1, 0, 0), (-0.92718, 0, -0.37461, 0), (11.31305, 2.6488, 24.07316, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane24" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 8.4905
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.9072
+        matrix4d xformOp:transform = ( (-0.92718, 0, -0.37461, 0), (0, 1, 0, 0), (0.37461, 0, -0.92718, 0), (6.76908, 13.7488, 25.87744, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane25" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 8.4905
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.9072
+        matrix4d xformOp:transform = ( (-0.92718, 0, -0.37461, 0), (0, 1, 0, 0), (0.37461, 0, -0.92718, 0), (8.26444, 13.7488, 26.48161, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane26" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 8.4905
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.9072
+        matrix4d xformOp:transform = ( (-0.37461, 0, 0.92718, 0), (0, 1, 0, 0), (-0.92718, 0, -0.37461, 0), (10.44312, 13.7488, 25.55681, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane27" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 8.4905
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.9072
+        matrix4d xformOp:transform = ( (-0.37461, 0, 0.92718, 0), (0, 1, 0, 0), (-0.92718, 0, -0.37461, 0), (11.04728, 13.7488, 24.06145, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane32" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 11.45563
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 12.2
+        matrix4d xformOp:transform = ( (-0.92718, 0, -0.37461, 0), (0, 1, 0, 0), (0.37461, 0, -0.92718, 0), (12.72508, 36.22782, -7.81456, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane33" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 5.4
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.2
+        matrix4d xformOp:transform = ( (-0.92718, 0, -0.37461, 0), (0, 1, 0, 0), (0.37461, 0, -0.92718, 0), (2.14212, 39.9, -8.31549, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane34" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 5.4
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.2
+        matrix4d xformOp:transform = ( (-0.37461, 0, 0.92718, 0), (0, 1, 0, 0), (-0.92718, 0, -0.37461, 0), (5.00606, 39.9, -9.53116, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane37" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 5.67
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.26
+        matrix4d xformOp:transform = ( (-0.92718, 0, -0.37461, 0), (0, 1, 0, 0), (0.37461, 0, -0.92718, 0), (21.02294, 43.195, -1.65782, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane87" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.75
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.95
+        matrix4d xformOp:transform = ( (-0.95106, 0, -0.30902, 0), (0, 1, 0, 0), (0.30902, 0, -0.95106, 0), (-73.07902, 13.0625, -11.44605, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane97" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.9
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.988
+        matrix4d xformOp:transform = ( (-0.30902, 0, 0.95106, 0), (0, 1, 0, 0), (-0.95106, 0, -0.30902, 0), (-61.67686, 23.704, -21.62057, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane100" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.9
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.988
+        matrix4d xformOp:transform = ( (-0.30902, 0, 0.95106, 0), (0, 1, 0, 0), (-0.95106, 0, -0.30902, 0), (-64.89064, 34.284, -11.72958, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane101" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.9
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.988
+        matrix4d xformOp:transform = ( (-0.30902, 0, 0.95106, 0), (0, 1, 0, 0), (-0.95106, 0, -0.30902, 0), (-63.28375, 34.284, -16.67508, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane128" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.65
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.95
+        matrix4d xformOp:transform = ( (-0.95106, 0, -0.30902, 0), (0, 1, 0, 0), (0.30902, 0, -0.95106, 0), (-48.45234, 9.015, -6.08903, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane131" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.65
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.95
+        matrix4d xformOp:transform = ( (-0.95106, 0, -0.30902, 0), (0, 1, 0, 0), (0.30902, 0, -0.95106, 0), (-48.45234, 16.315, -6.08903, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane134" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.65
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.95
+        matrix4d xformOp:transform = ( (-0.95106, 0, -0.30902, 0), (0, 1, 0, 0), (0.30902, 0, -0.95106, 0), (-48.45234, 23.615, -6.08903, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane137" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.65
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.95
+        matrix4d xformOp:transform = ( (-0.95106, 0, -0.30902, 0), (0, 1, 0, 0), (0.30902, 0, -0.95106, 0), (-48.45234, 30.915, -6.08903, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane139" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.65
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.95
+        matrix4d xformOp:transform = ( (-0.95106, 0, -0.30902, 0), (0, 1, 0, 0), (0.30902, 0, -0.95106, 0), (-38.94178, 30.915, -2.99886, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane142" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.65
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.95
+        matrix4d xformOp:transform = ( (-0.30902, 0, 0.95106, 0), (0, 1, 0, 0), (-0.95106, 0, -0.30902, 0), (-35.53958, 9.015, -4.73236, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane146" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.65
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.95
+        matrix4d xformOp:transform = ( (-0.30902, 0, 0.95106, 0), (0, 1, 0, 0), (-0.95106, 0, -0.30902, 0), (-27.81415, 9.015, -28.50878, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane148" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.65
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.95
+        matrix4d xformOp:transform = ( (-0.30902, 0, 0.95106, 0), (0, 1, 0, 0), (-0.95106, 0, -0.30902, 0), (-33.99449, 16.315, -9.48765, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane150" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.65
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.95
+        matrix4d xformOp:transform = ( (-0.30902, 0, 0.95106, 0), (0, 1, 0, 0), (-0.95106, 0, -0.30902, 0), (-27.81415, 16.315, -28.50878, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane152" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.65
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.95
+        matrix4d xformOp:transform = ( (-0.30902, 0, 0.95106, 0), (0, 1, 0, 0), (-0.95106, 0, -0.30902, 0), (-30.90432, 23.615, -18.99821, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane154" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.65
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.95
+        matrix4d xformOp:transform = ( (-0.30902, 0, 0.95106, 0), (0, 1, 0, 0), (-0.95106, 0, -0.30902, 0), (-35.53958, 30.915, -4.73236, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane155" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.65
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.95
+        matrix4d xformOp:transform = ( (-0.30902, 0, 0.95106, 0), (0, 1, 0, 0), (-0.95106, 0, -0.30902, 0), (-33.99449, 30.915, -9.48765, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane157" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.65
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.95
+        matrix4d xformOp:transform = ( (-0.30902, 0, 0.95106, 0), (0, 1, 0, 0), (-0.95106, 0, -0.30902, 0), (-30.90432, 30.915, -18.99821, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane158" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.65
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.95
+        matrix4d xformOp:transform = ( (-0.30902, 0, 0.95106, 0), (0, 1, 0, 0), (-0.95106, 0, -0.30902, 0), (-29.35924, 30.915, -23.75349, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane227" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.76
+        matrix4d xformOp:transform = ( (-0.30902, 0, 0.95106, 0), (0, 1, 0, 0), (-0.95106, 0, -0.30902, 0), (-68.15672, 86.56, -63.90465, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane260" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.27333
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.14
+        matrix4d xformOp:transform = ( (-0.95106, 0, -0.30902, 0), (0, 1, 0, 0), (0.30902, 0, -0.95106, 0), (59.24628, 10.14733, -16.12746, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane262" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.27333
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.14
+        matrix4d xformOp:transform = ( (-0.95106, 0, -0.30902, 0), (0, 1, 0, 0), (0.30902, 0, -0.95106, 0), (53.53994, 16.694, -17.98156, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane263" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.27333
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.14
+        matrix4d xformOp:transform = ( (-0.95106, 0, -0.30902, 0), (0, 1, 0, 0), (0.30902, 0, -0.95106, 0), (59.24628, 16.694, -16.12746, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane283" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 4.70667
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.235
+        matrix4d xformOp:transform = ( (-0.95106, 0, -0.30902, 0), (0, 1, 0, 0), (0.30902, 0, -0.95106, 0), (29.45669, 5.17733, -22.53434, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane286" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 4.70667
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.235
+        matrix4d xformOp:transform = ( (-0.95106, 0, -0.30902, 0), (0, 1, 0, 0), (0.30902, 0, -0.95106, 0), (23.27482, 14.59067, -24.54295, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane288" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 4.70667
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.235
+        matrix4d xformOp:transform = ( (-0.95106, 0, -0.30902, 0), (0, 1, 0, 0), (0.30902, 0, -0.95106, 0), (23.27482, 24.004, -24.54295, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane306" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.58797
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.0303
+        matrix4d xformOp:transform = ( (-0.96593, 0, -0.25882, 0), (0, 1, 0, 0), (0.25882, 0, -0.96593, 0), (-69.10656, 14.40069, 11.63228, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane307" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 4.27139
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.63636
+        matrix4d xformOp:transform = ( (-0.96593, 0, -0.25882, 0), (0, 1, 0, 0), (0.25882, 0, -0.96593, 0), (-67.11617, 14.7424, 12.1656, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane308" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.58797
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.0303
+        matrix4d xformOp:transform = ( (-0.96593, 0, -0.25882, 0), (0, 1, 0, 0), (0.25882, 0, -0.96593, 0), (-65.12578, 14.40069, 12.69893, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane309" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.58797
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.0303
+        matrix4d xformOp:transform = ( (-0.25882, 0, 0.96593, 0), (0, 1, 0, 0), (-0.96593, 0, -0.25882, 0), (-62.36772, 14.40069, 11.10656, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane310" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 4.27139
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.63636
+        matrix4d xformOp:transform = ( (-0.25882, 0, 0.96593, 0), (0, 1, 0, 0), (-0.96593, 0, -0.25882, 0), (-61.8344, 14.7424, 9.11617, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane311" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.58797
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.0303
+        matrix4d xformOp:transform = ( (-0.25882, 0, 0.96593, 0), (0, 1, 0, 0), (-0.96593, 0, -0.25882, 0), (-61.30107, 14.40069, 7.12578, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane318" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 6.68375
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.9282
+        matrix4d xformOp:transform = ( (-0.96593, 0, -0.25882, 0), (0, 1, 0, 0), (0.25882, 0, -0.96593, 0), (-68.85657, 31.98202, 11.27734, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane319" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 6.68375
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.9282
+        matrix4d xformOp:transform = ( (-0.96593, 0, -0.25882, 0), (0, 1, 0, 0), (0.25882, 0, -0.96593, 0), (-65.1648, 31.98202, 12.26654, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane320" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 6.68375
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.9282
+        matrix4d xformOp:transform = ( (-0.25882, 0, 0.96593, 0), (0, 1, 0, 0), (-0.96593, 0, -0.25882, 0), (-62.72266, 31.98202, 10.85657, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane321" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 6.68375
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.9282
+        matrix4d xformOp:transform = ( (-0.25882, 0, 0.96593, 0), (0, 1, 0, 0), (-0.96593, 0, -0.25882, 0), (-61.73346, 31.98202, 7.1648, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane330" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 11.18034
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.05458
+        matrix4d xformOp:transform = ( (-0.95106, 0, -0.30902, 0), (0, 1, 0, 0), (0.30902, 0, -0.95106, 0), (-72.92752, 40.8654, -11.4773, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane331" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 11.18034
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.05458
+        matrix4d xformOp:transform = ( (-0.95106, 0, -0.30902, 0), (0, 1, 0, 0), (0.30902, 0, -0.95106, 0), (-68.79767, 40.8654, -10.13543, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane332" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 11.18034
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.05458
+        matrix4d xformOp:transform = ( (-0.30902, 0, 0.95106, 0), (0, 1, 0, 0), (-0.95106, 0, -0.30902, 0), (-65.9773, 40.8654, -11.57248, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane333" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 11.18034
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.05458
+        matrix4d xformOp:transform = ( (-0.30902, 0, 0.95106, 0), (0, 1, 0, 0), (-0.95106, 0, -0.30902, 0), (-64.63543, 40.8654, -15.70233, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane338" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 2.9988
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.19952
+        matrix4d xformOp:transform = ( (-0.95106, 0, -0.30902, 0), (0, 1, 0, 0), (0.30902, 0, -0.95106, 0), (-70.89861, 64.5326, -10.69552, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane339" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 2.9988
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.19952
+        matrix4d xformOp:transform = ( (-0.30902, 0, 0.95106, 0), (0, 1, 0, 0), (-0.95106, 0, -0.30902, 0), (-65.19552, 64.5326, -13.60139, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane342" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.71204
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.05363
+        matrix4d xformOp:transform = ( (-0.95106, 0, -0.30902, 0), (0, 1, 0, 0), (0.30902, 0, -0.95106, 0), (-50.76554, 14.47056, 1.53885, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane343" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 4.4191
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.67341
+        matrix4d xformOp:transform = ( (-0.95106, 0, -0.30902, 0), (0, 1, 0, 0), (0.30902, 0, -0.95106, 0), (-48.76142, 14.82408, 2.19002, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane344" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.71204
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.05363
+        matrix4d xformOp:transform = ( (-0.95106, 0, -0.30902, 0), (0, 1, 0, 0), (0.30902, 0, -0.95106, 0), (-46.7573, 14.47056, 2.8412, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane345" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.71204
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.05363
+        matrix4d xformOp:transform = ( (-0.30902, 0, 0.95106, 0), (0, 1, 0, 0), (-0.95106, 0, -0.30902, 0), (-43.86115, 14.47056, 1.36554, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane346" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 4.4191
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.67341
+        matrix4d xformOp:transform = ( (-0.30902, 0, 0.95106, 0), (0, 1, 0, 0), (-0.95106, 0, -0.30902, 0), (-43.20998, 14.82408, -0.63858, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane347" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.71204
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.05363
+        matrix4d xformOp:transform = ( (-0.30902, 0, 0.95106, 0), (0, 1, 0, 0), (-0.95106, 0, -0.30902, 0), (-42.5588, 14.47056, -2.6427, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane354" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 6.53222
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.95414
+        matrix4d xformOp:transform = ( (-0.95106, 0, -0.30902, 0), (0, 1, 0, 0), (0.30902, 0, -0.95106, 0), (-50.50698, 28.68656, 1.20532, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane355" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 6.53222
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.95414
+        matrix4d xformOp:transform = ( (-0.95106, 0, -0.30902, 0), (0, 1, 0, 0), (0.30902, 0, -0.95106, 0), (-46.77045, 28.68656, 2.41939, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane356" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 6.53222
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.95414
+        matrix4d xformOp:transform = ( (-0.30902, 0, 0.95106, 0), (0, 1, 0, 0), (-0.95106, 0, -0.30902, 0), (-44.19468, 28.68656, 1.10698, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane357" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 6.53222
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.95414
+        matrix4d xformOp:transform = ( (-0.30902, 0, 0.95106, 0), (0, 1, 0, 0), (-0.95106, 0, -0.30902, 0), (-42.98061, 28.68656, -2.62955, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane362" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 5.236
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.0472
+        matrix4d xformOp:transform = ( (-0.95106, 0, -0.30902, 0), (0, 1, 0, 0), (0.30902, 0, -0.95106, 0), (-88.85349, 99.8408, -57.83437, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane363" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 5.236
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.0472
+        matrix4d xformOp:transform = ( (-0.30902, 0, 0.95106, 0), (0, 1, 0, 0), (-0.95106, 0, -0.30902, 0), (-83.33437, 99.8408, -60.64651, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane370" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 5.52398
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.1048
+        matrix4d xformOp:transform = ( (-0.95106, 0, -0.30902, 0), (0, 1, 0, 0), (0.30902, 0, -0.95106, 0), (-70.42454, 76.98479, -57.61572, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane371" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 5.52398
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.1048
+        matrix4d xformOp:transform = ( (-0.30902, 0, 0.95106, 0), (0, 1, 0, 0), (-0.95106, 0, -0.30902, 0), (-64.61572, 76.98479, -60.57546, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane374" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.1416
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.25664
+        matrix4d xformOp:transform = ( (-0.95106, 0, -0.30902, 0), (0, 1, 0, 0), (0.30902, 0, -0.95106, 0), (-70.46227, 107.6532, -57.4996, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane375" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.1416
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.25664
+        matrix4d xformOp:transform = ( (-0.30902, 0, 0.95106, 0), (0, 1, 0, 0), (-0.95106, 0, -0.30902, 0), (-64.4996, 107.6532, -60.53773, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane378" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 4.34731
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.41408
+        matrix4d xformOp:transform = ( (-0.94832, 0, -0.3173, 0), (0, 1, 0, 0), (0.3173, 0, -0.94832, 0), (-35.65446, 44.85235, -26.45759, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane379" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 4.34731
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.41408
+        matrix4d xformOp:transform = ( (-0.3173, 0, 0.94832, 0), (0, 1, 0, 0), (-0.94832, 0, -0.3173, 0), (-28.25759, 44.85235, -30.14554, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane382" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 4.34731
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.28056
+        matrix4d xformOp:transform = ( (-0.94832, 0, -0.3173, 0), (0, 1, 0, 0), (0.3173, 0, -0.94832, 0), (-35.48536, 71.85235, -26.963, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane383" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 4.34731
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.28056
+        matrix4d xformOp:transform = ( (-0.3173, 0, 0.94832, 0), (0, 1, 0, 0), (-0.94832, 0, -0.3173, 0), (-28.763, 71.85235, -30.31464, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane386" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 10.13613
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.2138
+        matrix4d xformOp:transform = ( (-0.94832, 0, -0.3173, 0), (0, 1, 0, 0), (0.3173, 0, -0.94832, 0), (-37.77066, 83.29656, -28.00865, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane387" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 10.13613
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.2138
+        matrix4d xformOp:transform = ( (-0.94832, 0, -0.3173, 0), (0, 1, 0, 0), (0.3173, 0, -0.94832, 0), (-33.03094, 83.29656, -26.42276, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane388" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 10.13613
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.2138
+        matrix4d xformOp:transform = ( (-0.3173, 0, 0.94832, 0), (0, 1, 0, 0), (-0.94832, 0, -0.3173, 0), (-29.80865, 83.29656, -28.02934, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane389" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 10.13613
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.2138
+        matrix4d xformOp:transform = ( (-0.3173, 0, 0.94832, 0), (0, 1, 0, 0), (-0.94832, 0, -0.3173, 0), (-28.22276, 83.29656, -32.76906, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane394" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.451
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.6902
+        matrix4d xformOp:transform = ( (-0.93969, 0, -0.34202, 0), (0, 1, 0, 0), (0.34202, 0, -0.93969, 0), (-27.91067, 78.5428, -45.22321, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane395" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.451
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.6902
+        matrix4d xformOp:transform = ( (-0.34202, 0, 0.93969, 0), (0, 1, 0, 0), (-0.93969, 0, -0.34202, 0), (-24.12321, 78.5428, -46.98933, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane402" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.332
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.6664
+        matrix4d xformOp:transform = ( (-0.93969, 0, -0.34202, 0), (0, 1, 0, 0), (0.34202, 0, -0.93969, 0), (-12.97818, 56.4896, -21.31248, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane403" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.332
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.6664
+        matrix4d xformOp:transform = ( (-0.34202, 0, 0.93969, 0), (0, 1, 0, 0), (-0.93969, 0, -0.34202, 0), (-9.31248, 56.4896, -23.02182, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane410" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.15232
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.79254
+        matrix4d xformOp:transform = ( (-0.93358, 0, -0.35837, 0), (0, 1, 0, 0), (0.35837, 0, -0.93358, 0), (-20.48517, 2.08532, 4.57206, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane411" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.75276
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.25874
+        matrix4d xformOp:transform = ( (-0.93358, 0, -0.35837, 0), (0, 1, 0, 0), (0.35837, 0, -0.93358, 0), (-19.00537, 2.38554, 5.1401, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane412" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.15232
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.79254
+        matrix4d xformOp:transform = ( (-0.93358, 0, -0.35837, 0), (0, 1, 0, 0), (0.35837, 0, -0.93358, 0), (-17.52557, 2.08532, 5.70814, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane413" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.15232
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.79254
+        matrix4d xformOp:transform = ( (-0.35837, 0, 0.93358, 0), (0, 1, 0, 0), (-0.93358, 0, -0.35837, 0), (-15.22794, 2.08532, 4.68517, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane414" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.75276
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.25874
+        matrix4d xformOp:transform = ( (-0.35837, 0, 0.93358, 0), (0, 1, 0, 0), (-0.93358, 0, -0.35837, 0), (-14.6599, 2.38554, 3.20537, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane415" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.15232
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.79254
+        matrix4d xformOp:transform = ( (-0.35837, 0, 0.93358, 0), (0, 1, 0, 0), (-0.93358, 0, -0.35837, 0), (-14.09186, 2.08532, 1.72557, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane422" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 10.01512
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.19637
+        matrix4d xformOp:transform = ( (-0.93358, 0, -0.35837, 0), (0, 1, 0, 0), (0.35837, 0, -0.93358, 0), (-19.942, 12.011, 4.61266, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane423" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 10.01512
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.19637
+        matrix4d xformOp:transform = ( (-0.93358, 0, -0.35837, 0), (0, 1, 0, 0), (0.35837, 0, -0.93358, 0), (-17.95639, 12.011, 5.37486, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane424" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 10.01512
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.19637
+        matrix4d xformOp:transform = ( (-0.35837, 0, 0.93358, 0), (0, 1, 0, 0), (-0.93358, 0, -0.35837, 0), (-15.18734, 12.011, 4.142, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane425" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 10.01512
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.19637
+        matrix4d xformOp:transform = ( (-0.35837, 0, 0.93358, 0), (0, 1, 0, 0), (-0.93358, 0, -0.35837, 0), (-14.42514, 12.011, 2.15639, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane430" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 10.13596
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.714
+        matrix4d xformOp:transform = ( (-0.93358, 0, -0.35837, 0), (0, 1, 0, 0), (0.35837, 0, -0.93358, 0), (-20.26539, 24.17886, 4.32062, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane431" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 10.13596
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.714
+        matrix4d xformOp:transform = ( (-0.93358, 0, -0.35837, 0), (0, 1, 0, 0), (0.35837, 0, -0.93358, 0), (-17.52066, 24.17886, 5.37422, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane432" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 10.13596
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.714
+        matrix4d xformOp:transform = ( (-0.35837, 0, 0.93358, 0), (0, 1, 0, 0), (-0.93358, 0, -0.35837, 0), (-15.47938, 24.17886, 4.46539, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane433" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 10.13596
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.714
+        matrix4d xformOp:transform = ( (-0.35837, 0, 0.93358, 0), (0, 1, 0, 0), (-0.93358, 0, -0.35837, 0), (-14.42578, 24.17886, 1.72066, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane450" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 7.75256
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.7854
+        matrix4d xformOp:transform = ( (-0.92718, 0, -0.37461, 0), (0, 1, 0, 0), (0.37461, 0, -0.92718, 0), (-13.74857, 34.58225, -4.51358, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane451" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 7.75256
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.7854
+        matrix4d xformOp:transform = ( (-0.92718, 0, -0.37461, 0), (0, 1, 0, 0), (0.37461, 0, -0.92718, 0), (-10.75006, 34.58225, -3.3021, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane452" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 7.75256
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.7854
+        matrix4d xformOp:transform = ( (-0.37461, 0, 0.92718, 0), (0, 1, 0, 0), (-0.92718, 0, -0.37461, 0), (-8.51358, 34.58225, -4.25143, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane453" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 7.75256
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.7854
+        matrix4d xformOp:transform = ( (-0.37461, 0, 0.92718, 0), (0, 1, 0, 0), (-0.92718, 0, -0.37461, 0), (-7.3021, 34.58225, -7.24994, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane458" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 2.618
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.5236
+        matrix4d xformOp:transform = ( (-0.93969, 0, -0.34202, 0), (0, 1, 0, 0), (0.34202, 0, -0.93969, 0), (-6.38323, 44.3704, -17.8481, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane459" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 2.618
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.5236
+        matrix4d xformOp:transform = ( (-0.34202, 0, 0.93969, 0), (0, 1, 0, 0), (-0.93969, 0, -0.34202, 0), (-3.4481, 44.3704, -19.21677, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane466" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 10.95915
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.8568
+        matrix4d xformOp:transform = ( (-0.93969, 0, -0.34202, 0), (0, 1, 0, 0), (0.34202, 0, -0.93969, 0), (-5.19573, 76.70063, -49.20164, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane467" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 10.95915
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.8568
+        matrix4d xformOp:transform = ( (-0.93969, 0, -0.34202, 0), (0, 1, 0, 0), (0.34202, 0, -0.93969, 0), (-1.8805, 76.70063, -47.99499, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane468" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 10.95915
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.8568
+        matrix4d xformOp:transform = ( (-0.34202, 0, 0.93969, 0), (0, 1, 0, 0), (-0.93969, 0, -0.34202, 0), (0.49836, 76.70063, -49.10427, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane469" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 10.95915
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.8568
+        matrix4d xformOp:transform = ( (-0.34202, 0, 0.93969, 0), (0, 1, 0, 0), (-0.93969, 0, -0.34202, 0), (1.70501, 76.70063, -52.4195, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane474" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 2.499
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.4998
+        matrix4d xformOp:transform = ( (-0.93969, 0, -0.34202, 0), (0, 1, 0, 0), (0.34202, 0, -0.93969, 0), (5.74927, 48.1145, -17.93737, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane475" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 2.499
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.4998
+        matrix4d xformOp:transform = ( (-0.34202, 0, 0.93969, 0), (0, 1, 0, 0), (-0.93969, 0, -0.34202, 0), (8.56263, 48.1145, -19.24927, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane478" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 1.4994
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.59976
+        matrix4d xformOp:transform = ( (-0.93969, 0, -0.34202, 0), (0, 1, 0, 0), (0.34202, 0, -0.93969, 0), (5.69181, 55.2681, -17.77951, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane479" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 1.4994
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.59976
+        matrix4d xformOp:transform = ( (-0.34202, 0, 0.93969, 0), (0, 1, 0, 0), (-0.93969, 0, -0.34202, 0), (8.72049, 55.2681, -19.19181, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane482" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.57
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.714
+        matrix4d xformOp:transform = ( (-0.93969, 0, -0.34202, 0), (0, 1, 0, 0), (0.34202, 0, -0.93969, 0), (10.95684, 75.096, -39.13394, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane483" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.57
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.714
+        matrix4d xformOp:transform = ( (-0.34202, 0, 0.93969, 0), (0, 1, 0, 0), (-0.93969, 0, -0.34202, 0), (14.86606, 75.096, -40.95684, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane494" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 5.6865
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.63589
+        matrix4d xformOp:transform = ( (-0.92718, 0, -0.37461, 0), (0, 1, 0, 0), (0.37461, 0, -0.92718, 0), (21.77896, 81.50575, -41.76021, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane498" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 14.8135
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.48143
+        matrix4d xformOp:transform = ( (-0.92718, 0, -0.37461, 0), (0, 1, 0, 0), (0.37461, 0, -0.92718, 0), (19.18201, 109.08475, -43.47442, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane499" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 14.8135
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.48143
+        matrix4d xformOp:transform = ( (-0.92718, 0, -0.37461, 0), (0, 1, 0, 0), (0.37461, 0, -0.92718, 0), (24.83784, 109.08475, -41.18932, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane506" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 7.8575
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.58592
+        matrix4d xformOp:transform = ( (-0.92718, 0, -0.37461, 0), (0, 1, 0, 0), (0.37461, 0, -0.92718, 0), (22.54534, 124.97375, -43.65707, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane510" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 4.43632
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.00436
+        matrix4d xformOp:transform = ( (-0.86603, 0, -0.5, 0), (0, 1, 0, 0), (0.5, 0, -0.86603, 0), (27.5955, 60.96616, -30.3549, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane511" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 4.43632
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.00436
+        matrix4d xformOp:transform = ( (-0.5, 0, 0.86603, 0), (0, 1, 0, 0), (-0.86603, 0, -0.5, 0), (33.3451, 60.96616, -31.8955, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane514" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 2.856
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.1424
+        matrix4d xformOp:transform = ( (-0.86603, 0, -0.5, 0), (0, 1, 0, 0), (0.5, 0, -0.86603, 0), (27.54, 82.412, -30.25877, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane515" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 2.856
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.1424
+        matrix4d xformOp:transform = ( (-0.5, 0, 0.86603, 0), (0, 1, 0, 0), (-0.86603, 0, -0.5, 0), (33.44123, 82.412, -31.84, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane518" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.57
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.714
+        matrix4d xformOp:transform = ( (-0.86603, 0, -0.5, 0), (0, 1, 0, 0), (0.5, 0, -0.86603, 0), (38.875, 75.096, -49.35862, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane519" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.57
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.714
+        matrix4d xformOp:transform = ( (-0.5, 0, 0.86603, 0), (0, 1, 0, 0), (-0.86603, 0, -0.5, 0), (43.04138, 75.096, -50.475, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane526" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.6408
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.72816
+        matrix4d xformOp:transform = ( (-0.88295, 0, -0.46947, 0), (0, 1, 0, 0), (0.46947, 0, -0.88295, 0), (36.74157, 34.1377, -15.2571, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane530" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.451
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.6902
+        matrix4d xformOp:transform = ( (-0.88295, 0, -0.46947, 0), (0, 1, 0, 0), (0.46947, 0, -0.88295, 0), (36.81271, 48.3428, -15.39089, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane534" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 2.0706
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.82824
+        matrix4d xformOp:transform = ( (-0.88295, 0, -0.46947, 0), (0, 1, 0, 0), (0.46947, 0, -0.88295, 0), (36.70379, 56.3487, -15.18605, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane538" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 5.23112
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.25874
+        matrix4d xformOp:transform = ( (-0.85717, 0, -0.51504, 0), (0, 1, 0, 0), (0.51504, 0, -0.85717, 0), (28.6086, 3.011, 10.30682, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane539" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 5.23112
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.25874
+        matrix4d xformOp:transform = ( (-0.85717, 0, -0.51504, 0), (0, 1, 0, 0), (0.51504, 0, -0.85717, 0), (30.52674, 3.011, 11.45935, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane546" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 10.93512
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.134
+        matrix4d xformOp:transform = ( (-0.85717, 0, -0.51504, 0), (0, 1, 0, 0), (0.51504, 0, -0.85717, 0), (28.86511, 16.311, 10.0952, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane547" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 10.93512
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.134
+        matrix4d xformOp:transform = ( (-0.85717, 0, -0.51504, 0), (0, 1, 0, 0), (0.51504, 0, -0.85717, 0), (30.59316, 16.311, 11.13352, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane554" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.04676
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.00388
+        matrix4d xformOp:transform = ( (-0.77715, 0, -0.62932, 0), (0, 1, 0, 0), (0.62932, 0, -0.77715, 0), (37.79206, 2.06592, 8.006, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane555" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.6271
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.5944
+        matrix4d xformOp:transform = ( (-0.77715, 0, -0.62932, 0), (0, 1, 0, 0), (0.62932, 0, -0.77715, 0), (39.35239, 2.35608, 9.26953, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane556" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.04676
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.00388
+        matrix4d xformOp:transform = ( (-0.77715, 0, -0.62932, 0), (0, 1, 0, 0), (0.62932, 0, -0.77715, 0), (40.91271, 2.06592, 10.53306, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane566" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 9.02622
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.9044
+        matrix4d xformOp:transform = ( (-0.77715, 0, -0.62932, 0), (0, 1, 0, 0), (0.62932, 0, -0.77715, 0), (38.15524, 19.76556, 7.78913, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane567" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 9.02622
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.9044
+        matrix4d xformOp:transform = ( (-0.77715, 0, -0.62932, 0), (0, 1, 0, 0), (0.62932, 0, -0.77715, 0), (41.04934, 19.76556, 10.13272, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane578" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 10.9435
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.42657
+        matrix4d xformOp:transform = ( (-0.91355, 0, -0.40674, 0), (0, 1, 0, 0), (0.40674, 0, -0.91355, 0), (70.71943, 26.78975, -9.8099, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane579" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 10.9435
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.42657
+        matrix4d xformOp:transform = ( (-0.91355, 0, -0.40674, 0), (0, 1, 0, 0), (0.40674, 0, -0.91355, 0), (76.08571, 26.78975, -7.42068, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane594" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.8556
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.54224
+        matrix4d xformOp:transform = ( (-0.91355, 0, -0.40674, 0), (0, 1, 0, 0), (0.40674, 0, -0.91355, 0), (73.45638, 65.2544, -8.73615, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane598" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 2.737
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 0.5474
+        matrix4d xformOp:transform = ( (-0.91355, 0, -0.40674, 0), (0, 1, 0, 0), (0.40674, 0, -0.91355, 0), (71.02993, 56.7236, -18.82119, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane606" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.61968
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.18881
+        matrix4d xformOp:transform = ( (-0.84805, 0, -0.52992, 0), (0, 1, 0, 0), (0.52992, 0, -0.84805, 0), (62.46308, 2.45358, 18.93386, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane607" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 4.30914
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.88811
+        matrix4d xformOp:transform = ( (-0.84805, 0, -0.52992, 0), (0, 1, 0, 0), (0.52992, 0, -0.84805, 0), (64.47942, 2.79831, 20.19381, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane608" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.61968
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.18881
+        matrix4d xformOp:transform = ( (-0.84805, 0, -0.52992, 0), (0, 1, 0, 0), (0.52992, 0, -0.84805, 0), (66.49575, 2.45358, 21.45376, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane618" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.61968
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.1299
+        matrix4d xformOp:transform = ( (-0.84805, 0, -0.52992, 0), (0, 1, 0, 0), (0.52992, 0, -0.84805, 0), (62.68759, 10.05358, 18.7969, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane619" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 4.30914
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.79456
+        matrix4d xformOp:transform = ( (-0.84805, 0, -0.52992, 0), (0, 1, 0, 0), (0.52992, 0, -0.84805, 0), (64.60401, 10.39831, 19.99441, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane620" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 3.61968
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.1299
+        matrix4d xformOp:transform = ( (-0.84805, 0, -0.52992, 0), (0, 1, 0, 0), (0.52992, 0, -0.84805, 0), (66.52044, 10.05358, 21.19193, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane630" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 8.19494
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.071
+        matrix4d xformOp:transform = ( (-0.84805, 0, -0.52992, 0), (0, 1, 0, 0), (0.52992, 0, -0.84805, 0), (62.85867, 20.31179, 18.62654, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Pane631" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:colorTemperature = 3900
+        bool inputs:enableColorTemperature = 1
+        float inputs:height = 8.19494
+        float inputs:intensity = 1.2
+        bool inputs:shadow:enable = 0
+        float inputs:width = 1.071
+        matrix4d xformOp:transform = ( (-0.84805, 0, -0.52992, 0), (0, 1, 0, 0), (0.52992, 0, -0.84805, 0), (66.59856, 20.31179, 20.96349, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+}
+

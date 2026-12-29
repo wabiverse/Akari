@@ -1,0 +1,57 @@
+#usda 1.0
+(
+    defaultPrim = "FogGate"
+    doc = "The fog gate of a boss room, its foot at the origin."
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "FogGate"
+{
+    def SkelRoot "Fog" (
+        prepend references = @./FogVeil.usdc@
+    )
+    {
+    }
+
+    def RectLight "Front" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 0.72, 0.34)
+        float inputs:height = 6.4
+        float inputs:intensity = 5
+        bool inputs:shadow:enable = 0
+        float inputs:width = 4.4
+        float xformOp:rotateY = 180
+        double3 xformOp:translate = (0, 3.3, 0.62)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateY"]
+    }
+
+    def RectLight "Back" (
+        prepend apiSchemas = ["ShadowAPI"]
+    )
+    {
+        color3f inputs:color = (1, 0.72, 0.34)
+        float inputs:height = 6.4
+        float inputs:intensity = 5
+        bool inputs:shadow:enable = 0
+        float inputs:width = 4.4
+        float xformOp:rotateY = 0
+        double3 xformOp:translate = (0, 3.3, -0.62)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateY"]
+    }
+
+    def Cube "Shut" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsCollisionAPI"]
+    )
+    {
+        bool physics:kinematicEnabled = 1
+        double size = 1
+        token visibility = "invisible"
+        float3 xformOp:scale = (5.8, 9, 1)
+        double3 xformOp:translate = (0, 4, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+}
+

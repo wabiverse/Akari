@@ -1,0 +1,115 @@
+#usda 1.0
+(
+    defaultPrim = "Castle"
+    doc = "The castle in one asset. Its place variant picks the castle on the cliff, the keep with its walk over the valley, or the hall inside."
+    endTimeCode = 240
+    metersPerUnit = 1
+    startTimeCode = 0
+    timeCodesPerSecond = 30
+    upAxis = "Y"
+)
+
+def Xform "Castle" (
+    assetInfo = {
+        asset identifier = @./Castle.usda@
+        string name = "Castle"
+    }
+    kind = "assembly"
+    prepend variantSets = "place"
+    variants = {
+        string place = "Cliff"
+    }
+)
+{
+    variantSet "place" = {
+        "Cliff" {
+            def Xform "Cliff" (
+                prepend references = @./CastleCliff.usdc@
+            )
+            {
+            }
+
+            def Xform "Crag" (
+                prepend references = @./CastleCrag.usdc@
+            )
+            {
+            }
+
+            def Xform "Statues" (
+                prepend references = @./CastleStatues.usdc@
+            )
+            {
+            }
+
+            def Xform "Lights" (
+                prepend references = @./CastleCliffLights.usda@
+            )
+            {
+            }
+        }
+        "Hall" {
+            def Xform "Room" (
+                prepend references = @./CastleHall.usdc@
+            )
+            {
+            }
+
+            def SkelRoot "Cloth" (
+                prepend references = @./CastleHallCloth.usdc@
+            )
+            {
+            }
+
+            def Xform "Candles" (
+                prepend references = @./CastleHallLights.usda@
+            )
+            {
+            }
+
+            def Xform "FogGate" (
+                prepend references = @./FogGate.usda@
+            )
+            {
+                double3 xformOp:translate = (0, 0, 24.5)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+        }
+        "Keep" {
+            def Xform "Keep" (
+                prepend references = @./CastleKeep.usdc@
+            )
+            {
+            }
+
+            def Xform "Walk" (
+                prepend references = @./CastleWalk.usdc@
+            )
+            {
+            }
+
+            def Xform "Valley" (
+                prepend references = @./CastleValley.usdc@
+            )
+            {
+            }
+
+            def Xform "Woods" (
+                prepend references = @./CastleWoods.usdc@
+            )
+            {
+            }
+
+            def Xform "Lights" (
+                prepend references = @./CastleKeepLights.usda@
+            )
+            {
+            }
+
+            def Xform "Fires" (
+                prepend references = @./CastleFires.usda@
+            )
+            {
+            }
+        }
+    }
+}
