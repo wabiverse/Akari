@@ -63,7 +63,7 @@ struct Picture
     else { throw Failure("the window can't be pictured, \(taken.problem ?? "the system never answered")") }
 
     pixels = NSBitmapImageRep(cgImage: image)
-    scale = 2
+    scale = taken.scale
   }
 
   /// Saves the picture as a png.
@@ -135,7 +135,7 @@ struct Picture
     let done = DispatchSemaphore(value: 0)
     Task
     {
-      do { taken.image = try await capture(process, title) }
+      do { (taken.image, taken.scale) = try await capture(process, title) }
       catch { taken.problem = "\(error)" }
       done.signal()
     }
@@ -147,7 +147,7 @@ struct Picture
   }
 
   private static func capture(_ process: Int32,
-                              _ title: String?) async throws -> CGImage
+                              _ title: String?) async throws -> (CGImage, CGFloat)
   {
     let windows = try await SCShareableContent.excludingDesktopWindows(false,
                                                                        onScreenWindowsOnly: false).windows
@@ -155,21 +155,26 @@ struct Picture
     guard let window = mine.max(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height })
     else { throw Failure("no window") }
 
+    // a window is never enlarged to fill its picture, so the picture takes the scale of the window's screen
+    let filter = SCContentFilter(desktopIndependentWindow: window)
+    let scale = CGFloat(filter.pointPixelScale)
     let shape = SCStreamConfiguration()
-    shape.width = Int(window.frame.width * 2)
-    shape.height = Int(window.frame.height * 2)
+    shape.width = Int(window.frame.width * scale)
+    shape.height = Int(window.frame.height * scale)
     shape.showsCursor = false
 
     // a window that belongs to another one would be shrunk to fit them both
     shape.includeChildWindows = false
-    return try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: window),
-                                                      configuration: shape)
+    let image = try await SCScreenshotManager.captureImage(contentFilter: filter,
+                                                           configuration: shape)
+    return (image, scale)
   }
 
   /// Holds the image between the task that takes it and the test that waits.
   private final class Taken: @unchecked Sendable
   {
     var image: CGImage?
+    var scale: CGFloat = 1
     var problem: String?
   }
 }
