@@ -51,7 +51,8 @@ import SwiftCrossUI
 #if os(macOS)
   extension Kraken
   {
-    /// the dope sheet, animated properties down the side and keys along the frames, its shortcuts work under the cursor
+    /// The dope sheet, which shows animated properties down the side and keys along the frames. Its shortcuts work
+    /// under the cursor.
     struct NativeDopeSheet: NSViewRepresentable
     {
       let layout: Layout
@@ -64,12 +65,15 @@ import SwiftCrossUI
         DopeSheetView(layout: layout, timeline: timeline)
       }
 
-      func updateNSView(_ view: DopeSheetView, context _: Context)
+      func updateNSView(_ view: DopeSheetView,
+                        context _: Context)
       {
         view.range = (start(), max(end(), start()))
       }
 
-      func sizeThatFits(_ proposal: ProposedViewSize, nsView _: DopeSheetView, context _: Context) -> ViewSize
+      func sizeThatFits(_ proposal: ProposedViewSize,
+                        nsView _: DopeSheetView,
+                        context _: Context) -> ViewSize
       {
         ViewSize(proposal.width ?? 600, proposal.height ?? Double(DopeSheetView.height))
       }
@@ -97,9 +101,9 @@ import SwiftCrossUI
 
       private enum Modal
       {
-        /// moving keys with g or by dragging them. `duplicate` is set for shift-d.
+        /// Moving keys with g or by dragging them. `duplicate` is set for shift-d.
         case grab(anchor: CGFloat, duplicate: Bool, drag: Bool)
-        /// scaling keys around the current frame with s.
+        /// Scaling keys around the current frame with s.
         case scale(anchor: CGFloat)
         case box(from: NSPoint, to: NSPoint, extend: Bool)
         case scrub
@@ -114,27 +118,68 @@ import SwiftCrossUI
       }
 
       private var channels: [SceneEdit.Channel] = []
+      /// The row each channel sits under, which is its prim or the joint of a posed character.
+      private var groups: [String] = []
+      /// The channels under each row group and each channel id, kept so that drawing a row doesn't search every
+      /// channel.
+      private var members: [String: [Int]] = [:]
+      private var ids: [String] = []
+      /// The bone picked last, whose channels open up under its joint.
+      private var active: Int?
+      /// The posed character the sheet shows, with its avars listed by joint and the picked joints lit.
+      private var rig: Posing.Rig?
+      private var picked = Set<Int>()
+      private var joints: [Int?] = []
+      /// The posed character's retime, which maps the shot times the sheet shows to the times its avars are keyed in.
+      private var warp: Spline?
       private var rows: [Row] = []
       private var selected = Set<Key>()
       private var selectedChannels = Set<String>()
-      /// the frames in view, or nil to show the scene's range.
+      /// The frames in view, or nil to show the scene's range.
       private var visible: (lo: Double, hi: Double)?
       private var frameRange: (lo: Double, hi: Double)
       {
         visible ?? (Double(range.0), Double(range.1))
       }
+
       private var scrollRows: CGFloat = 0
       private var modal: Modal?
+      {
+        didSet { Cursors.show(cursor, over: self) }
+      }
+
+      /// The pointer shape for the drag under way: sliding keys along time, drawing a box, or panning the view.
+      private var cursor: NSCursor
+      {
+        switch modal
+        {
+          case .grab,
+               .scale: Cursors.slide
+          case .box: Cursors.edit
+          case .pan: Cursors.move
+          case .scrub,
+               nil: .arrow
+        }
+      }
+
+      /// Whether keys are being moved or scaled, so the status bar shows how to confirm or cancel.
+      var transforming: Bool
+      {
+        modal != nil
+      }
+
       private var mouse = NSPoint.zero
       private var boxArmed = false
-      private var clipboard: [(path: String, name: String, time: Double)] = []
+      private var clipboard: [(path: String, name: String, time: Double, isSpline: Bool)] = []
       private var shown = (selection: [String](), revision: -1, frame: -1.0)
+      private var shownPicked: [Int] = []
       private var loading = false
       private var monitor: Any?
       private let ticker = Ticker()
       private let playhead = PlayheadView()
 
-      init(layout: Layout, timeline: Timeline)
+      init(layout: Layout,
+           timeline: Timeline)
       {
         self.layout = layout
         self.timeline = timeline
@@ -186,15 +231,36 @@ import SwiftCrossUI
         layout?.hydra.currentTimeCode ?? 0
       }
 
-      /// reloads the channels when the selection or keys change, and redraws when the frame moves.
+      /// The prims the sheet lists. While posing that is the posed character's animation prim, and otherwise it is the
+      /// selection.
+      private var focus: [String]
+      {
+        guard let layout else { return [] }
+
+        if layout.posing.isActive, let rig = layout.posing.rig { return [rig.animation] }
+        return layout.keyframes.paths
+      }
+
+      /// Reloads the channels when the selection or keys change, and redraws when the frame moves.
       private func poll()
       {
         guard let layout else { return }
-        let now = (layout.keyframes.paths, layout.keyframes.revision, time)
+        let now = (focus, layout.keyframes.revision, time)
+        // The bone picked last goes at the end, since it decides which joint opens up.
+        let posing = layout.posing
+        let pickedNow = posing.isActive ? posing.picked + [posing.bone ?? -1] : []
         if now.0 != shown.selection || now.1 != shown.revision
         {
           shown = now
+          shownPicked = pickedNow
           reload()
+        }
+        else if pickedNow != shownPicked
+        {
+          shownPicked = pickedNow
+          picked = Set(posing.picked)
+          active = posing.isActive ? posing.bone : nil
+          rebuildRows()
         }
         else if now.2 != shown.frame
         {
@@ -207,36 +273,101 @@ import SwiftCrossUI
       {
         guard let layout, !loading else { return }
         loading = true
-        let paths = layout.keyframes.paths, revision = layout.keyframes.revision
+        let paths = focus
+        let revision = layout.keyframes.revision
+        let rig = layout.posing.isActive ? layout.posing.rig : nil
+        let picked = Set(layout.posing.isActive ? layout.posing.picked : [])
+        let active = layout.posing.isActive ? layout.posing.bone : nil
         layout.onStage
         { [weak self] stage in
-          let found = SceneEdit.channels(stage, paths)
+          var found = SceneEdit.channels(stage, paths)
+          var warp: Spline?
+          if let rig
+          {
+            found = Self.avars(found, rig: rig)
+            warp = SceneEdit.prim(stage, rig.animation)?
+              .attribute(named: Tf.Token(Posing.prefix + Posing.retime))
+              .flatMap { Spline.read($0) }
+              .flatMap { $0.knots.isEmpty ? nil : $0 }
+
+            // Avars are keyed in animation time, and the sheet shows the shot times they play at.
+            for i in found.indices
+            {
+              found[i].times = found[i].times.map { Posing.shotTime(warp, $0) }
+            }
+          }
+
           DispatchQueue.main.async
           { [weak self] in
             guard let self else { return }
-            self.loading = false
-            self.channels = found
-            self.rebuildRows()
+            loading = false
+            self.rig = rig
+            self.picked = picked
+            self.active = active
+            self.warp = warp
+            channels = found
+            rebuildRows()
 
-            // a key added while this ran isn't in what it found
-            if paths != layout.keyframes.paths || revision != layout.keyframes.revision { self.reload() }
+            // A key added while this ran isn't in what it found.
+            if paths != focus || revision != layout.keyframes.revision { reload() }
           }
         }
       }
 
+      /// The avars of a posed character in joint order, leaving the retime to the spline editor.
+      private nonisolated static func avars(_ found: [SceneEdit.Channel],
+                                            rig: Posing.Rig) -> [SceneEdit.Channel]
+      {
+        let order = Posing.jointChannels + Posing.ikChannels
+        let sorted = found.compactMap
+        { channel -> (joint: Int, slot: Int, channel: SceneEdit.Channel)? in
+          guard let joint = joint(channel.name, rig: rig) else { return nil }
+
+          let slot = order.firstIndex(of: String(channel.name.split(separator: ":").last ?? "")) ?? order.count
+          return (joint, slot, channel)
+        }
+        return sorted.sorted { ($0.joint, $0.slot) < ($1.joint, $1.slot) }.map(\.channel)
+      }
+
+      /// The joint an avar belongs to, or nil for anything else on the animation prim.
+      private nonisolated static func joint(_ name: String,
+                                            rig: Posing.Rig) -> Int?
+      {
+        guard name.hasPrefix(Posing.prefix) else { return nil }
+
+        let avar = name.dropFirst(Posing.prefix.count)
+        guard let colon = avar.lastIndex(of: ":") else { return nil }
+
+        return rig.joints[String(avar[..<colon])]
+      }
+
+      /// The time a key is stored at for a given shot time, mapped back through the posed character's retime.
+      private nonisolated static func stored(_ warp: Spline?,
+                                             _ shotTime: Double) -> Double
+      {
+        warp?.value(at: shotTime) ?? shotTime
+      }
+
       private func rebuildRows()
       {
+        joints = channels.map { channel in rig.flatMap { Self.joint(channel.name, rig: $0) } }
+        groups = channels.indices.map { i in joints[i].flatMap { joint in rig?.key(joint) } ?? channels[i].path }
+
+        members = Dictionary(grouping: channels.indices) { groups[$0] }
+        ids = channels.map(\.id)
+
         var next: [Row] = [.summary]
-        var lastPath: String?
-        for (i, channel) in channels.enumerated()
+        var lastGroup: String?
+        for i in channels.indices
         {
-          if channel.path != lastPath
+          if groups[i] != lastGroup
           {
-            next.append(.prim(channel.path))
-            lastPath = channel.path
+            next.append(.prim(groups[i]))
+            lastGroup = groups[i]
           }
 
-          next.append(.channel(i))
+          // A posed character lists its joints, and only the bone picked last opens up to show its channels.
+          if rig == nil || (joints[i] != nil && joints[i] == active) { next.append(.channel(i)) }
         }
 
         rows = next
@@ -246,14 +377,23 @@ import SwiftCrossUI
         needsDisplay = true
       }
 
-      /// the keys shown on a row. summary and prim rows show their channels' keys combined.
+      /// The keys shown on a row. Summary and prim rows show their channels' keys combined.
       private func keys(_ row: Row) -> [Key]
       {
         switch row
         {
-          case .summary: return channels.flatMap { c in c.times.map { Key(channel: c.id, time: $0) } }
-          case let .prim(path): return channels.filter { $0.path == path }.flatMap { c in c.times.map { Key(channel: c.id, time: $0) } }
-          case let .channel(i): return channels[i].times.map { Key(channel: channels[i].id, time: $0) }
+          case .summary: channels.indices.flatMap
+        { i in channels[i].times.map
+        {
+          Key(channel: ids[i],
+              time: $0)
+        }
+        }
+          case let .prim(group): (members[group] ?? []).flatMap
+        { i in
+          channels[i].times.map { Key(channel: ids[i], time: $0) }
+        }
+          case let .channel(i): channels[i].times.map { Key(channel: ids[i], time: $0) }
         }
       }
 
@@ -294,7 +434,7 @@ import SwiftCrossUI
         return r >= 0 && r < rows.count ? r : nil
       }
 
-      /// the nearest key within reach of `p`.
+      /// The nearest key within reach of `p`.
       private func key(at p: NSPoint) -> (row: Int, time: Double)?
       {
         guard p.x > Self.channelWidth, let r = row(at: p) else { return nil }
@@ -302,6 +442,18 @@ import SwiftCrossUI
         let best = times.min { abs(x($0) - p.x) < abs(x($1) - p.x) }
         guard let best, abs(x(best) - p.x) <= 6 else { return nil }
         return (r, best)
+      }
+
+      /// Where frames and rows sit in the view, for scripts that point at keys. It holds the x of frame zero, how far
+      /// one frame runs, and the middle of each row by its title.
+      var geometry: (zero: CGFloat, perFrame: CGFloat, rows: [(title: String, y: CGFloat)])
+      {
+        let titles = rows.indices.map
+        { r in
+          (title: title(of: rows[r]).text.trimmingCharacters(in: .whitespaces),
+           y: y(r) + Self.rowHeight / 2)
+        }
+        return (x(0), pixelsPerFrame, titles)
       }
 
       private func frameAll()
@@ -317,7 +469,7 @@ import SwiftCrossUI
       private var inside: Bool
       {
         guard let window, !isHiddenOrHasHiddenAncestor else { return false }
-        return bounds.contains(convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil))
+        return bounds.contains(convert(window.convertPoint(fromScreen: Kraken.Pointer.location), from: nil))
       }
 
       // MARK: mouse
@@ -344,7 +496,9 @@ import SwiftCrossUI
         if boxArmed
         {
           boxArmed = false
-          modal = .box(from: p, to: p, extend: shift)
+          modal = .box(from: p,
+                       to: p,
+                       extend: shift)
           return
         }
 
@@ -361,14 +515,19 @@ import SwiftCrossUI
             selected = Set(hits)
           }
 
+          // Option drags a copy of the keys, which moves a whole pose to another frame in one move.
           if !shift, selected.contains(where: { hits.contains($0) })
           {
-            modal = .grab(anchor: p.x, duplicate: false, drag: true)
+            modal = .grab(anchor: p.x,
+                          duplicate: event.modifierFlags.contains(.option),
+                          drag: true)
           }
         }
         else
         {
-          modal = .box(from: p, to: p, extend: shift)
+          modal = .box(from: p,
+                       to: p,
+                       extend: shift)
         }
 
         needsDisplay = true
@@ -381,7 +540,9 @@ import SwiftCrossUI
         switch modal
         {
           case .scrub: scrub(p)
-          case let .box(from, _, extend): modal = .box(from: from, to: p, extend: extend)
+          case let .box(from, _, extend): modal = .box(from: from,
+                                                       to: p,
+                                                       extend: extend)
           default: break
         }
 
@@ -441,21 +602,36 @@ import SwiftCrossUI
         needsDisplay = true
       }
 
-      private func clickChannel(at p: NSPoint, extend: Bool)
+      private func clickChannel(at p: NSPoint,
+                                extend: Bool)
       {
         guard let r = row(at: p) else { return }
         let ids: Set<String> = switch rows[r]
         {
           case .summary: Set(channels.map(\.id))
-          case let .prim(path): Set(channels.filter { $0.path == path }.map(\.id))
+          case let .prim(group): Set((members[group] ?? []).map { self.ids[$0] })
           case let .channel(i): [channels[i].id]
+        }
+
+        // A joint row of a posed character also picks that bone, which opens its channels.
+        if let rig, case let .prim(group) = rows[r], let joint = rig.joints[group]
+        {
+          layout?.posing.pick(joint, extend: extend)
         }
 
         let all = Set(keys(rows[r]))
         if extend
         {
-          if ids.isSubset(of: selectedChannels) { selectedChannels.subtract(ids); selected.subtract(all) }
-          else { selectedChannels.formUnion(ids); selected.formUnion(all) }
+          if ids.isSubset(of: selectedChannels)
+          {
+            selectedChannels.subtract(ids)
+            selected.subtract(all)
+          }
+          else
+          {
+            selectedChannels.formUnion(ids)
+            selected.formUnion(all)
+          }
         }
         else
         {
@@ -466,15 +642,26 @@ import SwiftCrossUI
         needsDisplay = true
       }
 
-      private func selectBox(_ a: NSPoint, _ b: NSPoint, extend: Bool)
+      private func selectBox(_ a: NSPoint,
+                             _ b: NSPoint,
+                             extend: Bool)
       {
-        let rect = NSRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
+        let rect = NSRect(x: min(a.x, b.x),
+                          y: min(a.y, b.y),
+                          width: abs(a.x - b.x),
+                          height: abs(a.y - b.y))
         var hits = Set<Key>()
         for (r, row) in rows.enumerated()
         {
-          let rowRect = NSRect(x: Self.channelWidth, y: y(r), width: bounds.width, height: Self.rowHeight)
+          let rowRect = NSRect(x: Self.channelWidth,
+                               y: y(r),
+                               width: bounds.width,
+                               height: Self.rowHeight)
           guard rowRect.intersects(rect) else { continue }
-          for key in keys(row) where rect.insetBy(dx: -4, dy: 0).contains(NSPoint(x: x(key.time), y: rowRect.midY)) || (rect.width < 2 && abs(x(key.time) - rect.midX) < 5)
+          for key in keys(row) where rect.insetBy(dx: -4,
+                                                  dy: 0).contains(NSPoint(x: x(key.time),
+                                                                          y: rowRect.midY))
+            || (rect.width < 2 && abs(x(key.time) - rect.midX) < 5)
           {
             hits.insert(key)
           }
@@ -499,7 +686,10 @@ import SwiftCrossUI
             scroll(event)
             return true
           case .keyDown:
-            guard inside || modal != nil, !(window?.firstResponder is NSText) else { return false }
+            // A running game takes every key, even with the pointer over the dope sheet.
+            guard !Kraken.GameSession.takesInput,
+                  inside || modal != nil,
+                  !(window?.firstResponder is NSText) else { return false }
             return handleKey(event)
           default:
             return false
@@ -509,13 +699,16 @@ import SwiftCrossUI
       private func scroll(_ event: NSEvent)
       {
         let flags = event.modifierFlags
-        let dx = event.scrollingDeltaX, dy = event.scrollingDeltaY
+        let dx = event.scrollingDeltaX
+        let dy = event.scrollingDeltaY
         let precise = event.hasPreciseScrollingDeltas
         if flags.contains(.shift)
         {
           scrollRows = max(0, min(CGFloat(max(rows.count - 2, 0)), scrollRows - dy / (precise ? Self.rowHeight : 1)))
         }
-        else if flags.contains(.control) || flags.contains(.command) || abs(dx) > abs(dy)
+        else if flags.contains(.control)
+          || flags.contains(.command)
+          || abs(dx) > abs(dy)
         {
           let amount = abs(dx) > abs(dy) ? dx : dy
           pan(frames: -Double(amount / (precise ? max(pixelsPerFrame, 1e-6) : 0.1 * max(pixelsPerFrame, 1e-6))))
@@ -534,10 +727,12 @@ import SwiftCrossUI
         visible = (v.lo + frames, v.hi + frames)
       }
 
-      private func zoom(by factor: Double, about pivot: Double)
+      private func zoom(by factor: Double,
+                        about pivot: Double)
       {
         let v = frameRange
-        let lo = pivot - (pivot - v.lo) * factor, hi = pivot + (v.hi - pivot) * factor
+        let lo = pivot - (pivot - v.lo) * factor
+        let hi = pivot + (v.hi - pivot) * factor
         guard hi - lo > 4, hi - lo < 1e6 else { return }
         visible = (lo, hi)
       }
@@ -545,7 +740,8 @@ import SwiftCrossUI
       private func handleKey(_ event: NSEvent) -> Bool
       {
         let flags = event.modifierFlags
-        let shift = flags.contains(.shift), alt = flags.contains(.option)
+        let shift = flags.contains(.shift)
+        let alt = flags.contains(.option)
         let ctrl = flags.contains(.control) || flags.contains(.command)
         let code = Int(event.keyCode)
         let char = (event.charactersIgnoringModifiers ?? "").lowercased()
@@ -555,7 +751,8 @@ import SwiftCrossUI
           switch code
           {
             case 53: cancelModal()
-            case 36, 76: _ = commitModal()
+            case 36,
+                 76: _ = commitModal()
             default: return true
           }
           return true
@@ -577,17 +774,23 @@ import SwiftCrossUI
             boxArmed = true
           case (_, "g"):
             guard !selected.isEmpty else { return true }
-            modal = .grab(anchor: mouse.x, duplicate: false, drag: false)
+            modal = .grab(anchor: mouse.x,
+                          duplicate: false,
+                          drag: false)
           case (_, "s"):
             guard !selected.isEmpty else { return true }
             modal = .scale(anchor: mouse.x)
           case (_, "d") where shift:
             guard !selected.isEmpty else { return true }
-            modal = .grab(anchor: mouse.x, duplicate: true, drag: false)
-          case (_, "x"), (51, _), (117, _):
+            modal = .grab(anchor: mouse.x,
+                          duplicate: true,
+                          drag: false)
+          case (_, "x"),
+               (51, _),
+               (117, _):
             deleteKeys()
           case (_, "c") where ctrl:
-            clipboard = selected.compactMap { key in channel(key.channel).map { ($0.path, $0.name, key.time) } }
+            clipboard = selected.compactMap { key in channel(key.channel).map { ($0.path, $0.name, key.time, $0.isSpline) } }
             layout?.status = clipboard.isEmpty ? "Nothing to copy" : "Copied \(clipboard.count) keyframes"
           case (_, "v") where ctrl:
             pasteKeys()
@@ -613,7 +816,7 @@ import SwiftCrossUI
         return Double((mouse.x - pivot) / (anchor - pivot))
       }
 
-      /// confirms a running move or scale. returns false if none was running.
+      /// Confirms a running move or scale. Returns false if none was running.
       private func commitModal() -> Bool
       {
         switch modal
@@ -626,7 +829,12 @@ import SwiftCrossUI
           case let .scale(anchor):
             modal = nil
             let factor = scaleFactor(anchor)
-            if abs(factor - 1) > 1e-6 { retime(delta: 0, scale: factor, pivot: time) }
+            if abs(factor - 1) > 1e-6
+            {
+              retime(delta: 0,
+                     scale: factor,
+                     pivot: time)
+            }
             return true
           default:
             return false
@@ -640,28 +848,55 @@ import SwiftCrossUI
         needsDisplay = true
       }
 
-      /// the selected keys, grouped by channel.
-      private var selectedByChannel: [(path: String, name: String, times: [Double])]
+      /// The selected keys, grouped by channel.
+      private var selectedByChannel: [(path: String, name: String, times: [Double], isSpline: Bool)]
       {
         Dictionary(grouping: selected, by: \.channel).compactMap
         { id, keys in
-          channel(id).map { ($0.path, $0.name, keys.map(\.time).sorted()) }
+          channel(id).map { ($0.path, $0.name, keys.map(\.time).sorted(), $0.isSpline) }
         }
       }
 
-      private func retime(delta: Double, scale: Double = 1, pivot: Double = 0, duplicate: Bool = false)
+      private func retime(delta: Double,
+                          scale: Double = 1,
+                          pivot: Double = 0,
+                          duplicate: Bool = false)
       {
         let groups = selectedByChannel
         guard !groups.isEmpty else { return }
 
-        // keep the moved keys selected.
-        selected = Set(selected.map { Key(channel: $0.channel, time: (pivot + ($0.time - pivot) * scale + delta).rounded()) })
-        layout?.keyframes.edit(duplicate ? "Duplicated Keyframes" : "Moved Keyframes")
+        // Keep the moved keys selected.
+        selected = Set(selected.map
+        {
+          Key(channel: $0.channel,
+              time: (pivot + ($0.time - pivot) * scale + delta).rounded())
+        })
+        let warp = warp
+        layout?.keyframes.edit(duplicate ? "Duplicated Keyframes" : rig == nil ? "Moved Keyframes" : "Moved Pose Keys")
         { stage, _ in
           groups.reduce(false)
-          {
-            SceneEdit.retimeKeys(stage, $1.path, $1.name, $1.times, delta: delta, scale: scale, pivot: pivot,
-                                 duplicate: duplicate) || $0
+          { done, group in
+            guard group.isSpline
+            else
+            {
+              return SceneEdit.retimeKeys(stage,
+                                          group.path,
+                                          group.name,
+                                          group.times,
+                                          delta: delta,
+                                          scale: scale,
+                                          pivot: pivot,
+                                          duplicate: duplicate)
+                || done
+            }
+
+            let to = group.times.map { (pivot + ($0 - pivot) * scale + delta).rounded() }
+            return SceneEdit.moveKnots(stage,
+                                       group.path,
+                                       group.name,
+                                       from: group.times.map { Self.stored(warp, $0) },
+                                       to: to.map { Self.stored(warp, $0) },
+                                       duplicate: duplicate) || done
           }
         }
       }
@@ -671,49 +906,92 @@ import SwiftCrossUI
         let groups = selectedByChannel
         guard !groups.isEmpty else { return }
         selected.removeAll()
+        let warp = warp
         layout?.keyframes.edit("Deleted Keyframes")
         { stage, _ in
-          groups.reduce(false) { done, group in
-            group.times.reduce(done) { SceneEdit.deleteKey(stage, group.path, group.name, $1) || $0 }
+          groups.reduce(false)
+          { done, group in
+            guard group.isSpline
+            else
+            {
+              return group.times.reduce(done) { SceneEdit.deleteKey(stage, group.path, group.name, $1) || $0 }
+            }
+
+            return SceneEdit.deleteKnots(stage,
+                                         group.path,
+                                         group.name,
+                                         group.times.map { Self.stored(warp, $0) }) || done
           }
         }
       }
 
-      /// keys the selected channels on the current frame, or every visible one when none are selected
+      /// Keys the selected channels on the current frame, or every visible channel when none are selected.
       private func insertKeys()
       {
         let chosen = channels.filter { selectedChannels.isEmpty || selectedChannels.contains($0.id) }
         guard !chosen.isEmpty else { return }
-        let targets = chosen.map { ($0.path, $0.name) }
+        let targets = chosen.map { ($0.path, $0.name, $0.isSpline) }
+        let warp = warp
         layout?.keyframes.edit("Inserted Keyframes")
         { stage, time in
           var keyedTransforms = Set<String>()
           return targets.reduce(false)
           { done, target in
-            // a prim with an unkeyed move gets its whole transform keyed where it was moved to.
+            // A spline gets a breakdown knot that keeps its shape, so a pose key between two others changes nothing.
+            if target.2
+            {
+              return SceneEdit.insertKnot(stage,
+                                          target.0,
+                                          target.1,
+                                          Self.stored(warp, time.rounded()))
+                || done
+            }
+
+            // A prim with an unkeyed move gets its whole transform keyed where it was moved to.
             if target.1.hasPrefix("xformOp:"), SceneEdit.holdsTransform(target.0)
             {
               guard keyedTransforms.insert(target.0).inserted else { return done }
               return SceneEdit.keyTransform(stage, target.0, time) || done
             }
 
-            return SceneEdit.insertKey(stage, target.0, target.1, time) || done
+            return SceneEdit.insertKey(stage,
+                                       target.0,
+                                       target.1,
+                                       time) || done
           }
         }
       }
 
-      /// pastes copied keys so the first lands on the current frame
+      /// Pastes copied keys so that the first one lands on the current frame.
       private func pasteKeys()
       {
         guard let first = clipboard.map(\.time).min() else { return }
         let offset = time - first
         let copied = clipboard
+        let warp = warp
         layout?.keyframes.edit("Pasted Keyframes")
         { stage, _ in
           copied.reduce(false)
           { done, key in
-            guard let value = SceneEdit.keyValue(stage, key.path, key.name, key.time) else { return done }
-            return SceneEdit.setKey(stage, key.path, key.name, key.time + offset, value) || done
+            if key.isSpline
+            {
+              return SceneEdit.moveKnots(stage,
+                                         key.path,
+                                         key.name,
+                                         from: [Self.stored(warp, key.time)],
+                                         to: [Self.stored(warp, key.time + offset)],
+                                         duplicate: true) || done
+            }
+
+            guard let value = SceneEdit.keyValue(stage,
+                                                 key.path,
+                                                 key.name,
+                                                 key.time) else { return done }
+            return SceneEdit.setKey(stage,
+                                    key.path,
+                                    key.name,
+                                    key.time + offset,
+                                    value) || done
           }
         }
       }
@@ -750,7 +1028,7 @@ import SwiftCrossUI
         .foregroundColor: NSColor.white,
       ]
 
-      /// where a key is drawn while it's being moved or scaled.
+      /// Where a key is drawn while it is being moved or scaled.
       private func shownTime(_ key: Key) -> Double
       {
         guard selected.contains(key) else { return key.time }
@@ -762,7 +1040,9 @@ import SwiftCrossUI
         }
       }
 
-      private func diamond(at p: NSPoint, size: CGFloat, fill: NSColor)
+      private func diamond(at p: NSPoint,
+                           size: CGFloat,
+                           fill: NSColor)
       {
         let path = NSBezierPath()
         path.move(to: NSPoint(x: p.x, y: p.y - size))
@@ -781,16 +1061,21 @@ import SwiftCrossUI
       {
         switch row
         {
-          case .summary: ("Summary", true)
+          case .summary: (rig == nil ? "Summary" : "Pose", true)
+          case let .prim(group) where rig != nil: (group.split(separator: ":").last.map(String.init) ?? group, true)
           case let .prim(path): (path.split(separator: "/").last.map(String.init) ?? path, true)
+          case let .channel(i) where rig != nil: ("    " + (channels[i].name.split(separator: ":").last.map(String.init) ?? ""), false)
           case let .channel(i): ("    " + Self.label(channels[i].name), false)
         }
       }
 
-      /// an attribute name without its inputs or xformOp prefix.
+      /// An attribute name without its inputs or xformOp prefix.
       private static func label(_ name: String) -> String
       {
-        for prefix in ["inputs:", "xformOp:"] where name.hasPrefix(prefix)
+        for prefix in [
+          "inputs:",
+          "xformOp:",
+        ] where name.hasPrefix(prefix)
         {
           return String(name.dropFirst(prefix.count))
         }
@@ -803,15 +1088,39 @@ import SwiftCrossUI
         bounds.fill()
         let width = bounds.width
 
-        // dim frames outside the scene's range.
+        // Dim the frames outside the scene's range.
         Self.outside.setFill()
-        NSRect(x: Self.channelWidth, y: Self.rulerHeight, width: max(x(Double(range.0)) - Self.channelWidth, 0),
+        NSRect(x: Self.channelWidth,
+               y: Self.rulerHeight,
+               width: max(x(Double(range.0)) - Self.channelWidth, 0),
                height: bounds.height).fill()
         let endX = x(Double(range.1) + 1)
-        if endX < width { NSRect(x: endX, y: Self.rulerHeight, width: width - endX, height: bounds.height).fill() }
+        if endX < width
+        {
+          NSRect(x: endX,
+                 y: Self.rulerHeight,
+                 width: width - endX,
+                 height: bounds.height).fill()
+        }
 
-        // frame lines and numbers.
-        let steps = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 5000, 10000]
+        // Draw the frame lines and numbers.
+        let steps = [
+          1,
+          2,
+          5,
+          10,
+          20,
+          25,
+          50,
+          100,
+          200,
+          250,
+          500,
+          1000,
+          2000,
+          5000,
+          10000,
+        ]
         let step = steps.first { CGFloat($0) * pixelsPerFrame >= 50 } ?? 10000
         var f = (Int(frame(at: Self.channelWidth).rounded(.up)) / step) * step
         while x(Double(f)) <= width
@@ -820,34 +1129,50 @@ import SwiftCrossUI
           if px >= Self.channelWidth
           {
             Self.grid.setFill()
-            NSRect(x: px - 0.5, y: Self.rulerHeight, width: 1, height: bounds.height).fill()
+            NSRect(x: px - 0.5,
+                   y: Self.rulerHeight,
+                   width: 1,
+                   height: bounds.height).fill()
             let text = "\(f)" as NSString
             let size = text.size(withAttributes: Self.numbers)
-            text.draw(at: NSPoint(x: px - size.width / 2, y: (Self.rulerHeight - size.height) / 2), withAttributes: Self.numbers)
+            text.draw(at: NSPoint(x: px - size.width / 2, y: (Self.rulerHeight - size.height) / 2),
+                      withAttributes: Self.numbers)
           }
           f += step
         }
 
-        // row backgrounds and channel names.
+        // Draw the row backgrounds and channel names.
         for (r, row) in rows.enumerated()
         {
           let top = y(r)
           guard top + Self.rowHeight >= Self.rulerHeight, top <= bounds.height else { continue }
-          let band = NSRect(x: 0, y: top, width: width, height: Self.rowHeight)
+          let band = NSRect(x: 0,
+                            y: top,
+                            width: width,
+                            height: Self.rowHeight)
           switch row
           {
-            case .summary: Self.summaryRow.setFill(); band.fill()
-            case .prim: Self.primRow.setFill(); band.fill()
-            case .channel: if r % 2 == 0 { Self.stripe.setFill(); band.fill() }
+            case .summary: Self.summaryRow.setFill()
+              band.fill()
+            case .prim: Self.primRow.setFill()
+              band.fill()
+            case .channel: if r % 2 == 0
+              {
+                Self.stripe.setFill()
+                band.fill()
+              }
           }
 
           if case let .channel(i) = row, selectedChannels.contains(channels[i].id)
           {
             Self.selectedRow.setFill()
-            NSRect(x: 0, y: top, width: Self.channelWidth, height: Self.rowHeight).fill()
+            NSRect(x: 0,
+                   y: top,
+                   width: Self.channelWidth,
+                   height: Self.rowHeight).fill()
           }
 
-          // join keys that hold the same value as the next key.
+          // Join keys that hold the same value as the next key.
           let rowKeys = keys(row)
           let times = Set(rowKeys.map { shownTime($0) }).sorted()
           if case .channel = row, times.count > 1
@@ -855,7 +1180,10 @@ import SwiftCrossUI
             Self.hold.setFill()
             for (a, b) in zip(times, times.dropFirst()) where b - a <= 1.0001
             {
-              NSRect(x: x(a), y: top + Self.rowHeight / 2 - 2, width: x(b) - x(a), height: 4).fill()
+              NSRect(x: x(a),
+                     y: top + Self.rowHeight / 2 - 2,
+                     width: x(b) - x(a),
+                     height: 4).fill()
             }
           }
 
@@ -864,38 +1192,70 @@ import SwiftCrossUI
           {
             let t = shownTime(key)
             drawn[t] = (drawn[t] ?? false) || selected.contains(key)
+
+            // A copy being dragged shows where it will land, while the keys it came from stay lit where they are.
+            if case let .grab(anchor, true, _) = modal, selected.contains(key)
+            {
+              drawn[key.time + frameDelta(anchor)] = true
+            }
           }
 
           var size: CGFloat = 5.5
           if case .channel = row { size = 5 }
 
-          // draw in time order. dictionary order changes between draws, which makes overlapping keys flicker.
+          // Draw in time order. Dictionary order changes between draws, which makes overlapping keys flicker.
           for t in drawn.keys.sorted()
           {
             let isSelected = drawn[t] ?? false
             let px = x(t)
             guard px >= Self.channelWidth - 6, px <= width + 6 else { continue }
-            diamond(at: NSPoint(x: px, y: top + Self.rowHeight / 2), size: size,
+            diamond(at: NSPoint(x: px, y: top + Self.rowHeight / 2),
+                    size: size,
                     fill: isSelected ? Self.keySelected : Self.keyFill)
           }
         }
 
-        // the channel list, drawn over the scrolled key area.
+        // The channel list, drawn over the scrolled key area.
         Self.channelBackground.setFill()
-        NSRect(x: 0, y: 0, width: Self.channelWidth, height: bounds.height).fill()
+        NSRect(x: 0,
+               y: 0,
+               width: Self.channelWidth,
+               height: bounds.height).fill()
         for (r, row) in rows.enumerated()
         {
           let top = y(r)
           guard top + Self.rowHeight >= Self.rulerHeight, top <= bounds.height else { continue }
           switch row
           {
-            case .summary: Self.summaryRow.setFill(); NSRect(x: 0, y: top, width: Self.channelWidth, height: Self.rowHeight).fill()
-            case .prim: Self.primRow.setFill(); NSRect(x: 0, y: top, width: Self.channelWidth, height: Self.rowHeight).fill()
+            case .summary: Self.summaryRow.setFill()
+              NSRect(x: 0,
+                     y: top,
+                     width: Self.channelWidth,
+                     height: Self.rowHeight).fill()
+            case let .prim(group):
+              Self.primRow.setFill()
+              NSRect(x: 0,
+                     y: top,
+                     width: Self.channelWidth,
+                     height: Self.rowHeight).fill()
+
+              // The joints picked in the viewport light up in the list.
+              if let rig, picked.contains(where: { rig.key($0) == group })
+              {
+                Self.selectedRow.setFill()
+                NSRect(x: 0,
+                       y: top,
+                       width: Self.channelWidth,
+                       height: Self.rowHeight).fill()
+              }
             case let .channel(i):
               if selectedChannels.contains(channels[i].id)
               {
                 Self.selectedRow.setFill()
-                NSRect(x: 0, y: top, width: Self.channelWidth, height: Self.rowHeight).fill()
+                NSRect(x: 0,
+                       y: top,
+                       width: Self.channelWidth,
+                       height: Self.rowHeight).fill()
               }
           }
 
@@ -903,49 +1263,66 @@ import SwiftCrossUI
           let attributes = isBold ? Self.bold : Self.label
           let s = text as NSString
           let size = s.size(withAttributes: attributes)
-          s.draw(in: NSRect(x: 8, y: top + (Self.rowHeight - size.height) / 2, width: Self.channelWidth - 12, height: size.height),
+          s.draw(in: NSRect(x: 8,
+                            y: top + (Self.rowHeight - size.height) / 2,
+                            width: Self.channelWidth - 12,
+                            height: size.height),
                  withAttributes: attributes)
         }
 
         if rows.count <= 1
         {
-          let hint = (layout?.selection.isEmpty ?? true ? "Select objects to see their keyframes"
-            : "No keyframes — hover a property and press I") as NSString
+          let hint = (rig != nil ? "No pose keys yet"
+            : layout?.selection.isEmpty ?? true ? "Nothing selected"
+            : "No keyframes") as NSString
           let size = hint.size(withAttributes: Self.label)
-          hint.draw(at: NSPoint(x: Self.channelWidth + 12, y: Self.rulerHeight + Self.rowHeight + 8 - size.height / 2),
+          hint.draw(at: NSPoint(x: Self.channelWidth + 12,
+                                y: Self.rulerHeight + Self.rowHeight + 8 - size.height / 2),
                     withAttributes: Self.label)
         }
 
-        // the ruler's corner. the playhead is a subview on top.
+        // The ruler's corner. The playhead is a subview on top.
         Self.channelBackground.setFill()
-        NSRect(x: 0, y: 0, width: Self.channelWidth, height: Self.rulerHeight).fill()
+        NSRect(x: 0,
+               y: 0,
+               width: Self.channelWidth,
+               height: Self.rulerHeight).fill()
         placePlayhead()
 
         let mode = (layout?.keyframes.autoKey ?? false) ? "● Auto Keying" : ""
         if !mode.isEmpty
         {
           let s = mode as NSString
-          s.draw(at: NSPoint(x: 8, y: 3), withAttributes: [.font: NSFont.systemFont(ofSize: 10, weight: .semibold),
-                                                           .foregroundColor: NSColor(red: 0.9, green: 0.3, blue: 0.3, alpha: 1)])
+          s.draw(at: NSPoint(x: 8,
+                             y: 3), withAttributes: [
+              .font: NSFont.systemFont(ofSize: 10, weight: .semibold),
+              .foregroundColor: NSColor(red: 0.9, green: 0.3, blue: 0.3, alpha: 1),
+            ])
         }
 
         if case let .box(from, to, _) = modal
         {
-          let rect = NSRect(x: min(from.x, to.x), y: min(from.y, to.y), width: abs(from.x - to.x), height: abs(from.y - to.y))
+          let rect = NSRect(x: min(from.x, to.x),
+                            y: min(from.y, to.y),
+                            width: abs(from.x - to.x),
+                            height: abs(from.y - to.y))
           NSColor(white: 1, alpha: 0.08).setFill()
           rect.fill()
           NSColor(white: 1, alpha: 0.6).setStroke()
           let outline = NSBezierPath(rect: rect.insetBy(dx: 0.5, dy: 0.5))
-          outline.setLineDash([3, 3], count: 2, phase: 0)
+          outline.setLineDash([3, 3],
+                              count: 2,
+                              phase: 0)
           outline.stroke()
         }
 
         switch modal
         {
           case let .grab(anchor, _, _):
-            status("Move: \(Int(frameDelta(anchor))) frames  ·  Click/Return confirm, Esc/Right Click cancel")
+            status("Move: \(Int(frameDelta(anchor))) frames")
           case let .scale(anchor):
-            status(String(format: "Scale: %.3f  ·  Click/Return confirm, Esc/Right Click cancel", scaleFactor(anchor)))
+            status(String(format: "Scale: %.3f",
+                          scaleFactor(anchor)))
           default:
             break
         }
@@ -955,18 +1332,22 @@ import SwiftCrossUI
       {
         let s = text as NSString
         let size = s.size(withAttributes: Self.bold)
-        s.draw(at: NSPoint(x: bounds.width - size.width - 10, y: bounds.height - size.height - 6), withAttributes: Self.bold)
+        s.draw(at: NSPoint(x: bounds.width - size.width - 10, y: bounds.height - size.height - 6),
+               withAttributes: Self.bold)
       }
 
       private func placePlayhead()
       {
         let px = x(time).rounded()
         playhead.isHidden = px < Self.channelWidth
-        playhead.frame = NSRect(x: px - PlayheadView.width / 2, y: 0, width: PlayheadView.width, height: bounds.height)
+        playhead.frame = NSRect(x: px - PlayheadView.width / 2,
+                                y: 0,
+                                width: PlayheadView.width,
+                                height: bounds.height)
         playhead.frameNumber = Int(time.rounded(.down))
       }
 
-      /// the playhead line, with the frame number on the ruler.
+      /// The playhead line, with the frame number on the ruler.
       private final class PlayheadView: NSView
       {
         static let width: CGFloat = 64
@@ -989,12 +1370,19 @@ import SwiftCrossUI
         override func draw(_: NSRect)
         {
           DopeSheetView.accent.setFill()
-          NSRect(x: bounds.midX - 1, y: DopeSheetView.rulerHeight, width: 2, height: bounds.height).fill()
+          NSRect(x: bounds.midX - 1,
+                 y: DopeSheetView.rulerHeight,
+                 width: 2,
+                 height: bounds.height).fill()
           let label = "\(frameNumber)" as NSString
           let size = label.size(withAttributes: DopeSheetView.playhead)
-          let tag = NSRect(x: bounds.midX - size.width / 2 - 6, y: 1, width: size.width + 12,
+          let tag = NSRect(x: bounds.midX - size.width / 2 - 6,
+                           y: 1,
+                           width: size.width + 12,
                            height: DopeSheetView.rulerHeight - 2)
-          NSBezierPath(roundedRect: tag, xRadius: 4, yRadius: 4).fill()
+          NSBezierPath(roundedRect: tag,
+                       xRadius: 4,
+                       yRadius: 4).fill()
           label.draw(at: NSPoint(x: tag.midX - size.width / 2, y: tag.midY - size.height / 2),
                      withAttributes: DopeSheetView.playhead)
         }

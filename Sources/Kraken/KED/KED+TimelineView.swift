@@ -51,111 +51,127 @@ import SwiftCrossUI
 
 extension Kraken
 {
-  /// playback controls over a ruler of frames to scrub.
+  /// Playback controls over a ruler of frames to scrub.
   @MainActor
   struct TimelineView: View
   {
     @State private var timeline: Timeline
     @State private var job: RenderJob
     @State private var keyframes: Keyframes
+    /// The sound button redraws with the preferences, which hold the one mute that everything shares.
+    @State private var preferences = Preferences.shared
     let layout: Layout
-    /// height below the header. 0 when collapsed to just the header.
-    let bodyHeight: Double
-    /// called when switching editors, with the one switched to.
-    var editorChanged: (Timeline.Editor) -> Void = { _ in }
-    let openPlayback: () -> Void
-
+    /// The height below the header, or 0 when it is collapsed to just the header.
+    let bodyHeight: Double?
+    /// The area it shows in, and which editor to show. Nil follows the timeline.
+    let slot: AreaSlot
+    let shown: Timeline.Editor?
     static let headerHeight = 26
+
     static let rulerHeight = 46
     static let height = headerHeight + rulerHeight
 
     init(timeline: Timeline,
          job: RenderJob,
          layout: Layout,
-         bodyHeight: Double = Double(TimelineView.rulerHeight),
-         editorChanged: @escaping (Timeline.Editor) -> Void = { _ in },
-         openPlayback: @escaping () -> Void)
+         bodyHeight: Double? = Double(TimelineView.rulerHeight),
+         slot: AreaSlot = .bottom,
+         shown: Timeline.Editor? = nil)
     {
       self.bodyHeight = bodyHeight
-      self.editorChanged = editorChanged
+      self.slot = slot
+      self.shown = shown
       _timeline = State(wrappedValue: timeline)
       _job = State(wrappedValue: job)
       _keyframes = State(wrappedValue: layout.keyframes)
       self.layout = layout
-      self.openPlayback = openPlayback
     }
 
-    /// auto keying keys every edit on the current frame.
+    /// Auto keying keys every edit on the current frame.
     private var autoKeyButton: some View
     {
       Circle()
-        .fill(keyframes.autoKey ? Color(red: 0.88, green: 0.27, blue: 0.27) : Color(white: 0.55))
+        .fill(keyframes.autoKey ? Color(srgbRed: 0.88, green: 0.27, blue: 0.27) : Color(srgbWhite: 0.55))
         .frame(width: 9, height: 9)
         .frame(width: 24, height: 20)
-        .background(RoundedRectangle(cornerRadius: 4).fill(keyframes.autoKey ? Color(white: 0.42) : Properties.field))
+        .background(RoundedRectangle(cornerRadius: 4).fill(keyframes.autoKey ? Color(srgbWhite: 0.42) : Properties.field))
         .onTapGesture { keyframes.autoKey.toggle() }
+    }
+
+    /// The header row of buttons and fields. A narrow area keeps them side by side at the area's leading edge,
+    /// cuts them at its trailing edge, and scrolls them sideways.
+    private var header: some View
+    {
+      let row = Strip(spacing: 6, fill: 2, 4)
+      {
+        AreaKindButton(layout: layout, slot: slot)
+        TransportButton(preferences.values.sound.isMuted ? "speaker.slash.fill" : "headphones",
+                        name: "Play Sound",
+                        active: !preferences.values.sound.isMuted)
+        {
+          preferences.binding(\.sound.isMuted).wrappedValue.toggle()
+        }
+
+        Spacer()
+
+        HStack(spacing: 1)
+        {
+          TransportButton("backward.end.fill", name: "First Frame") { timeline.jump(toEnd: false) }
+          TransportButton("backward.frame.fill", name: "Previous Frame") { timeline.step(by: -1) }
+          TransportButton(timeline.isPlaying
+            && timeline.isReversed ? "pause.fill" : "arrowtriangle.left.fill",
+            name: "Play Backward",
+            active: timeline.isPlaying
+              && timeline.isReversed) { timeline.toggle(reverse: true) }
+          TransportButton(timeline.isPlaying
+            && !timeline.isReversed ? "pause.fill" : "arrowtriangle.right.fill",
+            name: "Play",
+            active: timeline.isPlaying && !timeline.isReversed) { timeline.toggle() }
+          TransportButton("forward.frame.fill", name: "Next Frame") { timeline.step(by: 1) }
+          TransportButton("forward.end.fill", name: "Last Frame") { timeline.jump(toEnd: true) }
+          autoKeyButton
+        }
+
+        Spacer()
+
+        NumberField(value: Binding(get: { timeline.frame }, set: { timeline.seek(to: $0) }),
+                    width: 64,
+                    live: true,
+                    fallback: job.frameStart)
+          .environment(\.propertyLabel, "Frame")
+        HStack(spacing: 1)
+        {
+          NumberField(value: job.$frameStart,
+                      label: "Start",
+                      width: 92,
+                      fallback: RenderJob.factory.frameStart)
+          NumberField(value: job.$frameEnd,
+                      label: "End",
+                      width: 92,
+                      fallback: RenderJob.factory.frameEnd)
+        }
+        .cornerRadius(4)
+      }
+      .padding(.horizontal, 6)
+
+      // The background stays put behind the row, so only the buttons fade at the edges.
+      return row
+        .headerRow(height: Double(Self.headerHeight))
+        .background(Properties.region)
     }
 
     var body: some View
     {
-      VStack(spacing: 0)
+      // Everything sits at the area's leading edge, so nothing slides sideways while the area narrows.
+      Strip(.vertical,
+            alignment: .leading,
+            fill: 1)
       {
-        HStack(spacing: 6)
-        {
-          HStack(spacing: 4)
-          {
-            Text("Playback")
-              .font(Properties.font)
-              .foregroundColor(Properties.text)
-            DisclosureChevron(expanded: true)
-              .stroke(Properties.label, style: StrokeStyle(width: 1.2))
-              .frame(width: 7, height: 7)
-          }
-          .padding(.horizontal, 6)
-          .frame(height: 20)
-          .onTapGesture { openPlayback() }
+        header
 
-          EditorToggle(timeline: timeline, changed: editorChanged)
+        let editor = shown ?? timeline.editor
 
-          Spacer()
-
-          HStack(spacing: 1)
-          {
-            TransportButton("backward.end.fill") { timeline.jump(toEnd: false) }
-            TransportButton("backward.frame.fill") { timeline.step(by: -1) }
-            TransportButton(timeline.isPlaying
-              && timeline.isReversed ? "pause.fill" : "arrowtriangle.left.fill",
-              active: timeline.isPlaying
-                && timeline.isReversed) { timeline.toggle(reverse: true) }
-            TransportButton(timeline.isPlaying
-              && !timeline.isReversed ? "pause.fill" : "arrowtriangle.right.fill",
-              active: timeline.isPlaying && !timeline.isReversed) { timeline.toggle() }
-            TransportButton("forward.frame.fill") { timeline.step(by: 1) }
-            TransportButton("forward.end.fill") { timeline.jump(toEnd: true) }
-            autoKeyButton
-          }
-
-          Spacer()
-
-          NumberField(value: Binding(get: { timeline.frame }, set: { timeline.seek(to: $0) }),
-                      width: 64,
-                      live: true)
-          HStack(spacing: 1)
-          {
-            NumberField(value: job.$frameStart,
-                        label: "Start",
-                        width: 92)
-            NumberField(value: job.$frameEnd,
-                        label: "End",
-                        width: 92)
-          }
-          .cornerRadius(4)
-        }
-        .padding(.horizontal, 6)
-        .frame(height: Double(Self.headerHeight))
-        .background(Properties.region)
-
-        if bodyHeight > 0, timeline.showsDopeSheet
+        if (bodyHeight ?? 1) > 0, editor == .dopeSheet
         {
           #if os(macOS)
             NativeDopeSheet(layout: layout,
@@ -165,7 +181,17 @@ extension Kraken
               .frame(height: bodyHeight)
           #endif
         }
-        else if bodyHeight > 0
+        else if (bodyHeight ?? 1) > 0, editor == .splines
+        {
+          #if os(macOS)
+            NativeSplineEditor(layout: layout,
+                               timeline: timeline,
+                               start: { job.frameStart },
+                               end: { job.frameEnd })
+              .frame(height: bodyHeight)
+          #endif
+        }
+        else if (bodyHeight ?? 1) > 0
         {
           TimelineRuler(frame: timeline.frame,
                         start: job.frameStart,
@@ -177,63 +203,23 @@ extension Kraken
     }
   }
 
-  /// switches the area under the viewport between the ruler, the dope sheet and the swift console.
-  @MainActor
-  struct EditorToggle: View
-  {
-    @State var timeline: Timeline
-    let changed: (Timeline.Editor) -> Void
-
-    var body: some View
-    {
-      HStack(spacing: 1)
-      {
-        ForEach(Timeline.Editor.available, id: \.self)
-        { editor in
-          Group
-          {
-            switch editor
-            {
-              case .ruler:
-                TimelineIcon().stroke(Properties.text, style: StrokeStyle(width: 1.3))
-              case .dopeSheet:
-                ZStack
-                {
-                  DopeSheetIcon.Rows().stroke(Properties.label, style: StrokeStyle(width: 1))
-                  DopeSheetIcon.Keys().fill(Properties.text)
-                }
-              case .console:
-                ConsoleIcon().stroke(Properties.text, style: StrokeStyle(width: 1.3))
-            }
-          }
-          .frame(width: 14, height: 14)
-          .frame(width: 26, height: 20)
-          .background(RoundedRectangle(cornerRadius: 4)
-            .fill(timeline.editor == editor ? Properties.accent : Properties.field))
-          .onTapGesture
-          {
-            timeline.editor = editor
-            changed(editor)
-          }
-        }
-      }
-    }
-  }
-
   @MainActor
   struct TransportButton: View
   {
     let symbol: () -> String
+    let name: String
     let active: Bool
     let action: () -> Void
 
     @State private var hovered = false
 
     init(_ symbol: @autoclosure @escaping () -> String,
+         name: String,
          active: Bool = false,
          action: @escaping () -> Void)
     {
       self.symbol = symbol
+      self.name = name
       self.active = active
       self.action = action
     }
@@ -246,12 +232,13 @@ extension Kraken
         .frame(width: 24, height: 20)
         .background(RoundedRectangle(cornerRadius: 4)
           .fill(active ? Properties.accent : hovered ? Properties.fieldHover : Properties.field))
+        .tip(name)
         .onHover { hovered = $0 }
         .onTapGesture { action() }
     }
   }
 
-  /// frame numbers along the top, the playhead over them, a click or drag moves it.
+  /// Frame numbers along the top with the playhead over them. A click or drag moves the playhead.
   @MainActor
   struct TimelineRuler: View
   {
@@ -283,7 +270,7 @@ extension Kraken
     }
   }
 
-  /// draws the ruler and turns a press or drag along it into a frame.
+  /// Draws the ruler and turns a press or drag along it into a frame.
   final class RulerView: CanvasView
   {
     var current = 0
@@ -308,7 +295,7 @@ extension Kraken
       }
     #endif
 
-    /// redraws only when what it shows changed.
+    /// Redraws only when what it shows has changed.
     func poll()
     {
       let now = read()
@@ -334,7 +321,7 @@ extension Kraken
       .foregroundColor: PlatformColor.white,
     ]
 
-    /// the frames shown, the scene's range with a little room either side.
+    /// The frames shown, which are the scene's range with a little room on either side.
     private var shown: (lo: Double, hi: Double)
     {
       let pad = max(Double(end - start) * 0.02, 2)
@@ -409,7 +396,7 @@ extension Kraken
         let text = "\(frame)" as NSString
         let size = text.size(withAttributes: Self.label)
 
-        // labels at the ends stay inside the ruler instead of being cut off by its edge.
+        // Labels at the ends stay inside the ruler instead of being cut off by its edge.
         let left = min(max(px - size.width / 2, 2), bounds.width - size.width - 2)
         text.draw(at: CGPoint(x: left, y: (Self.numbers - size.height) / 2), withAttributes: Self.label)
         frame += step
@@ -444,82 +431,6 @@ extension Kraken
                          yRadius: 4).fill()
       text.draw(at: CGPoint(x: tag.midX - size.width / 2, y: tag.midY - size.height / 2),
                 withAttributes: Self.playhead)
-    }
-  }
-
-  /// the timeline editor icon, a clock.
-  struct TimelineIcon: Shape
-  {
-    nonisolated func path(in bounds: Path.Rect) -> Path
-    {
-      let c = bounds.center
-      let r = 0.45 * min(bounds.width, bounds.height)
-      return Path()
-        .addCircle(center: c, radius: r)
-        .move(to: c)
-        .addLine(to: SIMD2(c.x, c.y - 0.62 * r))
-        .move(to: c)
-        .addLine(to: SIMD2(c.x + 0.5 * r, c.y))
-    }
-  }
-
-  /// the swift console editor icon, a prompt chevron and a cursor.
-  struct ConsoleIcon: Shape
-  {
-    nonisolated func path(in bounds: Path.Rect) -> Path
-    {
-      let x = bounds.x
-      let y = bounds.y
-      let w = bounds.width
-      let h = bounds.height
-      return Path()
-        .move(to: SIMD2(x + 0.1 * w, y + 0.22 * h))
-        .addLine(to: SIMD2(x + 0.42 * w, y + 0.5 * h))
-        .addLine(to: SIMD2(x + 0.1 * w, y + 0.78 * h))
-        .move(to: SIMD2(x + 0.52 * w, y + 0.8 * h))
-        .addLine(to: SIMD2(x + 0.92 * w, y + 0.8 * h))
-    }
-  }
-
-  /// the dope sheet editor icon, with key diamonds on two rows.
-  enum DopeSheetIcon
-  {
-    static let rows = [0.3, 0.72]
-    /// each key's place in fractions of the icon
-    static let keys = [
-      (0.3, 0),
-      (0.75, 0),
-      (0.55, 1),
-    ]
-
-    struct Rows: Shape
-    {
-      nonisolated func path(in bounds: Path.Rect) -> Path
-      {
-        DopeSheetIcon.rows.reduce(Path())
-        { path, row in
-          let y = bounds.y + row * bounds.height
-          return path.move(to: SIMD2(bounds.x, y)).addLine(to: SIMD2(bounds.x + bounds.width, y))
-        }
-      }
-    }
-
-    struct Keys: Shape
-    {
-      nonisolated func path(in bounds: Path.Rect) -> Path
-      {
-        let r = 0.2 * min(bounds.width, bounds.height)
-        return DopeSheetIcon.keys.reduce(Path())
-        { path, key in
-          let c = SIMD2(bounds.x + key.0 * bounds.width, bounds.y + DopeSheetIcon.rows[key.1] * bounds.height)
-          return path
-            .move(to: SIMD2(c.x, c.y - r))
-            .addLine(to: SIMD2(c.x + r, c.y))
-            .addLine(to: SIMD2(c.x, c.y + r))
-            .addLine(to: SIMD2(c.x - r, c.y))
-            .addLine(to: SIMD2(c.x, c.y - r))
-        }
-      }
     }
   }
 }

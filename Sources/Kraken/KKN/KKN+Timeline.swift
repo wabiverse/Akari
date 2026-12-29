@@ -44,34 +44,44 @@ import SwiftCrossUI
 
 extension Kraken
 {
-  /// the timeline's view of playback, only play state is published so playing doesn't rebuild the view tree
+  /// The timeline's view of playback. Only the play state is published, so playing doesn't rebuild the view tree.
   @MainActor
   final class Timeline: ObservableObject
   {
     @Published var isPlaying = false
     @Published var isReversed = false
-    /// the editor the area under the viewport shows
+    /// The editor that the area under the viewport shows.
     enum Editor: String, CaseIterable
     {
       case ruler
       case dopeSheet
+      case splines
       case console
+      case script
 
-      /// the editors this platform can show, since the console needs the swift toolchain
+      /// The editors this platform can show, since the console and scripts need the swift toolchain.
       static var available: [Editor]
       {
-        allCases.filter { $0 != .console || SwiftConsole.isAvailable }
+        allCases.filter { ($0 != .console && $0 != .script) || SwiftConsole.isAvailable }
       }
     }
 
     @Published var editor = Editor.ruler
+
+    /// Shows an editor under the viewport with room for it, the way its toggle does. The workspace sets it.
+    var reveal: (Editor) -> Void = { _ in }
 
     var showsDopeSheet: Bool
     {
       editor == .dopeSheet
     }
 
-    /// called on every frame change, with whether playback is running.
+    var showsSplineEditor: Bool
+    {
+      editor == .splines
+    }
+
+    /// Called on every frame change, with whether playback is running.
     var onFrame: ((Bool) -> Void)?
     private var lastFrame = Double.nan
 
@@ -101,14 +111,42 @@ extension Kraken
     func refresh()
     {
       let playing = playback.isPlaying
-      if playing != isPlaying { isPlaying = playing }
+      if playing != isPlaying
+      {
+        isPlaying = playing
+        lastFrame = .nan
+      }
       let reversed = playback.isReversed
       if reversed != isReversed { isReversed = reversed }
-      let now = playback.frame
+      // A seek is only announced once the viewport shows it, since whatever follows the frame reads it from there.
+      let now = playback.shownFrame
       if now != lastFrame
       {
         lastFrame = now
         onFrame?(playing)
+      }
+    }
+
+    private var landing: Task<Void, Never>?
+
+    /// Watches closely for a seek to land, so a pose follows the pointer while it scrubs.
+    private func land()
+    {
+      refresh()
+      guard landing == nil else { return }
+
+      landing = Task
+      { [weak self] in
+        for _ in 0 ..< 60
+        {
+          try? await Task.sleep(for: .milliseconds(8))
+          guard let self else { return }
+
+          let seeking = playback.isSeeking
+          refresh()
+          if !seeking { break }
+        }
+        self?.landing = nil
       }
     }
 
@@ -121,19 +159,19 @@ extension Kraken
     func seek(to frame: Int)
     {
       playback.seek(to: Double(frame))
-      refresh()
+      land()
     }
 
     func step(by frames: Int)
     {
       playback.step(by: frames)
-      refresh()
+      land()
     }
 
     func jump(toEnd: Bool)
     {
       playback.jump(toEnd: toEnd)
-      refresh()
+      land()
     }
   }
 }
