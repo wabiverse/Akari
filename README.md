@@ -28,10 +28,10 @@
 
 ## Quickstart: Real-Time USD Rendering
 
-Akari can render any (`.usd`, `.usda`, `.usdc`, or `.usdz`) scene passed to the `--usd` argument below, this repo also provides several scenes you can render immediately out of the box.
+Akari can render any (`.usd`, `.usda`, `.usdc`, or `.usdz`) scene passed to the `--usd` argument below, and Kraken ships with showcase scenes you can open right away from `Showcases` in its asset browser.
 
 ### Method 1: Download the Prebuilt Release
-1. **Mac:** Download [Kraken-0.0.9.dmg](https://github.com/wabiverse/Akari/releases/download/v0.0.9/Kraken-0.0.9.dmg), open it and drag the **Kraken** app into your `/Applications` folder. The app is notarized by Apple.
+1. **Mac:** Download [Kraken-0.1.0.dmg](https://github.com/wabiverse/Akari/releases/download/v0.1.0/Kraken-0.1.0.dmg), open it and drag the **Kraken** app into your `/Applications` folder. The app is notarized by Apple.
 2. **iPhone and iPad:** Install [TestFlight](https://apps.apple.com/app/testflight/id899247664), then open the [Kraken TestFlight link](https://testflight.apple.com/join/kwb7Ykse) on your device and tap **Install**.
 3. **Run the App:** Build a scene using the 3D modeler and layout engine, or open your own USD scene with `File` > `Open...`.
 
@@ -42,7 +42,7 @@ Akari can render any (`.usd`, `.usda`, `.usdc`, or `.usdz`) scene passed to the 
 git clone https://github.com/wabiverse/Akari.git
 cd Akari
 
-make run USD_SCENE=Scenes/LensShowcase.usda
+make run USD_SCENE=Sources/Kraken/AssetLibrary/Showcases/Camera/LensShowcase.usda
 ```
 > Running this command launches Kraken which leverages the Akari PBR engine to provide interactive realtime rendering of your selected asset.
 
