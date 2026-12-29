@@ -87,3 +87,61 @@ jobs:
             Tests/KrakenUI/*.xml
             Tests/KrakenUI/pictures
             ~/Library/Logs/DiagnosticReports/Kraken*
+
+  # every runner of one kind draws the same way, so the frames of the push before are what these are compared with
+  test-showcases:
+    name: Showcase Frames on ${{ matrix.os }}
+    needs: build
+    permissions:
+      actions: read
+      contents: read
+    strategy:
+      matrix:
+        os: [xcode-27]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: 📦 Download Kraken
+        uses: actions/download-artifact@v7
+        with:
+          name: kraken-release-macos-artifacts
+      - name: 🗜️ Unpack
+        run: |
+          mkdir -p .build/bundler/apps/Kraken
+          tar -xzf Kraken.tar.gz -C .build/bundler/apps/Kraken
+      - name: 🕰️ Download Last Frames
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          last=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=kraken-showcase-frames&per_page=100" --jq "
+            [.artifacts[] | select(.expired == false
+              and .workflow_run.head_branch == \"$GITHUB_REF_NAME\"
+              and .workflow_run.id != $GITHUB_RUN_ID)]
+            | sort_by(.created_at) | last | .id // empty")
+          if [ -z "$last" ]; then echo "no earlier frames, so these become the first"; exit 0; fi
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$last/zip" > last.zip
+          mkdir -p Tools/Showcases/Renders/Reference
+          unzip -q last.zip -d Tools/Showcases/Renders/Reference
+          ls Tools/Showcases/Renders/Reference
+      - name: 🖼️ Render Showcases
+        shell: bash
+        run: make test-showcases 2>&1 | tee showcases.txt
+      - name: 📝 Summary
+        if: ${{ !cancelled() }}
+        run: |
+          { echo '```'; grep -E '^([A-Za-z]+: |look at )' showcases.txt || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      # a picture that isn't zipped opens in the browser
+      - name: 📦 Upload Comparison
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          path: Tools/Showcases/Renders/Comparison.png
+          archive: false
+      - name: 📦 Upload Frames
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: kraken-showcase-frames
+          path: Tools/Showcases/Renders/Frames/*.png
+          compression-level: 0

@@ -39,6 +39,7 @@
  * ----------------------------------------------------------------- */
 
 import CoreGraphics
+import CoreText
 import Foundation
 import ImageIO
 
@@ -116,6 +117,27 @@ public final class Picture
     canvas.restoreGState()
   }
 
+  /// Writes a line of text with its top left corner at a place, in the system's font.
+  public func write(_ text: String,
+                    x: Int,
+                    y: Int,
+                    size: Double,
+                    color: SIMD3<Double> = [1, 1, 1])
+  {
+    guard let font = CTFontCreateUIFontForLanguage(.system, size, nil) else { return }
+
+    let ink = CGColor(srgbRed: color.x,
+                      green: color.y,
+                      blue: color.z,
+                      alpha: 1)
+    let words = NSAttributedString(string: text, attributes: [
+      NSAttributedString.Key(kCTFontAttributeName as String): font,
+      NSAttributedString.Key(kCTForegroundColorAttributeName as String): ink,
+    ])
+    canvas.textPosition = CGPoint(x: Double(x), y: Double(height - y) - CTFontGetAscent(font))
+    CTLineDraw(CTLineCreateWithAttributedString(words), canvas)
+  }
+
   /// The picture without the clear rows and columns around it.
   public func trimmed() -> Picture
   {
@@ -184,13 +206,7 @@ public final class Picture
   public func difference(from other: Picture,
                          threshold: Int = 8) throws -> Difference
   {
-    guard width == other.width, height == other.height
-    else
-    {
-      throw KrakenError(operation: "picture",
-                        message: "can't compare \(width)x\(height) with \(other.width)x\(other.height)")
-    }
-
+    try matchSize(of: other)
     let mine = pixels
     let theirs = other.pixels
     var sum = 0
@@ -214,6 +230,48 @@ public final class Picture
     return Difference(average: Double(sum) / (count * 3),
                       largest: largest,
                       changed: Double(changed) / count)
+  }
+
+  /// This picture in dark gray, with every pixel that changed from another picture of the same size lit up in red. The
+  /// ones that moved further are brighter.
+  public func changes(from other: Picture,
+                      threshold: Int = 8) throws -> Picture
+  {
+    try matchSize(of: other)
+    let map = Picture(width: width,
+                      height: height,
+                      color: [0, 0, 0, 1])
+    guard let out = map.canvas.data?.assumingMemoryBound(to: UInt8.self) else { return map }
+
+    let mine = pixels
+    let theirs = other.pixels
+    for pixel in stride(from: 0,
+                        to: width * height * 4,
+                        by: 4)
+    {
+      var step = 0
+      var sum = 0
+      for channel in pixel ..< pixel + 3
+      {
+        step = max(step, abs(Int(mine[channel]) - Int(theirs[channel])))
+        sum += Int(mine[channel])
+      }
+      let gray = UInt8(sum / 9)
+      out[pixel] = step > threshold ? UInt8(min(128 + step * 2, 255)) : gray
+      out[pixel + 1] = step > threshold ? 0 : gray
+      out[pixel + 2] = step > threshold ? 0 : gray
+    }
+    return map
+  }
+
+  private func matchSize(of other: Picture) throws
+  {
+    guard width == other.width, height == other.height
+    else
+    {
+      throw KrakenError(operation: "picture",
+                        message: "can't compare \(width)x\(height) with \(other.width)x\(other.height)")
+    }
   }
 
   /// The brightest channel of any pixel, from 0 to 255. A render that failed quietly is black, so this is near 0.

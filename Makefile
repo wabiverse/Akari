@@ -1,4 +1,4 @@
-.PHONY: install bundle dev test-ui plugin apple_plugin plugin-zip apple_plugin-zip usdview run signer all dmg testflight universe format format-lint xcode
+.PHONY: install bundle dev test-ui test-showcases plugin apple_plugin plugin-zip apple_plugin-zip usdview run signer all dmg testflight universe format format-lint xcode
 
 # Default target
 all: bundle
@@ -209,6 +209,13 @@ TEST_FLAGS ?=
 test-ui:
 	@test -d $(APP_BUNDLE) || { echo "make bundle once first"; exit 1; }
 	cd Tests/KrakenUI && KRAKEN_APP=$(CURDIR)/$(APP_BUNDLE) swift test $(TEST_FLAGS) $(if $(TEST),--filter $(TEST))
+
+# renders the showcases without a window and compares them with the last frames that were accepted on this machine
+# make test-showcases SHOWCASES="Orca Caustic" renders only those
+SHOWCASES ?=
+test-showcases:
+	@test -d $(APP_BUNDLE) || { echo "make bundle once first"; exit 1; }
+	$(APP_BUNDLE)/Contents/MacOS/$(APP_NAME) -b -S Tools/Showcases/ShowcaseGrid.swift $(if $(SHOWCASES),-- $(SHOWCASES))
 
 run: install
 	@echo "▶️  Running $(APP_NAME)..."

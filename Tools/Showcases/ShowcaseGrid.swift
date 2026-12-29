@@ -45,8 +45,12 @@
 //   Kraken -b -S Tools/Showcases/ShowcaseGrid.swift -- Orca Caustic      render only the ones whose names hold these words
 //   Kraken -b -S Tools/Showcases/ShowcaseGrid.swift -- --accept          make the rendered frames the new reference
 //
-// The frames, the reference and the grid land in the Renders folder beside this script. The first run has nothing to
-// compare with, so its frames become the reference. The script fails when a frame changed or didn't render.
+// The frames, the reference and the grid land in the Renders folder beside this script, with Comparison.png, which shows
+// every frame before, after and where it changed. The first run has nothing to compare with, so its frames become the
+// reference. The script fails when a frame changed or didn't render.
+//
+// Another graphics card never draws quite the same pixels, so git leaves the Renders folder out, and ci compares with
+// the frames that it rendered itself for the push before.
 
 import Kraken
 
@@ -58,11 +62,21 @@ struct Showcase
   var frame = 1
 }
 
+/// How a showcase came out.
+struct Outcome
+{
+  var showcase: Showcase
+  var isRight: Bool
+  var note: String
+  var hasBefore = false
+}
+
 let folder = URL(fileURLWithPath: Kraken.scriptPath).deletingLastPathComponent()
 let library = Kraken.assetLibrary + "/Showcases/"
 let frames = folder.appendingPathComponent("Renders/Frames")
 let reference = folder.appendingPathComponent("Renders/Reference")
 let gridFile = folder.appendingPathComponent("Renders/AkariShowcases.png")
+let comparisonFile = folder.appendingPathComponent("Renders/Comparison.png")
 
 /// The grid, row by row.
 let showcases = [
@@ -121,8 +135,8 @@ func accept(_ showcase: Showcase) throws
   try FileManager.default.copyItem(at: from, to: to)
 }
 
-/// Renders a showcase and tells how it compares with its reference. Returns whether it still looks the same.
-func check(_ showcase: Showcase) throws -> Bool
+/// Renders a showcase and compares it with its reference.
+func check(_ showcase: Showcase) throws -> Outcome
 {
   let start = Date()
   let render = Render(showcase.scene,
@@ -133,8 +147,9 @@ func check(_ showcase: Showcase) throws -> Bool
   guard picture.peak > 8
   else
   {
-    print("\(showcase.name): rendered black, \(time)")
-    return false
+    return Outcome(showcase: showcase,
+                   isRight: false,
+                   note: "rendered black, \(time)")
   }
 
   let last = file(showcase, in: reference)
@@ -142,15 +157,18 @@ func check(_ showcase: Showcase) throws -> Bool
   else
   {
     try accept(showcase)
-    print("\(showcase.name): first reference, \(time)")
-    return true
+    return Outcome(showcase: showcase,
+                   isRight: true,
+                   note: "first reference, \(time)")
   }
 
   let difference = try picture.difference(from: Picture(last.path))
   let share = String(format: "%.2f%%", difference.changed * 100)
   let same = difference.changed < 0.001
-  print("\(showcase.name): \(same ? "same" : "CHANGED"), \(share) of the pixels moved, \(time)")
-  return same
+  return Outcome(showcase: showcase,
+                 isRight: same,
+                 note: "\(same ? "same" : "CHANGED"), \(share) of the pixels moved, \(time)",
+                 hasBefore: true)
 }
 
 /// Lays the frames out four in a row and puts the orca in the bottom right corner.
@@ -189,6 +207,58 @@ func layOut() throws
   try grid.save(to: gridFile.path)
 }
 
+/// Puts every frame on a row of its own, as it was before, as it is now, and where it changed.
+func layOutComparison(_ outcomes: [Outcome]) throws
+{
+  let width = 640
+  let height = 360
+  let heading = 64
+  let sheet = Picture(width: 3 * width,
+                      height: outcomes.count * (height + heading),
+                      color: [0.08, 0.08, 0.08, 1])
+  for (row, outcome) in outcomes.enumerated()
+  {
+    let top = row * (height + heading)
+    sheet.write("\(outcome.showcase.name): \(outcome.note)",
+                x: 12,
+                y: top + 10,
+                size: 18,
+                color: outcome.isRight ? [1, 1, 1] : [1, 0.35, 0.3])
+    let titles = [
+      outcome.hasBefore ? "before" : "nothing to compare with yet",
+      "after",
+      "what changed",
+    ]
+    for (column, title) in titles.enumerated()
+    {
+      sheet.write(title,
+                  x: column * width + 12,
+                  y: top + 38,
+                  size: 14,
+                  color: [0.6, 0.6, 0.6])
+    }
+
+    func place(_ picture: Picture,
+               _ column: Int)
+    {
+      sheet.draw(picture,
+                 x: column * width,
+                 y: top + heading,
+                 width: width,
+                 height: height)
+    }
+
+    let after = try? Picture(file(outcome.showcase, in: frames).path)
+    if let after { place(after, 1) }
+    guard outcome.hasBefore, let after else { continue }
+
+    let before = try Picture(file(outcome.showcase, in: reference).path)
+    place(before, 0)
+    try place(after.changes(from: before), 2)
+  }
+  try sheet.save(to: comparisonFile.path)
+}
+
 let words = Kraken.arguments.filter { !$0.hasPrefix("--") }.map { $0.lowercased() }
 let chosen = showcases.filter
 { showcase in
@@ -202,23 +272,30 @@ if Kraken.arguments.contains("--accept")
   exit(0)
 }
 
-var changed: [String] = []
+var outcomes: [Outcome] = []
 for (place, showcase) in chosen.enumerated()
 {
   Kraken.status("Rendering \(showcase.name), \(place + 1) of \(chosen.count)")
-  do
-  {
-    if try !check(showcase) { changed.append(showcase.name) }
-  }
+
+  // a frame left from an earlier run would pass for this one if the render fails
+  try? FileManager.default.removeItem(at: file(showcase, in: frames))
+  do { try outcomes.append(check(showcase)) }
   catch
   {
     print("\(showcase.name): \(error)")
-    changed.append(showcase.name)
+    outcomes.append(Outcome(showcase: showcase,
+                            isRight: false,
+                            note: "didn't render"))
   }
+  print("\(showcase.name): \(outcomes[place].note)")
 }
 
 try layOut()
 print("grid saved to \(gridFile.path)")
+try layOutComparison(outcomes)
+print("comparison saved to \(comparisonFile.path)")
+
+let changed = outcomes.filter { !$0.isRight }.map(\.showcase.name)
 if !changed.isEmpty
 {
   print("look at \(changed.joined(separator: ", ")), then run with --accept if they are right")
