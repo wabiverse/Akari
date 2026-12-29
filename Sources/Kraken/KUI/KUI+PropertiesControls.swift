@@ -47,20 +47,35 @@ import SwiftCrossUI
 
 extension Kraken
 {
-  /// an enum menu, a dark field lists its options beneath it.
+  /// An enum menu, where a dark field lists its options beneath it.
   @MainActor
   struct Dropdown<Value: Equatable>: View
   {
     let options: [Value]
     let selection: Binding<Value?>
+    /// What its tooltip says, the option its right-click menu resets to, and what a reset runs for a setting whose
+    /// default isn't known here.
+    let help: PropertyHelp?
+    let fallback: Value?
+    let reset: (@MainActor () -> Void)?
 
     @State private var open = false
     @State private var hovered = false
+    @State private var search = ""
+    @Environment(\.controlWidth) private var ownControlWidth
+    @Environment(\.propertyLabel) private var rowLabel
 
-    init(options: [Value], selection: Binding<Value?>)
+    init(options: [Value],
+         selection: Binding<Value?>,
+         help: PropertyHelp? = nil,
+         fallback: Value? = nil,
+         reset: (@MainActor () -> Void)? = nil)
     {
       self.options = options
       self.selection = selection
+      self.help = help
+      self.fallback = fallback
+      self.reset = reset
     }
 
     var body: some View
@@ -69,7 +84,7 @@ extension Kraken
       {
         HStack(spacing: 0)
         {
-          Text(selection.wrappedValue.map { "\($0)" } ?? "")
+          Label(selection.wrappedValue.map { "\($0)" } ?? "")
             .font(Properties.font)
             .foregroundColor(Properties.text)
             .frame(minWidth: 0.0, maxWidth: .infinity, alignment: .leading)
@@ -78,27 +93,72 @@ extension Kraken
             .frame(width: 8, height: 8)
         }
         .padding(.horizontal, 7)
-        .frame(width: Double(Properties.controlWidth), height: Double(Properties.rowHeight))
-        .background(RoundedRectangle(cornerRadius: 4).fill(hovered || open ? Properties.menuHover : Properties.menu))
+        .frame(width: Double(ownControlWidth ?? Properties.controlWidth),
+               height: Double(Properties.rowHeight))
+        .background(RoundedFill(white: hovered || open ? Properties.menuHoverWhite : Properties.menuWhite))
         .onHover { hovered = $0 }
         .onTapGesture { open.toggle() }
+        .propertyHelp(help ?? PropertyHelp(row: rowLabel))
+        {
+          PropertyDocs.choice($0,
+                              help: help ?? PropertyHelp(row: rowLabel),
+                              options: options,
+                              selection: selection,
+                              fallback: fallback,
+                              reset: reset)
+        }
 
         if open
         {
           VStack(alignment: .leading, spacing: 0)
           {
-            ForEach(Array(options.indices), id: \.self)
-            { i in
-              DropdownOption(title: "\(options[i])", selected: selection.wrappedValue == options[i])
-                .onTapGesture
-                {
-                  selection.wrappedValue = options[i]
-                  open = false
-                }
+            if options.count > Self.most
+            {
+              // A long menu keeps its height, so what is under it stays in reach.
+              let width = Double((ownControlWidth ?? Properties.controlWidth) - 6)
+              let found = shown
+              SearchField(text: $search, width: width)
+              PropertiesScroll { rows(found) }
+                .frame(width: width,
+                       height: Double(min(max(found.count, 1), Self.most) * Properties.rowHeight))
+            }
+            else
+            {
+              rows(Array(options.indices))
             }
           }
           .padding(3)
           .background(RoundedRectangle(cornerRadius: 4).fill(Properties.menu))
+        }
+      }
+    }
+
+    /// The most options that show at once. A menu with more scrolls, and has a search box.
+    private static var most: Int
+    {
+      16
+    }
+
+    /// The options that hold what is searched for, or all of them while nothing is.
+    private var shown: [Int]
+    {
+      let words = search.trimmingCharacters(in: .whitespaces)
+      return options.indices.filter { words.isEmpty || "\(options[$0])".localizedCaseInsensitiveContains(words) }
+    }
+
+    private func rows(_ indices: [Int]) -> some View
+    {
+      VStack(alignment: .leading, spacing: 0)
+      {
+        ForEach(indices, id: \.self)
+        { i in
+          DropdownOption(title: "\(options[i])", selected: selection.wrappedValue == options[i])
+            .onTapGesture
+            {
+              selection.wrappedValue = options[i]
+              search = ""
+              open = false
+            }
         }
       }
     }
@@ -111,8 +171,10 @@ extension Kraken
     let selected: Bool
 
     @State private var hovered = false
+    @Environment(\.controlWidth) private var ownControlWidth
 
-    init(title: String, selected: Bool)
+    init(title: String,
+         selected: Bool)
     {
       self.title = title
       self.selected = selected
@@ -122,11 +184,13 @@ extension Kraken
     {
       VStack(spacing: 0)
       {
-        Text(title)
+        Label(title)
           .font(Properties.font)
           .foregroundColor(Properties.text)
           .padding(.horizontal, 6)
-          .frame(width: Double(Properties.controlWidth - 6), height: Double(Properties.rowHeight), alignment: .leading)
+          .frame(width: Double((ownControlWidth ?? Properties.controlWidth) - 6),
+                 height: Double(Properties.rowHeight),
+                 alignment: .leading)
           .background(RoundedRectangle(cornerRadius: 3)
             .fill(hovered ? Properties.accent : selected ? Properties.menuHover : Color.clear))
           .onHover { hovered = $0 }
@@ -134,7 +198,7 @@ extension Kraken
     }
   }
 
-  /// a checkbox with its label to the right, all of it clickable
+  /// A checkbox with its label to the right, all of which is clickable.
   @MainActor
   struct Checkbox: View
   {
@@ -146,7 +210,7 @@ extension Kraken
       HStack(spacing: 6)
       {
         CheckboxBox(isOn: isOn)
-        Text(label)
+        Label(label)
           .font(Properties.font)
           .foregroundColor(Properties.text)
           .onTapGesture { isOn.wrappedValue.toggle() }
@@ -179,7 +243,7 @@ extension Kraken
             if isOn.wrappedValue
             {
               CheckMark()
-                .stroke(Color(white: 1), style: StrokeStyle(width: 1.6))
+                .stroke(Color(srgbWhite: 1), style: StrokeStyle(width: 1.6))
                 .frame(width: 8, height: 7)
             }
           }
@@ -189,7 +253,7 @@ extension Kraken
     }
   }
 
-  /// a square icon button in the control column, shaped like the pickers beside an object field
+  /// A square icon button in the control column, shaped like the pickers beside an object field.
   @MainActor
   struct IconButton: View
   {
@@ -197,7 +261,9 @@ extension Kraken
     let enabled: Bool
     let action: () -> Void
 
-    init(_ symbol: String, enabled: Bool = true, action: @escaping () -> Void)
+    init(_ symbol: String,
+         enabled: Bool = true,
+         action: @escaping () -> Void)
     {
       self.symbol = symbol
       self.enabled = enabled
@@ -206,14 +272,16 @@ extension Kraken
 
     var body: some View
     {
-      SymbolIcon(symbol, size: 10, white: enabled ? 0.85 : 0.4)
+      SymbolIcon(symbol,
+                 size: 10,
+                 white: enabled ? 0.85 : 0.4)
         .frame(width: 24, height: Double(Properties.rowHeight))
         .background(RoundedRectangle(cornerRadius: 4).fill(enabled ? Properties.field : Properties.menu))
         .onTapGesture { if enabled { action() } }
     }
   }
 
-  /// a chevron pointing right when collapsed and down when expanded
+  /// A chevron pointing right when collapsed and down when expanded.
   struct DisclosureChevron: Shape
   {
     var expanded: Bool

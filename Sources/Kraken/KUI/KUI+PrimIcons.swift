@@ -48,7 +48,7 @@ import SwiftCrossUI
 
 extension Kraken
 {
-  /// the icon drawn beside a prim, a line drawing in a unit square that the add menu and the swift console share
+  /// The icon drawn beside a prim. It is a line drawing in a unit square that the add menu and the swift console share.
   enum PrimIcon: CaseIterable
   {
     case plane
@@ -68,11 +68,24 @@ extension Kraken
     case domeLight
     case camera
     case empty
+    case armature
     case scope
     case mesh
     case material
+    case bone
+    case clip
+    case character
+    case curves
+    case points
+    case instancer
+    case volume
+    case shader
+    case nodeGraph
+    case subset
+    case instance
+    case prim
 
-    /// picks the icon for an entry of the add menu
+    /// Picks the icon for an entry of the add menu.
     init(_ kind: AddKind)
     {
       self = switch kind
@@ -94,10 +107,12 @@ extension Kraken
         case .dome: .domeLight
         case .camera: .camera
         case .empty: .empty
+        case .armature: .armature
+        case .human: .character
       }
     }
 
-    /// picks the icon for a word of script like a builder or a kind, or nil when the word names no prim
+    /// Picks the icon for a word of script, like a builder or a kind, or returns nil when the word names no prim.
     init?(script word: String)
     {
       switch word
@@ -147,6 +162,10 @@ extension Kraken
           self = .empty
         case "Scope":
           self = .scope
+        case "SkelRoot",
+             "Skeleton",
+             "armature":
+          self = .armature
         case "Surface",
              "material",
              "Material":
@@ -159,7 +178,7 @@ extension Kraken
       }
     }
 
-    /// the color of the icon in the swift console, the same color the highlighting gives the word that makes it
+    /// The color of the icon in the swift console, the same color the highlighting gives the word that makes it.
     var tint: PlatformColor
     {
       switch self
@@ -189,11 +208,30 @@ extension Kraken
           Synthwave.gold
         case .camera:
           Synthwave.green
-        case .empty,
-             .scope:
+        case .empty:
+          Synthwave.sage
+        case .scope:
           Synthwave.lavender
-        case .material:
+        case .material,
+             .shader,
+             .nodeGraph:
           Synthwave.coral
+        case .armature,
+             .bone,
+             .character:
+          Synthwave.red
+        case .clip:
+          Synthwave.violet
+        case .curves,
+             .points,
+             .subset:
+          Synthwave.mint
+        case .volume:
+          Synthwave.cyan
+        case .instancer,
+             .instance,
+             .prim:
+          Synthwave.lavender
       }
     }
 
@@ -202,7 +240,7 @@ extension Kraken
       Outline(icon: self)
     }
 
-    /// strokes the icon into a top down rect of a native view
+    /// Strokes the icon into a top down rect of a native view.
     func draw(in rect: CGRect,
               color: PlatformColor,
               width: CGFloat = 1)
@@ -228,7 +266,7 @@ extension Kraken
     }
 
     #if os(macOS)
-      /// draws the icon into an image for menu items
+      /// Draws the icon into an image for menu items.
       func image(size: CGFloat = 14,
                  color: PlatformColor = PlatformColor(white: 0.9, alpha: 1)) -> NSImage
       {
@@ -239,7 +277,7 @@ extension Kraken
         }
       }
     #else
-      /// draws the icon into an image for menu items
+      /// Draws the icon into an image for menu items.
       func image(size: CGFloat = 18,
                  color: PlatformColor = .white) -> UIImage
       {
@@ -255,7 +293,7 @@ extension Kraken
       }
     #endif
 
-    /// the outline of an icon, which SwiftCrossUI views and native views both stroke
+    /// The outline of an icon, which SwiftCrossUI views and native views both stroke.
     struct Outline: Shape
     {
       let icon: PrimIcon
@@ -287,7 +325,7 @@ extension Kraken
           Path().addCircle(center: p(x, y), radius: r * side)
         }
 
-        /// squashes a circle into an ellipse, or the part of one from start to end going clockwise on screen
+        /// Squashes a circle into an ellipse, or the part of one from start to end going clockwise on screen.
         func ellipse(_ x: Double,
                      _ y: Double,
                      _ rx: Double,
@@ -493,17 +531,16 @@ extension Kraken
                 (0.94, 0.72),
               ], closed: true))
           case .empty:
+            // An xform is drawn as three axes from one origin: one up, one to the right and one coming toward the
+            // viewer.
             return lines([
-              (0.5, 0.06),
-              (0.5, 0.94),
+              (0.38, 0.06),
+              (0.38, 0.62),
+              (0.94, 0.62),
             ])
             .addSubpath(lines([
-              corner(1, 0.44),
-              corner(4, 0.44),
-            ]))
-            .addSubpath(lines([
-              corner(2, 0.44),
-              corner(5, 0.44),
+              (0.38, 0.62),
+              (0.08, 0.92),
             ]))
           case .scope:
             return lines([
@@ -527,6 +564,168 @@ extension Kraken
           case .material:
             return ring(0.5, 0.5, 0.44)
               .addSubpath(ellipse(0.36, 0.34, 0.09, 0.07))
+          case .armature,
+               .bone:
+            // A bone with two rounded knuckles at each end. It is drawn along the x axis and then turned so it runs up
+            // to the right.
+            let r = 0.16
+            let lobe = 0.62
+            let shaft = 0.08
+            let reach = lobe - (r * r - (r - shaft) * (r - shaft)).squareRoot()
+            let degrees = { (a: Double) in a * .pi / 180 }
+            let outline = Path()
+              .move(to: SIMD2(-reach, -shaft))
+              .addLine(to: SIMD2(reach, -shaft))
+              .addArc(center: SIMD2(lobe, -r),
+                      radius: r,
+                      startAngle: degrees(150),
+                      endAngle: degrees(450),
+                      clockwise: true)
+              .addArc(center: SIMD2(lobe, r),
+                      radius: r,
+                      startAngle: degrees(270),
+                      endAngle: degrees(570),
+                      clockwise: true)
+              .addLine(to: SIMD2(-reach, shaft))
+              .addArc(center: SIMD2(-lobe, r),
+                      radius: r,
+                      startAngle: degrees(330),
+                      endAngle: degrees(630),
+                      clockwise: true)
+              .addArc(center: SIMD2(-lobe, -r),
+                      radius: r,
+                      startAngle: degrees(90),
+                      endAngle: degrees(390),
+                      clockwise: true)
+            let scale = 0.46 * side / ((lobe + r + 2 * r) / 2.0.squareRoot())
+            let turn = AffineTransform(linearTransform: SIMD4(scale,
+                                                              scale,
+                                                              -scale,
+                                                              scale) / 2.0.squareRoot(),
+                                       translation: p(0.5, 0.5))
+            return Path().addSubpath(outline.applyTransform(turn))
+          case .clip:
+            // A strip of film with a play mark, for a clip that a skeleton can play.
+            return lines([
+              (0.06, 0.2),
+              (0.94, 0.2),
+              (0.94, 0.8),
+              (0.06, 0.8),
+            ], closed: true)
+              .addSubpath(lines([
+                (0.4, 0.36),
+                (0.66, 0.5),
+                (0.4, 0.64),
+              ], closed: true))
+          case .character:
+            return ring(0.5, 0.18, 0.12)
+              .addSubpath(lines([
+                (0.5, 0.3),
+                (0.5, 0.62),
+              ]))
+              .addSubpath(lines([
+                (0.2, 0.42),
+                (0.8, 0.42),
+              ]))
+              .addSubpath(lines([
+                (0.3, 0.94),
+                (0.5, 0.62),
+                (0.7, 0.94),
+              ]))
+          case .curves:
+            return ellipse(0.3, 0.5, 0.2, 0.2, from: .pi, to: 2 * .pi)
+              .addSubpath(ellipse(0.7, 0.5, 0.2, 0.2, from: 0, to: .pi))
+              .addSubpath(ring(0.1, 0.5, 0.05))
+              .addSubpath(ring(0.9, 0.5, 0.05))
+          case .points:
+            return ring(0.24, 0.7, 0.08)
+              .addSubpath(ring(0.5, 0.28, 0.08))
+              .addSubpath(ring(0.78, 0.6, 0.08))
+              .addSubpath(ring(0.3, 0.3, 0.05))
+              .addSubpath(ring(0.62, 0.86, 0.05))
+          case .instancer:
+            return [
+              (0.1, 0.1),
+              (0.58, 0.1),
+              (0.1, 0.58),
+              (0.58, 0.58),
+            ].reduce(Path())
+            { path, corner in
+              path.addSubpath(lines([
+                (corner.0, corner.1),
+                (corner.0 + 0.32, corner.1),
+                (corner.0 + 0.32, corner.1 + 0.32),
+                (corner.0, corner.1 + 0.32),
+              ], closed: true))
+            }
+          case .volume:
+            // A cube with a ring inside it, for a volume of density.
+            return lines([
+              (0.5, 0.06),
+              (0.9, 0.27),
+              (0.9, 0.73),
+              (0.5, 0.94),
+              (0.1, 0.73),
+              (0.1, 0.27),
+            ], closed: true)
+              .addSubpath(ring(0.5, 0.52, 0.16))
+          case .shader:
+            // A node with its inputs on the left and its output on the right.
+            return lines([
+              (0.22, 0.14),
+              (0.78, 0.14),
+              (0.78, 0.86),
+              (0.22, 0.86),
+            ], closed: true)
+              .addSubpath(ring(0.22, 0.38, 0.07))
+              .addSubpath(ring(0.22, 0.62, 0.07))
+              .addSubpath(ring(0.78, 0.5, 0.07))
+          case .nodeGraph:
+            return lines([
+              (0.06, 0.18),
+              (0.4, 0.18),
+              (0.4, 0.48),
+              (0.06, 0.48),
+            ], closed: true)
+              .addSubpath(lines([
+                (0.6, 0.52),
+                (0.94, 0.52),
+                (0.94, 0.82),
+                (0.6, 0.82),
+              ], closed: true))
+              .addSubpath(lines([
+                (0.4, 0.33),
+                (0.6, 0.67),
+              ]))
+          case .subset:
+            // A mesh with one of its faces set apart, for a geom subset.
+            return lines([
+              (0.5, 0.1),
+              (0.92, 0.86),
+              (0.08, 0.86),
+            ], closed: true)
+              .addSubpath(lines([
+                (0.29, 0.48),
+                (0.71, 0.48),
+                (0.5, 0.86),
+              ], closed: true))
+          case .instance:
+            return lines([
+              (0.08, 0.36),
+              (0.64, 0.36),
+              (0.64, 0.92),
+              (0.08, 0.92),
+            ], closed: true)
+              .addSubpath(lines([
+                (0.36, 0.36),
+                (0.36, 0.08),
+                (0.92, 0.08),
+                (0.92, 0.64),
+                (0.64, 0.64),
+              ]))
+          case .prim:
+            return ring(0.5, 0.5, 0.34)
+              .addSubpath(ring(0.5, 0.5, 0.06))
         }
       }
     }

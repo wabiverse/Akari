@@ -48,10 +48,10 @@ import SwiftCrossUI
 
 extension Kraken
 {
-  /// a menu command, described once and shown by whichever menu fits the platform and the place.
+  /// A menu command, described once and shown by whichever menu fits the platform and the place.
   struct MenuEntry
   {
-    /// a key a command answers to, shown beside it.
+    /// A key that a command answers to, shown beside it.
     struct Key
     {
       struct Modifiers: OptionSet
@@ -87,12 +87,14 @@ extension Kraken
     var isHeader = false
     var children: [MenuEntry] = []
     var action: () -> Void = {}
-    /// shown in red where the platform marks actions that destroy something
+    /// Shown in red where the platform marks actions that destroy something.
     var isDestructive = false
-    /// a system symbol shown beside the title, empty for none
+    /// A system symbol shown beside the title, or empty for none.
     var symbol = ""
-    /// a prim icon drawn beside the title instead of a symbol, so the add menu shows what it adds
+    /// A prim icon drawn beside the title instead of a symbol, so the add menu shows what it adds.
     var icon: PrimIcon?
+    /// A mode's icon drawn beside the title, using the mode menu's own drawn icons.
+    var modeIcon: ModeIcon?
 
     static var separator: MenuEntry
     {
@@ -112,7 +114,7 @@ extension Kraken
       self.action = Self.reported(title, action)
     }
 
-    /// a command with the key it answers to, empty for none.
+    /// A command with the key it answers to, or empty for none.
     init(_ title: String,
          _ character: String = "",
          _ modifiers: Key.Modifiers = [],
@@ -123,7 +125,7 @@ extension Kraken
       self.action = Self.reported(title, action)
     }
 
-    /// wraps a command so it posts its title to the message bus every time it runs, from any menu
+    /// Wraps a command so it posts its title to the message bus every time it runs, from any menu.
     private static func reported(_ title: String,
                                  _ action: @escaping () -> Void) -> () -> Void
     {
@@ -137,7 +139,7 @@ extension Kraken
       return posting
     }
 
-    /// a title over the commands that follow, not a command itself.
+    /// A title over the commands that follow it, not a command itself.
     static func header(_ title: String) -> MenuEntry
     {
       var entry = MenuEntry(title: title)
@@ -158,7 +160,7 @@ extension Kraken
       !children.isEmpty
     }
 
-    /// the shortcut as shown beside the title.
+    /// The shortcut as it is shown beside the title.
     var shortcutText: String
     {
       shortcut.isEmpty ? key?.display ?? "" : shortcut
@@ -169,7 +171,7 @@ extension Kraken
 #if os(macOS)
   extension Kraken
   {
-    /// a menu item that runs a closure, retained by the item.
+    /// A menu item that runs a closure, retained by the item.
     final class MenuAction: NSMenuItem
     {
       private let run: () -> Void
@@ -246,7 +248,8 @@ extension Kraken
 
     private var image: NSImage?
     {
-      if let icon { return icon.image() }
+      if let icon { return icon.image(color: icon.tint) }
+      if let modeIcon { return modeIcon.image() }
       return symbol.isEmpty ? nil : NSImage(systemSymbolName: symbol, accessibilityDescription: title)
     }
 
@@ -263,7 +266,7 @@ extension Kraken
   @MainActor
   extension Kraken.MenuEntry
   {
-    /// the entries as a UIKit menu, headers start a titled inline section.
+    /// The entries as a UIKit menu. Headers start a titled inline section.
     static func menu(_ entries: [Kraken.MenuEntry],
                      title: String = "") -> UIMenu
     {
@@ -295,7 +298,7 @@ extension Kraken
                       children: Self.menu(children).children)
       }
 
-      // menus are only built and picked on the main thread.
+      // Menus are only built and picked on the main thread.
       nonisolated(unsafe) let run = action
       return UIAction(title: title,
                       image: image,
@@ -305,11 +308,12 @@ extension Kraken
 
     private var image: UIImage?
     {
-      if let icon { return icon.image().withRenderingMode(.alwaysTemplate) }
+      if let icon { return icon.image(color: icon.tint).withRenderingMode(.alwaysOriginal) }
+      if let modeIcon { return modeIcon.image().withRenderingMode(.alwaysTemplate) }
       return symbol.isEmpty ? nil : UIImage(systemName: symbol)
     }
 
-    /// shows the entries from a point in `view`, a popover sheet that steps into submenus.
+    /// Shows the entries from a point in `view`, as a popover sheet that steps into submenus.
     static func present(_ entries: [Kraken.MenuEntry],
                         from view: UIView,
                         at point: CGPoint,
@@ -345,7 +349,7 @@ extension Kraken
 
   extension UIViewController
   {
-    /// the controller on top of everything this one presents, passing over one on its way out.
+    /// The controller on top of everything this one presents, skipping one that is on its way out.
     var topmostPresented: UIViewController
     {
       guard let presented = presentedViewController, !presented.isBeingDismissed else { return self }
@@ -356,22 +360,22 @@ extension Kraken
 
 extension Kraken
 {
-  /// an icon button that opens a native menu of entries read fresh each time it opens
+  /// An icon button that opens a native menu of entries, read fresh each time it opens.
   @MainActor
   struct MenuButton: View
   {
-    /// the icon and title are read on each update, values captured when the button was made would show forever
+    /// The icon and title are read on each update, because values captured when the button was made would show forever.
     let symbol: @MainActor () -> String
     let title: @MainActor () -> String
-    var size = FormFactor.hitTarget
+    var size = Lib.FormFactor.hitTarget
     var clear = false
-    /// on touch a tap runs this and the menu waits for a long press
+    /// On touch a tap runs this, and the menu waits for a long press.
     var tap: (@MainActor () -> Void)?
     let entries: @MainActor () -> [MenuEntry]
 
     init(symbol: @autoclosure @escaping @MainActor () -> String = "",
          title: @autoclosure @escaping @MainActor () -> String = "",
-         size: Double = FormFactor.hitTarget,
+         size: Double = Lib.FormFactor.hitTarget,
          clear: Bool = false,
          tap: (@MainActor () -> Void)? = nil,
          entries: @escaping @MainActor () -> [MenuEntry])
@@ -384,7 +388,7 @@ extension Kraken
       self.entries = entries
     }
 
-    /// wide enough for the icon and the title beside it, with a little room either side.
+    /// Wide enough for the icon and the title beside it, with a little room on either side.
     var width: Double
     {
       Self.width(title: title(), size: size)
@@ -437,9 +441,10 @@ extension Kraken
 
       @objc private func open()
       {
-        Kraken.MenuEntry.menu(entries()).popUp(positioning: nil,
-                                               at: CGPoint(x: 0, y: bounds.height + 4),
-                                               in: self)
+        // The menu opens under the button, in Kraken's own popup.
+        Kraken.MenuPanel.show(Kraken.MenuEntry.menu(entries()),
+                              at: CGPoint(x: 12, y: isFlipped ? bounds.maxY + 12 : bounds.minY - 12),
+                              in: self)
       }
     }
   #else
@@ -457,7 +462,7 @@ extension Kraken
       {
         self.entries = entries
 
-        // a button with its own tap keeps the menu for a long press, the way uikit buttons offer one
+        // A button with its own tap keeps the menu for a long press, the way UIKit buttons offer one.
         if tap != nil, self.tap == nil
         {
           addTarget(self,

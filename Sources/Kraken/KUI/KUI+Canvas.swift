@@ -39,7 +39,7 @@
  * ----------------------------------------------------------------- */
 
 import Foundation
-import SwiftCrossUI
+@_spi(Backends) import SwiftCrossUI
 #if os(macOS)
   import AppKit
   import AppKitBackend
@@ -50,14 +50,14 @@ import SwiftCrossUI
 
 extension Kraken
 {
-  /// a view that cleans up after itself once SwiftCrossUI takes it down, its timers or monitors.
+  /// A view that cleans up after itself, such as its timers or monitors, once SwiftCrossUI takes it down.
   @MainActor
   protocol Dismantling: AnyObject
   {
     func dismantle()
   }
 
-  /// a view that draws itself top down and follows one pointer, a mouse or the first finger
+  /// A view that draws itself top down and follows one pointer, which is a mouse or the first finger.
   class CanvasView: PlatformView
   {
     init()
@@ -78,25 +78,32 @@ extension Kraken
       fatalError("init(coder:) is not supported")
     }
 
-    /// the pointer went down at `point`, in the view's top down coordinates.
+    /// The pointer went down at `point`, in the view's top down coordinates.
     func pointerDown(at _: CGPoint) {}
 
-    /// the pointer moved to `point` while down.
+    /// The pointer moved to `point` while down.
     func pointerDragged(to _: CGPoint) {}
 
-    /// the pointer came up.
+    /// The pointer came up.
     func pointerUp(at _: CGPoint) {}
 
-    /// the system took the touch away, a scroll around the view claimed it, so nothing it started should land.
+    /// The system took the touch away, such as when a scroll around the view claimed it, so nothing it started should
+    /// land.
     func pointerCancelled() {}
 
-    /// two quick presses in the same place.
+    /// Two quick presses in the same place.
     func pointerDoubleTapped(at _: CGPoint) {}
 
     #if os(macOS)
-      override var isFlipped: Bool { true }
+      override var isFlipped: Bool
+      {
+        true
+      }
 
-      override func acceptsFirstMouse(for _: NSEvent?) -> Bool { true }
+      override func acceptsFirstMouse(for _: NSEvent?) -> Bool
+      {
+        true
+      }
 
       private func location(_ event: NSEvent) -> CGPoint
       {
@@ -121,43 +128,58 @@ extension Kraken
     #else
       private weak var tracked: UITouch?
 
-      override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?)
+      override func touchesBegan(_ touches: Set<UITouch>,
+                                 with event: UIEvent?)
       {
-        guard tracked == nil, let touch = touches.first else { return super.touchesBegan(touches, with: event) }
+        guard tracked == nil, let touch = touches.first
+        else
+        {
+          return super.touchesBegan(touches,
+                                    with: event)
+        }
         tracked = touch
         let point = touch.location(in: self)
         if touch.tapCount == 2 { pointerDoubleTapped(at: point) }
         else { pointerDown(at: point) }
       }
 
-      override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?)
+      override func touchesMoved(_ touches: Set<UITouch>,
+                                 with event: UIEvent?)
       {
         guard let tracked, touches.contains(tracked) else { return super.touchesMoved(touches, with: event) }
         pointerDragged(to: tracked.location(in: self))
       }
 
-      override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?)
+      override func touchesEnded(_ touches: Set<UITouch>,
+                                 with event: UIEvent?)
       {
         guard let tracked, touches.contains(tracked) else { return super.touchesEnded(touches, with: event) }
         self.tracked = nil
         pointerUp(at: tracked.location(in: self))
       }
 
-      override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?)
+      override func touchesCancelled(_ touches: Set<UITouch>,
+                                     with event: UIEvent?)
       {
-        guard let tracked, touches.contains(tracked) else { return super.touchesCancelled(touches, with: event) }
+        guard let tracked, touches.contains(tracked)
+        else
+        {
+          return super.touchesCancelled(touches,
+                                        with: event)
+        }
         self.tracked = nil
         pointerCancelled()
       }
     #endif
   }
 
-  /// calls back about thirty times a second while running, for views that follow playback
+  /// Calls back about thirty times a second while running, for views that follow playback.
   final class Ticker
   {
     private var timer: Timer?
 
-    func run(_ running: Bool, _ tick: @escaping @MainActor () -> Void)
+    func run(_ running: Bool,
+             _ tick: @escaping @MainActor () -> Void)
     {
       guard running != (timer != nil) else { return }
       timer?.invalidate()
@@ -174,37 +196,123 @@ extension Kraken
     }
   }
 
-  /// hosts a native view in a SwiftCrossUI layout, made once and brought up to date on every update.
+  /// Hosts a native view in a SwiftCrossUI layout. The view is made once and brought up to date on every update.
   struct NativeView<Content: PlatformView>
   {
     let make: @MainActor () -> Content
     var update: @MainActor (Content) -> Void = { _ in }
-    /// the size the view takes from what it's offered.
+    /// The size the view takes from what it is offered.
     var size: @MainActor (ProposedViewSize) -> ViewSize = { ViewSize($0.width ?? 100, $0.height ?? 100) }
   }
 }
 
 #if os(macOS)
-  extension Kraken.NativeView: NSViewRepresentable
+  /// NSViewRepresentable keeps the first closures it was given for good, so this lays out the view itself and always uses
+  /// the current ones.
+  extension Kraken.NativeView: View
   {
-    func makeNSView(context _: Context) -> Content
+    var body: Never
     {
-      make()
+      // the return keeps the view builder out of it
+      // swiftformat:disable:next redundantReturn
+      return preconditionFailure("a native view has no body")
     }
 
-    func updateNSView(_ view: Content, context _: Context)
+    func children(backend _: some BaseAppBackend,
+                  snapshots _: [ViewGraphSnapshotter.NodeSnapshot]?,
+                  environment _: EnvironmentValues) -> any ViewGraphNodeChildren
     {
-      update(view)
+      Kraken.NoChildren()
     }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView _: Content, context _: Context) -> ViewSize
+    func layoutableChildren(backend _: some BaseAppBackend,
+                            children _: any ViewGraphNodeChildren) -> [LayoutSystem.LayoutableChild]
     {
-      size(proposal)
+      []
     }
 
-    static func dismantleNSView(_ view: Content, coordinator _: Void)
+    func asWidget<Backend: BaseAppBackend>(_: any ViewGraphNodeChildren,
+                                           backend: Backend) -> Backend.Widget
     {
-      MainActor.assumeIsolated { (view as? Kraken.Dismantling)?.dismantle() }
+      Kraken.NativeHolder<Content>() as? Backend.Widget ?? backend.createContainer()
+    }
+
+    func computeLayout<Backend: BaseAppBackend>(_: Backend.Widget,
+                                                children _: any ViewGraphNodeChildren,
+                                                proposedSize: ProposedViewSize,
+                                                environment _: EnvironmentValues,
+                                                backend _: Backend) -> ViewLayoutResult
+    {
+      .leafView(size: size(proposedSize))
+    }
+
+    func commit<Backend: BaseAppBackend>(_ widget: Backend.Widget,
+                                         children _: any ViewGraphNodeChildren,
+                                         layout: ViewLayoutResult,
+                                         environment _: EnvironmentValues,
+                                         backend: Backend)
+    {
+      if let holder = widget as? Kraken.NativeHolder<Content> { update(holder.held(make)) }
+      backend.setSize(of: widget, to: layout.size.vector)
+    }
+  }
+
+  extension Kraken
+  {
+    private struct NoChildren: ViewGraphNodeChildren
+    {
+      var widgets: [AnyWidget]
+      {
+        []
+      }
+
+      var erasedNodes: [ErasedViewGraphNode]
+      {
+        []
+      }
+    }
+
+    /// Holds a native view and keeps it as large as itself.
+    private final class NativeHolder<Content: NSView>: NSView
+    {
+      private var content: Content?
+
+      init()
+      {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+      }
+
+      @available(*, unavailable)
+      required init?(coder _: NSCoder)
+      {
+        fatalError("init(coder:) is not supported")
+      }
+
+      /// Returns the view, made with `make` the first time.
+      func held(_ make: @MainActor () -> Content) -> Content
+      {
+        if let content { return content }
+
+        let made = make()
+        addSubview(made)
+        made.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+          made.topAnchor.constraint(equalTo: topAnchor),
+          made.leadingAnchor.constraint(equalTo: leadingAnchor),
+          made.trailingAnchor.constraint(equalTo: trailingAnchor),
+          made.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        content = made
+        return made
+      }
+
+      deinit
+      {
+        guard let content else { return }
+
+        Task { @MainActor in (content as? Dismantling)?.dismantle() }
+      }
     }
   }
 #else
@@ -215,17 +323,21 @@ extension Kraken
       make()
     }
 
-    func updateUIView(_ view: Content, context _: Context)
+    func updateUIView(_ view: Content,
+                      context _: Context)
     {
       update(view)
     }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, uiView _: Content, context _: Context) -> ViewSize
+    func sizeThatFits(_ proposal: ProposedViewSize,
+                      uiView _: Content,
+                      context _: Context) -> ViewSize
     {
       size(proposal)
     }
 
-    static func dismantleUIView(_ view: Content, coordinator _: Void)
+    static func dismantleUIView(_ view: Content,
+                                coordinator _: Void)
     {
       MainActor.assumeIsolated { (view as? Kraken.Dismantling)?.dismantle() }
     }

@@ -51,7 +51,7 @@ import SwiftCrossUI
 
 extension Kraken
 {
-  /// a number field with the value centered, drags scrub it, the ends step it and a click types a new one
+  /// A number field with the value centered. Drags scrub it, the ends step it, and a click types a new value.
   @MainActor
   struct NumberField: View
   {
@@ -60,17 +60,32 @@ extension Kraken
     let step: Double
     let format: (Double) -> String
     let label: String
-    let width: Int
-    /// polls the value itself, for one that changes every frame.
+    let width: Int?
+    /// Polls the value itself, for a value that changes every frame.
     let live: Bool
-    /// the property to key when i is pressed over this field.
+    /// The property to key when i is pressed over this field.
     var key: KeyTarget?
+    /// For a setting that isn't on the stage, these are what its tooltip says and the value that its menu's reset goes
+    /// back to.
+    var help: PropertyHelp?
+    var fallback: Double?
+    @Environment(\.controlWidth) private var ownControlWidth
+    @Environment(\.propertyLabel) private var rowLabel
 
-    init(value: Binding<Double>, range: ClosedRange<Double> = -1e9 ... 1e9, step: Double = 1, label: String = "",
-         width: Int = Properties.controlWidth, live: Bool = false, key: KeyTarget? = nil,
+    init(value: Binding<Double>,
+         range: ClosedRange<Double> = -1e9 ... 1e9,
+         step: Double = 1,
+         label: String = "",
+         width: Int? = nil,
+         live: Bool = false,
+         key: KeyTarget? = nil,
+         help: PropertyHelp? = nil,
+         fallback: Double? = nil,
          format: @escaping (Double) -> String)
     {
       self.key = key
+      self.help = help
+      self.fallback = fallback
       self.value = value
       self.range = range
       self.step = step
@@ -80,21 +95,47 @@ extension Kraken
       self.live = live
     }
 
-    init(value: Binding<Int>, range: ClosedRange<Int> = -1_000_000_000 ... 1_000_000_000, unit: String = "",
-         label: String = "", width: Int = Properties.controlWidth, live: Bool = false)
+    init(value: Binding<Int>,
+         range: ClosedRange<Int> = -1_000_000_000 ... 1_000_000_000,
+         unit: String = "",
+         label: String = "",
+         width: Int? = nil,
+         live: Bool = false,
+         fallback: Int? = nil)
     {
-      self.init(value: Binding(get: { Double(value.wrappedValue) }, set: { value.wrappedValue = Int($0.rounded()) }),
-                range: Double(range.lowerBound) ... Double(range.upperBound), step: 1, label: label, width: width,
-                live: live, format: { unit.isEmpty ? "\(Int($0))" : "\(Int($0)) \(unit)" })
+      self.init(value: Binding(get: { Double(value.wrappedValue) },
+                               set: { value.wrappedValue = Int($0.rounded()) }),
+                range: Double(range.lowerBound) ... Double(range.upperBound),
+                step: 1,
+                label: label,
+                width: width,
+                live: live,
+                fallback: fallback.map(Double.init),
+                format: { unit.isEmpty ? "\(Int($0))" : "\(Int($0)) \(unit)" })
+    }
+
+    /// Its help, or for a setting that isn't on the stage, at least the name its row or its own label gives it.
+    private var shownHelp: PropertyHelp?
+    {
+      help ?? (key == nil ? PropertyHelp(row: rowLabel.isEmpty ? label : rowLabel) : nil)
     }
 
     var body: some View
     {
-      VStack(spacing: 0)
+      let width = width ?? ownControlWidth ?? Properties.controlWidth
+      return VStack(spacing: 0)
       {
         #if os(macOS)
-          NativeNumberField(value: value, range: range, step: step, format: format, label: label, width: width, live: live,
-                            key: key)
+          NativeNumberField(value: value,
+                            range: range,
+                            step: step,
+                            format: format,
+                            label: label,
+                            width: width,
+                            live: live,
+                            key: key,
+                            help: shownHelp,
+                            fallback: fallback)
         #else
           TextField(label, text: Binding(get: { shownText }, set: { type($0) }))
             .font(Properties.font)
@@ -104,8 +145,9 @@ extension Kraken
       }
     }
 
-    /// the number a typed entry starts with, its unit ignored and held in `range`, nil until it is a finite number
-    nonisolated static func parse(_ text: String, in range: ClosedRange<Double>) -> Double?
+    /// The number a typed entry starts with, ignoring its unit and held in `range`, or nil until it is a finite number.
+    nonisolated static func parse(_ text: String,
+                                  in range: ClosedRange<Double>) -> Double?
     {
       let number = text.trimmingCharacters(in: .whitespaces).prefix { "0123456789.-+eE".contains($0) }
       guard let typed = Double(number), typed.isFinite else { return nil }
@@ -113,7 +155,8 @@ extension Kraken
     }
 
     #if !os(macOS)
-      /// what's being typed, kept while it still reads as the value so a trailing point or a lone minus sign survives.
+      /// What is being typed, kept while it still reads as the value so that a trailing point or a lone minus sign
+      /// survives.
       @State private var draft: String?
 
       private var shownText: String
@@ -131,31 +174,49 @@ extension Kraken
     #endif
   }
 
-  /// options side by side, the selected one highlighted.
+  /// Options side by side, with the selected one highlighted.
   @MainActor
   struct Segmented<Value: Equatable & CustomStringConvertible>: View
   {
     let options: [Value]
     let selection: Binding<Value?>
+    /// The option its right-click menu resets to.
+    let fallback: Value?
+    @Environment(\.controlWidth) private var ownControlWidth
+    @Environment(\.propertyLabel) private var rowLabel
 
-    init(options: [Value], selection: Binding<Value?>)
+    init(options: [Value],
+         selection: Binding<Value?>,
+         fallback: Value? = nil)
     {
       self.options = options
       self.selection = selection
+      self.fallback = fallback
     }
 
     var body: some View
     {
-      let width = Double(Properties.controlWidth - (options.count - 1)) / Double(max(options.count, 1))
+      let room = (ownControlWidth ?? Properties.controlWidth) - (options.count - 1)
+      let width = Double(room) / Double(max(options.count, 1))
       return HStack(spacing: 1)
       {
         ForEach(Array(options.indices), id: \.self)
         { i in
-          Segment(title: "\(options[i])", selected: selection.wrappedValue == options[i], width: width)
+          Segment(title: "\(options[i])",
+                  selected: selection.wrappedValue == options[i],
+                  width: width)
             .onTapGesture { selection.wrappedValue = options[i] }
         }
       }
       .cornerRadius(4)
+      .propertyHelp(PropertyHelp(row: rowLabel))
+      {
+        PropertyDocs.choice($0,
+                            help: PropertyHelp(row: rowLabel),
+                            options: options,
+                            selection: selection,
+                            fallback: fallback)
+      }
     }
   }
 
@@ -168,7 +229,9 @@ extension Kraken
 
     @State private var hovered = false
 
-    init(title: String, selected: Bool, width: Double)
+    init(title: String,
+         selected: Bool,
+         width: Double)
     {
       self.title = title
       self.selected = selected
@@ -177,7 +240,7 @@ extension Kraken
 
     var body: some View
     {
-      Text(title)
+      Label(title)
         .font(Properties.font)
         .foregroundColor(Properties.text)
         .frame(width: width, height: Double(Properties.rowHeight))
@@ -186,25 +249,42 @@ extension Kraken
     }
   }
 
-  /// a file path the full width of the panel, a folder button picks its directory.
+  /// A file path the full width of the panel, with a folder button that picks its directory.
   @MainActor
   struct PathField: View
   {
     let text: Binding<String>
+    /// The path its right-click menu resets to.
+    let fallback: String?
+    @Environment(\.controlWidth) private var ownControlWidth
+    @Environment(\.labelWidth) private var ownLabelWidth
+
+    init(text: Binding<String>,
+         fallback: String? = nil)
+    {
+      self.text = text
+      self.fallback = fallback
+    }
 
     var body: some View
     {
-      let width = Double(Properties.labelWidth + 8 + Properties.controlWidth)
+      // It spans the label and control columns of the panel it is in, to the edge every control ends at.
+      let width = Double((ownLabelWidth ?? Properties.labelWidth) + 8 + (ownControlWidth ?? Properties.controlWidth))
       return HStack(spacing: 4)
       {
         #if os(macOS)
-          NativeTextField(text: text, width: width - 24)
+          NativeTextField(text: text,
+                          width: width - 24,
+                          fallback: fallback)
+            .environment(\.propertyLabel, "Output Path")
         #else
           TextField("", text: text)
             .font(Properties.font)
             .frame(width: width - 24)
         #endif
-        SymbolIcon("folder.fill", size: 11, white: 0.76)
+        SymbolIcon("folder.fill",
+                   size: 11,
+                   white: 0.76)
           .frame(width: 20, height: Double(Properties.rowHeight))
           .background(RoundedRectangle(cornerRadius: 4).fill(Properties.field))
           .onTapGesture { chooseDirectory() }
@@ -214,44 +294,66 @@ extension Kraken
     private func chooseDirectory()
     {
       #if os(macOS)
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.canCreateDirectories = true
         let current = (text.wrappedValue as NSString).expandingTildeInPath
         let name = current.hasSuffix("/") ? "" : (current as NSString).lastPathComponent
-        panel.directoryURL = URL(fileURLWithPath: name.isEmpty ? current : (current as NSString).deletingLastPathComponent)
-        guard panel.runModal() == .OK, let directory = panel.url else { return }
-        text.wrappedValue = directory.path + "/" + name
+        let folder = name.isEmpty ? current : (current as NSString).deletingLastPathComponent
+        let request = FileRequest("Choose Folder",
+                                  action: "Choose",
+                                  goal: .folder,
+                                  folder: folder.isEmpty ? nil : URL(fileURLWithPath: folder))
+        FileBrowser.askOne(request) { text.wrappedValue = $0.path + "/" + name }
       #endif
     }
   }
 
-  /// a color swatch the width of a control, clicking it opens the color picker.
+  /// A color swatch the width of a control. Clicking it opens the color picker.
   @MainActor
   struct ColorField: View
   {
     let color: Binding<SIMD3<Float>>
-    /// the property to key when i is pressed over this field.
+    /// Polls the color itself, for one that changes every frame.
+    let live: Bool
+    /// The property to key when i is pressed over this field.
     var key: KeyTarget?
+    /// The color its right-click menu resets to.
+    var fallback: SIMD3<Float>?
+    @Environment(\.controlWidth) private var ownControlWidth
+    @Environment(\.propertyLabel) private var rowLabel
+
+    init(color: Binding<SIMD3<Float>>,
+         live: Bool = false,
+         key: KeyTarget? = nil,
+         fallback: SIMD3<Float>? = nil)
+    {
+      self.color = color
+      self.live = live
+      self.key = key
+      self.fallback = fallback
+    }
 
     var body: some View
     {
-      VStack(spacing: 0)
+      let width = Double(ownControlWidth ?? Properties.controlWidth)
+      return VStack(spacing: 0)
       {
         #if os(macOS)
-          NativeColorWell(color: color, width: Double(Properties.controlWidth), key: key)
+          NativeColorWell(color: color,
+                          width: width,
+                          live: live,
+                          key: key,
+                          help: key == nil ? PropertyHelp(row: rowLabel) : nil,
+                          fallback: fallback)
         #else
           NativeView(make: { SwatchView() },
                      update: { [color] view in view.show(color.wrappedValue) { color.wrappedValue = $0 } },
-                     size: { _ in ViewSize(Double(Properties.controlWidth), Double(Properties.rowHeight)) })
+                     size: { _ in ViewSize(width, Double(Properties.rowHeight)) })
         #endif
       }
     }
   }
 
   #if !os(macOS)
-    /// a swatch that opens the system color picker when tapped.
+    /// A swatch that opens the system color picker when tapped.
     final class SwatchView: UIView
     {
       private let well = UIColorWell()
@@ -265,9 +367,11 @@ extension Kraken
         swatch.isUserInteractionEnabled = false
         well.supportsAlpha = false
 
-        // the well is see through over the swatch, so the whole row opens the picker.
+        // The well is see-through over the swatch, so the whole row opens the picker.
         well.alpha = 0.02
-        well.addTarget(self, action: #selector(picked), for: .valueChanged)
+        well.addTarget(self,
+                       action: #selector(picked),
+                       for: .valueChanged)
         addSubview(swatch)
         addSubview(well)
       }
@@ -285,10 +389,14 @@ extension Kraken
         well.frame = bounds
       }
 
-      func show(_ color: SIMD3<Float>, onChange: @escaping (SIMD3<Float>) -> Void)
+      func show(_ color: SIMD3<Float>,
+                onChange: @escaping (SIMD3<Float>) -> Void)
       {
         self.onChange = onChange
-        let shown = UIColor(red: CGFloat(color.x), green: CGFloat(color.y), blue: CGFloat(color.z), alpha: 1)
+        let shown = UIColor(red: CGFloat(color.x),
+                            green: CGFloat(color.y),
+                            blue: CGFloat(color.z),
+                            alpha: 1)
         swatch.backgroundColor = shown
         if well.selectedColor != shown { well.selectedColor = shown }
       }
@@ -296,15 +404,21 @@ extension Kraken
       @objc private func picked()
       {
         guard let color = well.selectedColor else { return }
-        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        guard color.getRed(&r, green: &g, blue: &b, alpha: &a) else { return }
+        var r: CGFloat = 0
+        var g: CGFloat = 0
+        var b: CGFloat = 0
+        var a: CGFloat = 0
+        guard color.getRed(&r,
+                           green: &g,
+                           blue: &b,
+                           alpha: &a) else { return }
         swatch.backgroundColor = color
         onChange(SIMD3(Float(r), Float(g), Float(b)))
       }
     }
   #endif
 
-  /// the picked prim's name, an eyedropper to pick one in the viewport and a cross to clear it
+  /// The picked prim's name, with an eyedropper to pick one in the viewport and a cross to clear it.
   @MainActor
   struct ObjectField: View
   {
@@ -312,6 +426,7 @@ extension Kraken
     let picking: Bool
     let pick: () -> Void
     let clear: () -> Void
+    @Environment(\.controlWidth) private var ownControlWidth
 
     var body: some View
     {
@@ -319,21 +434,28 @@ extension Kraken
       {
         HStack(spacing: 4)
         {
-          SymbolIcon("cube.fill", size: 9, white: name.isEmpty ? 0.45 : 0.8)
-          Text(name)
+          SymbolIcon("cube.fill",
+                     size: 9,
+                     white: name.isEmpty ? 0.45 : 0.8)
+          Label(name)
             .font(Properties.font)
             .foregroundColor(Properties.text)
           Spacer()
           if !name.isEmpty
           {
-            SymbolIcon("xmark", size: 8, white: 0.7)
+            SymbolIcon("xmark",
+                       size: 8,
+                       white: 0.7)
               .onTapGesture { clear() }
           }
         }
         .padding(.horizontal, 4)
-        .frame(width: Double(Properties.controlWidth - 24), height: Double(Properties.rowHeight))
-        .background(RoundedRectangle(cornerRadius: 4).fill(Properties.menu))
-        SymbolIcon("eyedropper", size: 10, white: 0.85)
+        .frame(width: Double((ownControlWidth ?? Properties.controlWidth) - 24),
+               height: Double(Properties.rowHeight))
+        .background(RoundedFill(white: Properties.menuWhite))
+        SymbolIcon("eyedropper",
+                   size: 10,
+                   white: 0.85)
           .frame(width: 22, height: Double(Properties.rowHeight))
           .background(RoundedRectangle(cornerRadius: 4).fill(picking ? Properties.accent : Properties.field))
           .onTapGesture { pick() }
@@ -341,11 +463,12 @@ extension Kraken
     }
   }
 
-  /// a value shown as text in the control column.
+  /// A value shown as text in the control column.
   @MainActor
   struct Readout: View
   {
     let text: String
+    @Environment(\.controlWidth) private var ownControlWidth
 
     init(_ text: String)
     {
@@ -354,10 +477,10 @@ extension Kraken
 
     var body: some View
     {
-      Text(text)
+      Label(text)
         .font(Properties.font)
         .foregroundColor(Properties.label)
-        .frame(width: Double(Properties.controlWidth), alignment: .leading)
+        .frame(width: Double(ownControlWidth ?? Properties.controlWidth), alignment: .leading)
     }
   }
 }

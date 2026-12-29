@@ -41,10 +41,14 @@
 import HydraKit
 import HydraKitUI
 import SwiftCrossUI
+#if os(macOS)
+  import AppKit
+  import MetalKit
+#endif
 
 extension Kraken
 {
-  /// one engine's viewport renderer, made once and kept by whoever owns the engine.
+  /// One engine's viewport renderer, made once and kept by whoever owns the engine.
   ///
   /// `Hydra.Viewport(engine:)` makes a new renderer every time it is called, and a viewport is called again
   /// every time its parent's body runs. Only the first renderer ever draws, because the platform view is made
@@ -68,12 +72,57 @@ extension Kraken
         renderer = Hydra.MTLRenderer(hydra: hydra)
       #endif
     }
+
+    #if os(macOS)
+      /// The view this renderer draws in, and the size it had when it was put to rest.
+      private weak var view: MTKView?
+      private var restedAt = CGSize.zero
+
+      /// Whether the view keeps the picture it has instead of drawing more. One that changes size draws anyway.
+      @MainActor var isResting: Bool
+      {
+        get { view?.isPaused ?? false }
+        set
+        {
+          // A view held still during a resize belongs to the splitter until it lets go.
+          guard let view = drawnView(), view.autoResizeDrawable else { return }
+
+          let rests = newValue && (!view.isPaused || view.drawableSize == restedAt)
+          guard view.isPaused != rests else { return }
+
+          restedAt = view.drawableSize
+          view.isPaused = rests
+        }
+      }
+
+      /// The view that shows this renderer's picture, once a window has one.
+      @MainActor
+      func drawnView() -> MTKView?
+      {
+        if let view, view.window != nil { return view }
+
+        var waiting = NSApp.windows.compactMap(\.contentView)
+        while let next = waiting.popLast()
+        {
+          if let found = next as? MTKView, found.delegate === renderer
+          {
+            view = found
+            return found
+          }
+
+          waiting += next.subviews
+        }
+        return nil
+      }
+    #else
+      var isResting = false
+    #endif
   }
 }
 
 extension Hydra.Viewport
 {
-  /// a viewport drawn by the renderer that `viewport` keeps, so rebuilding the view never makes a new renderer.
+  /// A viewport drawn by the renderer that `viewport` keeps, so rebuilding the view never makes a new renderer.
   init(_ viewport: Kraken.ViewportRenderer,
        framesPerSecond: Int? = nil)
   {

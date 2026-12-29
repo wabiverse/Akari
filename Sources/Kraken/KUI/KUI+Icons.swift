@@ -43,26 +43,58 @@ import SwiftCrossUI
 
 extension Kraken
 {
-  /// the UI's icons, drawn in a unit square as layers of shapes.
+  /// The UI's icons, drawn in a unit square as layers of shapes.
   struct IconPart: Shape
   {
     enum Kind
     {
-      case videoBody, videoLens
-      case bulbGlass, bulbBase
-      case selectBox, pointer
-      case ring, crosshair
-      case moveLines, moveHeads
-      case rotateArc, rotateHead
-      case scaleSmall, scaleCorner, scaleLine, scaleHead
-      case renderHump, renderBody, renderBands, renderFinder, renderLight
-      case printerTop, printerLegs, printerSheet, sheetMountain, sheetSun
-      case drop, sceneDot, sceneRing, sceneLens
-      case earth, continents, orbit
-      case objectCorners, objectSquare
-      case materialRing, materialQuarters
-      case sliderTracks, sliderKnobs
+      case videoBody
+      case videoLens
+      case bulbGlass
+      case bulbBase
+      case selectBox
+      case pointer
+      case ring
+      case crosshair
+      case moveLines
+      case moveHeads
+      case rotateArc
+      case rotateHead
+      case scaleSmall
+      case scaleCorner
+      case scaleLine
+      case scaleHead
+      case renderHump
+      case renderBody
+      case renderBands
+      case renderFinder
+      case renderLight
+      case printerTop
+      case printerLegs
+      case printerSheet
+      case sheetMountain
+      case sheetSun
+      case drop
+      case sceneDot
+      case sceneRing
+      case sceneLens
+      case earth
+      case continents
+      case orbit
+      case objectCorners
+      case objectSquare
+      case materialRing
+      case materialQuarters
+      case sliderTracks
+      case sliderKnobs
       case stackBars
+      case nodeWires
+      case nodeBoxes
+      case shirt
+      case meshEdges
+      case meshVerts
+      case figureHead
+      case figureLimbs
     }
 
     let kind: Kind
@@ -70,12 +102,18 @@ extension Kraken
     nonisolated func path(in b: Path.Rect) -> Path
     {
       let p = { (x: Double, y: Double) in SIMD2(b.x + x * b.width, b.y + y * b.height) }
-      let r = { (x: Double, y: Double, w: Double, h: Double) in
-        Path.Rect(x: b.x + x * b.width, y: b.y + y * b.height, width: w * b.width, height: h * b.height)
+      let r =
+      { (x: Double, y: Double, w: Double, h: Double) in
+        Path.Rect(x: b.x + x * b.width,
+                  y: b.y + y * b.height,
+                  width: w * b.width,
+                  height: h * b.height)
       }
 
       let s = b.width
-      func triangle(_ a: (Double, Double), _ c: (Double, Double), _ d: (Double, Double)) -> Path
+      func triangle(_ a: (Double, Double),
+                    _ c: (Double, Double),
+                    _ d: (Double, Double)) -> Path
       {
         Path().move(to: p(a.0, a.1)).addLine(to: p(c.0, c.1)).addLine(to: p(d.0, d.1)).addLine(to: p(a.0, a.1))
       }
@@ -94,13 +132,18 @@ extension Kraken
           return rounded(r(0.34, 0.76, 0.32, 0.18), 0.06 * s)
         case .selectBox:
           var path = Path()
-          for (a, z) in [((0.06, 0.06), (0.94, 0.06)), ((0.94, 0.06), (0.94, 0.62)), ((0.06, 0.06), (0.06, 0.94)),
-                         ((0.06, 0.94), (0.52, 0.94))]
+          for (a, z) in [
+            ((0.06, 0.06), (0.94, 0.06)),
+            ((0.94, 0.06), (0.94, 0.62)),
+            ((0.06, 0.06), (0.06, 0.94)),
+            ((0.06, 0.94), (0.52, 0.94)),
+          ]
           {
             let steps = 4
             for k in 0 ..< steps
             {
-              let t0 = Double(k) / Double(steps), t1 = t0 + 0.55 / Double(steps)
+              let t0 = Double(k) / Double(steps)
+              let t1 = t0 + 0.55 / Double(steps)
               path = path.move(to: p(a.0 + (z.0 - a.0) * t0, a.1 + (z.1 - a.1) * t0))
                 .addLine(to: p(a.0 + (z.0 - a.0) * t1, a.1 + (z.1 - a.1) * t1))
             }
@@ -130,7 +173,11 @@ extension Kraken
         case .rotateArc:
           return Path()
             .move(to: p(0.5 + 0.38 * cos(0.35), 0.5 + 0.38 * sin(0.35)))
-            .addArc(center: p(0.5, 0.5), radius: 0.38 * s, startAngle: 0.35, endAngle: 1.75 * .pi, clockwise: true)
+            .addArc(center: p(0.5, 0.5),
+                    radius: 0.38 * s,
+                    startAngle: 0.35,
+                    endAngle: 1.75 * .pi,
+                    clockwise: true)
         case .rotateHead:
           let tip = (0.5 + 0.38 * cos(1.75 * .pi), 0.5 + 0.38 * sin(1.75 * .pi))
           return triangle((tip.0 + 0.2, tip.1 + 0.04), (tip.0 - 0.06, tip.1 - 0.14), (tip.0 - 0.02, tip.1 + 0.18))
@@ -169,9 +216,17 @@ extension Kraken
         case .drop:
           return Path()
             .move(to: p(0.3, 0.0))
-            .addCubicCurve(control1: p(0.34, 0.24), control2: p(0.58, 0.44), to: p(0.58, 0.72))
-            .addArc(center: p(0.3, 0.72), radius: 0.28 * s, startAngle: 0, endAngle: .pi, clockwise: true)
-            .addCubicCurve(control1: p(0.02, 0.44), control2: p(0.26, 0.24), to: p(0.3, 0.0))
+            .addCubicCurve(control1: p(0.34, 0.24),
+                           control2: p(0.58, 0.44),
+                           to: p(0.58, 0.72))
+            .addArc(center: p(0.3, 0.72),
+                    radius: 0.28 * s,
+                    startAngle: 0,
+                    endAngle: .pi,
+                    clockwise: true)
+            .addCubicCurve(control1: p(0.02, 0.44),
+                           control2: p(0.26, 0.24),
+                           to: p(0.3, 0.0))
         case .sceneDot:
           return Path().addCircle(center: p(0.86, 0.14), radius: 0.13 * s)
         case .sceneRing:
@@ -185,13 +240,15 @@ extension Kraken
             .addSubpath(ellipse(p(0.34, 0.44), 0.1 * s, 0.13 * s))
             .addSubpath(ellipse(p(0.56, 0.7), 0.13 * s, 0.08 * s))
         case .orbit:
-          // a ring tilted up to the right, around the globe.
+          // A ring tilted up to the right, around the globe.
           var path = Path()
-          let angle = -0.7, steps = 40
+          let angle = -0.7
+          let steps = 40
           for k in 0 ... steps
           {
             let t = Double(k) / Double(steps) * 2 * .pi
-            let x = 0.54 * cos(t), y = 0.2 * sin(t)
+            let x = 0.54 * cos(t)
+            let y = 0.2 * sin(t)
             let q = p(0.5 + x * cos(angle) - y * sin(angle), 0.5 + x * sin(angle) + y * cos(angle))
             path = k == 0 ? path.move(to: q) : path.addLine(to: q)
           }
@@ -199,7 +256,12 @@ extension Kraken
           return path
         case .objectCorners:
           var path = Path()
-          for (x, y, dx, dy) in [(0.04, 0.06, 1.0, 1.0), (0.96, 0.06, -1.0, 1.0), (0.04, 0.94, 1.0, -1.0), (0.96, 0.94, -1.0, -1.0)]
+          for (x, y, dx, dy) in [
+            (0.04, 0.06, 1.0, 1.0),
+            (0.96, 0.06, -1.0, 1.0),
+            (0.04, 0.94, 1.0, -1.0),
+            (0.96, 0.94, -1.0, -1.0),
+          ]
           {
             path = path.move(to: p(x, y + dy * 0.26)).addLine(to: p(x, y)).addLine(to: p(x + dx * 0.26, y))
           }
@@ -210,30 +272,115 @@ extension Kraken
         case .sliderTracks:
           return [0.2, 0.5, 0.8].reduce(Path()) { path, y in path.move(to: p(0.06, y)).addLine(to: p(0.94, y)) }
         case .sliderKnobs:
-          return [(0.68, 0.2), (0.3, 0.5), (0.58, 0.8)].reduce(Path())
+          return [
+            (0.68, 0.2),
+            (0.3, 0.5),
+            (0.58, 0.8),
+          ].reduce(Path())
           { path, knob in
             path.addCircle(center: p(knob.0, knob.1), radius: 0.13 * s)
           }
         case .stackBars:
-          return [(0.10, 0.14, 0.80), (0.10, 0.42, 0.62), (0.10, 0.70, 0.44)].reduce(Path())
+          return [
+            (0.10, 0.14, 0.80),
+            (0.10, 0.42, 0.62),
+            (0.10, 0.70, 0.44),
+          ].reduce(Path())
           { path, bar in
-            path.addRectangle(r(bar.0, bar.1, bar.2, 0.16))
+            path.addRectangle(r(bar.0,
+                                bar.1,
+                                bar.2,
+                                0.16))
           }
+        case .nodeWires:
+          // Two boxes that both lead into a third.
+          return Path()
+            .move(to: p(0.3, 0.24))
+            .addLine(to: p(0.7, 0.5))
+            .addLine(to: p(0.3, 0.76))
+        case .nodeBoxes:
+          return Path()
+            .addRectangle(r(0.06, 0.1, 0.34, 0.28))
+            .addRectangle(r(0.06, 0.62, 0.34, 0.28))
+            .addRectangle(r(0.6, 0.36, 0.34, 0.28))
+        case .shirt:
+          // A shirt laid flat, with its sleeves out and a dip for the neck.
+          return Path()
+            .move(to: p(0.34, 0.1))
+            .addLine(to: p(0.42, 0.2))
+            .addLine(to: p(0.58, 0.2))
+            .addLine(to: p(0.66, 0.1))
+            .addLine(to: p(0.96, 0.32))
+            .addLine(to: p(0.84, 0.5))
+            .addLine(to: p(0.74, 0.44))
+            .addLine(to: p(0.74, 0.9))
+            .addLine(to: p(0.26, 0.9))
+            .addLine(to: p(0.26, 0.44))
+            .addLine(to: p(0.16, 0.5))
+            .addLine(to: p(0.04, 0.32))
+            .addLine(to: p(0.34, 0.1))
+        case .meshEdges:
+          // A triangle with a line from its top to the middle of its base.
+          return Path()
+            .move(to: p(0.5, 0.1))
+            .addLine(to: p(0.1, 0.86))
+            .addLine(to: p(0.9, 0.86))
+            .addLine(to: p(0.5, 0.1))
+            .move(to: p(0.5, 0.1))
+            .addLine(to: p(0.5, 0.86))
+        case .meshVerts:
+          return [
+            (0.5, 0.1),
+            (0.1, 0.86),
+            (0.9, 0.86),
+            (0.5, 0.86),
+          ].reduce(Path())
+          { path, corner in
+            path.addCircle(center: p(corner.0, corner.1), radius: 0.1 * s)
+          }
+        case .figureHead:
+          return Path().addCircle(center: p(0.58, 0.14), radius: 0.11 * s)
+        case .figureLimbs:
+          // A figure mid stride, with its body leaning forward and one arm and one leg swung back.
+          return Path()
+            .move(to: p(0.54, 0.32))
+            .addLine(to: p(0.44, 0.6))
+            .move(to: p(0.26, 0.42))
+            .addLine(to: p(0.38, 0.32))
+            .addLine(to: p(0.54, 0.32))
+            .addLine(to: p(0.66, 0.48))
+            .addLine(to: p(0.84, 0.46))
+            .move(to: p(0.44, 0.6))
+            .addLine(to: p(0.62, 0.72))
+            .addLine(to: p(0.6, 0.92))
+            .move(to: p(0.44, 0.6))
+            .addLine(to: p(0.32, 0.78))
+            .addLine(to: p(0.14, 0.8))
         case .materialRing:
           return Path().addCircle(center: p(0.5, 0.5), radius: 0.42 * s)
         case .materialQuarters:
-          let c = p(0.5, 0.5), radius = 0.42 * s
+          let c = p(0.5, 0.5)
+          let radius = 0.42 * s
           return Path()
             .move(to: c).addLine(to: p(0.08, 0.5))
-            .addArc(center: c, radius: radius, startAngle: .pi, endAngle: 1.5 * .pi, clockwise: true)
+            .addArc(center: c,
+                    radius: radius,
+                    startAngle: .pi,
+                    endAngle: 1.5 * .pi,
+                    clockwise: true)
             .addLine(to: c)
             .move(to: c).addLine(to: p(0.92, 0.5))
-            .addArc(center: c, radius: radius, startAngle: 0, endAngle: .pi / 2, clockwise: true)
+            .addArc(center: c,
+                    radius: radius,
+                    startAngle: 0,
+                    endAngle: .pi / 2,
+                    clockwise: true)
             .addLine(to: c)
       }
     }
 
-    private func rounded(_ rect: Path.Rect, _ k: Double) -> Path
+    private func rounded(_ rect: Path.Rect,
+                         _ k: Double) -> Path
     {
       let (l, t, r, bottom) = (rect.x, rect.y, rect.x + rect.width, rect.y + rect.height)
       return Path()
@@ -248,38 +395,61 @@ extension Kraken
         .addQuadCurve(control: SIMD2(l, t), to: SIMD2(l + k, t))
     }
 
-    private func ellipse(_ c: SIMD2<Double>, _ rx: Double, _ ry: Double) -> Path
+    private func ellipse(_ c: SIMD2<Double>,
+                         _ rx: Double,
+                         _ ry: Double) -> Path
     {
       let k = 0.5523
       return Path()
         .move(to: SIMD2(c.x, c.y - ry))
-        .addCubicCurve(control1: SIMD2(c.x + rx * k, c.y - ry), control2: SIMD2(c.x + rx, c.y - ry * k), to: SIMD2(c.x + rx, c.y))
-        .addCubicCurve(control1: SIMD2(c.x + rx, c.y + ry * k), control2: SIMD2(c.x + rx * k, c.y + ry), to: SIMD2(c.x, c.y + ry))
-        .addCubicCurve(control1: SIMD2(c.x - rx * k, c.y + ry), control2: SIMD2(c.x - rx, c.y + ry * k), to: SIMD2(c.x - rx, c.y))
-        .addCubicCurve(control1: SIMD2(c.x - rx, c.y - ry * k), control2: SIMD2(c.x - rx * k, c.y - ry), to: SIMD2(c.x, c.y - ry))
+        .addCubicCurve(control1: SIMD2(c.x + rx * k, c.y - ry),
+                       control2: SIMD2(c.x + rx, c.y - ry * k),
+                       to: SIMD2(c.x + rx, c.y))
+        .addCubicCurve(control1: SIMD2(c.x + rx, c.y + ry * k),
+                       control2: SIMD2(c.x + rx * k, c.y + ry),
+                       to: SIMD2(c.x, c.y + ry))
+        .addCubicCurve(control1: SIMD2(c.x - rx * k, c.y + ry),
+                       control2: SIMD2(c.x - rx, c.y + ry * k),
+                       to: SIMD2(c.x - rx, c.y))
+        .addCubicCurve(control1: SIMD2(c.x - rx, c.y - ry * k),
+                       control2: SIMD2(c.x - rx * k, c.y - ry),
+                       to: SIMD2(c.x, c.y - ry))
     }
   }
 
-  /// the icon colors.
+  /// The icon colors.
   enum IconColor
   {
-    static let grey = Color(white: 0.753)
-    static let greyDim = Color(white: 0.569)
-    static let world = Color(red: 0.765, green: 0.4, blue: 0.435)
-    static let object = Color(red: 0.929, green: 0.616, blue: 0.365)
-    static let objectDim = Color(red: 0.655, green: 0.471, blue: 0.322)
-    static let data = Color(red: 0.035, green: 0.69, blue: 0.537)
-    static let material = Color(red: 0.765, green: 0.4, blue: 0.435)
-    static let modifier = Color(red: 0.353, green: 0.557, blue: 0.796)
+    static let grey = Color(srgbWhite: 0.753)
+    static let greyDim = Color(srgbWhite: 0.569)
+    static let world = Color(srgbRed: 0.765, green: 0.4, blue: 0.435)
+    static let object = Color(srgbRed: 0.929, green: 0.616, blue: 0.365)
+    static let objectDim = Color(srgbRed: 0.655, green: 0.471, blue: 0.322)
+    static let data = Color(srgbRed: 0.035, green: 0.69, blue: 0.537)
+    static let material = Color(srgbRed: 0.765, green: 0.4, blue: 0.435)
+    static let modifier = Color(srgbRed: 0.353, green: 0.557, blue: 0.796)
   }
 
-  /// a properties tab's icon.
+  /// A properties tab's icon.
   @MainActor
   struct TabIcon: View
   {
     enum Kind
     {
-      case render, output, scene, world, object, modifiers, camera, light, material, properties
+      case render
+      case output
+      case scene
+      case world
+      case object
+      case modifiers
+      case nodes
+      case cloth
+      case camera
+      case light
+      case mesh
+      case animation
+      case material
+      case properties
     }
 
     let kind: Kind
@@ -288,8 +458,10 @@ extension Kraken
 
     var body: some View
     {
-      let gap = Color(white: background)
-      let line = StrokeStyle(width: 1.1 * size / 14, cap: .round, join: .round)
+      let gap = Color(srgbWhite: background)
+      let line = StrokeStyle(width: 1.1 * size / 14,
+                             cap: .round,
+                             join: .round)
       return ZStack
       {
         switch kind
@@ -324,12 +496,25 @@ extension Kraken
             IconPart(kind: .objectSquare).fill(IconColor.object)
           case .modifiers:
             IconPart(kind: .stackBars).fill(IconColor.modifier)
+          case .nodes:
+            IconPart(kind: .nodeWires).stroke(IconColor.modifier, style: line)
+            IconPart(kind: .nodeBoxes).fill(IconColor.modifier)
+          case .cloth:
+            IconPart(kind: .shirt).fill(IconColor.modifier)
           case .camera:
             IconPart(kind: .videoBody).fill(IconColor.data)
             IconPart(kind: .videoLens).fill(IconColor.data)
           case .light:
             IconPart(kind: .bulbGlass).fill(IconColor.data)
             IconPart(kind: .bulbBase).fill(IconColor.data)
+          case .mesh:
+            IconPart(kind: .meshEdges).stroke(IconColor.data, style: line)
+            IconPart(kind: .meshVerts).fill(IconColor.data)
+          case .animation:
+            IconPart(kind: .figureLimbs).stroke(IconColor.data, style: StrokeStyle(width: 1.5 * size / 14,
+                                                                                   cap: .round,
+                                                                                   join: .round))
+            IconPart(kind: .figureHead).fill(IconColor.data)
           case .material:
             IconPart(kind: .materialQuarters).fill(IconColor.material)
             IconPart(kind: .materialRing).stroke(IconColor.material, style: line)
@@ -343,7 +528,7 @@ extension Kraken
     }
   }
 
-  /// the viewport's tool icons, all one size.
+  /// The viewport's tool icons, all the same size.
   @MainActor
   struct ToolIcon: View
   {
@@ -351,7 +536,7 @@ extension Kraken
 
     var body: some View
     {
-      let ink = Color(white: 0.92)
+      let ink = Color(srgbWhite: 0.92)
       let line = StrokeStyle(width: 1.3, cap: .round, join: .round)
       return ZStack
       {
@@ -361,7 +546,8 @@ extension Kraken
             IconPart(kind: .selectBox).stroke(ink, style: line)
             IconPart(kind: .pointer).fill(ink)
           case .cursor:
-            IconPart(kind: .ring).stroke(Color(red: 1, green: 0.3, blue: 0.3), style: StrokeStyle(width: 1.6))
+            IconPart(kind: .ring).stroke(Color(srgbRed: 1, green: 0.3, blue: 0.3),
+                                         style: StrokeStyle(width: 1.6))
             IconPart(kind: .crosshair).stroke(ink, style: line)
           case .move:
             IconPart(kind: .moveLines).stroke(ink, style: line)
@@ -383,40 +569,91 @@ extension Kraken
       .frame(width: Double(Self.size), height: Double(Self.size))
     }
 
-    static let size = FormFactor.isTouch ? 20 : 16
+    static let size = Lib.FormFactor.isTouch ? 20 : 16
   }
 
-  /// the toolbar down the viewport's left side.
+  /// The toolbar down the viewport's left side. While posing, the posing tools follow under the layout tools.
   @MainActor
   struct LayoutToolbar: View
   {
+    @State private var posing: PoseSession
+    /// Watched so that the tools follow what is being worked on and which brush is picked.
+    @State private var rigging: RigSession
     let layout: Layout
+    /// The height of the viewport. A toolbar taller than it scrolls.
+    let room: Double
 
-    init(layout: Layout)
+    init(layout: Layout,
+         room: Double = .infinity)
     {
       self.layout = layout
+      self.room = room
+      _posing = State(wrappedValue: layout.posing)
+      _rigging = State(wrappedValue: layout.posing.rigging)
     }
 
     var body: some View
     {
-      VStack(spacing: 2)
+      if layout.showsToolbar
       {
-        if layout.showsToolbar
+        let groups = Self.poseGroups(layout, posing)
+        if Self.height(groups) > room
         {
-          ForEach(Layout.Tool.allCases, id: \.self)
-          { tool in
-            ToolIcon(tool: tool)
-              .frame(width: Self.cell, height: Self.cell)
-              .background(RoundedRectangle(cornerRadius: FormFactor.isTouch ? 10 : 4)
-                .fill(layout.tool == tool ? Properties.accent : Color(white: 0.16, opacity: 0.92)))
-              .onTapGesture { layout.tool = tool }
-          }
+          PropertiesScroll { column(groups) }
+            .frame(width: Self.cell + Self.inset * 2)
+        }
+        else
+        {
+          column(groups)
         }
       }
-      .padding(8)
     }
 
-    /// the side of a tool's square.
-    static let cell = FormFactor.isTouch ? 38.0 : 28.0
+    private func column(_ groups: [[PoseTools.Item]]) -> some View
+    {
+      VStack(spacing: Int(Self.spacing))
+      {
+        ForEach(Layout.Tool.allCases, id: \.self)
+        { tool in
+          ToolIcon(tool: tool)
+            .frame(width: Self.cell, height: Self.cell)
+            .background(RoundedRectangle(cornerRadius: Lib.FormFactor.isTouch ? 10 : 4)
+              .fill(layout.tool == tool ? Properties.accent : Color(srgbWhite: 0.16, opacity: 0.92)))
+            .tip(tool.title, tool.help)
+            .onTapGesture { layout.tool = tool }
+        }
+        ForEach(Array(groups.indices), id: \.self)
+        { g in
+          Spacer().frame(height: Self.gap)
+          ForEach(Array(groups[g].indices), id: \.self) { PoseToolCell(groups[g][$0]) }
+        }
+      }
+      .padding(Int(Self.inset))
+    }
+
+    /// The posing tools that show under the layout tools. A touch screen has them in a bar of their own.
+    static func poseGroups(_ layout: Layout,
+                           _ posing: PoseSession) -> [[PoseTools.Item]]
+    {
+      guard !Lib.FormFactor.isTouch, layout.tab == .animation, posing.isActive else { return [] }
+
+      return PoseTools(posing: posing).groups
+    }
+
+    /// How tall the toolbar is with these posing tools, and the space around it.
+    static func height(_ groups: [[PoseTools.Item]]) -> Double
+    {
+      let cells = Layout.Tool.allCases.count + groups.reduce(0) { $0 + $1.count }
+      return Double(cells) * (cell + spacing) - spacing
+        + Double(groups.count) * (gap + spacing)
+        + inset * 2
+    }
+
+    /// The side length of a tool's square.
+    static let cell = Lib.FormFactor.isTouch ? 38.0 : 28.0
+    static let inset = 8.0
+    static let spacing = 2.0
+    /// The space that sets each group of posing tools apart.
+    static let gap = 6.0
   }
 }

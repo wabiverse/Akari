@@ -44,8 +44,10 @@ import Foundation
 
   extension Kraken
   {
-    /// a popup menu, drawn over the viewport from an `NSMenu`'s items.
-    final class MenuPanel: NSPanel
+    /// A popup menu, drawn over the window from an `NSMenu`'s items. It is a view on the window's popup layer, so
+    /// recordings of the window show it.
+    @MainActor
+    final class MenuPanel
     {
       private(set) static var open: [MenuPanel] = []
       private static var monitor: Any?
@@ -55,13 +57,55 @@ import Foundation
         !open.isEmpty
       }
 
-      fileprivate let items: [NSMenuItem]
+      fileprivate var items: [NSMenuItem]
+      /// The item ranges of each column. Most menus have one.
+      fileprivate var columns: [Range<Int>]
+      /// What typing looks through, for a menu that searches.
+      private var search: Search?
+      fileprivate var columnWidths: [CGFloat] = []
       fileprivate var hovered: Int?
       private let content: MenuView
+      /// The layer the menu sits on, over the window it opened in.
+      private weak var host: PopupLayer?
+
+      /// Where the menu sits on its layer.
+      fileprivate var frame: CGRect
+      {
+        content.frame
+      }
+
+      /// The lines of every open menu that can be chosen, each with where it shows in its view.
+      static var lines: [(title: String, frame: CGRect, view: NSView)]
+      {
+        open.flatMap
+        { panel in
+          panel.items.indices.filter { !panel.items[$0].isSeparatorItem && !panel.isHeader(panel.items[$0]) }
+            .map { (panel.items[$0].title, panel.rowRect($0), panel.content) }
+        }
+      }
 
       static let background = NSColor(white: 0.094, alpha: 0.97)
       static let outline = NSColor(white: 0.24, alpha: 1)
       static let text = NSColor(white: 0.9, alpha: 1)
+
+      /// A system symbol drawn as it comes is black, which is unreadable on the dark panel, so it takes the text's
+      /// color. A prim icon with colors of its own is drawn as it is.
+      static func lit(_ image: NSImage) -> NSImage
+      {
+        guard image.isTemplate else { return image }
+
+        let color = text
+        let tinted = NSImage(size: image.size, flipped: false)
+        { rect in
+          image.draw(in: rect)
+          color.set()
+          rect.fill(using: .sourceAtop)
+          return true
+        }
+        tinted.isTemplate = false
+        return tinted
+      }
+
       static let dim = NSColor(white: 0.55, alpha: 1)
       static let highlight = NSColor(red: 0.278, green: 0.447, blue: 0.702, alpha: 1)
       static let font = NSFont.systemFont(ofSize: 12)
@@ -69,18 +113,41 @@ import Foundation
       static let separatorHeight: CGFloat = 7
       static let pad: CGFloat = 4
 
-      /// opens `menu` with its top left at `point` in `view`.
+      /// Opens `menu` with its top left at `point` in `view`. With `searches`, typing finds items in it and in every menu
+      /// under it.
       static func show(_ menu: NSMenu,
+                       at point: CGPoint,
+                       in view: NSView,
+                       searches: Bool = false)
+      {
+        closeAll()
+        guard let window = view.window, let layer = PopupLayer.layer(for: window) else { return }
+        let at = layer.convert(view.convert(point, to: nil), from: nil)
+        let panel = MenuPanel(items: menu.items)
+        panel.host = layer
+        if searches { panel.startSearch() }
+        panel.place(topLeft: CGPoint(x: at.x - 12, y: at.y + 10))
+        present(panel)
+      }
+
+      /// Opens `menus` side by side as one menu, with its top left at `point` in `view`.
+      static func show(columns menus: [NSMenu],
                        at point: CGPoint,
                        in view: NSView)
       {
         closeAll()
-        guard let window = view.window else { return }
-        let screenPoint = window.convertPoint(toScreen: view.convert(point, to: nil))
-        let panel = MenuPanel(items: menu.items)
-        panel.place(topLeft: CGPoint(x: screenPoint.x - 12, y: screenPoint.y + 10))
+        guard let window = view.window, let layer = PopupLayer.layer(for: window) else { return }
+        let at = layer.convert(view.convert(point, to: nil), from: nil)
+        let panel = MenuPanel(columns: menus.map(\.items))
+        panel.host = layer
+        panel.place(topLeft: CGPoint(x: at.x - 12, y: at.y + 10))
+        present(panel)
+      }
+
+      private static func present(_ panel: MenuPanel)
+      {
         open = [panel]
-        panel.orderFront(nil)
+        panel.orderFront()
         monitor = NSEvent.addLocalMonitorForEvents(matching: [
           .keyDown,
           .leftMouseDown,
@@ -97,7 +164,7 @@ import Foundation
       {
         for panel in open
         {
-          panel.orderOut(nil)
+          panel.orderOut()
         }
         open = []
         if let monitor { NSEvent.removeMonitor(monitor) }
@@ -109,16 +176,20 @@ import Foundation
         if event.type == .keyDown
         {
           guard let panel = open.last else { return false }
+          if open.first?.type(event) == true { return true }
+
           switch Int(event.keyCode)
           {
             case 53: closeAll()
             case 126: panel.step(-1)
             case 125: panel.step(1)
+            case 124 where panel.columns.count > 1: panel.stepColumn(1)
+            case 123 where panel.columns.count > 1: panel.stepColumn(-1)
             case 124: if let i = panel.hovered { panel.openChild(i, highlightFirst: true) }
             case 123:
               if open.count > 1
               {
-                open.removeLast().orderOut(nil)
+                open.removeLast().orderOut()
                 open.last?.content.needsDisplay = true
               }
             case 36,
@@ -129,26 +200,159 @@ import Foundation
           return true
         }
 
-        if open.contains(where: { $0 === event.window }) { return false }
+        if open.contains(where: { $0.contains(event) }) { return false }
         closeAll()
         return true
       }
 
-      private init(items: [NSMenuItem])
+      private convenience init(items: [NSMenuItem])
       {
-        self.items = items
+        self.init(columns: [items])
+      }
+
+      private init(columns: [[NSMenuItem]])
+      {
+        items = columns.flatMap(\.self)
+        var start = 0
+        self.columns = columns.map
+        { column in
+          defer { start += column.count }
+          return start ..< start + column.count
+        }
         content = MenuView()
-        super.init(contentRect: .zero,
-                   styleMask: [.borderless, .nonactivatingPanel],
-                   backing: .buffered,
-                   defer: true)
-        isOpaque = false
-        backgroundColor = .clear
-        hasShadow = true
-        level = .popUpMenu
-        acceptsMouseMovedEvents = true
         content.panel = self
-        contentView = content
+
+        // The shadow a menu window would cast, drawn by the view itself.
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor(white: 0, alpha: 0.5)
+        shadow.shadowBlurRadius = 12
+        shadow.shadowOffset = CGSize(width: 0, height: -3)
+        content.wantsLayer = true
+        content.shadow = shadow
+      }
+
+      // MARK: searching
+
+      private struct Search
+      {
+        /// Something that can be found, with the menu it is in.
+        struct Candidate
+        {
+          let item: NSMenuItem
+          let menu: String
+        }
+
+        let whole: [NSMenuItem]
+        let candidates: [Candidate]
+        let prompt: NSMenuItem
+        var text = ""
+        var found: [Candidate] = []
+
+        /// The best matches first: titles that start with what was typed, then words that do, then the rest.
+        func matches(_ text: String) -> [Candidate]
+        {
+          let wanted = text.lowercased()
+          func rank(_ title: String) -> Int?
+          {
+            let title = title.lowercased()
+            if title.hasPrefix(wanted) { return 0 }
+            if title.contains(" " + wanted) { return 1 }
+            return title.contains(wanted) ? 2 : nil
+          }
+
+          return candidates.compactMap { candidate in rank(candidate.item.title).map { ($0, candidate) } }
+            .sorted { ($0.0, $0.1.item.title) < ($1.0, $1.1.item.title) }
+            .prefix(14)
+            .map(\.1)
+        }
+      }
+
+      private func startSearch()
+      {
+        func leaves(_ items: [NSMenuItem],
+                    _ menu: String) -> [Search.Candidate]
+        {
+          items.flatMap
+          { item in
+            if let submenu = item.submenu { return leaves(submenu.items, item.title) }
+
+            return item.isSeparatorItem || isHeader(item) ? [] : [Search.Candidate(item: item, menu: menu)]
+          }
+        }
+
+        let prompt = NSMenuItem(title: "Type to search",
+                                action: nil,
+                                keyEquivalent: "")
+        prompt.isEnabled = false
+        search = Search(whole: items,
+                        candidates: leaves(items, ""),
+                        prompt: prompt)
+        items = [prompt] + items
+        columns = [0 ..< items.count]
+      }
+
+      /// Takes a key as part of the search. Keys that move or pick are left to the menu.
+      private func type(_ event: NSEvent) -> Bool
+      {
+        guard var search else { return false }
+
+        let isDelete = event.keyCode == 51
+        let typed = (event.characters ?? "").filter { $0.isLetter || $0.isNumber || $0 == " " }
+        guard event.modifierFlags.isDisjoint(with: [.command, .control]),
+              isDelete ? !search.text.isEmpty : !typed.isEmpty else { return isDelete }
+
+        search.text = isDelete ? String(search.text.dropLast()) : search.text + typed
+        search.found = search.text.isEmpty ? [] : search.matches(search.text)
+        search.prompt.title = search.text.isEmpty ? "Type to search" : "Search: " + search.text
+        self.search = search
+        showFound(search)
+        return true
+      }
+
+      private func showFound(_ search: Search)
+      {
+        let top = CGPoint(x: frame.minX, y: frame.maxY)
+        hovered = nil
+        for panel in Self.open.dropFirst()
+        {
+          panel.orderOut()
+        }
+        Self.open = [self]
+
+        items = [search.prompt] + (search.text.isEmpty ? search.whole : search.found.map(\.item))
+        columns = [0 ..< items.count]
+        place(topLeft: top)
+        if !search.found.isEmpty { hover(1, opensChild: false) }
+        content.needsDisplay = true
+      }
+
+      /// The menu a found item is in, shown beside it.
+      fileprivate func note(_ i: Int) -> String
+      {
+        guard let found = search?.found, found.indices.contains(i - 1) else { return "" }
+
+        return found[i - 1].menu
+      }
+
+      /// Puts the menu up on its layer.
+      private func orderFront()
+      {
+        host?.addSubview(content)
+        content.window?.acceptsMouseMovedEvents = true
+      }
+
+      /// Takes the menu down.
+      private func orderOut()
+      {
+        content.removeFromSuperview()
+      }
+
+      /// Whether `event` happened over this menu.
+      private func contains(_ event: NSEvent) -> Bool
+      {
+        guard let host, event.window === host.window else { return false }
+
+        return frame.contains(host.convert(event.locationInWindow, from: nil))
       }
 
       fileprivate func isHeader(_ item: NSMenuItem) -> Bool
@@ -158,7 +362,7 @@ import Foundation
           && !item.isSeparatorItem
       }
 
-      /// the inset titles start at, which grows when an item has an icon
+      /// The inset that titles start at, which grows when an item has an icon.
       fileprivate var titleInset: CGFloat
       {
         items.contains { $0.image != nil } ? 25 : 20
@@ -178,44 +382,59 @@ import Foundation
         if flags.contains(.option) { words.append("Alt") }
         if flags.contains(.shift) { words.append("Shift") }
         if flags.contains(.command) { words.append("Cmd") }
-        words.append(item.keyEquivalent.uppercased())
+        // Function keys use private characters that draw as nothing.
+        let key = item.keyEquivalent.unicodeScalars.first.map { Int($0.value) } ?? 0
+        if (NSF1FunctionKey ... NSF35FunctionKey).contains(key) { words.append("F\(key - NSF1FunctionKey + 1)") }
+        else { words.append(item.keyEquivalent.uppercased()) }
         return words.joined(separator: " ")
       }
 
       private func place(topLeft: CGPoint)
       {
         let attributes: [NSAttributedString.Key: Any] = [.font: Self.font]
-        var titles: CGFloat = 0
-        var keys: CGFloat = 0
-        for item in items
-        {
-          titles = max(titles, (item.title as NSString).size(withAttributes: attributes).width)
-          keys = max(keys, (shortcut(item) as NSString).size(withAttributes: attributes).width)
+        columnWidths = columns.map
+        { column in
+          var titles: CGFloat = 0
+          var keys: CGFloat = 0
+          for item in items[column]
+          {
+            titles = max(titles, (item.title as NSString).size(withAttributes: attributes).width)
+            keys = max(keys, (shortcut(item) as NSString).size(withAttributes: attributes).width)
+          }
+          for i in column
+          {
+            keys = max(keys, (note(i) as NSString).size(withAttributes: attributes).width)
+          }
+
+          return max(150 - Self.pad * 2,
+                     titleInset + 6 + titles + (keys > 0 ? keys + 28 : 0) + (items[column].contains { $0.submenu != nil } ? 18 : 0))
         }
 
-        let width = max(150, titleInset + 6 + titles + (keys > 0 ? keys + 28 : 0) + (items.contains { $0.submenu != nil } ? 18 : 0))
-        let height = items.reduce(0) { $0 + height($1) } + Self.pad * 2
+        let width = columnWidths.reduce(Self.pad * 2, +)
+        let height = columns.map { items[$0].reduce(0) { $0 + height($1) } }.max().map { $0 + Self.pad * 2 } ?? Self.pad * 2
+        // The menu stays inside the window, since it is drawn there.
         var origin = CGPoint(x: topLeft.x, y: topLeft.y - height)
-        if let screen = NSScreen.screens.first(where: { $0.frame.contains(topLeft) }) ?? NSScreen.main
+        if let host
         {
-          let visible = screen.visibleFrame
-          origin.x = min(max(origin.x, visible.minX), visible.maxX - width)
-          origin.y = min(max(origin.y, visible.minY), visible.maxY - height)
+          let room = host.bounds
+          origin.x = min(max(origin.x, room.minX), room.maxX - width)
+          origin.y = min(max(origin.y, room.minY), room.maxY - height)
         }
 
-        setFrame(CGRect(origin: origin, size: CGSize(width: width, height: height)), display: false)
+        content.frame = CGRect(origin: origin, size: CGSize(width: width, height: height))
       }
 
       fileprivate func rowRect(_ i: Int) -> CGRect
       {
+        let c = columns.firstIndex { $0.contains(i) } ?? 0
         var y = Self.pad
-        for k in 0 ..< i
+        for k in columns[c].lowerBound ..< i
         {
           y += height(items[k])
         }
-        return CGRect(x: Self.pad,
+        return CGRect(x: Self.pad + columnWidths[..<c].reduce(0, +),
                       y: y,
-                      width: frame.width - Self.pad * 2,
+                      width: columnWidths[c],
                       height: height(items[i]))
       }
 
@@ -232,6 +451,21 @@ import Foundation
         hover(selectable[(at + direction + selectable.count) % selectable.count], opensChild: false)
       }
 
+      /// Moves the highlight to the same row in the next or previous column.
+      private func stepColumn(_ direction: Int)
+      {
+        let c = hovered.flatMap { i in columns.firstIndex { $0.contains(i) } } ?? (direction > 0 ? -1 : columns.count)
+        let rows = selectable(in: (c + direction + columns.count) % columns.count)
+        guard !rows.isEmpty else { return }
+        let row = hovered.flatMap { selectable(in: c).firstIndex(of: $0) } ?? 0
+        hover(rows[min(row, rows.count - 1)], opensChild: false)
+      }
+
+      private func selectable(in column: Int) -> [Int]
+      {
+        columns[column].filter { !items[$0].isSeparatorItem && !isHeader(items[$0]) }
+      }
+
       fileprivate func hover(_ i: Int?,
                              opensChild: Bool = true)
       {
@@ -242,7 +476,7 @@ import Foundation
         {
           for panel in MenuPanel.open[(index + 1)...]
           {
-            panel.orderOut(nil)
+            panel.orderOut()
           }
           MenuPanel.open.removeSubrange((index + 1)...)
         }
@@ -255,10 +489,11 @@ import Foundation
       {
         guard let submenu = items[i].submenu, MenuPanel.open.last === self else { return }
         let child = MenuPanel(items: submenu.items)
+        child.host = host
         let row = rowRect(i)
         child.place(topLeft: CGPoint(x: frame.maxX - 2, y: frame.maxY - row.minY + Self.pad))
         MenuPanel.open.append(child)
-        child.orderFront(nil)
+        child.orderFront()
         if highlightFirst { child.step(1) }
       }
 
@@ -383,7 +618,7 @@ import Foundation
             MenuPanel.text.setFill()
             dot.fill()
           }
-          else if let image = item.image
+          else if let image = item.image.map(MenuPanel.lit)
           {
             image.draw(in: CGRect(x: r.minX + 5,
                                   y: r.midY - 7,
@@ -397,7 +632,8 @@ import Foundation
           }
 
           (item.title as NSString).draw(at: CGPoint(x: r.minX + panel.titleInset, y: y), withAttributes: text)
-          let key = panel.shortcut(item) as NSString
+          let note = panel.note(i)
+          let key = (note.isEmpty ? panel.shortcut(item) : note) as NSString
           let keyWidth = key.size(withAttributes: dim).width
           key.draw(at: CGPoint(x: r.maxX - keyWidth - 10, y: y), withAttributes: hot ? text : dim)
           if item.submenu != nil

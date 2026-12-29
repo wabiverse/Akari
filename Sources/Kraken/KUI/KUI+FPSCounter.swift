@@ -52,7 +52,7 @@ import SwiftCrossUI
 
 extension Kraken
 {
-  /// the fps readout in its own native view at a fixed size, so a new value never relays out the hud
+  /// The fps readout, in its own native view at a fixed size, so a new value never lays out the hud again.
   struct FPSCounter
   {
     let driver: any Akari.HydraFrameDriver
@@ -64,11 +64,11 @@ extension Kraken
       .font: PlatformFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold),
       .foregroundColor: PlatformColor(white: 0.85, alpha: 1),
     ]
-    static let size = ("000 fps" as NSString).size(withAttributes: attributes)
+    static let size = ("000 fps, 000 real" as NSString).size(withAttributes: attributes)
 
     private let driver: any Akari.HydraFrameDriver
     private var timer: Timer?
-    private var shown = 0
+    private var shown = "0 fps"
 
     init(driver: any Akari.HydraFrameDriver)
     {
@@ -80,9 +80,11 @@ extension Kraken
         backgroundColor = .clear
       #endif
 
-      let timer = Timer(timeInterval: 0.25, target: self,
+      let timer = Timer(timeInterval: 0.25,
+                        target: self,
                         selector: #selector(refresh),
-                        userInfo: nil, repeats: true)
+                        userInfo: nil,
+                        repeats: true)
 
       RunLoop.main.add(timer, forMode: .common)
       self.timer = timer
@@ -109,9 +111,14 @@ extension Kraken
 
     @objc private func refresh()
     {
-      let fps = Int(driver.snapshot().framesPerSecond.rounded())
-      guard fps != shown else { return }
-      shown = fps
+      let stats = driver.snapshot()
+      let real = Int(stats.framesPerSecond.rounded())
+      let all = Int((stats.framesPerSecond + stats.generatedFramesPerSecond).rounded())
+
+      // Generated frames only smooth the motion, so the frames the game really drew stay in sight.
+      let text = all > real ? "\(all) fps, \(real) real" : "\(real) fps"
+      guard text != shown else { return }
+      shown = text
       #if os(macOS)
         needsDisplay = true
       #else
@@ -121,7 +128,7 @@ extension Kraken
 
     override func draw(_: CGRect)
     {
-      ("\(shown) fps" as NSString).draw(at: .zero, withAttributes: Self.attributes)
+      (shown as NSString).draw(at: .zero, withAttributes: Self.attributes)
     }
   }
 }
@@ -134,15 +141,19 @@ extension Kraken
       Kraken.FPSView(driver: driver)
     }
 
-    func updateNSView(_: Kraken.FPSView, context _: Context)
+    func updateNSView(_: Kraken.FPSView,
+                      context _: Context)
     {}
 
-    func sizeThatFits(_: ProposedViewSize, nsView _: Kraken.FPSView, context _: Context) -> ViewSize
+    func sizeThatFits(_: ProposedViewSize,
+                      nsView _: Kraken.FPSView,
+                      context _: Context) -> ViewSize
     {
       ViewSize(Kraken.FPSView.size.width, Kraken.FPSView.size.height)
     }
 
-    static func dismantleNSView(_ nsView: Kraken.FPSView, coordinator _: Void)
+    static func dismantleNSView(_ nsView: Kraken.FPSView,
+                                coordinator _: Void)
     {
       MainActor.assumeIsolated { nsView.stop() }
     }
@@ -155,15 +166,19 @@ extension Kraken
       Kraken.FPSView(driver: driver)
     }
 
-    func updateUIView(_: Kraken.FPSView, context _: Context)
+    func updateUIView(_: Kraken.FPSView,
+                      context _: Context)
     {}
 
-    func sizeThatFits(_: ProposedViewSize, uiView _: Kraken.FPSView, context _: Context) -> ViewSize
+    func sizeThatFits(_: ProposedViewSize,
+                      uiView _: Kraken.FPSView,
+                      context _: Context) -> ViewSize
     {
       ViewSize(Kraken.FPSView.size.width, Kraken.FPSView.size.height)
     }
 
-    static func dismantleUIView(_ uiView: Kraken.FPSView, coordinator _: Void)
+    static func dismantleUIView(_ uiView: Kraken.FPSView,
+                                coordinator _: Void)
     {
       MainActor.assumeIsolated { uiView.stop() }
     }

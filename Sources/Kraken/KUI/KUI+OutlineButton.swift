@@ -45,7 +45,7 @@ import SwiftCrossUI
 
 extension Kraken
 {
-  /// the viewport's selection outline toggle, its dropdown sets the line's thickness and color
+  /// The viewport's selection outline toggle. Its dropdown sets the line's thickness and color.
   @MainActor
   struct OutlineButton: View
   {
@@ -61,11 +61,12 @@ extension Kraken
     @State private var thickness: Double
     @State private var color: Color
 
-    private static let border = Color(white: 0.80, opacity: 0.1)
-    private static let accent = Color(red: 0.28, green: 0.45, blue: 0.7)
-    private static let well = Color(white: 0.16)
+    private static let border = Color(srgbWhite: 0.80, opacity: 0.1)
+    private static let accent = Color(srgbRed: 0.28, green: 0.45, blue: 0.7)
+    private static let well = Color(srgbWhite: 0.16)
 
-    init(engine: Akari.RenderEngine, hydra: Hydra.RenderEngine)
+    init(engine: Akari.RenderEngine,
+         hydra: Hydra.RenderEngine)
     {
       self.engine = engine
       self.hydra = hydra
@@ -73,7 +74,7 @@ extension Kraken
 
       _isOn = State(wrappedValue: engine.showsSelectionOutline)
       _thickness = State(wrappedValue: Double(hydra.selectionOutlineWidth))
-      _color = State(wrappedValue: Color(red: Double(c[0]),
+      _color = State(wrappedValue: Color(srgbRed: Double(c[0]),
                                          green: Double(c[1]),
                                          blue: Double(c[2]),
                                          opacity: Double(c[3])))
@@ -106,12 +107,12 @@ extension Kraken
 
     private var toggleSegment: some View
     {
-      let fill = isOn ? Self.accent : isToggleHovered ? Color(white: 0.2) : Self.well
+      let fill = isOn ? Self.accent : isToggleHovered ? Color(srgbWhite: 0.2) : Self.well
       return ZStack
       {
-        OutlineRing(lineWidth: 1.2).stroke(Color(white: 0.96), style: StrokeStyle(width: 1.2))
+        OutlineRing(lineWidth: 1.2).stroke(Color(srgbWhite: 0.96), style: StrokeStyle(width: 1.2))
         OutlineDisc(inset: -1.4).fill(fill)
-        OutlineDisc(inset: 0).fill(Color(white: 0.98))
+        OutlineDisc(inset: 0).fill(Color(srgbWhite: 0.98))
       }
       .frame(width: 14, height: 14)
       .frame(width: 18, height: 18)
@@ -127,13 +128,13 @@ extension Kraken
 
     private var dropdownSegment: some View
     {
-      let fill = isDropdownHovered ? Color(white: 0.2) : Self.well
+      let fill = isDropdownHovered ? Color(srgbWhite: 0.2) : Self.well
 
       return Chevron()
-        .stroke(Color(white: 0.85), style: StrokeStyle(width: 1.2))
+        .stroke(Color(srgbWhite: 0.85), style: StrokeStyle(width: 1.2))
         .frame(width: 7, height: 4)
         .frame(width: 19, height: 18)
-        .background(showsOptions ? Color(white: 0.22) : fill)
+        .background(showsOptions ? Color(srgbWhite: 0.22) : fill)
         .onHover { isDropdownHovered = $0 }
         .onTapGesture { showsOptions.toggle() }
         .help("Selection outline options")
@@ -149,7 +150,7 @@ extension Kraken
         {
           Text("Thickness")
             .font(.system(size: 11))
-            .foregroundColor(Color(white: 0.58))
+            .foregroundColor(Color(srgbWhite: 0.58))
           Text("\(Int(thickness)) px")
             .font(.system(size: 11, weight: .medium).monospaced())
         }
@@ -160,18 +161,21 @@ extension Kraken
         ColorPicker("Color", selection: $color.onChange
         { color in
           let c = color.resolve(in: environment)
-          hydra.selectionOutlineColor = Pixar.GfVec4f(c.red, c.green, c.blue, c.opacity)
+          hydra.selectionOutlineColor = Pixar.GfVec4f(c.red,
+                                                      c.green,
+                                                      c.blue,
+                                                      c.opacity)
         })
         .font(.system(size: 11))
       }
       .padding(10)
-      .background(Color(white: 0.14, opacity: 0.9))
+      .background(Color(srgbWhite: 0.14, opacity: 0.9))
       .cornerRadius(6)
-      .foregroundColor(Color(white: 0.96))
+      .foregroundColor(Color(srgbWhite: 0.96))
     }
   }
 
-  /// the outline half of the overlay glyph, lower left.
+  /// The outline half of the overlay glyph, at the lower left.
   struct OutlineRing: Shape
   {
     var lineWidth: Double
@@ -184,7 +188,7 @@ extension Kraken
     }
   }
 
-  /// the solid half of the's overlay glyph, upper right.
+  /// The solid half of the overlay glyph, at the upper right.
   struct OutlineDisc: Shape
   {
     var inset: Double
@@ -196,7 +200,7 @@ extension Kraken
     }
   }
 
-  /// the dropdown's downward chevron.
+  /// The dropdown's downward chevron.
   struct Chevron: Shape
   {
     nonisolated func path(in bounds: Path.Rect) -> Path

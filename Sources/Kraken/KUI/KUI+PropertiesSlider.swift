@@ -49,24 +49,43 @@ import SwiftCrossUI
 
 extension Kraken
 {
-  /// a number slider, the value centered over a fill.
+  /// A number slider, with the value centered over a fill.
   @MainActor
   struct SliderField: View
   {
     let value: Binding<Double>
     let range: ClosedRange<Double>
     let step: Double
-    /// how wide it draws, the control column in a properties row or told explicitly anywhere else
+    /// How wide it draws. In a properties row that is the control column, and anywhere else it is told explicitly.
     let width: Double?
-    /// follows the value while it animates
+    /// Follows the value while it animates.
     let live: Bool
-    /// the property to key when i is pressed over this slider
+    /// The property to key when i is pressed over this slider.
     let key: KeyTarget?
+    /// Called once a drag or a step ends, for a value that wants one undo step for the whole drag.
+    let ended: (() -> Void)?
+    /// The name scripts find the slider by, or nil for the label of its row.
+    let name: String?
+    /// The value its right-click menu resets to, for a setting that has a default.
+    let fallback: Double?
     let format: (Double) -> String
+    @Environment(\.controlWidth) private var ownControlWidth
+    @Environment(\.propertyLabel) private var rowLabel
 
-    init(value: Binding<Double>, range: ClosedRange<Double>, step: Double, width: Double? = nil, live: Bool = false,
-         key: KeyTarget? = nil, format: @escaping (Double) -> String)
+    init(value: Binding<Double>,
+         range: ClosedRange<Double>,
+         step: Double,
+         width: Double? = nil,
+         live: Bool = false,
+         key: KeyTarget? = nil,
+         ended: (() -> Void)? = nil,
+         name: String? = nil,
+         fallback: Double? = nil,
+         format: @escaping (Double) -> String)
     {
+      self.fallback = fallback
+      self.ended = ended
+      self.name = name
       self.value = value
       self.range = range
       self.step = step
@@ -76,12 +95,24 @@ extension Kraken
       self.format = format
     }
 
+    /// The given width, or the panel control width.
+    private var shownWidth: Double
+    {
+      width ?? Double(ownControlWidth ?? Properties.controlWidth)
+    }
+
     var body: some View
     {
       NativeView(make: { SliderView() },
-                 update: { [value, range, step, live, key, format] view in
+                 update: { [value, range, step, live, key, ended, name, fallback, rowLabel, format] view in
+                   #if os(macOS)
+                     view.setAccessibilityIdentifier(name ?? rowLabel)
+                   #endif
+                   view.onEnd = ended
                    view.read = live ? { value.wrappedValue } : nil
                    view.keyTarget = key
+                   view.fallback = fallback
+                   view.help = key == nil ? PropertyHelp(row: rowLabel) : nil
                    view.value = value.wrappedValue
                    view.range = range
                    view.step = step
@@ -89,22 +120,25 @@ extension Kraken
                    view.onChange = { value.wrappedValue = $0 }
                    view.invalidate()
                  },
-                 size: { [width] _ in ViewSize(width ?? Double(Properties.controlWidth), Double(Properties.rowHeight)) })
+                 size: { [width = shownWidth] _ in ViewSize(width, Double(Properties.rowHeight)) })
     }
   }
 
   enum SliderMetrics
   {
-    /// the width of each end that steps the value.
+    /// The width of each end that steps the value.
     static let arrow = 16
 
-    static func snap(_ v: Double, step: Double, range: ClosedRange<Double>) -> Double
+    static func snap(_ v: Double,
+                     step: Double,
+                     range: ClosedRange<Double>) -> Double
     {
       min(max((v / step).rounded() * step, range.lowerBound), range.upperBound)
     }
   }
 
-  /// drags set the value under the pointer and shift drags nudge it, under a finger a sideways drag nudges and a tap jumps
+  /// Drags set the value under the pointer and shift drags nudge it. Under a finger, a sideways drag nudges and a tap
+  /// jumps.
   final class SliderView: CanvasView
   {
     var value = 0.0
@@ -112,8 +146,13 @@ extension Kraken
     var step = 0.01
     var format: (Double) -> String = { "\($0)" }
     var onChange: (Double) -> Void = { _ in }
-    /// the property to key when i is pressed over this slider
+    var onEnd: (() -> Void)?
+    /// The property to key when i is pressed over this slider.
     var keyTarget: KeyTarget?
+    /// The value its right-click menu resets to, for a setting that has a default.
+    var fallback: Double?
+    /// Names a setting that isn't on the stage in its menu.
+    var help: PropertyHelp?
     var read: (() -> Double)?
     {
       didSet { follow() }
@@ -158,7 +197,7 @@ extension Kraken
     private static let fieldHover = PlatformColor(white: 0.4, alpha: 1)
     private static let accent = PlatformColor(srgbRed: 0.278, green: 0.447, blue: 0.702, alpha: 1)
     private static let text: [NSAttributedString.Key: Any] = [
-      .font: PlatformFont.systemFont(ofSize: FormFactor.isTouch ? 13 : 11),
+      .font: PlatformFont.systemFont(ofSize: Lib.FormFactor.isTouch ? 13 : 11),
       .foregroundColor: PlatformColor(white: 0.9, alpha: 1),
     ]
     private static let arrow: [NSAttributedString.Key: Any] = [
@@ -171,8 +210,13 @@ extension Kraken
       {
         super.updateTrackingAreas()
         if let trackingArea { removeTrackingArea(trackingArea) }
-        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow],
-                                  owner: self, userInfo: nil)
+        let area = NSTrackingArea(rect: bounds,
+                                  options: [
+                                    .mouseEnteredAndExited,
+                                    .activeInKeyWindow,
+                                  ],
+                                  owner: self,
+                                  userInfo: nil)
         addTrackingArea(area)
         trackingArea = area
       }
@@ -181,6 +225,26 @@ extension Kraken
       {
         hovered = true
         if let keyTarget { Keyframes.hovered = keyTarget }
+        PropertyDocs.entered(self, PropertyDocs.number(self,
+                                                       key: keyTarget,
+                                                       help: help,
+                                                       range: range,
+                                                       fallback: fallback,
+                                                       read: { [weak self] in self?.value ?? 0 },
+                                                       write: { [weak self] in self?.paste($0) }))
+        invalidate()
+      }
+
+      /// Sets a value pasted from the menu, then ends the edit the way a finished drag does so it becomes one undo
+      /// step.
+      private func paste(_ next: Double)
+      {
+        // a default can sit between two steps, so it is set as it is
+        value = next == fallback ? next : SliderMetrics.snap(next,
+                                                             step: step,
+                                                             range: range)
+        onChange(value)
+        onEnd?()
         invalidate()
       }
 
@@ -188,6 +252,7 @@ extension Kraken
       {
         hovered = false
         if keyTarget != nil, Keyframes.hovered == keyTarget { Keyframes.hovered = nil }
+        PropertyDocs.exited(self)
         invalidate()
       }
 
@@ -196,7 +261,7 @@ extension Kraken
         NSEvent.modifierFlags.contains(.shift)
       }
     #else
-      /// a finger always nudges, it can't land precisely enough to set a value where it is.
+      /// A finger always nudges, because it can't land precisely enough to set a value where it is.
       private var fine: Bool
       {
         true
@@ -205,16 +270,20 @@ extension Kraken
 
     override func pointerDown(at point: CGPoint)
     {
+      #if os(macOS)
+        PropertyTooltip.shared.cancel(for: self)
+      #endif
       let arrow = CGFloat(SliderMetrics.arrow)
       if point.x < arrow || point.x > bounds.width - arrow
       {
         drag = nil
         set(value + (point.x < arrow ? -step : step))
+        onEnd?()
         return
       }
 
       drag = (point.x, value, false)
-      if !FormFactor.isTouch, !fine { set(at: point.x) }
+      if !Lib.FormFactor.isTouch, !fine { set(at: point.x) }
     }
 
     override func pointerDragged(to point: CGPoint)
@@ -222,13 +291,17 @@ extension Kraken
       guard var drag else { return }
       drag.moved = drag.moved || abs(point.x - drag.x) > 4
       self.drag = drag
-      guard drag.moved || !FormFactor.isTouch else { return }
+      #if os(macOS)
+        // A slider that is being dragged shows that its value slides sideways.
+        if drag.moved { Kraken.Cursors.slide.set() }
+      #endif
+      guard drag.moved || !Lib.FormFactor.isTouch else { return }
       if fine
       {
         let span = range.upperBound - range.lowerBound
 
-        // a finger sweeps the whole range across the slider, the shift key a tenth of it.
-        let reach = FormFactor.isTouch ? 1.0 : 0.1
+        // A finger sweeps the whole range across the slider, and the shift key sweeps a tenth of it.
+        let reach = Lib.FormFactor.isTouch ? 1.0 : 0.1
         set(drag.value + Double((point.x - drag.x) / max(bounds.width, 1)) * span * reach)
       }
       else
@@ -240,11 +313,16 @@ extension Kraken
     override func pointerUp(at point: CGPoint)
     {
       defer { drag = nil }
-      if FormFactor.isTouch, let drag, !drag.moved { set(at: point.x) }
+      #if os(macOS)
+        if drag?.moved == true { NSCursor.arrow.set() }
+      #endif
+      if Lib.FormFactor.isTouch, let drag, !drag.moved { set(at: point.x) }
+      if drag != nil { onEnd?() }
     }
 
     override func pointerCancelled()
     {
+      if drag != nil { onEnd?() }
       drag = nil
       invalidate()
     }
@@ -257,7 +335,9 @@ extension Kraken
 
     private func set(_ v: Double)
     {
-      let snapped = SliderMetrics.snap(v, step: step, range: range)
+      let snapped = SliderMetrics.snap(v,
+                                       step: step,
+                                       range: range)
       guard snapped != value else { return }
       value = snapped
       invalidate()
@@ -266,7 +346,9 @@ extension Kraken
 
     override func draw(_: CGRect)
     {
-      let shape = PlatformBezierPath(roundedRect: bounds, xRadius: 4, yRadius: 4)
+      let shape = PlatformBezierPath(roundedRect: bounds,
+                                     xRadius: 4,
+                                     yRadius: 4)
       (hovered ? Self.fieldHover : Self.field).setFill()
       shape.fill()
 
@@ -276,7 +358,10 @@ extension Kraken
       {
         shape.addClip()
         Self.accent.setFill()
-        CGRect(x: 0, y: 0, width: bounds.width * CGFloat(fraction), height: bounds.height).fill()
+        CGRect(x: 0,
+               y: 0,
+               width: bounds.width * CGFloat(fraction),
+               height: bounds.height).fill()
       }
 
       let label = format(value) as NSString
@@ -284,13 +369,17 @@ extension Kraken
       label.draw(at: CGPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2),
                  withAttributes: Self.text)
 
-      guard hovered || FormFactor.isTouch, drag == nil else { return }
+      guard hovered || Lib.FormFactor.isTouch, drag == nil else { return }
       let arrow = CGFloat(SliderMetrics.arrow)
-      for (glyph, x) in [("‹", CGFloat(0)), ("›", bounds.width - arrow)]
+      for (glyph, x) in [
+        ("‹", CGFloat(0)),
+        ("›", bounds.width - arrow),
+      ]
       {
         let g = glyph as NSString
         let s = g.size(withAttributes: Self.arrow)
-        g.draw(at: CGPoint(x: x + (arrow - s.width) / 2, y: (bounds.height - s.height) / 2), withAttributes: Self.arrow)
+        g.draw(at: CGPoint(x: x + (arrow - s.width) / 2, y: (bounds.height - s.height) / 2),
+               withAttributes: Self.arrow)
       }
     }
   }

@@ -51,7 +51,7 @@ import SwiftCrossUI
 
 extension Kraken
 {
-  /// a gray sf symbol whose name is read on each update since native views keep their first values
+  /// A gray sf symbol whose name is read on each update, since native views keep their first values.
   @MainActor
   struct SymbolIcon: View
   {
@@ -59,7 +59,9 @@ extension Kraken
     let size: Double
     let white: Double
 
-    init(_ name: @autoclosure @escaping () -> String, size: Double, white: Double)
+    init(_ name: @autoclosure @escaping () -> String,
+         size: Double,
+         white: Double)
     {
       self.name = name
       self.size = size
@@ -74,7 +76,7 @@ extension Kraken
     }
   }
 
-  /// shows one sf symbol, reloading it only when the name changes.
+  /// Shows one sf symbol, reloading it only when the name changes.
   final class SymbolImageView: PlatformView
   {
     private var shown: (name: String, size: Double, white: Double)?
@@ -89,8 +91,10 @@ extension Kraken
       super.init(frame: .zero)
       image.translatesAutoresizingMaskIntoConstraints = false
       addSubview(image)
-      NSLayoutConstraint.activate([image.centerXAnchor.constraint(equalTo: centerXAnchor),
-                                   image.centerYAnchor.constraint(equalTo: centerYAnchor)])
+      NSLayoutConstraint.activate([
+        image.centerXAnchor.constraint(equalTo: centerXAnchor),
+        image.centerYAnchor.constraint(equalTo: centerYAnchor),
+      ])
       #if os(macOS)
         image.imageScaling = .scaleProportionallyDown
       #else
@@ -105,13 +109,18 @@ extension Kraken
       fatalError("init(coder:) is not supported")
     }
 
-    func show(_ name: String, size: Double, white: Double)
+    func show(_ name: String,
+              size: Double,
+              white: Double)
     {
-      guard shown?.name != name || shown?.size != size || shown?.white != white else { return }
+      guard shown?.name != name
+        || shown?.size != size
+        || shown?.white != white else { return }
       shown = (name, size, white)
       #if os(macOS)
         let config = NSImage.SymbolConfiguration(pointSize: size, weight: .regular)
-        image.image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config)
+        image.image = NSImage(systemSymbolName: name,
+                              accessibilityDescription: nil)?.withSymbolConfiguration(config)
         image.contentTintColor = NSColor(white: white, alpha: 1)
       #else
         let config = UIImage.SymbolConfiguration(pointSize: size, weight: .regular)
@@ -121,7 +130,7 @@ extension Kraken
     }
   }
 
-  /// a sphere, a cube and a cone tinted with the theme on a gray `background` it cuts gaps into
+  /// A sphere, a cube and a cone tinted with the theme, on a gray `background` that it cuts gaps into.
   @MainActor
   struct SceneIcon: View
   {
@@ -132,14 +141,14 @@ extension Kraken
 
     var body: some View
     {
-      let shade = { (opacity: Double) in Color(white: background + (Self.tint - background) * opacity) }
+      let shade = { (opacity: Double) in Color(srgbWhite: background + (Self.tint - background) * opacity) }
       let gap = StrokeStyle(width: size * 0.1)
       return ZStack
       {
         ScenePart(kind: .sphere).fill(shade(0.6))
-        ScenePart(kind: .cube).stroke(Color(white: background), style: gap)
+        ScenePart(kind: .cube).stroke(Color(srgbWhite: background), style: gap)
         ScenePart(kind: .cube).fill(shade(0.8))
-        ScenePart(kind: .cone).stroke(Color(white: background), style: gap)
+        ScenePart(kind: .cone).stroke(Color(srgbWhite: background), style: gap)
         ScenePart(kind: .cone).fill(shade(1))
       }
       .frame(width: size, height: size)
@@ -150,7 +159,9 @@ extension Kraken
   {
     enum Kind
     {
-      case sphere, cube, cone
+      case sphere
+      case cube
+      case cone
     }
 
     let kind: Kind
@@ -184,7 +195,7 @@ extension Kraken
     }
   }
 
-  /// a ring's outline from the top, clockwise, `progress` of the way around.
+  /// A ring's outline from the top, going clockwise `progress` of the way around.
   struct ProgressRing: Shape
   {
     var progress: Double
@@ -199,21 +210,33 @@ extension Kraken
       guard end > 2 * Double.pi
       else
       {
-        return Path().move(to: start).addArc(center: center, radius: radius, startAngle: top, endAngle: end, clockwise: true)
+        return Path().move(to: start).addArc(center: center,
+                                             radius: radius,
+                                             startAngle: top,
+                                             endAngle: end,
+                                             clockwise: true)
       }
 
       return Path().move(to: start)
-        .addArc(center: center, radius: radius, startAngle: top, endAngle: 2 * Double.pi, clockwise: true)
-        .addArc(center: center, radius: radius, startAngle: 0, endAngle: end - 2 * Double.pi, clockwise: true)
+        .addArc(center: center,
+                radius: radius,
+                startAngle: top,
+                endAngle: 2 * Double.pi,
+                clockwise: true)
+        .addArc(center: center,
+                radius: radius,
+                startAngle: 0,
+                endAngle: end - 2 * Double.pi,
+                clockwise: true)
     }
   }
 
-  /// reloads the stage, its outline filling in with the reload's progress.
+  /// Reloads the stage, with its outline filling in as the reload progresses.
   @MainActor
   struct ReloadButton: View
   {
     let reload: () -> Void
-    /// whether the reload is still running, and how far along.
+    /// Whether the reload is still running, and how far along it is.
     let status: () -> (pending: Bool, progress: Double)
 
     @State private var reloading = false
@@ -224,15 +247,18 @@ extension Kraken
     {
       ZStack
       {
-        SymbolIcon("arrow.clockwise", size: 8, white: 0.85)
+        SymbolIcon("arrow.clockwise",
+                   size: 8,
+                   white: 0.85)
         RoundedRectangle(cornerRadius: 2)
           .fill((hovered ? Properties.fieldHover : Properties.menu).opacity(progress == nil ? 0 : 1))
           .frame(width: 12, height: 12)
         ProgressRing(progress: 1)
-          .stroke(Color(white: 0.45, opacity: progress == nil ? 0 : 1), style: StrokeStyle(width: 2.5))
+          .stroke(Color(srgbWhite: 0.45, opacity: progress == nil ? 0 : 1), style: StrokeStyle(width: 2.5))
           .frame(width: 14, height: 14)
         ProgressRing(progress: progress ?? 0)
-          .stroke(Properties.accent.opacity(progress == nil ? 0 : 1), style: StrokeStyle(width: 2.5, cap: .round))
+          .stroke(Properties.accent.opacity(progress == nil ? 0 : 1),
+                  style: StrokeStyle(width: 2.5, cap: .round))
           .frame(width: 14, height: 14)
       }
       .frame(width: 24, height: 20)
@@ -263,15 +289,18 @@ extension Kraken
     }
   }
 
-  /// the viewport dimmed outside the camera's render frame.
+  /// The viewport, dimmed outside the camera's render frame.
   @MainActor
   struct Passepartout: View
   {
     let aspect: () -> Double
+    let cameraView: Akari.CameraView?
 
-    init(aspect: @autoclosure @escaping () -> Double)
+    init(aspect: @autoclosure @escaping () -> Double,
+         over cameraView: Akari.CameraView?)
     {
       self.aspect = aspect
+      self.cameraView = cameraView
     }
 
     var body: some View
@@ -279,7 +308,7 @@ extension Kraken
       VStack(spacing: 0)
       {
         #if os(macOS)
-          NativePassepartout(aspect: aspect)
+          NativePassepartout(aspect: aspect, cameraView: cameraView)
         #endif
       }
     }
