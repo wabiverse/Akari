@@ -42,7 +42,7 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// drawn by the `sun shadow temporal` pass.
+  /// The shader drawn by the `sun shadow temporal` pass.
   struct SunShadowTemporalShader: FullscreenShader
   {
     let name = "sun-shadow-temporal"
@@ -58,7 +58,8 @@ extension Akari.RenderGraph
     }
 
     let fragmentGLSL = #"""
-      // blends the noisy sun visibility over frames along each pixel's motion, clamped against smearing and reset where hidden surfaces appear
+      // Blends the noisy sun visibility over frames along each pixel's motion. It is clamped to prevent smearing and
+      // reset where hidden surfaces appear.
       void main()
       {
         ivec2 pixel = ivec2(gl_FragCoord.xy);
@@ -88,14 +89,15 @@ extension Akari.RenderGraph
         bool offscreen = any(lessThan(prevUV, vec2(0.0))) || any(greaterThan(prevUV, vec2(1.0)));
         vec2 history = texture(u_sunShadowHistory_texture, clamp(prevUV, 0.0, 1.0)).rg;
 
-        // use the nearest texel's depth, since a blend across an edge matches neither surface.
+        // Use the nearest texel's depth, since a blend across an edge matches neither surface.
         float historyDepth = texelFetch(u_sunShadowHistory_texture,
                                        clamp(ivec2(prevUV * vec2(size)), ivec2(0), size - 1), 0).g;
 
-        // edge on surfaces span more depth than the jitter, so any history depth within the neighbors' range is accepted
+        // Surfaces seen edge on span more depth than the jitter, so any history depth within the neighbors' range is
+        // accepted.
         bool uncovered = !shutter && !(historyDepth > nearest - 0.03 && historyDepth < farthest + 0.03);
 
-        // a rebuilt or unwritten history holds garbage, so only keep visibility between 0 and 1.
+        // A rebuilt or unwritten history holds garbage, so only keep visibility between 0 and 1.
         bool unusable = !(history.r >= 0.0 && history.r <= 1.0);
         float alpha = (u_taa.y > 0.5 || offscreen || uncovered || unusable) ? 1.0 : max(u_taa.z, 0.05);
         float kept = unusable ? current : clamp(history.r, lo, hi);
@@ -134,13 +136,14 @@ extension Akari.RenderGraph
           bool offscreen = any(prevUV < float2(0.0)) || any(prevUV > float2(1.0));
           float2 history = texture(u_sunShadowHistory_texture, clamp(prevUV, 0.0, 1.0)).rg;
 
-          // use the nearest texel's depth, since a blend across an edge matches neither surface.
+          // Use the nearest texel's depth, since a blend across an edge matches neither surface.
           float historyDepth = u_sunShadowHistory_texture.read(uint2(clamp(int2(prevUV * float2(size)), int2(0), size - 1))).g;
 
-          // edge on surfaces span more depth than the jitter, so any history depth within the neighbors' range is accepted
+          // Surfaces seen edge on span more depth than the jitter, so any history depth within the neighbors' range is
+          // accepted.
           bool uncovered = !shutter && !(historyDepth > nearest - 0.03 && historyDepth < farthest + 0.03);
 
-          // a rebuilt or unwritten history holds garbage, so only keep visibility between 0 and 1.
+          // A rebuilt or unwritten history holds garbage, so only keep visibility between 0 and 1.
           bool unusable = !(history.r >= 0.0 && history.r <= 1.0);
           float alpha = (u_taa.y > 0.5 || offscreen || uncovered || unusable) ? 1.0 : max(u_taa.z, 0.05);
           float kept = unusable ? current : clamp(history.r, lo, hi);

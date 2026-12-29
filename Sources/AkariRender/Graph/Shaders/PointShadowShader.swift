@@ -42,7 +42,7 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// drawn by the `point shadows` pass
+  /// The shader drawn by the `point shadows` pass.
   struct PointShadowShader: FullscreenShader
   {
     let name = "point-shadow"
@@ -55,12 +55,10 @@ extension Akari.RenderGraph
       Samplers.shadowData
       Samplers.shadowPagetable
       Uniforms.view
-      Uniforms.invProj
       Uniforms.proj
       Uniforms.viewGrid
       Uniforms.punctualShadowEnabled
       Uniforms.halfScale
-      Uniforms.renderScale
       Uniforms.pointLightCount
       Uniforms.shadowedPointLightCount
       Samplers.pointLightData
@@ -68,6 +66,7 @@ extension Akari.RenderGraph
       Uniforms.taa
       Sampler(GlassNearBuffer.glassNear)
       Sampler(GlassNearBuffer.glassNearNormal)
+      Sampler(GlassTransmitBuffer.glassTransmit)
       Samplers.glassLights
     }
 
@@ -138,11 +137,12 @@ extension Akari.RenderGraph
         return vec2(v == 0xFFFFFFFFu ? 1.0 : uintBitsToFloat(v), tapDepth);
       }
 
-      float punctualShadow(int lightIdx, vec3 worldPos, vec3 N, vec3 lightPos, float lightRadius, float NoL,
-                           float noise, float lodBias, int tapCount)
+      float punctualShadow(int lightIdx, vec3 worldPos, vec3 N, vec3 lightPos, vec3 halfU, vec3 halfV, float NoL,
+                           float noise, float lodBias, int tapCount, out float texelWorld)
       {
+        texelWorld = 1e6;
         if (u_punctualShadowEnabled < 0.5) return 1.0;
-        vec3 lL = worldPos - lightPos;
+        vec3 lL = worldPos - lightPos + texelFetch(u_shadow_data, ivec2(4, lightIdx * 6), 0).xyz;
         float distanceToLight = max(max(abs(lL.x), abs(lL.y)), abs(lL.z));
         if (distanceToLight < 1e-6) return 1.0;
         int face = punctualFaceIndex(lL);
@@ -152,7 +152,8 @@ extension Akari.RenderGraph
         vec2 uvBase = clamp(fL.xy / receiverZ * 0.5 + 0.5, 0.0, 0.999999);
         vec2 nearFar = texelFetch(u_shadow_data, ivec2(5, tilemapIndex), 0).xy;
 
-        // every face draws at one level whatever the camera sees, a page still streaming in falls back coarser
+        // Every face draws at one level regardless of what the camera sees, and a page that is still streaming in falls
+        // back to a coarser level.
         int start = min(\#(Akari.ShadowAtlas.punctualLevel) + int(lodBias), 5);
         int lod = -1;
         int tilesPerSide = 32;
@@ -168,81 +169,121 @@ extension Akari.RenderGraph
         if (lod < 0) return 1.0;
 
         float worldPerTile = 2.0 * receiverZ / float(tilesPerSide);
-        float texelWorld = worldPerTile / 256.0;
+        texelWorld = worldPerTile / 256.0;
+        float across = dot(N, lL);
         lL += N * texelWorld * 1.5;
         float tanTheta = sqrt(max(1.0 - NoL * NoL, 0.0)) / max(NoL, 0.05);
         float biasWorld = texelWorld * (1.0 + min(tanTheta, 4.0));
 
-        vec3 tangent = normalize(cross(N, abs(N.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
-        vec3 bitangent = cross(N, tangent);
+        // A point of the light looks past a blocker onto a spot of the light's own view that lies `spread` of the way out
+        // toward it, where `spread` is how far the blocker is from the surface over how far it is from the light. So the
+        // taps have the shape of the light, and a wide softbox softens sideways more than up and down.
+        float wide = max(length(halfU), length(halfV));
+        float least = min(2.5 * texelWorld / max(wide, 1e-4), worldPerTile / max(wide, 1e-4));
+        float most = max(min((receiverZ - nearFar.x) / max(nearFar.x, 1e-4), worldPerTile / max(wide, 1e-4)), least);
 
-        float blockerSum = 0.0;
-        int blockers = 0;
-        float searchRadius = clamp(lightRadius, texelWorld, worldPerTile);
-        int found = 0;
-        int open = 0;
-        vec2 spiral = vec2(cos(noise * 6.2831853), sin(noise * 6.2831853));
-        for (int i = 0; i < tapCount; ++i) {
-          vec2 offset = spiral * sqrt((float(i) + 0.5) / float(tapCount)) * searchRadius;
-          spiral = vec2(spiral.x * -0.73736887 - spiral.y * 0.67549029, spiral.x * 0.67549029 + spiral.y * -0.73736887);
-          vec2 t = punctualTap(lL + tangent * offset.x + bitangent * offset.y, lightIdx, lod, nearFar, biasWorld,
-                               cacheKey, cacheSlot);
-          if (t.x >= 0.0 && t.x < t.y) { blockerSum += punctualLinearDepth(t.x, nearFar); blockers++; }
-          if (t.x >= 0.0) {
-            found++;
-            if (t.y <= t.x) open++;
+        // A tap that slides along the surface toward the light comes nearer with it. It never goes deeper, since skin curves
+        // away from the flat plane it would follow and would shade itself, and never nearer than what it looks for.
+        float plane = min(dot(N, lL), -1e-5);
+
+        // Every turn of the taps also starts them at its own distance from the middle, so 16 turns cover the light evenly.
+        float ring = fract(noise * 9.888544);
+        float spreadSum = 0.0;
+        float blockers = 0.0;
+        float nearest = 1e6;
+        vec2 spiral;
+
+        // A small light's first search reaches so far out that it can pass over a blocker right in front of it. When it saw
+        // one but none that counts, it looks again only as far out as what it saw can reach.
+        for (int search = 0; search < 2 && blockers <= 0.0; ++search) {
+          float widest = 0.0;
+          spiral = vec2(cos(noise * 6.2831853), sin(noise * 6.2831853));
+          for (int i = 0; i < tapCount; ++i) {
+            // The search crowds toward the middle, and only counts a blocker near enough to the light to reach this far out.
+            float away = (float(i) + ring) / float(tapCount);
+            vec3 dir = lL + (halfU * spiral.x + halfV * spiral.y) * (away * most);
+            spiral = vec2(spiral.x * -0.73736887 - spiral.y * 0.67549029, spiral.x * 0.67549029 + spiral.y * -0.73736887);
+            vec2 t = punctualTap(dir / clamp(dot(N, dir) / plane, 1.0, 1.0 + 0.5 * away * most), lightIdx, lod, nearFar, biasWorld,
+                                 cacheKey, cacheSlot);
+            if (t.x >= 0.0 && t.x < t.y) {
+              float blockerZ = punctualLinearDepth(t.x, nearFar);
+              float spread = max(receiverZ - blockerZ, 0.0) / max(blockerZ, 1e-4);
+              widest = max(widest, spread);
+              if (away * most > max(spread, least)) continue;
+              float share = away + 0.02;
+              spreadSum += spread * share;
+              blockers += share;
+              nearest = min(nearest, spread);
+            }
           }
+          if (widest <= 0.0) return 1.0;
+          if (blockers <= 0.0) most = clamp(widest, least, most);
         }
-        if (blockers == 0) return 1.0;
 
-        float blockerZ = blockerSum / float(blockers);
-        float penumbra = lightRadius * max(receiverZ - blockerZ, 0.0) / max(blockerZ, 1e-4);
-        float filterRadius = clamp(penumbra, texelWorld, worldPerTile);
-        if (blockers == tapCount && filterRadius <= searchRadius) return 0.0;
-
-        // a filter as wide as the search lands on the very same taps, so it takes their answers instead of looking again
-        if (filterRadius == searchRadius) return found > 0 ? float(open) / float(found) : 1.0;
-
+        // Neither way is softened by less than two and a half texels, or thin strands would print the texels on the skin.
+        float reach = blockers > 0.0 ? clamp(spreadSum / blockers, least, most) : least;
+        vec3 softU = halfU * max(reach, 2.5 * texelWorld / max(length(halfU), 1e-4));
+        vec3 softV = halfV * max(reach, 2.5 * texelWorld / max(length(halfV), 1e-4));
+        float slide = max(reach, 2.5 * texelWorld / max(wide, 1e-4));
         float lit = 0.0;
         float taps = 0.0;
+        uint reached = 0u;
         spiral = vec2(cos(noise * 6.2831853), sin(noise * 6.2831853));
         for (int i = 0; i < tapCount; ++i) {
-          vec2 offset = spiral * sqrt((float(i) + 0.5) / float(tapCount)) * filterRadius;
+          float far = sqrt((float(i) + ring) / float(tapCount));
+          // A part of the light counts for as much as it can light the surface, and one below the surface's own horizon not
+          // at all, or the folds of a cloth would let through light that never reaches them.
+          float facing = dot(N, halfU * spiral.x + halfV * spiral.y) * far - across;
+          vec3 dir = lL + (softU * spiral.x + softV * spiral.y) * far;
           spiral = vec2(spiral.x * -0.73736887 - spiral.y * 0.67549029, spiral.x * 0.67549029 + spiral.y * -0.73736887);
-          vec2 t = punctualTap(lL + tangent * offset.x + bitangent * offset.y, lightIdx, lod, nearFar, biasWorld,
+          if (facing <= 0.0) continue;
+
+          vec2 t = punctualTap(dir / clamp(dot(N, dir) / plane, 1.0, 1.0 + 0.5 * far * slide), lightIdx, lod, nearFar, biasWorld,
                                cacheKey, cacheSlot);
           if (t.x < 0.0) continue;
-          lit += t.y <= t.x ? 1.0 : 0.0;
-          taps += 1.0;
+          if (t.y <= t.x) {
+            lit += facing;
+            reached |= 1u << uint(i);
+          }
+          taps += facing;
         }
-        return taps > 0.0 ? lit / taps : 1.0;
+        float seen = taps > 0.0 ? lit / taps : 0.0;
+
+        // Something right in front of the surface and something far off soften very differently, and their average is too
+        // wide for the near one. The near one is looked up again as wide as it alone would soften, and a part of the light
+        // gets in only when neither covers it.
+        nearest = clamp(nearest, least, most);
+        if (seen <= 0.0 || nearest > 0.5 * reach) return seen;
+
+        softU = halfU * max(nearest, 2.5 * texelWorld / max(length(halfU), 1e-4));
+        softV = halfV * max(nearest, 2.5 * texelWorld / max(length(halfV), 1e-4));
+        slide = max(nearest, 2.5 * texelWorld / max(wide, 1e-4));
+        lit = 0.0;
+        taps = 0.0;
+        spiral = vec2(cos(noise * 6.2831853), sin(noise * 6.2831853));
+        for (int i = 0; i < tapCount; ++i) {
+          float far = sqrt((float(i) + ring) / float(tapCount));
+          float facing = dot(N, halfU * spiral.x + halfV * spiral.y) * far - across;
+          vec3 dir = lL + (softU * spiral.x + softV * spiral.y) * far;
+          spiral = vec2(spiral.x * -0.73736887 - spiral.y * 0.67549029, spiral.x * 0.67549029 + spiral.y * -0.73736887);
+          if (facing <= 0.0) continue;
+
+          vec2 t = punctualTap(dir / clamp(dot(N, dir) / plane, 1.0, 1.0 + 0.5 * far * slide), lightIdx, lod, nearFar, biasWorld,
+                               cacheKey, cacheSlot);
+          if (t.x < 0.0) continue;
+
+          bool isLit = t.y <= t.x;
+          float blockerZ = punctualLinearDepth(t.x, nearFar);
+          bool isNear = !isLit && receiverZ - blockerZ <= 2.0 * nearest * blockerZ;
+
+          lit += !isNear && ((reached >> uint(i)) & 1u) != 0u ? facing : 0.0;
+          taps += facing;
+        }
+        return taps > 0.0 ? lit / taps : seen;
       }
 
-      // screen space contact shadow toward a light, 0 when something on screen blocks it
-      float contactShadow(vec3 posEye, vec3 lightEye, float rayLength, float spread, float noise)
-      {
-        float metre = max(u_viewGrid.y, 1e-6);
-        ivec2 size = textureSize(u_position_texture, 0);
-
-        float occlusion = 0.0;
-        for (int i = 1; i <= 8; ++i) {
-          vec3 p = posEye + lightEye * (rayLength * (float(i) - noise) / 8.0);
-          vec4 clip = u_proj * vec4(p, 1.0);
-          if (clip.w <= 0.0) break;
-          vec2 uv = clip.xy / clip.w * 0.5 + 0.5;
-          if (any(lessThan(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0)))) break;
-          ivec2 pixel = ivec2(uv * vec2(size));
-          if (texelFetch(u_normal_texture, pixel, 0).a < 0.5) continue;
-          float depthGap = texelFetch(u_position_texture, pixel, 0).z - p.z;
-          float bias = 0.002 * abs(p.z);
-          float thickness = max(0.03 * metre, 0.02 * abs(p.z));
-
-          // a blocker deeper inside the light's cone covers more of the light
-          float cone = max(spread * rayLength * (float(i) - noise) / 8.0, bias);
-          if (depthGap > bias && depthGap < thickness) occlusion = max(occlusion, clamp((depthGap - bias) / cone, 0.0, 1.0));
-        }
-        return 1.0 - occlusion;
-      }
+      \#(ShaderLibrary.cameraGLSL)
+      \#(ShaderLibrary.contactShadowGLSL)
 
       void main()
       {
@@ -262,18 +303,20 @@ extension Akari.RenderGraph
         vec3 worldPos = (invView * vec4(posEye, 1.0)).xyz;
         vec3 N = normalize(mat3(invView) * n.xyz);
 
-        // an orthographic view's pixels are the same size at every depth, its inverse has no perspective term
-        float filmFootprint = (u_invProj[2][3] == 0.0 ? 1.0 : abs(posEye.z)) * 2.0 * u_invProj[1][1] / max(float(fullSize.y), float(fullSize.y) / max(u_renderScale.y, 1e-4));
-
-        // the taps stay pinned to the surface while the view moves so a pixel never flips between lit and shadowed, a still view turns them each frame to converge
-        float cellSize = exp2(floor(log2(max(filmFootprint, 1e-6))));
-        float turn = u_taa.z < 0.095 ? 0.618034 * float(frameIndex % 64) : 0.0;
-        float noise = fract(fract(sin(dot(floor(worldPos / cellSize), vec3(12.9898, 78.233, 37.719))) * 43758.5453) + turn);
+        // Each pixel of a 4 by 4 cell turns the taps its own way, and the blur averages exactly one cell, so the pattern
+        // cancels out within the frame and nothing crawls or flickers. Only a final render, which averages many frames, also
+        // turns them from one to the next.
+        float turn = u_taa.w > 0.5 ? 0.618034 * float(frameIndex % 64) : 0.0;
+        uvec2 cell = uvec2(gl_FragCoord.xy) & 3u;
+        uint mixed = cell.x ^ cell.y;
+        uint order = ((mixed & 1u) << 3) | ((cell.y & 1u) << 2) | (mixed & 2u) | ((cell.y & 2u) >> 1);
+        float noise = fract((float(order) + 0.5) / 16.0 + turn);
 
         mat4 shadows = mat4(vec4(1.0), vec4(1.0), vec4(1.0), vec4(1.0));
         int count = int(min(u_shadowedPointLightCount, 16.0));
 
-        // every light in reach is looked up however faint, where the bright ones are blocked a faint one is all the light there is
+        // Every light in reach is looked up however faint it is, because where the bright ones are blocked, a faint one
+        // is all the light there is.
         for (int i = 0; i < count; ++i) {
           vec4 posIntensity = pointLightPosIntensity(i);
           vec4 colorRadius = pointLightColorRadius(i);
@@ -283,16 +326,38 @@ extension Akari.RenderGraph
           if (d * d > colorRadius.w * colorRadius.w * posIntensity.w
                       * max(colorRadius.x, max(colorRadius.y, colorRadius.z)) * (tier.w > 0.5 ? 1000.0 : 100.0)) continue;
 
-          float NoL = dot(N, toLight / max(d, 1e-6));
-          if (NoL < -colorRadius.w / max(d, 1e-6)) continue;
+          // A surface turned away from the whole light is dark. A thin edge beside it may borrow this value.
+          vec4 shape = texelFetch(u_pointLightData, ivec2(3, i), 0);
+          float above = dot(N, toLight) + abs(dot(N, shape.xyz)) + abs(dot(N, texelFetch(u_pointLightData, ivec2(4, i), 0).xyz))
+                      + (shape.w < 0.0 ? 0.0 : colorRadius.w);
+          if (above < 0.0) {
+            shadows[i >> 2][i & 3] = 0.0;
+            continue;
+          }
 
-          shadows[i >> 2][i & 3] = punctualShadow(i, worldPos, N, posIntensity.xyz, colorRadius.w, max(NoL, 0.0),
-                                                  noise, tier.z, tier.w > 0.5 ? 6 : 4);
+          float NoL = dot(N, toLight / max(d, 1e-6));
+
+          // The light as two half axes. A flat light's taps fill an oval that spreads as wide as its rectangle does, and a round
+          // light looks the same from everywhere.
+          vec3 toward = toLight / max(d, 1e-6);
+          vec3 halfU = shape.xyz * 1.1547;
+          vec3 halfV = texelFetch(u_pointLightData, ivec2(4, i), 0).xyz * 1.1547;
+          if (shape.w >= 0.0) {
+            halfU = normalize(cross(toward, abs(toward.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0))) * colorRadius.w;
+            halfV = cross(toward, halfU);
+          }
+          float size = max(sqrt(length(halfU) * length(halfV)), 1e-6);
+
+          float texelWorld;
+          shadows[i >> 2][i & 3] = punctualShadow(i, worldPos, N, posIntensity.xyz, halfU, halfV, max(NoL, 0.0),
+                                                  noise, tier.z, tier.w > 0.5 ? 16 : 12, texelWorld);
           if (shadows[i >> 2][i & 3] > 0.01) {
-            float spread = colorRadius.w / sqrt(max(d * d - colorRadius.w * colorRadius.w, 1e-8));
+            // The map holds everything but what its own texels blur over, so the short ray on screen stops there. A longer one
+            // would run into loose hair and speckle the skin behind it.
+            float spread = size / sqrt(max(d * d - size * size, 1e-8));
             vec3 lightEye = normalize((u_view * vec4(toLight, 0.0)).xyz);
-            vec3 startEye = posEye + normalize(n.xyz) * (0.002 * abs(posEye.z));
-            shadows[i >> 2][i & 3] *= contactShadow(startEye, lightEye, min(0.25 * max(u_viewGrid.y, 1e-6), 0.5 * d), spread, noise);
+            shadows[i >> 2][i & 3] *= contactShadow(posEye, normalize(n.xyz), lightEye, min(min(0.25 * max(u_viewGrid.y, 1e-6), 0.5 * d), 12.0 * texelWorld),
+                                                    8, spread, noise);
           }
         }
 
@@ -361,14 +426,18 @@ extension Akari.RenderGraph
         return float2(v == 0xFFFFFFFFu ? 1.0 : as_type<float>(v), tapDepth);
       }
 
-      float punctualShadow(int lightIdx, float3 worldPos, float3 N, float3 lightPos, float lightRadius, float NoL,
+      float punctualShadow(int lightIdx, float3 worldPos, float3 N, float3 lightPos, float3 halfU, float3 halfV, float NoL,
                            float noise, float lodBias, int tapCount,
                            texture2d_array<uint> atlasTex, sampler atlasSmp,
                            texture2d<float> dataTex, texture2d<float> pageTableTex,
-                           constant Uniforms& u, float ignoreNear, float moved)
+                           constant Uniforms& u, float ignoreNear, float moved,
+                           thread float& texelWorld)
       {
+        texelWorld = 1e6;
         if (u.u_punctualShadowEnabled < 0.5) return 1.0;
-        float3 lL = worldPos - lightPos;
+
+        // A shivering light's pages are held where they were drawn, so they are looked up from there.
+        float3 lL = worldPos - lightPos + dataTex.read(uint2(4, lightIdx * 6)).xyz;
         float distanceToLight = max(max(abs(lL.x), abs(lL.y)), abs(lL.z));
         if (distanceToLight < 1e-6) return 1.0;
         int face = punctualFaceIndex(lL);
@@ -378,10 +447,12 @@ extension Akari.RenderGraph
         float2 uvBase = clamp(fL.xy / receiverZ * 0.5 + 0.5, 0.0, 0.999999);
         float2 nearFar = dataTex.read(uint2(5, tilemapIndex)).xy;
 
-        // a tube's own hilt and the hand holding it sit inside its length, where the map from its center would make a hard disc
+        // A tube's own hilt and the hand holding it sit inside its length, where the map from its center would make a
+        // hard disc.
         float nearCut = ignoreNear > nearFar.x ? nearFar.y * (ignoreNear - nearFar.x) / ((nearFar.y - nearFar.x) * ignoreNear) : -1.0;
 
-        // every face draws at one level whatever the camera sees, a page still streaming in falls back coarser
+        // Every face draws at one level regardless of what the camera sees, and a page that is still streaming in falls
+        // back to a coarser level.
         int start = min(\#(Akari.ShadowAtlas.punctualLevel) + int(lodBias), 5);
         int lod = -1;
         int tilesPerSide = 32;
@@ -397,84 +468,123 @@ extension Akari.RenderGraph
         if (lod < 0) return 1.0;
 
         float worldPerTile = 2.0 * receiverZ / float(tilesPerSide);
-        float texelWorld = worldPerTile / 256.0;
+        texelWorld = worldPerTile / 256.0;
+        float across = dot(N, lL);
         lL += N * texelWorld * 1.5;
         float tanTheta = sqrt(max(1.0 - NoL * NoL, 0.0)) / max(NoL, 0.05);
 
-        // a moving light's pages can lag a frame behind, so the bias allows for how far it moved
+        // A moving light's pages can lag a frame behind, so the bias allows for how far it moved.
         float biasWorld = texelWorld * (1.0 + min(tanTheta, 4.0)) + moved * 2.0;
 
-        float3 tangent = normalize(cross(N, abs(N.y) < 0.99 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0)));
-        float3 bitangent = cross(N, tangent);
+        // A point of the light looks past a blocker onto a spot of the light's own view that lies `spread` of the way out
+        // toward it, where `spread` is how far the blocker is from the surface over how far it is from the light. So the
+        // taps have the shape of the light, and a wide softbox softens sideways more than up and down.
+        float wide = max(length(halfU), length(halfV));
+        float least = min(2.5 * texelWorld / max(wide, 1e-4), worldPerTile / max(wide, 1e-4));
+        float most = max(min((receiverZ - nearFar.x) / max(nearFar.x, 1e-4), worldPerTile / max(wide, 1e-4)), least);
 
-        float blockerSum = 0.0;
-        int blockers = 0;
-        float searchRadius = clamp(lightRadius, texelWorld, worldPerTile);
-        int found = 0;
-        int open = 0;
-        float2 spiral = float2(cos(noise * 6.2831853), sin(noise * 6.2831853));
-        for (int i = 0; i < tapCount; ++i) {
-          float2 offset = spiral * sqrt((float(i) + 0.5) / float(tapCount)) * searchRadius;
-          spiral = float2(spiral.x * -0.73736887 - spiral.y * 0.67549029, spiral.x * 0.67549029 + spiral.y * -0.73736887);
-          float2 t = punctualTap(lL + tangent * offset.x + bitangent * offset.y, lightIdx, lod, nearFar, biasWorld,
+        // A tap that slides along the surface toward the light comes nearer with it. It never goes deeper, since skin curves
+        // away from the flat plane it would follow and would shade itself, and never nearer than what it looks for.
+        float plane = min(dot(N, lL), -1e-5);
+
+        // Every turn of the taps also starts them at its own distance from the middle, so 16 turns cover the light evenly.
+        float ring = fract(noise * 9.888544);
+        float spreadSum = 0.0;
+        float blockers = 0.0;
+        float nearest = 1e6;
+        float2 spiral;
+
+        // A small light's first search reaches so far out that it can pass over a blocker right in front of it. When it saw
+        // one but none that counts, it looks again only as far out as what it saw can reach.
+        for (int search = 0; search < 2 && blockers <= 0.0; ++search) {
+          float widest = 0.0;
+          spiral = float2(cos(noise * 6.2831853), sin(noise * 6.2831853));
+          for (int i = 0; i < tapCount; ++i) {
+            // The search crowds toward the middle, and only counts a blocker near enough to the light to reach this far out.
+            float away = (float(i) + ring) / float(tapCount);
+            float3 dir = lL + (halfU * spiral.x + halfV * spiral.y) * (away * most);
+            spiral = float2(spiral.x * -0.73736887 - spiral.y * 0.67549029, spiral.x * 0.67549029 + spiral.y * -0.73736887);
+            float2 t = punctualTap(dir / clamp(dot(N, dir) / plane, 1.0, 1.0 + 0.5 * away * most), lightIdx, lod, nearFar, biasWorld,
                                  cacheKey, cacheSlot, atlasTex, pageTableTex);
-          if (t.x >= 0.0 && t.x < t.y && t.x > nearCut) { blockerSum += punctualLinearDepth(t.x, nearFar); blockers++; }
-          if (t.x >= 0.0) {
-            found++;
-            if (t.y <= t.x || t.x <= nearCut) open++;
+            if (t.x >= 0.0 && t.x < t.y && t.x > nearCut) {
+              float blockerZ = punctualLinearDepth(t.x, nearFar);
+              float spread = max(receiverZ - blockerZ, 0.0) / max(blockerZ, 1e-4);
+              widest = max(widest, spread);
+              if (away * most > max(spread, least)) continue;
+              float share = away + 0.02;
+              spreadSum += spread * share;
+              blockers += share;
+              nearest = min(nearest, spread);
+            }
           }
+          if (widest <= 0.0) return 1.0;
+          if (blockers <= 0.0) most = clamp(widest, least, most);
         }
-        if (blockers == 0) return 1.0;
 
-        float blockerZ = blockerSum / float(blockers);
-        float penumbra = lightRadius * max(receiverZ - blockerZ, 0.0) / max(blockerZ, 1e-4);
-        float filterRadius = clamp(penumbra, texelWorld, worldPerTile);
-        if (blockers == tapCount && filterRadius <= searchRadius) return 0.0;
-
-        // a filter as wide as the search lands on the very same taps, so it takes their answers instead of looking again
-        if (filterRadius == searchRadius) return found > 0 ? float(open) / float(found) : 1.0;
-
+        // Neither way is softened by less than two and a half texels, or thin strands would print the texels on the skin.
+        float reach = blockers > 0.0 ? clamp(spreadSum / blockers, least, most) : least;
+        float3 softU = halfU * max(reach, 2.5 * texelWorld / max(length(halfU), 1e-4));
+        float3 softV = halfV * max(reach, 2.5 * texelWorld / max(length(halfV), 1e-4));
+        float slide = max(reach, 2.5 * texelWorld / max(wide, 1e-4));
         float lit = 0.0;
         float taps = 0.0;
+        uint reached = 0u;
         spiral = float2(cos(noise * 6.2831853), sin(noise * 6.2831853));
         for (int i = 0; i < tapCount; ++i) {
-          float2 offset = spiral * sqrt((float(i) + 0.5) / float(tapCount)) * filterRadius;
+          float far = sqrt((float(i) + ring) / float(tapCount));
+          // A part of the light counts for as much as it can light the surface, and one below the surface's own horizon not
+          // at all, or the folds of a cloth would let through light that never reaches them.
+          float facing = dot(N, halfU * spiral.x + halfV * spiral.y) * far - across;
+          float3 dir = lL + (softU * spiral.x + softV * spiral.y) * far;
           spiral = float2(spiral.x * -0.73736887 - spiral.y * 0.67549029, spiral.x * 0.67549029 + spiral.y * -0.73736887);
-          float2 t = punctualTap(lL + tangent * offset.x + bitangent * offset.y, lightIdx, lod, nearFar, biasWorld,
-                                 cacheKey, cacheSlot, atlasTex, pageTableTex);
+          if (facing <= 0.0) continue;
+
+          float2 t = punctualTap(dir / clamp(dot(N, dir) / plane, 1.0, 1.0 + 0.5 * far * slide), lightIdx, lod, nearFar, biasWorld,
+                               cacheKey, cacheSlot, atlasTex, pageTableTex);
           if (t.x < 0.0) continue;
-          lit += t.y <= t.x || t.x <= nearCut ? 1.0 : 0.0;
-          taps += 1.0;
+          if (t.y <= t.x || t.x <= nearCut) {
+            lit += facing;
+            reached |= 1u << uint(i);
+          }
+          taps += facing;
         }
-        return taps > 0.0 ? lit / taps : 1.0;
+        float seen = taps > 0.0 ? lit / taps : 0.0;
+
+        // Something right in front of the surface and something far off soften very differently, and their average is too
+        // wide for the near one. The near one is looked up again as wide as it alone would soften, and a part of the light
+        // gets in only when neither covers it.
+        nearest = clamp(nearest, least, most);
+        if (seen <= 0.0 || nearest > 0.5 * reach) return seen;
+
+        softU = halfU * max(nearest, 2.5 * texelWorld / max(length(halfU), 1e-4));
+        softV = halfV * max(nearest, 2.5 * texelWorld / max(length(halfV), 1e-4));
+        slide = max(nearest, 2.5 * texelWorld / max(wide, 1e-4));
+        lit = 0.0;
+        taps = 0.0;
+        spiral = float2(cos(noise * 6.2831853), sin(noise * 6.2831853));
+        for (int i = 0; i < tapCount; ++i) {
+          float far = sqrt((float(i) + ring) / float(tapCount));
+          float facing = dot(N, halfU * spiral.x + halfV * spiral.y) * far - across;
+          float3 dir = lL + (softU * spiral.x + softV * spiral.y) * far;
+          spiral = float2(spiral.x * -0.73736887 - spiral.y * 0.67549029, spiral.x * 0.67549029 + spiral.y * -0.73736887);
+          if (facing <= 0.0) continue;
+
+          float2 t = punctualTap(dir / clamp(dot(N, dir) / plane, 1.0, 1.0 + 0.5 * far * slide), lightIdx, lod, nearFar, biasWorld,
+                               cacheKey, cacheSlot, atlasTex, pageTableTex);
+          if (t.x < 0.0) continue;
+
+          bool isLit = t.y <= t.x || t.x <= nearCut;
+          float blockerZ = punctualLinearDepth(t.x, nearFar);
+          bool isNear = !isLit && receiverZ - blockerZ <= 2.0 * nearest * blockerZ;
+
+          lit += !isNear && ((reached >> uint(i)) & 1u) != 0u ? facing : 0.0;
+          taps += facing;
+        }
+        return taps > 0.0 ? lit / taps : seen;
       }
 
-      // screen space contact shadow toward a light, 0 when something on screen blocks it
-      float contactShadow(float3 posEye, float3 lightEye, float rayLength, float spread, float noise,
-                          texture2d<float> positionTex, texture2d<float> normalTex, constant Uniforms& u)
-      {
-        float metre = max(u.u_viewGrid.y, 1e-6);
-        float2 size = float2(positionTex.get_width(), positionTex.get_height());
-
-        float occlusion = 0.0;
-        for (int i = 1; i <= 8; ++i) {
-          float3 p = posEye + lightEye * (rayLength * (float(i) - noise) / 8.0);
-          float4 clip = u.u_proj * float4(p, 1.0);
-          if (clip.w <= 0.0) break;
-          float2 uv = clip.xy / clip.w * 0.5 + 0.5;
-          if (any(uv < float2(0.0)) || any(uv >= float2(1.0))) break;
-          uint2 pixel = uint2(uv * size);
-          if (normalTex.read(pixel).a < 0.5) continue;
-          float depthGap = positionTex.read(pixel).z - p.z;
-          float bias = 0.002 * abs(p.z);
-          float thickness = max(0.03 * metre, 0.02 * abs(p.z));
-
-          // a blocker deeper inside the light's cone covers more of the light
-          float cone = max(spread * rayLength * (float(i) - noise) / 8.0, bias);
-          if (depthGap > bias && depthGap < thickness) occlusion = max(occlusion, saturate((depthGap - bias) / cone));
-        }
-        return 1.0 - occlusion;
-      }
+      \#(ShaderLibrary.cameraMSL)
+      \#(ShaderLibrary.contactShadowMSL)
 
       \#(ShaderLibrary.glassLightMSL)
 
@@ -500,18 +610,20 @@ extension Akari.RenderGraph
           float3 worldPos = invView * (posEye - float3(u_view[3][0], u_view[3][1], u_view[3][2]));
           float3 N = normalize(invView * n.xyz);
 
-          // an orthographic view's pixels are the same size at every depth, its inverse has no perspective term
-          float filmFootprint = (u_invProj[2][3] == 0.0 ? 1.0 : abs(posEye.z)) * 2.0 * u_invProj[1][1] / max(float(fullSize.y), float(fullSize.y) / max(u_renderScale.y, 1e-4));
-
-          // the taps stay pinned to the surface while the view moves so a pixel never flips between lit and shadowed, a still view turns them each frame to converge
-          float cellSize = exp2(floor(log2(max(filmFootprint, 1e-6))));
-          float turn = u_taa.z < 0.095 ? 0.618034 * float(frameIndex % 64) : 0.0;
-          float noise = fract(fract(sin(dot(floor(worldPos / cellSize), float3(12.9898, 78.233, 37.719))) * 43758.5453) + turn);
+          // Each pixel of a 4 by 4 cell turns the taps its own way, and the blur averages exactly one cell, so the pattern
+          // cancels out within the frame and nothing crawls or flickers. Only a final render, which averages many frames, also
+          // turns them from one to the next.
+          float turn = u_taa.w > 0.5 ? 0.618034 * float(frameIndex % 64) : 0.0;
+          uint2 cell = uint2(gl_FragCoord.xy) & 3u;
+          uint mixed = cell.x ^ cell.y;
+          uint order = ((mixed & 1u) << 3) | ((cell.y & 1u) << 2) | (mixed & 2u) | ((cell.y & 2u) >> 1);
+          float noise = fract((float(order) + 0.5) / 16.0 + turn);
 
           float4x4 shadows = float4x4(float4(1.0), float4(1.0), float4(1.0), float4(1.0));
           int count = int(min(u_shadowedPointLightCount, 16.0));
 
-          // every light in reach is looked up however faint, where the bright ones are blocked a faint one is all the light there is
+          // Every light in reach is looked up however faint it is, because where the bright ones are blocked, a faint
+          // one is all the light there is.
           for (int i = 0; i < count; ++i) {
             float4 posIntensity = u_pointLightData.read(uint2(0, i));
             float4 colorRadius = u_pointLightData.read(uint2(1, i));
@@ -520,36 +632,60 @@ extension Akari.RenderGraph
             float4 tier = u_pointLightData.read(uint2(2, i));
             float range = colorRadius.w * colorRadius.w * posIntensity.w
                         * max(colorRadius.x, max(colorRadius.y, colorRadius.z)) * (tier.w > 0.5 ? 1000.0 : 100.0);
-            float NoL = dot(N, toLight / max(d, 1e-6));
-            if (d * d > range || NoL < -colorRadius.w / max(d, 1e-6)) continue;
+            if (d * d > range) continue;
 
-            // ease the shadow out toward where it stops being looked up so it has no hard edge
-            float keep = 1.0 - smoothstep(0.5, 1.0, d * d / range);
+            // A surface turned away from the whole light is dark. A thin edge beside it may borrow this value.
             float4 tube = u_pointLightData.read(uint2(3, i));
-            float visible = punctualShadow(i, worldPos, N, posIntensity.xyz, colorRadius.w, max(NoL, 0.0),
-                                           noise, tier.z, tier.w > 0.5 ? 6 : 4,
+            float above = dot(N, toLight) + abs(dot(N, tube.xyz)) + abs(dot(N, u_pointLightData.read(uint2(4, i)).xyz))
+                        + (tube.w < 0.0 ? 0.0 : colorRadius.w);
+            if (above < 0.0) {
+              shadows[i >> 2][i & 3] = 0.0;
+              continue;
+            }
+
+            float NoL = dot(N, toLight / max(d, 1e-6));
+
+            // Ease the shadow out toward where it stops being looked up, so it has no hard edge.
+            float keep = 1.0 - smoothstep(0.5, 1.0, d * d / range);
+            // The light as two half axes. A flat light's taps fill an oval that spreads as wide as its rectangle does, and a round
+            // light looks the same from everywhere.
+            float3 toward = toLight / max(d, 1e-6);
+            float3 halfU = tube.xyz * 1.1547;
+            float3 halfV = u_pointLightData.read(uint2(4, i)).xyz * 1.1547;
+            if (tube.w >= 0.0) {
+              halfU = normalize(cross(toward, abs(toward.y) < 0.99 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0))) * colorRadius.w;
+              halfV = cross(toward, halfU);
+            }
+            float size = max(sqrt(length(halfU) * length(halfV)), 1e-6);
+
+            float texelWorld;
+            float visible = punctualShadow(i, worldPos, N, posIntensity.xyz, halfU, halfV, max(NoL, 0.0),
+                                           noise, tier.z, tier.w > 0.5 ? 16 : 12,
                                            u_shadow_atlas, u_shadow_atlas_smp,
                                            u_shadow_data, u_shadow_pagetable, _u,
                                            tube.w > 0.0 ? length(tube.xyz) * 1.25 : 0.0,
-                                           u_pointLightData.read(uint2(4, i)).w);
+                                           u_pointLightData.read(uint2(4, i)).w,
+                                           texelWorld);
             if (visible > 0.01) {
-              float spread = colorRadius.w / sqrt(max(d * d - colorRadius.w * colorRadius.w, 1e-8));
+              // The map holds everything but what its own texels blur over, so the short ray on screen stops there. A longer one
+              // would run into loose hair and speckle the skin behind it.
+              float spread = size / sqrt(max(d * d - size * size, 1e-8));
               float3 lightEye = normalize((u_view * float4(toLight, 0.0)).xyz);
-              float3 startEye = posEye + normalize(n.xyz) * (0.002 * abs(posEye.z));
-              visible *= contactShadow(startEye, lightEye, min(0.25 * max(u_viewGrid.y, 1e-6), 0.5 * d), spread, noise,
-                                       u_position_texture, u_normal_texture, _u);
+              visible *= contactShadow(posEye, normalize(n.xyz), lightEye, min(min(0.25 * max(u_viewGrid.y, 1e-6), 0.5 * d), 12.0 * texelWorld), 8,
+                                       spread, noise, u_position_texture, u_normal_texture, _u);
             }
 
-            // glass between here and the light blocks it too, so its shadow filters and blends like opaque ones
+            // Glass between here and the light blocks it too, so its shadow filters and blends like opaque ones.
             if (i < \#(GlassAtlas.localLights) && visible > 0.0) {
               float behind;
               visible *= glassVisible(worldPos, \#(GlassAtlas.localTile(slot: 0)) + i, u_glassLights,
-                                      u_glassNear_texture, u_glassNearNormal_texture, noise, behind);
+                                      u_glassNear_texture, u_glassNearNormal_texture, u_glassTransmit_texture, noise, behind);
             }
 
             visible = mix(1.0, visible, keep);
 
-            // a tube's ends light past the terminator its center map sees, so only trust the map when facing the center
+            // A tube's ends light past the terminator that its center map sees, so only trust the map when facing the
+            // center.
             if (tube.w > 0.0) visible = max(visible, saturate(1.0 - NoL * 10.0));
 
             shadows[i >> 2][i & 3] = visible;

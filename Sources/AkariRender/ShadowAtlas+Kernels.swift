@@ -59,6 +59,7 @@ extension Akari.ShadowAtlas
     case pageTable
     case pageClear
     case pageCopy
+    case cellResolve
     case retireDrawn
     case cull
     case cullPunctual
@@ -69,6 +70,7 @@ extension Akari.ShadowAtlas
     case tagUpdate
     case tagUpdateStatic
     case tagUpdatePunctual
+    case tagUpdatePunctualStatic
     case tagPropagate
     case buildRenderViews
     case countDirty
@@ -83,10 +85,15 @@ extension Akari.ShadowAtlas
     case storeDrawn
     case storeAdopt
     case tagResident
+    case readFill
+    case readCount
+    case readMovedPunctual
+    case readMovedSun
+    case readPublish
 
     static let label = "shadow"
 
-    /// what the pipeline can't run without, the rest are skipped when they fail.
+    /// What the pipeline can't run without. The rest are skipped when they fail.
     static let required: Set<Kernel> = [
       .beginFrame,
       .tilemapShift,
@@ -130,6 +137,8 @@ extension Akari.ShadowAtlas
         case .pageTable: (pageTableGLSL, pageTableMSL)
         case .pageClear: (pageClearGLSL, pageClearMSL)
         case .pageCopy: (pageCopyGLSL, pageCopyMSL)
+        // Without it, point lights draw straight to their pages.
+        case .cellResolve: ("", cellResolveMSL)
         case .retireDrawn: (retireDrawnGLSL, retireDrawnMSL)
         case .cull: (cullGLSL, cullMSL)
         case .cullPunctual: (cullPunctualGLSL, cullPunctualMSL)
@@ -139,7 +148,8 @@ extension Akari.ShadowAtlas
         case .tilemapBounds: (tilemapBoundsGLSL, tilemapBoundsMSL)
         case .tagUpdate: (tagUpdateGLSL(flagDynamicUpdate), tagUpdateMSL(flagDynamicUpdate))
         case .tagUpdateStatic: (tagUpdateGLSL(flagDoUpdate), tagUpdateMSL(flagDoUpdate))
-        case .tagUpdatePunctual: (tagUpdatePunctualGLSL, tagUpdatePunctualMSL)
+        case .tagUpdatePunctual: (tagUpdatePunctualGLSL(flagDynamicUpdate), tagUpdatePunctualMSL(flagDynamicUpdate))
+        case .tagUpdatePunctualStatic: (tagUpdatePunctualGLSL(flagDoUpdate), tagUpdatePunctualMSL(flagDoUpdate))
         case .tagPropagate: (tagPropagateGLSL, tagPropagateMSL)
         case .buildRenderViews: (buildRenderViewsGLSL, buildRenderViewsMSL)
         case .countDirty: (countDirtyGLSL, countDirtyMSL)
@@ -154,6 +164,12 @@ extension Akari.ShadowAtlas
         case .storeDrawn: (storeDrawnGLSL, storeDrawnMSL)
         case .storeAdopt: (storeAdoptGLSL, storeAdoptMSL)
         case .tagResident: (tagResidentGLSL, tagResidentMSL)
+        // Only the caustic trace reads pages this way, and it only runs on metal.
+        case .readFill: ("", readFillMSL)
+        case .readCount: ("", readCountMSL)
+        case .readMovedPunctual: ("", readMovedPunctualMSL)
+        case .readMovedSun: ("", readMovedSunMSL)
+        case .readPublish: ("", readPublishMSL)
       }
     }
 
@@ -176,6 +192,7 @@ extension Akari.ShadowAtlas
           SIMD3(8, 8, 1)
         case .pageClear,
              .pageCopy,
+             .cellResolve,
              .storeRestoreCopy,
              .storeCaptureCopy,
              .storeVerify:

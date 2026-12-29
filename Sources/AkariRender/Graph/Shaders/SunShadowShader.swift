@@ -42,7 +42,7 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// drawn by the `sun shadow` pass.
+  /// The shader drawn by the `sun shadow` pass.
   struct SunShadowShader: FullscreenShader
   {
     let name = "sun-shadow"
@@ -67,6 +67,7 @@ extension Akari.RenderGraph
       Uniforms.frameIndex
       Sampler(GlassNearBuffer.glassNear)
       Sampler(GlassNearBuffer.glassNearNormal)
+      Sampler(GlassTransmitBuffer.glassTransmit)
       Samplers.glassLights
     }
 
@@ -74,33 +75,10 @@ extension Akari.RenderGraph
       \#(ShaderLibrary.cameraGLSL)
       \#(ShaderLibrary.sunShadowGLSL)
 
-      // screen space contact shadow toward the sun, 0 when something on screen blocks it.
-      float contactShadow(vec3 posEye, vec3 lightEye, float spread, float noise)
-      {
-        float metre = max(u_viewGrid.y, 1e-6);
-        float rayLength = 0.25 * metre;
-        ivec2 size = textureSize(u_position_texture, 0);
-        float occlusion = 0.0;
-        for (int i = 1; i <= 12; ++i) {
-          vec3 p = posEye + lightEye * (rayLength * (float(i) - noise) / 12.0);
-          vec4 clip = u_proj * vec4(p, 1.0);
-          if (clip.w <= 0.0) break;
-          vec2 uv = clip.xy / clip.w * 0.5 + 0.5;
-          if (any(lessThan(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0)))) break;
-          ivec2 pixel = ivec2(uv * vec2(size));
-          if (texelFetch(u_normal_texture, pixel, 0).a < 0.5) continue;
-          float depthGap = texelFetch(u_position_texture, pixel, 0).z - p.z;
-          float bias = 0.002 * abs(p.z);
-          float thickness = max(0.03 * metre, 0.02 * abs(p.z));
+      \#(ShaderLibrary.contactShadowGLSL)
 
-          // a blocker deeper inside the light's cone covers more of the light.
-          float cone = max(spread * rayLength * (float(i) - noise) / 12.0, bias);
-          if (depthGap > bias && depthGap < thickness) occlusion = max(occlusion, clamp((depthGap - bias) / cone, 0.0, 1.0));
-        }
-        return 1.0 - occlusion;
-      }
-
-      // sun visibility this frame with penumbra rays turned by per frame noise for the temporal pass, 0 facing away from the sun
+      // The sun visibility this frame, with penumbra rays turned by per frame noise for the temporal pass. It is 0 when
+      // the surface faces away from the sun.
       void main()
       {
         ivec2 pixel = ivec2(gl_FragCoord.xy);
@@ -124,12 +102,12 @@ extension Akari.RenderGraph
         float visibility = directionalShadow(posEye, normalEye, max(cosTheta, 0.0), vec2(noise, noiseB), blocker);
         if (visibility > 0.0) {
           vec3 lightEye = normalize(mat3(u_view) * normalize(u_sunDirection.xyz));
-          visibility *= contactShadow(posEye + normalEye * (0.002 * abs(posEye.z)), lightEye, tan(u_sunDirection.w), noise);
+          visibility *= contactShadow(posEye, normalEye, lightEye, 0.25 * max(u_viewGrid.y, 1e-6), 12, tan(u_sunDirection.w), noise);
         }
 
-        // soft edge width on screen from the blocker distance and the sun's apparent size.
+        // How far the blur softens the edge on screen, from the blocker distance and the sun's apparent size.
         float pixel = pixelSizeAt(abs(posEye.z), u_proj, float(textureSize(u_position_texture, 0).y));
-        float spread = blocker > 0.0 ? tan(u_sunDirection.w) * blocker / pixel : 0.0;
+        float spread = blocker > 0.0 ? 0.6 * tan(u_sunDirection.w) * blocker / pixel : 0.0;
         o_sunShadowRaw_texture = vec4(visibility, min(spread, 48.0), 0.0, 0.0);
       }
       """#
@@ -138,32 +116,7 @@ extension Akari.RenderGraph
       \#(ShaderLibrary.cameraMSL)
       \#(ShaderLibrary.sunShadowMSL)
 
-      // screen space contact shadow toward the sun, 0 when something on screen blocks it.
-      float contactShadow(float3 posEye, float3 lightEye, float spread, float noise,
-                          texture2d<float> positionTex, texture2d<float> normalTex, constant Uniforms& u)
-      {
-        float metre = max(u.u_viewGrid.y, 1e-6);
-        float rayLength = 0.25 * metre;
-        float2 size = float2(positionTex.get_width(), positionTex.get_height());
-        float occlusion = 0.0;
-        for (int i = 1; i <= 12; ++i) {
-          float3 p = posEye + lightEye * (rayLength * (float(i) - noise) / 12.0);
-          float4 clip = u.u_proj * float4(p, 1.0);
-          if (clip.w <= 0.0) break;
-          float2 uv = clip.xy / clip.w * 0.5 + 0.5;
-          if (any(uv < float2(0.0)) || any(uv >= float2(1.0))) break;
-          uint2 pixel = uint2(uv * size);
-          if (normalTex.read(pixel).a < 0.5) continue;
-          float depthGap = positionTex.read(pixel).z - p.z;
-          float bias = 0.002 * abs(p.z);
-          float thickness = max(0.03 * metre, 0.02 * abs(p.z));
-
-          // a blocker deeper inside the light's cone covers more of the light.
-          float cone = max(spread * rayLength * (float(i) - noise) / 12.0, bias);
-          if (depthGap > bias && depthGap < thickness) occlusion = max(occlusion, saturate((depthGap - bias) / cone));
-        }
-        return 1.0 - occlusion;
-      }
+      \#(ShaderLibrary.contactShadowMSL)
 
       \#(ShaderLibrary.glassLightMSL)
 
@@ -191,21 +144,21 @@ extension Akari.RenderGraph
                                                  u_shadow_data, u_shadow_pagetable, _u, blocker);
             if (visibility > 0.0) {
               float3 lightEye = normalize((u_view * float4(normalize(u_sunDirection.xyz), 0.0)).xyz);
-              visibility *= contactShadow(posEye + normalEye * (0.002 * abs(posEye.z)), lightEye, tan(u_sunDirection.w), noise,
-                                          u_position_texture, u_normal_texture, _u);
+              visibility *= contactShadow(posEye, normalEye, lightEye, 0.25 * max(u_viewGrid.y, 1e-6), 12, tan(u_sunDirection.w),
+                                          noise, u_position_texture, u_normal_texture, _u);
             }
 
-            // glass between here and the sun blocks it too, so its shadow filters and blends like the opaque ones.
+            // Glass between here and the sun blocks it too, so its shadow filters and blends like the opaque ones.
             float3 worldPos = invView * (posEye - u_view[3].xyz);
             float behind;
             float glass = glassVisible(worldPos, \#(GlassAtlas.sunTile), u_glassLights, u_glassNear_texture,
-                                       u_glassNearNormal_texture, noise, behind);
+                                       u_glassNearNormal_texture, u_glassTransmit_texture, noise, behind);
             visibility *= glass;
             if (glass < 1.0 && blocker <= 0.0) blocker = behind;
 
-            // soft edge width on screen from the blocker distance and the sun's apparent size.
+            // How far the blur softens the edge on screen, from the blocker distance and the sun's apparent size.
             float pixel = pixelSizeAt(abs(posEye.z), u_proj, float(u_position_texture.get_height()));
-            float spread = blocker > 0.0 ? tan(u_sunDirection.w) * blocker / pixel : 0.0;
+            float spread = blocker > 0.0 ? 0.6 * tan(u_sunDirection.w) * blocker / pixel : 0.0;
             o_sunShadowRaw_texture = float4(visibility, min(spread, 48.0), 0.0, 0.0);
           }
         }

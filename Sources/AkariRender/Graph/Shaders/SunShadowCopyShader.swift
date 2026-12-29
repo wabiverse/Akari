@@ -42,7 +42,7 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// drawn by the `sun shadow history` pass.
+  /// The shader drawn by the `sun shadow history` pass.
   struct SunShadowCopyShader: FullscreenShader
   {
     let name = "sun-shadow-copy"

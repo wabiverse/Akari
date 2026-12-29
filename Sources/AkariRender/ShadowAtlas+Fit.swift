@@ -40,32 +40,135 @@
 
 import AkariCore
 import Foundation
-import simd
 
 extension Akari.ShadowAtlas
 {
-  /// one cube face's view and projection for a point light
+  /// One cube face's view and projection for a point light.
   struct PunctualFace
   {
     var view: Akari.Matrix4
     var projection: Akari.Matrix4
     var viewProjection: Akari.Matrix4
     var faceIndex: Int32
-    /// the face's clip planes, for the lookup's linear depth.
+    /// The face's clip planes, for the lookup's linear depth.
     var near: Float
     var far: Float
   }
 
   static let punctualFaceRotations: [Akari.Matrix4] = [
-    Akari.Matrix4([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]),
-    Akari.Matrix4([0, 0, -1, 0, -1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1]),
-    Akari.Matrix4([0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1]),
-    Akari.Matrix4([1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1]),
-    Akari.Matrix4([-1, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1]),
-    Akari.Matrix4([1, 0, 0, 0, 0, -1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1]),
+    Akari.Matrix4([
+      1,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      1,
+    ]),
+    Akari.Matrix4([
+      0,
+      0,
+      -1,
+      0,
+      -1,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+    ]),
+    Akari.Matrix4([
+      0,
+      0,
+      1,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+    ]),
+    Akari.Matrix4([
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      -1,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+    ]),
+    Akari.Matrix4([
+      -1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+    ]),
+    Akari.Matrix4([
+      1,
+      0,
+      0,
+      0,
+      0,
+      -1,
+      0,
+      0,
+      0,
+      0,
+      -1,
+      0,
+      0,
+      0,
+      0,
+      1,
+    ]),
   ]
 
-  static func fitPunctual(lightPosition: SIMD3<Float>, near: Float, far: Float) -> [PunctualFace]
+  static func fitPunctual(lightPosition: SIMD3<Float>,
+                          near: Float,
+                          far: Float) -> [PunctualFace]
   {
     guard
       near > 1e-6,
@@ -94,7 +197,7 @@ extension Akari.ShadowAtlas
     }
   }
 
-  /// one cascade or clipmap level's light transform.
+  /// One cascade or clipmap level's light transform.
   struct Cascade
   {
     var view: Akari.Matrix4
@@ -103,7 +206,7 @@ extension Akari.ShadowAtlas
     var splitFar: Float
     var key: UInt64
     var absoluteLevel: Int32 = 0
-    /// this slice's absolute integer tile grid position.
+    /// This slice's absolute integer tile grid position.
     var gridOffsetX: Int32 = 0
     var gridOffsetY: Int32 = 0
 
@@ -122,7 +225,7 @@ extension Akari.ShadowAtlas
     var isClipmap: Bool
   }
 
-  /// coverage of a whole tilemap at `level`, in world units.
+  /// Returns the coverage of a whole tilemap at `level`, in world units.
   static func coverageGet(_ level: Int) -> Float
   {
     exp2(Float(level))
@@ -136,22 +239,34 @@ extension Akari.ShadowAtlas
                  (direction.z / quantStep).rounded() * quantStep)
   }
 
-  /// one level over the whole scene, centered on its bounds as the light sees them, so the sun's pages hold the same depth
-  /// wherever the camera is. only the offsets the lookup reads relative to the camera follow it
+  /// How much of the scene the sun's finest level covers, in meters, which leaves its texels 4 millimeters wide.
+  static let finestCoverage: Float = 32
+
+  /// How high above the ground, in meters, something can hang and still throw as soft a shadow as the sun is wide. A
+  /// shadow's edge reaches no more than `penumbraTiles` tiles out, so a very wide sun gets larger ones.
+  static let softenedHeight: Float = 60
+
+  /// One level over the whole scene, centered on its bounds as the light sees them, with finer ones inside it around
+  /// the camera. A single level stretched over a castle and its valley has texels wider than an arm.
   static func fitScene(camera: Akari.Camera,
                        lightDirection: SIMD3<Float>,
                        sceneCorners: [SIMD3<Float>],
+                       sunRadius: Float,
                        levelBias: Int) -> DirectionalFit
   {
     let travel = Akari.Matrix.normalize(-quantize(lightDirection))
     let up = abs(travel.y) > 0.99 ? SIMD3<Float>(0, 0, 1) : SIMD3<Float>(0, 1, 0)
-    let rotation = Akari.Matrix4.lookAt(eye: .zero, target: travel, up: up)
+    let rotation = Akari.Matrix4.lookAt(eye: .zero,
+                                        target: travel,
+                                        up: up)
     guard
       !sceneCorners.isEmpty,
       let (sceneNear, sceneFar) = lightDepthRange(sceneCorners, rotation: rotation)
     else
     {
-      return DirectionalFit(cascades: [], rotation: rotation, isClipmap: true)
+      return DirectionalFit(cascades: [],
+                            rotation: rotation,
+                            isClipmap: true)
     }
 
     var lightMin = SIMD2<Float>(repeating: .greatestFiniteMagnitude)
@@ -163,7 +278,7 @@ extension Akari.ShadowAtlas
       lightMax = pointwiseMax(lightMax, SIMD2(p.x, p.y))
     }
 
-    // the center snaps to a tile, so the level is a tile wider than the scene on each side
+    // The center snaps to a tile, so the level is a tile wider than the scene on each side.
     let extent = max(lightMax.x - lightMin.x, lightMax.y - lightMin.y, 1e-3)
     var level = Int(ceil(log2(extent)))
     if extent + 2 * coverageGet(level) / Float(tilemapRes) > coverageGet(level) { level += 1 }
@@ -175,23 +290,33 @@ extension Akari.ShadowAtlas
     let inverseView = camera.view.inverse()
     let cameraLight = rotation.transform(inverseView.transform(.zero))
 
-    let cascade = clipmapLevel(level,
-                               around: (lightMin + lightMax) / 2,
-                               cameraLight: cameraLight,
-                               rotation: rotation,
-                               eyeDepth: eyeDepth,
-                               margin: margin,
-                               depthFar: depthFar)
+    // a softer sun reaches farther out, so it starts at a level whose tiles are wide enough to hold its edges
+    let softness = tan(min(sunRadius, 0.5)) * softenedHeight * Float(tilemapRes) / Float(penumbraTiles)
+    let sharpest = Int(floor(log2(camera.world(meters: finestCoverage)))) + max(levelBias, 0)
+    let softest = Int(ceil(log2(camera.world(meters: max(softness, 1e-3)))))
+    let finest = max(sharpest, softest)
+    let first = max(min(finest, level), level - Int(ShadowSettings.maxLevels) + 1)
+    let cascades = (first ... level).map
+    { next in
+      clipmapLevel(next,
+                   around: next == level ? (lightMin + lightMax) / 2 : SIMD2(cameraLight.x, cameraLight.y),
+                   cameraLight: cameraLight,
+                   rotation: rotation,
+                   eyeDepth: eyeDepth,
+                   margin: margin,
+                   depthFar: depthFar)
+    }
 
-    return DirectionalFit(cascades: [cascade],
+    return DirectionalFit(cascades: cascades,
                           rotation: rotation,
                           eyeToLightRotation: rotation * inverseView,
                           refOffset: .zero,
                           isClipmap: true)
   }
 
-  /// the scene's depth along the light, snapped to an eighth of its power of two extent so it holds still.
-  private static func lightDepthRange(_ sceneCorners: [SIMD3<Float>], rotation: Akari.Matrix4) -> (Float, Float)?
+  /// The scene's depth along the light, snapped to an eighth of its power of two extent so it holds still.
+  private static func lightDepthRange(_ sceneCorners: [SIMD3<Float>],
+                                      rotation: Akari.Matrix4) -> (Float, Float)?
   {
     var sceneNear = Float.greatestFiniteMagnitude
     var sceneFar = -Float.greatestFiniteMagnitude
@@ -211,8 +336,8 @@ extension Akari.ShadowAtlas
     return (sceneNear, sceneFar)
   }
 
-  /// one clipmap level, a light view 2^level across snapped to its own tiles around a light space center. the lookup
-  /// rotates eye positions into light space without moving them, so its offsets are taken from the camera
+  /// One clipmap level, which is a light view 2^level across, snapped to its own tiles around a light space center. The
+  /// lookup rotates eye positions into light space without moving them, so its offsets are taken from the camera.
   private static func clipmapLevel(_ level: Int,
                                    around sceneCenter: SIMD2<Float>,
                                    cameraLight: SIMD3<Float>,
@@ -235,9 +360,12 @@ extension Akari.ShadowAtlas
     let zBias = -(depthFar + margin) / (depthFar - margin)
 
     let view = Akari.Matrix4.translation(SIMD3(-center.x, -center.y, -eyeDepth)) * rotation
-    let projectionMatrix = Akari.Matrix4.ortho(left: -radius, right: radius,
-                                               bottom: -radius, top: radius,
-                                               near: margin, far: depthFar)
+    let projectionMatrix = Akari.Matrix4.ortho(left: -radius,
+                                               right: radius,
+                                               bottom: -radius,
+                                               top: radius,
+                                               near: margin,
+                                               far: depthFar)
     let viewProjection = projectionMatrix * view
 
     return Cascade(view: view,
@@ -264,7 +392,7 @@ extension Akari.ShadowAtlas
     }
   }
 
-  /// a tile grid coordinate as Int32, clamped inside what float can represent.
+  /// Returns a tile grid coordinate as Int32, clamped inside what float can represent.
   static func gridCoordinate(_ value: Float) -> Int32
   {
     guard value.isFinite else { return 0 }
@@ -279,11 +407,14 @@ extension Akari.ShadowAtlas
     return UInt64(bitPattern: Int64(hasher.finalize()))
   }
 
-  /// fingerprints only a view matrix's rotation part.
+  /// Fingerprints only the rotation part of a view matrix.
   static func rotationOnlyFingerprint(_ matrix: Akari.Matrix4) -> UInt64
   {
     var rotationOnly = matrix.simd
-    rotationOnly.columns.3 = SIMD4(0, 0, 0, rotationOnly.columns.3.w)
+    rotationOnly.columns.3 = SIMD4(0,
+                                   0,
+                                   0,
+                                   rotationOnly.columns.3.w)
     return fingerprint(Akari.Matrix4(rotationOnly))
   }
 }

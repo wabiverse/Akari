@@ -42,7 +42,7 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// blurs the four point light shadow layers along one axis, guided by depth
+  /// Blurs the four point light shadow layers along one axis, guided by depth.
   struct PointShadowBlurShader: FullscreenShader
   {
     let axis: BlurAxis
@@ -52,7 +52,7 @@ extension Akari.RenderGraph
       "point-shadow-blur-\(axis.suffix)"
     }
 
-    /// raw shadows feed the horizontal pass and the horizontal blur feeds the vertical one
+    /// The raw shadows feed the horizontal pass, and the horizontal blur feeds the vertical one.
     var layers: [TextureRef]
     {
       switch axis
@@ -96,10 +96,11 @@ extension Akari.RenderGraph
         vec4 s0 = vec4(0.0), s1 = vec4(0.0), s2 = vec4(0.0), s3 = vec4(0.0);
         float wsum = 0.0;
 
+        // The half weights at the ends make this four pixels wide, which is one whole cell of the shadow taps' pattern.
         for (int k = -2; k <= 2; ++k) {
           ivec2 p = clamp(c + ivec2(\#(axis.step)) * k, ivec2(0), size - 1);
           vec4 g = texelFetch(u_pointShadowGuide_texture, p, 0);
-          float w = exp(-float(k * k) / 4.5)
+          float w = (abs(k) == 2 ? 0.5 : 1.0)
                   * exp(-abs(g.w - gc.w) / max(0.02 * abs(gc.w), 1e-3))
                   * pow(max(dot(g.xyz, gc.xyz), 0.0), 8.0) + (k == 0 ? 1e-4 : 0.0);
           if (!(w > 0.0)) w = k == 0 ? 1.0 : 0.0;
@@ -130,10 +131,11 @@ extension Akari.RenderGraph
         float4 s0 = float4(0.0), s1 = float4(0.0), s2 = float4(0.0), s3 = float4(0.0);
         float wsum = 0.0;
 
+        // The half weights at the ends make this four pixels wide, which is one whole cell of the shadow taps' pattern.
         for (int k = -2; k <= 2; ++k) {
           int2 p = clamp(c + int2(\#(axis.step)) * k, int2(0), size - 1);
           float4 g = u_pointShadowGuide_texture.read(uint2(p));
-          float w = exp(-float(k * k) / 4.5)
+          float w = (abs(k) == 2 ? 0.5 : 1.0)
                   * exp(-abs(g.w - gc.w) / max(0.02 * abs(gc.w), 1e-3))
                   * pow(max(dot(g.xyz, gc.xyz), 0.0), 8.0) + (k == 0 ? 1e-4 : 0.0);
           if (!(w > 0.0)) w = k == 0 ? 1.0 : 0.0;

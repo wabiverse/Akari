@@ -52,25 +52,32 @@ extension Akari.ShadowAtlas
     case renderMap
     case clearArgs
     case renderRect
-    /// the tiles to render whose static depth is stale too, and their dirty rect per view.
+    /// The tiles to render whose static depth is stale too, and their dirty rect per view.
     case renderMapStatic
     case clearArgsStatic
     case renderRectStatic
-    /// each tilemap's depth range as ordered ints for atomic min and max
+    /// Each tilemap's depth range as ordered ints, for atomic min and max.
     case tilemapsClip
-    /// per view, its stale tiles and how many of them fit this frame's budget.
+    /// For each view, its stale tiles and how many of them fit this frame's budget.
     case dirtyCount
     case allowance
-    /// the tiles handed a stored page this frame, their pages and staging slots
+    /// The tiles handed a stored page this frame, with their pages and staging slots.
     case storeRestoreList
-    /// how many tiles still wait on a redraw, counted for the report
+    /// How many tiles still wait on a redraw, counted for the report.
     case storeNeeded
-    /// the generation each tile's page was last captured or found on disk under
+    /// The generation each tile's page was last captured or found on disk under.
     case storeCaptured
-    /// the frame each held tile's hold started and the last frame it held
+    /// The frame each held tile's hold started, and the last frame it held.
     case storeHeld
-    /// texels checked and mismatched, pages restored, waiting and drawn with their static casters, running totals
+    /// Running totals of texels checked and mismatched, and of pages restored, waiting, and drawn with their static
+    /// casters.
     case storeCounters
+    /// Whether light traced against the pages has looked at each tile. See `pageRevision`.
+    case readTiles
+    /// The same on a grid finer than the tiles, with one bit per cell, so a small caster only counts where it moves.
+    case readCells
+    /// Running totals of the changes to what was looked at, one for each punctual slot and one for the sun.
+    case readCounts
 
     var usage: GLuint
     {
@@ -91,7 +98,7 @@ extension Akari.ShadowAtlas
       }
     }
 
-    /// every element is four bytes.
+    /// Every element is four bytes.
     var bytes: Int
     {
       4 * count
@@ -119,11 +126,14 @@ extension Akari.ShadowAtlas
         case .storeCaptured: storeTiles
         case .storeHeld: storeTiles * 2
         case .storeCounters: 5
+        case .readTiles: maxTiles
+        case .readCells: maxTilemaps * readWordsPerTilemap
+        case .readCounts: readCountSlots
       }
     }
   }
 
-  /// everything the cpu rewrites per frame, one set per frame in flight.
+  /// Everything the cpu rewrites per frame, with one set per frame in flight.
   struct Frame
   {
     var data: GLuint = 0
@@ -139,29 +149,32 @@ extension Akari.ShadowAtlas
   {
     case gridShift
     case levelParams
-    /// fit order view index -> tilemap slot, for the page table kernel.
+    /// Maps a fit order view index to a tilemap slot, for the page table kernel.
     case slotOfView
-    /// per view, nonzero when this frame's draw rendered it.
+    /// For each view, nonzero when this frame's draw rendered it.
     case drawnView
+    /// The pages about to be redrawn, followed by the render map entry of each.
     case clearList
     case clearListStatic
+    /// Each view's cell of the spill depth, or -1 when it draws straight to its pages.
+    case viewCell
     case runViews
     case runXf
     case punctualViews
     case viewXf
-    /// old and new boxes of the casters that moved, six floats each, and the same for the static captures.
+    /// The old and new boxes of the casters that moved, six floats each, and the same for the static captures.
     case movedBoxes
     case movedStaticBoxes
-    /// the staged tiles and their staging slots
+    /// The staged tiles and their staging slots.
     case storeStaged
-    /// each tilemap's store generation
+    /// Each tilemap's store generation.
     case storeGenerations
-    /// the tiles whose pages the store found on disk this frame, the gpu marks them captured
+    /// The tiles whose pages the store found on disk this frame. The gpu marks them as captured.
     case storeAdopted
-    /// indirect args of the restore and capture copies, the cpu resets the count each frame
+    /// The indirect args of the restore and capture copies. The cpu resets the count each frame.
     case storeRestoreArgs
     case storeCaptureArgs
-    /// the captured tiles and pages, then their static texels for the cpu to write out
+    /// The captured tiles and pages, followed by their static texels for the cpu to write out.
     case storeCapture
 
     var usage: GLuint
@@ -178,7 +191,7 @@ extension Akari.ShadowAtlas
       }
     }
 
-    /// every element is four bytes.
+    /// Every element is four bytes.
     var bytes: Int
     {
       4 * count
@@ -193,7 +206,8 @@ extension Akari.ShadowAtlas
         case .slotOfView: maxDirectionalTilemaps
         case .drawnView: maxViews
         case .clearList,
-             .clearListStatic: maxPage
+             .clearListStatic: maxPage * 2
+        case .viewCell: maxViews
         case .runViews: maxRuns * maxAmplificationViews
         case .runXf: maxRuns * maxAmplificationViews * 16
         case .punctualViews: maxViews
@@ -210,7 +224,14 @@ extension Akari.ShadowAtlas
     }
   }
 
-  /// the capture's per draw bounds and the cull outputs sized to them.
+  /// Six floats for each draw of a capture whose draws move, min then max.
+  public enum DrawBounds
+  {
+    case values([Float])
+    case buffer(GLuint)
+  }
+
+  /// The capture's per draw bounds, and the cull outputs sized to them.
   struct DrawCulling
   {
     var capture: OpaquePointer?
@@ -220,6 +241,17 @@ extension Akari.ShadowAtlas
     var capacity = 0
     var count = 0
     var generation: UInt64 = .max
+    /// Bounds that the gpu keeps for draws that move. Whoever made the buffer owns it.
+    var movingBounds: GLuint = 0
+    /// Which draws cast every texel they cover, and what the gpu was last given of it.
+    var solid: GLuint = 0
+    var solidDraws: [Bool] = []
+
+    /// The bounds that the culls read.
+    var boundsRead: GLuint
+    {
+      movingBounds != 0 ? movingBounds : bounds
+    }
 
     var buffers: [GLuint]
     {
@@ -227,11 +259,12 @@ extension Akari.ShadowAtlas
         bounds,
         visibility,
         instanceView,
+        solid,
       ]
     }
   }
 
-  /// one world aabb per shadow caster, six floats.
+  /// One world aabb per shadow caster, as six floats.
   struct CasterBounds
   {
     var buffer: GLuint = 0
@@ -244,14 +277,14 @@ extension Akari.ShadowAtlas
     var viewports: GLuint = 0
   }
 
-  /// allocates the atlas and its tables if they don't exist yet.
+  /// Allocates the atlas and its tables if they don't exist yet.
   @discardableResult
   public func prepare() -> Bool
   {
     ensureResources()
   }
 
-  /// starts the tile management kernels and the depth shader compiling in the background.
+  /// Starts the tile management kernels and the depth shader compiling in the background.
   func precompileShaders()
   {
     guard depthShader == 0 else { return }
@@ -266,6 +299,73 @@ extension Akari.ShadowAtlas
       defer { owner.depthShader = fresh }
       return owner.depthShader
     }
+    cellShader = Akari.ShaderSource.shader("akari-shadow-depth-cells",
+                                           vertexGLSL: Self.depthVertexGLSL,
+                                           fragmentGLSL: Self.depthFragmentGLSL,
+                                           msl: Self.depthCellsMSL,
+                                           owner: self)
+    { owner, fresh in
+      defer { owner.cellShader = fresh }
+      return owner.cellShader
+    }
+    solidCellShader = Akari.ShaderSource.shader("akari-shadow-depth-cells-solid",
+                                                vertexGLSL: Self.depthVertexGLSL,
+                                                fragmentGLSL: Self.depthFragmentGLSL,
+                                                msl: Self.solidCellsMSL,
+                                                owner: self)
+    { owner, fresh in
+      defer { owner.solidCellShader = fresh }
+      return owner.solidCellShader
+    }
+  }
+
+  /// The target for a pass over this many triangles, counted once for each view.
+  func depthTarget(for triangles: Int) -> GLuint
+  {
+    guard triangles > Self.maxTileTriangles else { return atlasTarget }
+    if spillTarget != 0 { return spillTarget }
+
+    let spill = makeSpill(rows: Self.cellsPerSide)
+    spillDepth = spill.depth
+    guard spill.target != 0 else { return atlasTarget }
+
+    spillTarget = spill.target
+    return spillTarget
+  }
+
+  /// The smallest target that holds this many rows of cells.
+  func cellTarget(rows: Int) -> (depth: GLuint, target: GLuint)
+  {
+    let full = (depth: spillDepth, target: spillTarget)
+    var height = 1
+    while height < rows
+    {
+      height *= 2
+    }
+
+    guard height < Self.cellsPerSide else { return full }
+
+    let short = shortSpills[height] ?? makeSpill(rows: height)
+    shortSpills[height] = short
+    return short.target != 0 ? short : full
+  }
+
+  /// Makes a depth buffer that is kept in memory and holds this many rows of cells. Its target is zero when that
+  /// fails.
+  private func makeSpill(rows: Int) -> (depth: GLuint, target: GLuint)
+  {
+    let depth = makeTexture(width: Self.tilemapRes * Self.pageResolution,
+                            height: rows * Self.cellPages * Self.pageResolution,
+                            internalFormat: GLint(GL_DEPTH_COMPONENT32F),
+                            format: GL_RGBA)
+    var target: GLuint = 0
+    gl.genRenderTarget(hasDepth: GLboolean(1), target: &target)
+    guard depth != 0, target != 0 else { return (depth, 0) }
+
+    gl.renderTargetTexture(target: target,
+                           attachment: GLenum(GL_DEPTH_ATTACHMENT),
+                           texture: depth)
+    return (depth, target)
   }
 
   func ensureResources() -> Bool
@@ -278,6 +378,20 @@ extension Akari.ShadowAtlas
       Kernel.required.isDisjoint(with: failed),
       gl.waitShader(depthShader) != 0
     else { return fail("shader compilation failed") }
+    if gl.waitShader(cellShader) == 0
+    {
+      Akari.Log.error("shadow", "point light cells failed to compile, point lights draw straight to their pages")
+      if cellShader != 0 { gl.deleteShader(cellShader) }
+      cellShader = 0
+    }
+
+    if gl.waitShader(solidCellShader) == 0
+    {
+      Akari.Log.error("shadow", "solid light cells failed to compile, solid casters run the full shadow shader")
+      if solidCellShader != 0 { gl.deleteShader(solidCellShader) }
+      solidCellShader = 0
+    }
+
     if failed.contains(.tagUsageVolume)
     {
       Akari.Log.error("shadow", "volume usage tagging failed to compile, fog shadows fall back to surface pages")
@@ -286,6 +400,11 @@ extension Akari.ShadowAtlas
     if failed.contains(.tagUpdatePunctual)
     {
       Akari.Log.error("shadow", "point light update tagging failed to compile, moving casters redraw every face")
+    }
+
+    if failed.contains(.tagUpdatePunctualStatic)
+    {
+      Akari.Log.error("shadow", "point light static update tagging failed to compile, changed static casters redraw every face")
     }
 
     guard makeBuffers() else { return fail("SSBO allocation failed") }
@@ -339,12 +458,15 @@ extension Akari.ShadowAtlas
                                                   ringSize: 3)
     guard renderViewReadback != 0 else { return fail("render view readback allocation failed") }
 
+    readCountReadback = gl.createComputeReadback(sizeBytes: GLsizei(Self.readCountSlots * MemoryLayout<UInt32>.size),
+                                                 ringSize: 3)
+
     resourcesReady = true
 
     return true
   }
 
-  /// forgets what the shadows were drawn from so the next frame redraws every page for the scene now shown
+  /// Forgets what the shadows were drawn from, so the next frame redraws every page for the scene now shown.
   public func forgetScene()
   {
     lastSceneRevision = .max
@@ -354,25 +476,32 @@ extension Akari.ShadowAtlas
     punctualHistory = PunctualHistory()
     directionalHistory = DirectionalHistory()
 
-    // the scene now shown opens its own folder once its casters settle
+    // The scene now shown opens its own folder once its casters settle.
     closeStore()
     storeScene.key = 0
     storeScene.steady = 0
   }
 
-  /// drops every gpu resource, the next mark or render rebuilds them
+  /// Drops every gpu resource. The next mark or render rebuilds them.
   public func release()
   {
     closeStore()
     storeFailed = false
 
-    if atlasTarget != 0 { gl.deleteRenderTarget(atlasTarget) }
+    for target in [
+      atlasTarget,
+      spillTarget,
+    ] + shortSpills.values.map(\.target) where target != 0
+    {
+      gl.deleteRenderTarget(target)
+    }
     for var tex in [
       atlas,
       staticAtlas,
       atlasDepth,
+      spillDepth,
       pageTable,
-    ] + frames.map(\.data) where tex != 0
+    ] + shortSpills.values.map(\.depth) + frames.map(\.data) where tex != 0
     {
       gl.deleteTextures(count: 1, textures: &tex)
     }
@@ -389,8 +518,11 @@ extension Akari.ShadowAtlas
     }
 
     if renderViewReadback != 0 { gl.deleteComputeReadback(renderViewReadback) }
+    if readCountReadback != 0 { gl.deleteComputeReadback(readCountReadback) }
     kernels.release()
     if depthShader != 0 { gl.deleteShader(depthShader) }
+    if cellShader != 0 { gl.deleteShader(cellShader) }
+    if solidCellShader != 0 { gl.deleteShader(solidCellShader) }
     if amplification.views != 0
     {
       var handle = amplification.views
@@ -404,6 +536,9 @@ extension Akari.ShadowAtlas
     }
 
     atlasTarget = 0
+    spillTarget = 0
+    spillDepth = 0
+    shortSpills = [:]
     atlas = 0
     staticAtlas = 0
     atlasDepth = 0
@@ -412,9 +547,12 @@ extension Akari.ShadowAtlas
     frames = []
     ringCursor = 0
     renderViewReadback = 0
+    readCountReadback = 0
     culling = []
     casters = CasterBounds()
     depthShader = 0
+    cellShader = 0
+    solidCellShader = 0
     amplification = Amplification()
 
     resourcesReady = false
@@ -429,7 +567,7 @@ extension Akari.ShadowAtlas
     sun.lodBias = 0
   }
 
-  /// every amplified run `drawViews` replays, direct and indirect.
+  /// Every amplified run `drawViews` replays, both direct and indirect.
   private func precompileDepthVariants()
   {
     for count in 1 ... Self.maxAmplificationViews
@@ -448,6 +586,21 @@ extension Akari.ShadowAtlas
                                    amplification: GLsizei(count),
                                    flags: GLbitfield(flags))
       }
+    }
+
+    // Cells mostly draw as one indirect slot, with every face in it.
+    for shader in [
+      cellShader,
+      solidCellShader,
+    ] where shader != 0
+    {
+      gl.precompileShaderVariant(shader,
+                                 renderTarget: atlasTarget,
+                                 blend: GLboolean(0),
+                                 blendSource: 0,
+                                 blendDestination: 0,
+                                 amplification: 1,
+                                 flags: GLbitfield(LGL_SHADER_VARIANT_INDIRECT))
     }
   }
 
@@ -513,7 +666,7 @@ extension Akari.ShadowAtlas
       $0.initialize(repeating: 0xFFFF_FFFF, count: Self.maxPage * 2)
     }
 
-    // generation zero is never a store's, so every tile starts uncaptured
+    // Generation zero never belongs to a store, so every tile starts uncaptured.
     withMappedBuffer(buffers[.storeCaptured], as: UInt32.self)
     {
       $0.initialize(repeating: 0, count: Self.storeTiles)

@@ -42,7 +42,7 @@ import AkariCore
 
 extension Akari.ShadowAtlas
 {
-  /// float -> ordered int.
+  /// Maps a float to an ordered int.
   static let orderedIntGLSL = """
     int floatToOrderedInt(float v)
     {
@@ -93,7 +93,7 @@ extension Akari.ShadowAtlas
     }
     """
 
-  /// one thread per caster.
+  /// One thread per caster.
   static let tilemapBoundsBody = """
       int caster = int(gid);
       if (caster >= u_casterCount) return;
@@ -165,7 +165,8 @@ extension Akari.ShadowAtlas
     }
     """
 
-  static let tagUpdateBody = """
+  /// Fits a caster's box in one directional level, in tiles, with a thread per caster and level.
+  static let casterLevelBody = """
       int caster = int(gid) % u_casterCount;
       int level = int(gid) / u_casterCount;
       if (level >= u_slotCount) return;
@@ -194,6 +195,10 @@ extension Akari.ShadowAtlas
         tmin = min(tmin, t);
         tmax = max(tmax, t);
       }
+    """
+
+  static let tagUpdateBody = """
+      \(casterLevelBody)
       ivec2 lo_tile = ivec2(floor(tmin)) - ivec2(1);
       ivec2 hi_tile = ivec2(ceil(tmax)) + ivec2(1);
       lo_tile = max(lo_tile, ivec2(0));
@@ -202,7 +207,7 @@ extension Akari.ShadowAtlas
       int base = (\(directionalTilemapBase) + level) * \(tilesPerTilemap);
     """
 
-  /// tags the tiles under the moved casters boxes with `flag`.
+  /// Tags the tiles under the moved casters' boxes with `flag`.
   static func tagUpdateGLSL(_ flag: UInt32) -> String
   {
     """
@@ -243,8 +248,11 @@ extension Akari.ShadowAtlas
     #define greaterThan(a, b) ((a) > (b))
     struct U
     {
-      int u_casterCount; int u_slotCount;
-      float3 u_lightX; float3 u_lightY; float3 u_cameraWorld;
+      int u_casterCount;
+      int u_slotCount;
+      float3 u_lightX;
+      float3 u_lightY;
+      float3 u_cameraWorld;
     };
     kernel void compute_main(constant U& u [[buffer(0)]],
                              device float* caster_bounds [[buffer(1)]],
@@ -271,8 +279,8 @@ extension Akari.ShadowAtlas
     """
   }
 
-  /// marks the point light tiles a moved box covers in every lod, a thread per box, light and face
-  static let tagUpdatePunctualBody = """
+  /// Fits a moved box on one face of a point light, with a thread per box, light and face.
+  static let boxFaceBody = """
       if (int(gid) >= u_boxCount * u_lightCount * 6) return;
       int face = int(gid) % 6;
       int light = (int(gid) / 6) % u_lightCount;
@@ -282,6 +290,7 @@ extension Akari.ShadowAtlas
       vec3 center = lightPosition(light);
 
       vec2 uvMin = vec2(1e30), uvMax = vec2(-1e30);
+      vec2 sideMin = vec2(1e30), sideMax = vec2(-1e30);
       bool front = false, behind = false;
       for (int c = 0; c < 8; ++c)
       {
@@ -289,6 +298,8 @@ extension Akari.ShadowAtlas
                       (c & 2) != 0 ? hi.y : lo.y,
                       (c & 4) != 0 ? hi.z : lo.z);
         vec3 fL = akpFaceLocal(face, p - center);
+        sideMin = min(sideMin, fL.xy);
+        sideMax = max(sideMax, fL.xy);
         float d = -fL.z;
         if (d <= 1e-4) { behind = true; continue; }
         front = true;
@@ -297,11 +308,26 @@ extension Akari.ShadowAtlas
         uvMax = max(uvMax, uv);
       }
       if (!front) return;
-      if (behind) { uvMin = vec2(0.0); uvMax = vec2(1.0); }
+
+      // A box crossing the face's plane only reaches the face's edge on the sides it spreads to, since its part near
+      // the plane projects outward from the light. The face's axes are the world's, so the box stays square to them and
+      // its corners bound that spread, while its corners in front still bound the near side. A box far off to one side
+      // stays off the face.
+      if (behind)
+      {
+        if (sideMin.x < 0.0) uvMin.x = -1e30;
+        if (sideMax.x > 0.0) uvMax.x = 1e30;
+        if (sideMin.y < 0.0) uvMin.y = -1e30;
+        if (sideMax.y > 0.0) uvMax.y = 1e30;
+      }
       if (uvMax.x < 0.0 || uvMax.y < 0.0 || uvMin.x > 1.0 || uvMin.y > 1.0) return;
       uvMin = clamp(uvMin, vec2(0.0), vec2(1.0));
       uvMax = clamp(uvMax, vec2(0.0), vec2(1.0));
+    """
 
+  /// Marks the point light tiles a moved box covers in every lod.
+  static let tagUpdatePunctualBody = """
+      \(boxFaceBody)
       int base = (light * 6 + face) * \(tilesPerTilemap);
       for (int lod = 0; lod <= \(lodMax); ++lod)
       {
@@ -318,7 +344,11 @@ extension Akari.ShadowAtlas
       }
     """
 
-  static let tagUpdatePunctualGLSL = """
+  /// Tags the point light tiles under the moved boxes with `flag`: a dynamic update for moved dynamic casters, and a
+  /// full update for moved static ones, whose static pages redraw too.
+  static func tagUpdatePunctualGLSL(_ flag: UInt32) -> String
+  {
+    """
     #version 430
     layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
     layout(std430, binding = 0) buffer Boxes { float boxes[]; };
@@ -332,15 +362,18 @@ extension Akari.ShadowAtlas
       \((1 ..< maxPunctualLights).map { "if (i == \($0)) return u_lightPos\($0).xyz;" }.joined(separator: "\n"))
       return u_lightPos0.xyz;
     }
-    #define TAG_TILE(i) atomicOr(tiles_buf[i], \(flagDynamicUpdate)u)
+    #define TAG_TILE(i) atomicOr(tiles_buf[i], \(flag)u)
     void main()
     {
       uint gid = gl_GlobalInvocationID.x;
       \(tagUpdatePunctualBody)
     }
     """
+  }
 
-  static let tagUpdatePunctualMSL = """
+  static func tagUpdatePunctualMSL(_ flag: UInt32) -> String
+  {
+    """
     #include <metal_stdlib>
     using namespace metal;
     #define vec2 float2
@@ -348,7 +381,7 @@ extension Akari.ShadowAtlas
     #define ivec2 int2
     \(tagUsagePunctualMSLCommon)
     struct U { int boxCount; int lightCount; float4 lightPos[\(maxPunctualLights)]; };
-    #define TAG_TILE(i) atomic_fetch_or_explicit(&tiles_buf[i], \(flagDynamicUpdate)u, memory_order_relaxed)
+    #define TAG_TILE(i) atomic_fetch_or_explicit(&tiles_buf[i], \(flag)u, memory_order_relaxed)
     #define lightPosition(i) u.lightPos[i].xyz
     kernel void compute_main(constant U& u [[buffer(0)]],
                              device const float* boxes [[buffer(1)]],
@@ -361,10 +394,13 @@ extension Akari.ShadowAtlas
       \(tagUpdatePunctualBody)
     }
     """
+  }
 
-  /// lod update tag pushed down the mip chain.
+  /// The lod update tag of the directional tilemaps, pushed down the mip chain. The point light tilemaps tag every lod
+  /// themselves. Their finest lods are never drawn, so a tag there never clears and would redraw every page under it on
+  /// every frame.
   static let tagPropagateBody = """
-      int slot = int(gid_z);
+      int slot = \(directionalTilemapBase) + int(gid_z);
       int x = int(gid_x);
       int y = int(gid_y);
       int base = slot * \(tilesPerTilemap);
@@ -413,7 +449,7 @@ extension Akari.ShadowAtlas
     }
     """
 
-  /// the tilemap slot, first tile and side of one render view's tiles.
+  /// The tilemap slot, first tile and side of one render view's tiles.
   static let viewTilesBody = """
       int slot, base, side;
       if (view < \(maxDirectionalTilemaps))
@@ -479,7 +515,8 @@ extension Akari.ShadowAtlas
     }
     """
 
-  /// hands the frame's tile budget out coarsest level first, directional then punctual
+  /// Hands the frame's tile budget out coarsest level first, directional lights and then punctual lights. A game hands it
+  /// to a few of the sun's levels at a time, since a level draws the whole scene however few of its tiles are stale.
   static let allotBudgetBody = """
       if (gid != 0u) return;
       int directional = 0;
@@ -489,6 +526,7 @@ extension Akari.ShadowAtlas
       }
       for (int v = 0; v < \(maxViews); ++v) allowance[v] = 0u;
       uint remaining = uint(u_budget);
+      int finer = u_sunLevels;
       int ranks = max(directional, \(lodCount));
       for (int r = 0; r < ranks; ++r)
       {
@@ -496,12 +534,22 @@ extension Akari.ShadowAtlas
         if (dv >= 0)
         {
           uint a = min(dirty_count[dv], remaining);
+          if (u_sunLevels > 0 && r == 0)
+          {
+            // Every finer tile that waits falls back on this level, so it is never left waiting itself.
+            a = dirty_count[dv];
+          }
+          else if (u_sunLevels > 0 && a > 0u)
+          {
+            if (finer == 0) a = 0u;
+            else --finer;
+          }
           allowance[dv] = a;
-          remaining -= a;
+          remaining -= min(a, remaining);
         }
         if (r >= \(lodCount)) continue;
 
-        // redraws all stale tiles of a cube face at once since the face draws every caster anyway
+        // Redraws all stale tiles of a cube face at once, since the face draws every caster anyway.
         for (int s = 0; s < \(maxPunctualTilemaps); ++s)
         {
           int pv = \(punctualViewBase) + s * \(lodCount) + \(lodMax) - r;
@@ -517,6 +565,7 @@ extension Akari.ShadowAtlas
     layout(std430, binding = 1) buffer DirtyCount { uint dirty_count[]; };
     layout(std430, binding = 2) buffer Allowance { uint allowance[]; };
     uniform int u_budget;
+    uniform int u_sunLevels;
     void main()
     {
       uint gid = gl_GlobalInvocationID.x;
@@ -527,7 +576,7 @@ extension Akari.ShadowAtlas
   static let allotBudgetMSL = """
     #include <metal_stdlib>
     using namespace metal;
-    struct U { int u_budget; };
+    struct U { int u_budget; int u_sunLevels; };
     kernel void compute_main(constant U& u [[buffer(0)]],
                              device int* slot_of_view [[buffer(1)]],
                              device uint* dirty_count [[buffer(2)]],
@@ -536,6 +585,7 @@ extension Akari.ShadowAtlas
     {
       uint gid = gid3.x;
       int u_budget = u.u_budget;
+      int u_sunLevels = u.u_sunLevels;
       \(allotBudgetBody)
     }
     """
@@ -577,9 +627,9 @@ extension Akari.ShadowAtlas
               }
             }
 
-            // the inner rings drawn on earlier frames are clean now, so a view with any budget always takes the first ring that still
-            // holds stale tiles, even past its share. Otherwise a ring with more stale tiles than one frame's budget would stop the
-            // window there forever and the pages past it would never be drawn.
+            // The inner rings drawn on earlier frames are clean now, so a view with any budget always takes the first
+            // ring that still holds stale tiles, even past its share. Otherwise a ring with more stale tiles than one
+            // frame's budget would stop the window there forever and the pages past it would never be drawn.
             if (n > allow && (before > 0u || allow == 0u)) break;
             lo = c - r; hi = c + r;
           }
@@ -602,13 +652,16 @@ extension Akari.ShadowAtlas
       }
       int x0 = side, y0 = side, x1 = -1, y1 = -1;
       int sx0 = side, sy0 = side, sx1 = -1, sy1 = -1;
+      bool holdsPages = false;
       if (slot >= 0)
       {
         for (int i = 0; i < side * side; ++i)
         {
           int x = i % side, y = i / side;
           uint packed = tiles_buf[base + i];
-          if ((packed & resident) != resident || (packed & stale) == 0u) continue;
+          if ((packed & resident) != resident) continue;
+          holdsPages = true;
+          if ((packed & stale) == 0u) continue;
           bool redraw = (packed & full) != 0u;
           if (redraw && (x < lo || x >= hi || y < lo || y >= hi || y >= rows)) continue;
           x0 = min(x0, x); y0 = min(y0, y); x1 = max(x1, x); y1 = max(y1, y);
@@ -618,13 +671,21 @@ extension Akari.ShadowAtlas
       }
       bool dirty = x1 >= 0;
 
-      // the top bit marks a view with more stale tiles than this frame's budget draws, so the host keeps drawing until they are all in
+      // The top bit marks a view with more stale tiles than this frame's budget draws, so the host keeps drawing until
+      // they are all in.
       uint backlog = slot >= 0 && allow < dirty_count[view] ? \(backlogBit)u : 0u;
 
-      // a view with nothing inside its rect this frame draws no tile, it only reports that it still waits
+      // A view with nothing inside its rect this frame draws no tile, and only reports that it still waits.
       uint waiting = dirty ? 0u : \(waitingBit)u;
       render_view[view] = slot >= 0 && (dirty || dirty_count[view] > 0u)
         ? uint(view < \(maxDirectionalTilemaps) ? slot : view) | backlog | waiting : 0xFFFFFFFFu;
+
+      // A point light's view with nothing stale still reports the pages it holds, so the host can draw it on the very
+      // frame a caster moves.
+      if (view >= \(maxDirectionalTilemaps) && holdsPages && render_view[view] == 0xFFFFFFFFu)
+      {
+        render_view[view] = uint(view) | \(idleBit)u;
+      }
       render_rect[view] = dirty ? uint(x0 | (y0 << 5) | (x1 << 10) | (y1 << 15) | (1 << 20)) : 0u;
       render_rect_static[view] = sx1 >= 0 ? uint(sx0 | (sy0 << 5) | (sx1 << 10) | (sy1 << 15) | (1 << 20)) : 0u;
     """
@@ -685,7 +746,7 @@ extension Akari.ShadowAtlas
       uint gid = gl_GlobalInvocationID.x;
       \(buildClearListBody)
       uint slot = atomicAdd(args[2], 1u);
-      if (slot < \(maxPage)) { clear_list[slot] = page; }
+      if (slot < \(maxPage)) { clear_list[slot] = page; clear_list[\(maxPage) + slot] = uint(entry); }
     }
     """
 
@@ -700,7 +761,7 @@ extension Akari.ShadowAtlas
       uint gid = gid3.x;
       \(buildClearListBody)
       uint slot = atomic_fetch_add_explicit(&args[2], 1u, memory_order_relaxed);
-      if (slot < \(maxPage)) { clear_list[slot] = page; }
+      if (slot < \(maxPage)) { clear_list[slot] = page; clear_list[\(maxPage) + slot] = uint(entry); }
     }
     """
 

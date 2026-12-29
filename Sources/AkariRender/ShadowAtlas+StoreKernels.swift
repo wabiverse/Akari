@@ -42,7 +42,7 @@ import AkariCore
 
 extension Akari.ShadowAtlas
 {
-  /// the pool page a packed tile owns
+  /// Returns the pool page a packed tile owns.
   static let storePageFunction = """
     uint storePageOf(uint packed)
     {
@@ -50,7 +50,7 @@ extension Akari.ShadowAtlas
     }
     """
 
-  /// a tile waiting on a full redraw of its page
+  /// Returns whether a tile is waiting on a full redraw of its page.
   static let storeWaitsFunction = """
     bool storeWaits(uint packed)
     {
@@ -61,7 +61,7 @@ extension Akari.ShadowAtlas
     }
     """
 
-  /// a tile whose static page holds what the static casters drew for it
+  /// Returns whether a tile's static page holds what the static casters drew for it.
   static let storeHoldsFunction = """
     bool storeHolds(uint packed)
     {
@@ -70,7 +70,7 @@ extension Akari.ShadowAtlas
     }
     """
 
-  /// the texel of a pool page this thread covers
+  /// The texel of a pool page this thread covers.
   static let storeTexelBody = """
       uint layer = page / \(pagesPerLayer)u;
       uint2 texel = uint2((page % \(pagesPerLayer)u) * \(pageResolution)u + gid.x, gid.y);
@@ -78,15 +78,16 @@ extension Akari.ShadowAtlas
 
   // MARK: restore
 
-  /// a staged tile still waiting on its redraw takes the stored static page instead. with no dynamic casters in the scene
-  /// the page is all the tile holds, so it counts as drawn and shows this frame, else the dynamic casters draw over it
+  /// A staged tile that is still waiting on its redraw takes the stored static page instead. With no dynamic casters in
+  /// the scene, the page is all the tile holds, so it counts as drawn and shows this frame. Otherwise the dynamic
+  /// casters draw over it.
   static let storeRestoreBody = """
       if (gid >= uint(u_params.x)) return;
       uint tile = staged[gid * 2u];
       uint packed = tiles_buf[tile];
       if (!storeWaits(packed)) return;
 
-      // the check run leaves the tile to redraw and compares the two afterwards
+      // The check run leaves the tile to redraw, and compares the two afterwards.
       if (u_params.y == 0)
       {
         tiles_buf[tile] = u_params.z != 0
@@ -139,7 +140,8 @@ extension Akari.ShadowAtlas
     }
     """
 
-  /// copies each restored tile's staged page into its static page and its shown page, a dynamic draw later copies over the shown one
+  /// Copies each restored tile's staged page into its static page and its shown page. A dynamic draw later copies over
+  /// the shown one.
   static let storeRestoreCopyGLSL = """
     #version 430
     layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
@@ -180,20 +182,20 @@ extension Akari.ShadowAtlas
 
   // MARK: what still waits
 
-  /// a stored tile still waiting after the restore sits this frame out instead of redrawing, its coarser level stands in
-  /// until its page streams in, then every waiting stored tile is listed for the next frames to read back and load.
-  /// the pool keeps a waiting tile's page, so the held tile keeps it and the restore fills it later
+  /// A stored tile that is still waiting after the restore sits this frame out instead of redrawing. Its coarser level
+  /// stands in until its page streams in, and then every waiting stored tile is listed for the next frames to read back
+  /// and load. The pool keeps a waiting tile's page, so the held tile keeps it and the restore fills it later.
   static let storeHoldBody = """
       if (gid >= \(storeTiles)u) return;
       uint packed = tiles_buf[gid];
       if (!storeWaits(packed)) return;
 
-      // only a tile the store holds a page for can be loaded, so only those are held and listed
+      // Only a tile the store holds a page for can be loaded, so only those are held and listed.
       uint generation = generations[gid / \(tilesPerTilemap)u];
       if (generation == 0u || captured[gid] != generation) return;
       if (u_params.z != 0)
       {
-        // the frame the hold started and the last frame it held, a tile not held last frame starts over
+        // The frame the hold started and the last frame it held. A tile that was not held last frame starts over.
         uint frame = uint(u_params.x);
         uint2 hold = uint2(held[gid * 2u], held[gid * 2u + 1u]);
         if (hold.y + 1u != frame) hold.x = frame;
@@ -248,7 +250,7 @@ extension Akari.ShadowAtlas
     }
     """
 
-  /// stamps the report with its frame and how many it lists, and keeps the running totals
+  /// Stamps the report with its frame and how many tiles it lists, and keeps the running totals.
   static let storeReportBody = """
       if (gid != 0u) return;
       uint n = needed[0];
@@ -294,7 +296,8 @@ extension Akari.ShadowAtlas
 
   // MARK: capture
 
-  /// counts the pages whose static casters were drawn this frame, a restored page took the dynamic path and isn't one
+  /// Counts the pages whose static casters were drawn this frame. A restored page took the dynamic path and isn't
+  /// counted.
   static let storeDrawnBody = """
       if (gid >= \(storeTiles)u) return;
       uint packed = tiles_buf[gid];
@@ -327,7 +330,7 @@ extension Akari.ShadowAtlas
     }
     """
 
-  /// picks static pages the store doesn't hold yet for this light's placement, a few a frame
+  /// Picks a few static pages per frame that the store doesn't hold yet for this light's placement.
   static let storeCaptureGLSL = """
     #version 430
     layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
@@ -392,7 +395,7 @@ extension Akari.ShadowAtlas
     }
     """
 
-  /// copies each picked page's static texels after the list, where the cpu writes them to the store file
+  /// Copies each picked page's static texels after the list, where the cpu writes them to the store file.
   static let storeCaptureCopyGLSL = """
     #version 430
     layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
@@ -425,7 +428,7 @@ extension Akari.ShadowAtlas
 
   // MARK: check
 
-  /// compares a staged page with the one the redraw just drew for the same tile, texel for texel
+  /// Compares a staged page with the one the redraw just drew for the same tile, texel for texel.
   static let storeVerifyGLSL = """
     #version 430
     layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
@@ -480,8 +483,8 @@ extension Akari.ShadowAtlas
 
   // MARK: adopt
 
-  /// a tile whose page an earlier run left on disk counts as captured under its tilemap's generation, so it is held
-  /// and restored instead of redrawn
+  /// A tile whose page an earlier run left on disk counts as captured under its tilemap's generation, so it is held and
+  /// restored instead of redrawn.
   static let storeAdoptGLSL = """
     #version 430
     layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;

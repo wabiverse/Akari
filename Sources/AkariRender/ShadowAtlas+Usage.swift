@@ -43,7 +43,8 @@ import LabGL
 
 extension Akari.ShadowAtlas
 {
-  /// clears tile usage and forces an update of every dirty cube face's allocated tiles, one bit a face over the first three words
+  /// Clears tile usage and forces an update of every dirty cube face's allocated tiles, with one bit per face over the
+  /// first three words.
   func dispatchBeginFrame(dirty: SIMD4<Int32>)
   {
     kernels[.beginFrame].bind(buffers[.tiles])
@@ -72,6 +73,24 @@ extension Akari.ShadowAtlas
                                        0,
                                        0))
 
+    // The water's plane and the way calm water sends the sun, both in the eye space the levels were fit around.
+    var plane = SIMD4<Float>.zero
+    var bounce = SIMD4<Float>.zero
+    if let mirror
+    {
+      let view = directionalHistory.view.simd.columns
+      let up = mirror.zUp ? view.2 : view.1
+      let toSun = view.0 * mirror.sun.x + view.1 * mirror.sun.y + view.2 * mirror.sun.z
+      let height = mirror.zUp ? mirror.sun.z : mirror.sun.y
+      plane = up
+      plane.w = -(up * view.3).sum() - mirror.level
+      bounce = up * (2 * height) - toSun
+      bounce.w = height > 1e-3 ? 1 : 0
+    }
+
+    kernel.set(.glassWater, plane)
+    kernel.set(.glassWaterTurn, bounce)
+
     kernel.sample(gbufferPosition, at: 0)
     kernel.sample(data, at: 1)
     kernel.bind(buffers[.tiles])
@@ -81,7 +100,8 @@ extension Akari.ShadowAtlas
     kernels[.dilateUsageDirectional].dispatch(Self.maxDirectionalTilemaps)
   }
 
-  /// the faces each light lights, and those of still lights that keep their whole level resident while the pool has room
+  /// The faces each light lights, and those of still lights that keep their whole level resident while the pool has
+  /// room.
   func residentFaces(lights: [Akari.Lux.PointLight],
                      lightCount: Int) -> (active: SIMD4<Int32>, resident: SIMD4<Int32>)
   {
@@ -89,7 +109,7 @@ extension Akari.ShadowAtlas
     var resident = SIMD4<Int32>.zero
     var budget = Self.maxPage / Self.residentPoolShare
 
-    // the main lights claim the pool first, then the rest in slot order
+    // The main lights claim the pool first, and then the rest in slot order.
     let order = (0 ..< lightCount).sorted { mainSlots.contains($0) && !mainSlots.contains($1) }
     for slot in 0 ..< Self.maxPunctualLights
     {
@@ -152,7 +172,7 @@ extension Akari.ShadowAtlas
     kernels[.dilateUsagePunctual].dispatch(lightCount * Self.facesPerLight)
   }
 
-  /// sets whether the volume froxels should sample a page.
+  /// Sets whether the volume froxels should sample a page.
   func dispatchTagUsageVolume(_ volume: VolumeFroxels,
                               invView: Akari.Matrix4,
                               lights: [Akari.Lux.PointLight],
@@ -197,12 +217,16 @@ extension Akari.ShadowAtlas
     kernel.dispatch(volume.gridWidth, volume.gridHeight)
   }
 
-  /// marks the point light tiles the moved casters boxes cover, so only those redraw.
-  func dispatchTagUpdatePunctual(boxCount: Int,
+  /// Marks the point light tiles the moved casters' boxes cover, so only those redraw. The dynamic boxes redraw the
+  /// dynamic casters over the static pages, and the static boxes redraw the static pages under them too.
+  func dispatchTagUpdatePunctual(_ name: Kernel,
+                                 boxes: FrameBuffer,
+                                 boxCount: Int,
                                  lights: [Akari.Lux.PointLight],
-                                 lightCount: Int)
+                                 lightCount: Int,
+                                 into targets: [Buffer] = [.tiles])
   {
-    let kernel = kernels[.tagUpdatePunctual]
+    let kernel = kernels[name]
     guard kernel.isBuilt, boxCount > 0, lightCount > 0 else { return }
 
     kernel.set(.boxCount, Int32(boxCount))
@@ -213,11 +237,11 @@ extension Akari.ShadowAtlas
       kernel.set(.lightPos, index: slot, position)
     }
 
-    kernel.bind(frame[.movedBoxes], buffers[.tiles])
+    kernel.bind([frame[boxes]] + targets.map { buffers[$0] })
     kernel.dispatch((boxCount * lightCount * 6 + 63) / 64)
   }
 
-  /// masks lods covered by finer ones, then frees, defrags and allocates pages.
+  /// Masks lods covered by finer ones, then frees, defrags and allocates pages.
   func dispatchPageAllocation()
   {
     kernels[.maskLod].bind(buffers[.tiles])
@@ -253,7 +277,7 @@ extension Akari.ShadowAtlas
       kernel.set(.lightPosRadius, index: slot, posRadius)
     }
 
-    // labgl lays uniforms out in first set order, every position before any bias as in `U`
+    // Labgl lays uniforms out in the order they are first set, with every position before any bias, as in `U`.
     for slot in 0 ..< Self.maxPunctualLights
     {
       kernel.set(.lightLodBias, index: slot, SIMD4<Float>(lodBias(slot: slot),

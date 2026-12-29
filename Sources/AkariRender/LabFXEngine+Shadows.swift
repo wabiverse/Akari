@@ -46,34 +46,65 @@ import OpenUSDKit
 
 public extension Akari.LabFXEngine
 {
-  /// the shadow atlas as the deferred pass sees it and the casters it draws
+  /// The shadow atlas as the deferred pass sees it, and the casters it draws.
   struct Shadows
   {
     var boundAtlas: GLuint = 0
 
-    /// shadow casters of the static and instanced batches and of the deformed ones, read in place from the batches
+    /// The shadow casters of the static and instanced batches and of the deformed ones, read in place from the batches.
     var staticCasters: [Akari.ShadowAtlas.Casters] = []
     var dynamicCasters: [Akari.ShadowAtlas.Casters] = []
 
-    /// set once the atlas has tiles the deferred pass can sample
+    /// This is set once the atlas has tiles the deferred pass can sample.
     var ready = false
 
-    /// whether the sun pages were drawn toward the shadow sun this frame. The viewport's sun glides toward the animated one while
-    /// paused and lands on each frame's sun during playback, and final renders use their own time's sun instead.
+    /// Whether the sun pages were drawn toward the shadow sun this frame. The viewport's sun glides toward the animated
+    /// one while paused and lands on each frame's sun during playback, and final renders use the sun at their own time
+    /// instead.
     var tracesShadowSun = false
 
-    /// how many of the sun's levels the atlas drew. The glass caustics land their sun rays on these levels.
+    /// How many of the sun's levels the atlas drew. The glass caustics land their sun rays on these levels.
     var sunLevels = 0
 
-    /// whether the screen space sun shadow passes run. They are off while the sun gives no light, since the resolve multiplies
-    /// their result by the sun's color and nothing else reads it.
+    /// Whether the screen space sun shadow passes run. They are off while the sun gives no light, since the resolve
+    /// multiplies their result by the sun's color and nothing else reads it.
     var sunPassesActive = true
 
-    /// the sun shadow buffers were just built and hold nothing yet, so the passes run once to fill them even under a dark sun
+    /// The sun shadow buffers were just built and hold nothing yet, so the passes run once to fill them, even under a
+    /// dark sun.
     var sunBuffersFresh = true
+
+    /// Where each shadowed light's pages are drawn from, in slot order.
+    var heldLights: [SIMD3<Float>] = []
   }
 
-  /// the full resolution passes that turn the sun's shadow pages into the soft screen space shadow the resolve reads
+  /// The share of its own radius a light can shiver by in a game or during playback before its shadows and its bounce
+  /// follow it.
+  static let shiverShare: Float = 0.5
+
+  /// The shadowed lights as their pages are drawn. A flame that shivers in place keeps its shadows where they are, so
+  /// they aren't drawn again on every frame. Still views and final renders draw them exactly.
+  private func lightsForShadows(holdsShiver: Bool) -> [Akari.Lux.PointLight]
+  {
+    let lights = pointLights.shadowed
+    let last = shadows.heldLights
+    var held = lights
+    if holdsShiver
+    {
+      for (slot, light) in lights.enumerated() where slot < last.count
+      {
+        let offset = light.position - last[slot]
+        let slack = light.radius * Self.shiverShare
+        if (offset * offset).sum() <= slack * slack { held[slot].position = last[slot] }
+      }
+    }
+
+    shadows.heldLights = held.map(\.position)
+    shadowAtlas.punctualDrift = zip(lights, held).map { $0.position - $1.position }
+    return held
+  }
+
+  /// The full resolution passes that turn the sun's shadow pages into the soft screen space shadow the resolve reads.
   internal static let sunShadowPassNames: [Pass] = [
     .sunShadow,
     .sunShadowTemporal,
@@ -82,7 +113,7 @@ public extension Akari.LabFXEngine
     .sunShadowBlurV,
   ]
 
-  /// turns the sun shadow passes on or off, only touching the graph when that changes
+  /// Turns the sun shadow passes on or off, only touching the graph when that changes.
   internal func setSunShadowPasses(active: Bool)
   {
     guard active != shadows.sunPassesActive else { return }
@@ -91,7 +122,7 @@ public extension Akari.LabFXEngine
     shadows.sunPassesActive = active
   }
 
-  /// fits the shadow views to this frame and marks the pages it uses, final renders snap the sun instead of gliding
+  /// Fits the shadow views to this frame and marks the pages it uses. Final renders snap the sun instead of gliding it.
   func markShadowPageUsage(camera: Akari.Camera,
                            settings: RenderSettings,
                            isFinalRender: Bool = false)
@@ -107,23 +138,28 @@ public extension Akari.LabFXEngine
       let sceneBounds
     else { return }
 
-    // the sun and the moon stand opposite each other, so the glide between them would sweep the shadows over the whole scene
+    // The sun and the moon stand opposite each other, so the glide between them would sweep the shadows over the whole
+    // scene.
     let sunlight = sunIrradiance(settings.light, iblEnabled: settings.features.contains(.imageBasedLighting))
     shadowAtlas.sunMotion.jumps = sunlight.max() < Self.darkSunlight
 
-    // a final frame has no later frames to finish the tiles in, so it draws every stale one now and never holds one back
+    // A final frame has no later frames to finish the tiles in, so it draws every stale one now and never holds one
+    // back.
     shadowAtlas.drawsEveryTile = isFinalRender
-    shadowAtlas.holdsFiner = isPlaying && !isFinalRender
+    shadowAtlas.holdsFiner = (isPlaying || storm.game.isRunning) && !isFinalRender
+    shadowAtlas.pacesLevels = storm.game.isRunning && !isFinalRender
     shadowAtlas.streamsPages = settings.streamsShadowPages
     shadowAtlas.timelineFrame = isPlaying && !isFinalRender ? playbackFrame : nil
 
-    // glass is always drawn with the dynamic casters, but every view culls it once the glass maps shadow it. When glass is all
-    // they hold, a page restored from the store is already whole and shows without waiting on a draw that would add nothing.
+    // Glass is always drawn with the dynamic casters, but every view culls it once the glass maps shadow it. When glass
+    // is all they hold, a page restored from the store is already whole and shows without waiting on a draw that would
+    // add nothing.
     let deformer = geometry.deformer
     shadowAtlas.dynamicCastersCulled = glassCulledFromShadows
       && !deformer.glassDrawIndices.isEmpty
       && Set(deformer.glassDrawIndices).count * 6 >= deformer.drawBounds.count
 
+    let lights = lightsForShadows(holdsShiver: (isPlaying || storm.game.isRunning) && !isFinalRender)
     shadowAtlas.markPageUsage(gbufferPosition: posTex,
                               camera: camera,
                               screenWidth: sizes.render.width,
@@ -131,53 +167,77 @@ public extension Akari.LabFXEngine
                               lightDirection: Akari.Math.normalize(worldSpaceSunDirection(settings.light)),
                               sceneBounds: sceneBounds,
                               settings: sunShadowSettings(settings.light),
-                              lights: pointLights.shadowed,
+                              lights: lights,
                               punctualFarDistance: Self.punctualFarDistance(sceneBounds),
                               sceneRevision: shadowCasterRevision,
                               staticCasters: shadows.staticCasters,
                               dynamicCasters: shadows.dynamicCasters,
                               volume: volumetrics.froxels,
-                              snapSun: isFinalRender || isPlaying,
+                              snapSun: isFinalRender
+                                || isPlaying
+                                || storm.game.isRunning,
                               gbufferView: gbufferView)
 
-    // playback lands on each frame's sun, so every loop draws the same sun pages and streams them after the first. The caustics
-    // trace toward this same sun while paused and while playing, so a pause or a play never changes the sun their tiles are keyed to.
+    // A game lands on its own sun too. Every step of a glide redraws all the sun's pages, so a glide from one place's moon
+    // to the next held a game at 5 fps for 25 seconds.
+    // Playback lands on each frame's sun, so every loop draws the same sun pages and streams them after the first loop.
+    // The caustics trace toward this same sun while paused and while playing, so a pause or a play never changes the
+    // sun their tiles are keyed to.
     shadows.tracesShadowSun = !isFinalRender
   }
 
-  /// whether the sun and every shadowed light shadow the glass through their glass maps, so the shadow views leave it out.
+  /// Whether the sun and every shadowed light shadow the glass through their glass maps, so the shadow views leave it
+  /// out.
   private var glassCulledFromShadows: Bool
   {
     typealias Atlas = Akari.RenderGraph.GlassAtlas
-    return transparency.glass.contains { $0.tile == Atlas.sunTile }
+
+    // The glass maps are fit after the shadows are drawn, so this goes by this frame's glass, which always gets a map
+    // for the sun. Going by the last frame's maps would shade the first frame with solid glass, and the light probes
+    // baked from it would keep that.
+    return !geometry.deformer.glassBounds.isEmpty
       && pointLights.shadowed.count <= Atlas.localLights
   }
 
-  /// sunlight too dim for its shadows to show
+  /// Sunlight that is too dim for its shadows to show.
   private static let darkSunlight: Float = 5e-4
 
-  /// wide suns use coarser shadow tiles so their soft edges fit and the screen blur widens them the rest of the way
+  /// Wide suns use coarser shadow tiles so their soft edges fit, and the screen blur widens them the rest of the way.
   func sunShadowSettings(_ light: LightSettings) -> ShadowSettings
   {
     var shadow = light.shadow
     let halfAngle = min(effectiveSunAngle(light) * 0.5, 1.5)
     shadow.levelLodBias += min(max(log2(tan(halfAngle) / tan(2 * .pi / 180)), 0), 1).rounded()
+    shadow.sunRadius = halfAngle
     return shadow
   }
 
-  /// whether the sun or a light still has shadow tiles waiting on the per frame budget, a still view is not done until they are drawn
+  /// Whether the sun or a light still has shadow tiles waiting on the per frame budget. A still view is not done until
+  /// they are drawn.
   var shadowTilesPending: Bool
   {
     shadows.ready && shadowAtlas.hasTileBacklog
   }
 
-  /// changes with the scene but not when a capture rerecords, a settling reframe would make every page stale and blink the shadows
+  /// This changes with the scene but not when a capture rerecords, since a settling reframe would make every page stale
+  /// and blink the shadows.
   private var shadowCasterRevision: UInt64
   {
     lastGeometryRevision
   }
 
-  /// redraws whichever tiles `markShadowPageUsage` found stale, then binds them for the deferred resolve
+  /// Whether the shadow shader would keep every texel of a still prim, going by the same styles that it reads.
+  private func castsSolid(_ prim: Int32) -> Bool
+  {
+    prim >= 0
+      && Int(prim) < styles.capacity
+      && styles.solidShadow.contains(prim)
+      && styles.opacity[prim] == nil
+      && !styles.transparent.contains(prim)
+      && !styles.emitters.contains(prim)
+  }
+
+  /// Redraws whichever tiles `markShadowPageUsage` found stale, then binds them for the deferred resolve.
   func renderShadows(renderParam: Pixar.HdAkariRenderParam,
                      camera: Akari.Camera,
                      settings: RenderSettings,
@@ -196,24 +256,30 @@ public extension Akari.LabFXEngine
       staticCaptures.append(capture)
     }
 
-    // the deformed capture's draws move without a rerecord so their bounds are passed along
+    // The deformed capture's draws move without a rerecord, so their bounds are passed along.
     var dynamicCaptures: [OpaquePointer] = []
-    var dynamicDrawBounds: [[Float]?] = []
+    var dynamicDrawBounds: [Akari.ShadowAtlas.DrawBounds?] = []
     if !geometry.dynamicBatch.isEmpty, let capture = geometry.deformer.shadowCapture ?? geometry.dynamicCapture
     {
       dynamicCaptures.append(capture)
-      var bounds = geometry.deformer.drawBounds
 
-      // glass every shadowed light already sees through its glass map is culled here rather than drawn into each view
-      if glassCulledFromShadows
-      {
-        for draw in geometry.deformer.glassDrawIndices where draw * 6 + 6 <= bounds.count
-        {
-          bounds.replaceSubrange(draw * 6 ..< draw * 6 + 6, with: Akari.Geom.Deformer.nowhere)
-        }
-      }
+      // Glass that every shadowed light already sees through its glass map is culled here rather than drawn into each
+      // view.
+      dynamicDrawBounds.append(geometry.deformer.drawBounds.isEmpty
+        ? .values(geometry.dynamicBatch.casterBounds)
+        : geometry.deformer.shadowBounds(leavingOutGlass: glassCulledFromShadows))
+    }
 
-      dynamicDrawBounds.append(bounds.isEmpty ? geometry.dynamicBatch.casterBounds : bounds)
+    // Instanced draws give no prims, so they always run the full shader.
+    let solidDraws = staticCaptures.map
+    { capture in
+      capture == geometry.staticShadow
+        ? geometry.staticBatch.shadowPrims.map { $0.allSatisfy(castsSolid) }
+        : []
+    }
+    + dynamicCaptures.map
+    { _ in
+      geometry.deformer.shadowDrawPrims.map { !styles.transparent.contains($0) && !styles.emitters.contains($0) }
     }
 
     guard
@@ -229,18 +295,21 @@ public extension Akari.LabFXEngine
     let views = shadowAtlas.render(staticCaptures: staticCaptures,
                                    dynamicCaptures: dynamicCaptures,
                                    dynamicDrawBounds: dynamicDrawBounds,
+                                   solidDraws: solidDraws,
+                                   staticTriangles: geometry.staticBatch.triangles + geometry.instancedBatch.triangles,
+                                   dynamicTriangles: geometry.deformer.cornerCount / 3,
                                    casters: shadows.staticCasters + shadows.dynamicCasters)
     bindShadowViews(views, settings: shadow)
     shadows.ready = true
 
-    // the atlas draws left the light matrices on the stack so put the camera back before the captured replay
+    // The atlas draws left the light matrices on the stack, so put the camera back before the captured replay.
     gl.matrixMode(GL_PROJECTION)
     gl.loadMatrix(Akari.Matrix4.reversedDepth(camera.projection).m)
     gl.matrixMode(GL_MODELVIEW)
     gl.loadMatrix(camera.view.m)
   }
 
-  /// rounded up to a power of two so animated bounds do not move the cube far planes and mark them stale
+  /// This is rounded up to a power of two, so animated bounds do not move the cube far planes and mark them stale.
   private static func punctualFarDistance(_ bounds: (min: SIMD3<Float>, max: SIMD3<Float>)) -> Float
   {
     let diagonal = bounds.max - bounds.min
@@ -292,7 +361,8 @@ public extension Akari.LabFXEngine
     importanceGrid.width * importanceGrid.height
   }
 
-  /// sums each shadowed light's irradiance over last frame's gbuffer so blocked lights never count as main, animated meshes count most
+  /// Sums each shadowed light's irradiance over last frame's gbuffer, so blocked lights never count as main. Animated
+  /// meshes count most.
   func measureLightImportance(camera: Akari.Camera)
   {
     if pointLights.onScreen.readback == 0

@@ -41,11 +41,24 @@
 import AkariCore
 import Foundation
 import LabGL
-import simd
 
 extension Akari.ShadowAtlas
 {
-  /// what one draw of the atlas renders, the runs each capture plays, and how it's culled to them.
+  /// Where a view draws in the spill depth, in pages, and the group it's drawn with.
+  private struct CellPlace
+  {
+    var group: Int
+    var x: Int
+    var y: Int
+
+    /// The place as the shaders read it, with five bits for each page and the group above them.
+    var packed: Int32
+    {
+      Int32(group << 10 | y << 5 | x)
+    }
+  }
+
+  /// What one draw of the atlas renders, the runs each capture plays, and how it's culled to them.
   private struct DrawPlan
   {
     var captures: [OpaquePointer]
@@ -53,13 +66,43 @@ extension Akari.ShadowAtlas
     var culled: [Bool]
     var instancesCulled: [[Bool]]
     var instanced: Bool
+    /// Whether the cells draw casters without holes with their own shader, from the slots after the groups' first ones.
+    var splitsSolid: Bool
+    /// The views drawn to cells of the spill depth, one group for each time it's drawn, in cell order. The instanced slots
+    /// hold these when there are any.
+    var cells: [[Int]]
+    var places: [Int: CellPlace]
     var viewProjection: (Int) -> Akari.Matrix4
+
+    /// Where a group's views start in the lists of views.
+    static func start(of group: Int,
+                      in groups: [[Int]]) -> Int
+    {
+      groups[..<group].reduce(0) { $0 + $1.count }
+    }
+
+    /// The runs that draw to a group of cells, or the ones that write straight to the pages.
+    func runs(in group: Int?) -> [(index: Int, views: [Int])]
+    {
+      runs.enumerated()
+        .filter { run in cells.firstIndex { $0.contains(run.element[0]) } == group }
+        .map { (index: $0.offset, views: $0.element) }
+    }
+
+    func isInstanced(in group: Int?) -> Bool
+    {
+      instanced && cells.isEmpty == (group == nil)
+    }
   }
 
-  /// the forced views and those the gpu reported tiles for, static captures redraw only stale static pages, which seed the dynamic draws
+  /// The forced views and those the gpu reported tiles for. Static captures redraw only stale static pages, which seed
+  /// the dynamic draws.
   func drawViews(staticCaptures: [OpaquePointer],
                  dynamicCaptures: [OpaquePointer],
-                 dynamicDrawBounds: [[Float]?],
+                 dynamicDrawBounds: [DrawBounds?],
+                 solidDraws: [[Bool]],
+                 staticTriangles: Int,
+                 dynamicTriangles: Int,
                  directional: [Cascade],
                  directionalSlots: [Int],
                  punctualFaces: [[PunctualFace]],
@@ -67,7 +110,7 @@ extension Akari.ShadowAtlas
   {
     let captures = staticCaptures + dynamicCaptures
     let rects = staticCaptures.map { _ in buffers[.renderRectStatic] } + dynamicCaptures.map { _ in buffers[.renderRect] }
-    let drawBounds: [[Float]?] = staticCaptures.map { _ in nil } + dynamicDrawBounds
+    let drawBounds: [DrawBounds?] = staticCaptures.map { _ in nil } + dynamicDrawBounds
     let lightCount = punctualFaces.prefix(while: { $0.count == Self.facesPerLight }).count
     let punctualViews = Self.punctualViewBase ..< Self.punctualViewBase
       + lightCount * Self.facesPerLight * Self.lodCount
@@ -86,25 +129,37 @@ extension Akari.ShadowAtlas
 
     ensureCulling(count: captures.count)
     let punctualSelected = views.filter { $0 >= Self.punctualViewBase }
+    let (cells, places) = assignCells(punctualSelected, triangles: staticTriangles * views.count)
+    let groups = cells.isEmpty && !punctualSelected.isEmpty ? [punctualSelected] : cells
+    let grouped = Set(groups.joined())
 
-    // draws each mesh once per shadow view it lands in, or into every view of a group when that isn't possible
+    // Draws each mesh once per shadow view it lands in, or into every view of a group when that isn't possible.
     let bounded = captures.indices.map
     {
       ensureDrawBounds(capture: captures[$0],
                        culling: $0,
                        bounds: drawBounds[$0])
     }
+    let splitsSolid = !cells.isEmpty
+      && solidCellShader != 0
+      && captures.indices.allSatisfy
+      {
+        bounded[$0] && storeSolid($0 < solidDraws.count ? solidDraws[$0] : [],
+                                  culling: $0)
+      }
     var runs: [[Int]] = []
     var culled = [Bool](repeating: true, count: captures.count)
-    var instanced = bounded.allSatisfy(\.self)
+    var instanced = cells.isEmpty
+      && bounded.allSatisfy(\.self)
       && cullPerView(captures: captures,
                      rects: rects,
-                     views: views,
+                     groups: [views],
                      slot: 0,
+                     splitsSolid: false,
                      viewProjection: viewProjection)
     if !instanced
     {
-      runs = Self.buildRuns(views.filter { $0 < Self.punctualViewBase })
+      runs = Self.buildRuns(views.filter { !grouped.contains($0) })
       culled = cullRuns(captures: captures,
                         rects: rects,
                         drawBounds: drawBounds,
@@ -112,16 +167,17 @@ extension Akari.ShadowAtlas
                         viewProjection: viewProjection)
       instanced = culled.allSatisfy(\.self)
         &&
-        !punctualSelected.isEmpty
+        !grouped.isEmpty
         &&
         cullPerView(captures: captures,
                     rects: rects,
-                    views: punctualSelected,
+                    groups: groups,
                     slot: runs.count,
+                    splitsSolid: splitsSolid,
                     viewProjection: viewProjection)
-      if !instanced, !punctualSelected.isEmpty
+      if !instanced, !grouped.isEmpty
       {
-        runs += Self.buildRuns(punctualSelected)
+        runs += groups.flatMap(Self.buildRuns)
         culled = cullRuns(captures: captures,
                           rects: rects,
                           drawBounds: drawBounds,
@@ -136,7 +192,7 @@ extension Akari.ShadowAtlas
                                         culled: culled,
                                         viewProjection: viewProjection)
 
-    // every run's cull of a capture runs as one pass.
+    // Every run's cull of a capture runs as one pass.
     for capture in captures
     {
       labgl.captureFlushInstanceCulls(capture)
@@ -147,26 +203,121 @@ extension Akari.ShadowAtlas
                         culled: culled,
                         instancesCulled: instancesCulled,
                         instanced: instanced,
+                        splitsSolid: instanced && splitsSolid,
+                        cells: cells,
+                        places: places,
                         viewProjection: viewProjection)
-    dispatchPageClear()
+
+    uploadViewTransforms(plan)
+
+    // The views in cells have passes of their own, so they don't count toward what these passes hold.
+    let direct = views.count(where: { places[$0] == nil })
+    let staticIndices = 0 ..< staticCaptures.count
+    dispatchPageClear(leavesCells: !cells.isEmpty && !staticIndices.isEmpty)
     drawPass(plan,
-             0 ..< staticCaptures.count,
+             staticIndices,
              into: staticAtlas,
+             target: depthTarget(for: staticTriangles * direct),
              renderMap: buffers[.renderMapStatic],
              renderRect: buffers[.renderRectStatic],
              alphaTest: true)
-    dispatchPageCopy()
+    drawCells(plan,
+              staticIndices,
+              into: staticAtlas,
+              list: frame[.clearListStatic],
+              args: buffers[.clearArgsStatic],
+              renderRect: buffers[.renderRectStatic],
+              alphaTest: true)
+    let dynamicIndices = staticCaptures.count ..< captures.count
+    dispatchPageCopy(leavesCells: !cells.isEmpty && !dynamicIndices.isEmpty)
     drawPass(plan,
-             staticCaptures.count ..< captures.count,
+             dynamicIndices,
              into: atlas,
+             target: depthTarget(for: dynamicTriangles * direct),
              renderMap: buffers[.renderMap],
              renderRect: buffers[.renderRect],
              alphaTest: false)
+    drawCells(plan,
+              dynamicIndices,
+              into: atlas,
+              over: staticAtlas,
+              list: frame[.clearList],
+              args: buffers[.clearArgs],
+              renderRect: buffers[.renderRect],
+              alphaTest: false)
 
     return views
   }
 
-  /// every view, or once the gpu has reported, the forced ones and those with tiles to render.
+  /// Groups the point and spot views that draw to cells of the spill depth, or returns none when the scene is light
+  /// enough that its passes never need that depth.
+  private func assignCells(_ punctual: [Int],
+                           triangles: Int) -> (groups: [[Int]], places: [Int: CellPlace])
+  {
+    let none: (groups: [[Int]], places: [Int: CellPlace]) = ([], [:])
+    guard
+      cellShader != 0,
+      kernels[.cellResolve].isBuilt,
+      kernels[.buildClearList].isBuilt,
+      triangles > Self.maxTileTriangles
+    else { return none }
+
+    // A light that moves redraws every caster it has, while a still one only redraws what moved, so the moving ones take
+    // the cells first.
+    let still = punctualHistory.stillFrames
+    let ordered = punctual
+      .filter { ($0 - Self.punctualViewBase) % Self.lodCount >= Self.punctualLevel }
+      .map { (view: $0, still: still[($0 - Self.punctualViewBase) / Self.lodCount]) }
+      .sorted { ($0.still, $0.view) < ($1.still, $1.view) }
+      .map(\.view)
+
+    // A coarser level covers less, so the views of each level share cells of their own.
+    var places: [Int: CellPlace] = [:]
+    var groups: [[Int]] = []
+    var cell = 0
+    var open: [Int: (cell: Int, used: Int)] = [:]
+    for view in ordered
+    {
+      let level = (view - Self.punctualViewBase) % Self.lodCount - Self.punctualLevel
+      let perSide = 1 << level
+      var share = open[level] ?? (0, perSide * perSide)
+      if share.used == perSide * perSide
+      {
+        guard cell < Self.cellCount * Self.maxCellGroups else { continue }
+        share = (cell, 0)
+        cell += 1
+      }
+
+      let pages = Self.cellPages >> level
+      let inGroup = share.cell % Self.cellCount
+      let place = CellPlace(group: share.cell / Self.cellCount,
+                            x: inGroup % Self.cellsPerSide * Self.cellPages + share.used % perSide * pages,
+                            y: inGroup / Self.cellsPerSide * Self.cellPages + share.used / perSide * pages)
+      places[view] = place
+      if place.group == groups.count { groups.append([]) }
+      groups[place.group].append(view)
+      share.used += 1
+      open[level] = share
+    }
+
+    guard
+      !groups.isEmpty,
+      depthTarget(for: triangles) == spillTarget,
+      let p = gl.mapBuffer(frame[.viewCell])
+    else { return none }
+
+    let cellOfView = p.assumingMemoryBound(to: Int32.self)
+    cellOfView.update(repeating: -1, count: Self.maxViews)
+    for (view, place) in places
+    {
+      cellOfView[view] = place.packed
+    }
+
+    gl.unmapBuffer(frame[.viewCell])
+    return (groups, places)
+  }
+
+  /// Every view, or, once the gpu has reported, the forced views and those with tiles to render.
   private func selectViews(directional: [Cascade],
                            directionalSlots: [Int],
                            punctualViews: Range<Int>,
@@ -187,7 +338,8 @@ extension Akari.ShadowAtlas
         dirty.insert(published[i] & ~Self.backlogBit)
       }
 
-      // the readback trails the gpu by a few frames, so a backlog only counts as cleared once several reports in a row show none
+      // The readback trails the gpu by a few frames, so a backlog only counts as cleared once several reports in a row
+      // show none.
       let backlogged = (0 ..< Self.maxViews).contains { published[$0] != .max && published[$0] & Self.backlogBit != 0 }
       backlogClearReports = backlogged ? 0 : min(backlogClearReports + 1, Self.backlogClearedAfter)
 
@@ -197,13 +349,21 @@ extension Akari.ShadowAtlas
           dirty.contains(UInt32(Self.directionalTilemapBase + directionalSlots[$0]))
       }
 
-      views += punctualViews.filter { published[$0] != .max && published[$0] & Self.waitingBit == 0 }
+      // The report is a few frames old, so a view that was idle in it is drawn too when this frame made its face stale.
+      // Its stale pages were emptied already, and without a draw they would hold no shadow until the next report.
+      views += punctualViews.filter
+      { view in
+        guard published[view] != .max, published[view] & Self.waitingBit == 0 else { return false }
+
+        return published[view] & Self.idleBit == 0
+          || frameFit.staleFaces.contains((view - Self.punctualViewBase) / Self.lodCount)
+      }
     }
 
     return views
   }
 
-  /// a capture of gpu instanced draws has no per draw bounds, its instances are culled to each run instead.
+  /// A capture of gpu instanced draws has no per draw bounds, so its instances are culled to each run instead.
   private func cullInstances(captures: [OpaquePointer],
                              rects: [GLuint],
                              runs: [[Int]],
@@ -217,12 +377,13 @@ extension Akari.ShadowAtlas
       { r in
         guard !culled[i], r < Self.maxInstanceCullRuns else { return false }
 
-        // each view keeps what it sees of the pages it redraws at its own texel size, a run spans many times the finest's scale.
+        // Each view keeps what it sees of the pages it redraws at its own texel size, and a run spans many times the
+        // finest view's scale.
         let matrices = runs[r].map { viewProjection($0).simd }
         let pixelScales = matrices.map
         {
           runs[r][0] < Self.punctualViewBase
-            ? simd_length(SIMD3($0.columns.0.x, $0.columns.1.x, $0.columns.2.x)) * Float(res) / 2
+            ? Akari.Math.length(SIMD3($0.columns.0.x, $0.columns.1.x, $0.columns.2.x)) * Float(res) / 2
             : .greatestFiniteMagnitude
         }
 
@@ -250,13 +411,104 @@ extension Akari.ShadowAtlas
   private func drawPass(_ plan: DrawPlan,
                         _ indices: Range<Int>,
                         into image: GLuint,
+                        target: GLuint,
                         renderMap: GLuint,
                         renderRect: GLuint,
                         alphaTest: Bool)
   {
+    let hasDraws = plan.isInstanced(in: nil) || !plan.runs(in: nil).isEmpty
+    guard !indices.isEmpty, hasDraws else { return }
+    beginAtlasPass(target)
+    gl.setShaderBuffer(depthShader,
+                       index: 0,
+                       buffer: renderMap)
+    gl.setShaderImageArgument(depthShader,
+                              bufferIndex: 1,
+                              texture: image)
+    gl.setShaderBuffer(depthShader,
+                       index: 4,
+                       buffer: frame[.slotOfView])
+    drawRuns(plan,
+             indices,
+             group: nil,
+             shader: depthShader,
+             renderRect: renderRect,
+             alphaTest: alphaTest)
+    endAtlasPass()
+  }
+
+  /// Draws the point and spot views to their cells with a depth test, then fills their pages with what it kept, or with
+  /// the nearer of that and `base`. Every texel reaches its page once, however many casters cover it.
+  private func drawCells(_ plan: DrawPlan,
+                         _ indices: Range<Int>,
+                         into image: GLuint,
+                         over base: GLuint? = nil,
+                         list: GLuint,
+                         args: GLuint,
+                         renderRect: GLuint,
+                         alphaTest: Bool)
+  {
     guard !indices.isEmpty else { return }
+    for (group, views) in plan.cells.enumerated()
+    {
+      let rows = views.compactMap { plan.places[$0].map { $0.y / Self.cellPages + 1 } }.max()
+      let spill = cellTarget(rows: rows ?? Self.cellsPerSide)
+      beginAtlasPass(spill.target)
+
+      // The views clip to their own cells, and a short target is smaller than the scissor would be.
+      gl.disable(GLenum(GL_SCISSOR_TEST))
+      gl.enable(GL_DEPTH_TEST)
+      gl.depthFunc(GLenum(GL_GREATER))
+      gl.depthMask(GLboolean(1))
+
+      // The solid casters go first, so they hide what they can from the ones that need the full shader.
+      for shader in plan.splitsSolid ? [
+        solidCellShader,
+        cellShader,
+      ] : [cellShader]
+      {
+        gl.setShaderVertexBuffer(shader,
+                                 index: 9,
+                                 buffer: frame[.viewCell])
+        gl.setShaderBuffer(shader,
+                           index: 4,
+                           buffer: frame[.viewCell])
+        drawRuns(plan,
+                 indices,
+                 group: group,
+                 shader: shader,
+                 renderRect: renderRect,
+                 alphaTest: alphaTest)
+      }
+      endAtlasPass()
+
+      let kernel = kernels[.cellResolve]
+      kernel.set(.params, SIMD4<Int32>(Int32(group),
+                                       base == nil ? 0 : 1,
+                                       0,
+                                       0))
+      kernel.bind(list, frame[.viewCell])
+      kernel.sample(spill.depth, at: 0)
+      kernel.image(image,
+                   at: 1,
+                   format: GLenum(GL_R32UI))
+
+      // Without a base the slot still needs a texture, and the kernel leaves it unread.
+      kernel.image(base ?? atlas,
+                   at: 2,
+                   format: GLenum(GL_R32UI))
+      kernel.dispatch(indirect: args)
+    }
+  }
+
+  private func drawRuns(_ plan: DrawPlan,
+                        _ indices: Range<Int>,
+                        group: Int?,
+                        shader: GLuint,
+                        renderRect: GLuint,
+                        alphaTest: Bool)
+  {
     let res = GLsizei(Self.tilemapRes * Self.pageResolution)
-    beginAtlasPass()
     gl.viewport(x: 0,
                 y: 0,
                 width: res,
@@ -265,12 +517,10 @@ extension Akari.ShadowAtlas
                y: 0,
                width: res,
                height: res)
-    bindDepthShader(into: image,
-                    renderMap: renderMap,
+    bindDepthShader(shader,
                     renderRect: renderRect,
                     alphaTest: alphaTest)
-    uploadViewTransforms(plan)
-    for (r, run) in plan.runs.enumerated()
+    for (r, run) in plan.runs(in: group)
     {
       var transforms: [Float] = []
       var viewports: [Int32] = []
@@ -279,16 +529,18 @@ extension Akari.ShadowAtlas
         let viewRes = view < Self.punctualViewBase
           ? Int32(res)
           : Int32((Self.tilemapRes >> ((view - Self.punctualViewBase) % Self.lodCount)) * Self.pageResolution)
+        let place = group == nil ? nil : plan.places[view]
         plan.viewProjection(view).withUnsafeFloats { transforms.append(contentsOf: $0) }
         viewports += [
-          0,
-          0,
+          Int32((place?.x ?? 0) * Self.pageResolution),
+          Int32((place?.y ?? 0) * Self.pageResolution),
           viewRes,
           viewRes,
         ]
       }
 
-      setAmplification(transforms: transforms,
+      setAmplification(shader,
+                       transforms: transforms,
                        viewports: viewports,
                        viewBase: Int32(run[0]),
                        count: run.count)
@@ -310,61 +562,54 @@ extension Akari.ShadowAtlas
       gl.disableVertexAmplification()
     }
 
-    if plan.instanced
+    if plan.isInstanced(in: group)
     {
-      drawInstanced(plan, indices, res: res)
+      drawInstanced(plan,
+                    indices,
+                    group: group ?? 0,
+                    shader: shader,
+                    res: res)
     }
 
     gl.useShader(0)
-    endAtlasPass()
   }
 
-  private func bindDepthShader(into image: GLuint,
-                               renderMap: GLuint,
+  private func bindDepthShader(_ shader: GLuint,
                                renderRect: GLuint,
                                alphaTest: Bool)
   {
-    gl.useShader(depthShader)
-    gl.setShaderBuffer(depthShader,
-                       index: 0,
-                       buffer: renderMap)
-    gl.setShaderImageArgument(depthShader,
-                              bufferIndex: 1,
-                              texture: image)
+    gl.useShader(shader)
 
-    // labgl lays uniforms out in first set order, the order of `U`
+    // Labgl lays uniforms out in the order they are first set, which is the order of `U`.
     let test: Int32 = (alphaTest && materialAtlas != 0 ? 1 : 0) | (styles != 0 ? 2 : 0)
-    gl.setShaderUniform(depthShader, .viewBase, Int32(0))
-    gl.setShaderUniform(depthShader, .alphaTest, test)
-    gl.setShaderUniform(depthShader, .glassSun, Int32(glassSun ? 1 : 0))
-    gl.setShaderUniform(depthShader, .glassSlots, Int32(bitPattern: glassSlots))
+    gl.setShaderUniform(shader, .viewBase, Int32(0))
+    gl.setShaderUniform(shader, .alphaTest, test)
+    gl.setShaderUniform(shader, .glassSun, Int32(glassSun ? 1 : 0))
+    gl.setShaderUniform(shader, .glassSlots, Int32(bitPattern: glassSlots))
     if test & 1 != 0
     {
-      gl.setShaderImageArgument(depthShader,
+      gl.setShaderImageArgument(shader,
                                 bufferIndex: 5,
                                 texture: materialConstants != 0 ? materialConstants : materialAtlas)
-      gl.setShaderImageArgument(depthShader,
+      gl.setShaderImageArgument(shader,
                                 bufferIndex: 6,
                                 texture: materialAtlas)
     }
 
     if test & 2 != 0
     {
-      gl.setShaderImageArgument(depthShader,
+      gl.setShaderImageArgument(shader,
                                 bufferIndex: 7,
                                 texture: styles)
     }
 
-    gl.setShaderBuffer(depthShader,
-                       index: 4,
-                       buffer: frame[.slotOfView])
-    gl.setShaderVertexBuffer(depthShader,
+    gl.setShaderVertexBuffer(shader,
                              index: 5,
                              buffer: renderRect)
-    gl.setShaderVertexBuffer(depthShader,
+    gl.setShaderVertexBuffer(shader,
                              index: 7,
                              buffer: frame[.viewXf])
-    gl.setShaderVertexBuffer(depthShader,
+    gl.setShaderVertexBuffer(shader,
                              index: 8,
                              buffer: frame[.viewXf])
   }
@@ -377,7 +622,7 @@ extension Akari.ShadowAtlas
       {
         for view in run
         {
-          (xfPtr + view * 64).storeBytes(of: plan.viewProjection(view).simd, as: simd_float4x4.self)
+          (xfPtr + view * 64).storeBytes(of: plan.viewProjection(view).simd, as: Akari.Math.Float4x4.self)
         }
       }
 
@@ -385,34 +630,41 @@ extension Akari.ShadowAtlas
     }
   }
 
-  /// views culled per instance, each instance drawing to its own view.
+  /// Views culled per instance, with each instance drawing to its own view.
   private func drawInstanced(_ plan: DrawPlan,
                              _ indices: Range<Int>,
+                             group: Int,
+                             shader: GLuint,
                              res: GLsizei)
   {
     var identity: [Float] = []
     Akari.Matrix4.identity.withUnsafeFloats { identity.append(contentsOf: $0) }
-    setAmplification(transforms: identity,
+
+    // A negative view base tells the shader to read each instance's view, starting at the group's own.
+    setAmplification(shader,
+                     transforms: identity,
                      viewports: [
                        0,
                        0,
                        Int32(res),
                        Int32(res),
                      ],
-                     viewBase: -1,
+                     viewBase: Int32(-1 - (plan.cells.isEmpty ? 0 : DrawPlan.start(of: group,
+                                                                                   in: plan.cells))),
                      count: 1)
+    let list = shader == solidCellShader ? plan.cells.count + group : group
     for i in indices
     {
-      gl.setShaderVertexBuffer(depthShader,
+      gl.setShaderVertexBuffer(shader,
                                index: 8,
                                buffer: culling[i].instanceView)
-      labgl.capturePlaybackCulled(plan.captures[i], slot: UInt32(plan.runs.count + Self.cullSlotBase))
+      labgl.capturePlaybackCulled(plan.captures[i], slot: UInt32(plan.runs.count + list + Self.cullSlotBase))
     }
 
     gl.disableVertexAmplification()
   }
 
-  /// groups consecutive directional levels or one punctual face's lods into amplified runs
+  /// Groups consecutive directional levels, or one punctual face's lods, into amplified runs.
   private static func buildRuns(_ views: [Int]) -> [[Int]]
   {
     func face(_ view: Int) -> Int
@@ -442,7 +694,8 @@ extension Akari.ShadowAtlas
     return runs
   }
 
-  private func setAmplification(transforms: [Float],
+  private func setAmplification(_ shader: GLuint,
+                                transforms: [Float],
                                 viewports: [Int32],
                                 viewBase: Int32,
                                 count: Int)
@@ -464,7 +717,7 @@ extension Akari.ShadowAtlas
                                usage: GL_STATIC_DRAW)
     }
 
-    gl.setShaderUniform(depthShader, .viewBase, viewBase)
+    gl.setShaderUniform(shader, .viewBase, viewBase)
     gl.setVertexAmplification(viewsHandle: amplification.views,
                               viewportsHandle: amplification.viewports,
                               count: GLsizei(count))
@@ -472,7 +725,7 @@ extension Akari.ShadowAtlas
 
   private func cullRuns(captures: [OpaquePointer],
                         rects: [GLuint],
-                        drawBounds: [[Float]?],
+                        drawBounds: [DrawBounds?],
                         runs: [[Int]],
                         viewProjection: (Int) -> Akari.Matrix4) -> [Bool]
   {
@@ -506,7 +759,7 @@ extension Akari.ShadowAtlas
       for (k, view) in run.enumerated()
       {
         (xfPtr + (r * Self.maxAmplificationViews + k) * 64).storeBytes(of: viewProjection(view).simd,
-                                                                       as: simd_float4x4.self)
+                                                                       as: Akari.Math.Float4x4.self)
       }
     }
 
@@ -519,7 +772,7 @@ extension Akari.ShadowAtlas
                                        Int32(runs.count),
                                        0,
                                        0))
-      kernel.bind(entry.bounds,
+      kernel.bind(entry.boundsRead,
                   frame[.runViews],
                   frame[.runXf],
                   rects[i],
@@ -544,22 +797,26 @@ extension Akari.ShadowAtlas
     return culled
   }
 
-  /// culls each draw against `views`, writing its instance count and the view for each instance.
+  /// Culls each draw against each group of views, writing its instance count and the view for each instance. The groups
+  /// take the replay slots from `slot` on, and follow each other in the lists of views. With `splitsSolid`, the solid
+  /// draws take as many slots again after those.
   private func cullPerView(captures: [OpaquePointer],
                            rects: [GLuint],
-                           views: [Int],
+                           groups: [[Int]],
                            slot: Int,
+                           splitsSolid: Bool,
                            viewProjection: (Int) -> Akari.Matrix4) -> Bool
   {
+    let lists = splitsSolid ? 2 : 1
     guard
       kernels[.cullPunctual].isBuilt,
       culling.allSatisfy({ $0.instanceView != 0 && $0.count > 0 }),
-      slot < Self.maxRuns,
+      slot + groups.count * lists <= Self.maxRuns,
       let viewsPtr = gl.mapBuffer(frame[.punctualViews])
     else { return false }
 
     let list = viewsPtr.assumingMemoryBound(to: Int32.self)
-    for (k, view) in views.enumerated()
+    for (k, view) in groups.joined().enumerated()
     {
       list[k] = Int32(view)
     }
@@ -567,9 +824,9 @@ extension Akari.ShadowAtlas
     gl.unmapBuffer(frame[.punctualViews])
 
     guard let xfPtr = gl.mapBuffer(frame[.viewXf]) else { return false }
-    for view in views
+    for view in groups.joined()
     {
-      (xfPtr + view * 64).storeBytes(of: viewProjection(view).simd, as: simd_float4x4.self)
+      (xfPtr + view * 64).storeBytes(of: viewProjection(view).simd, as: Akari.Math.Float4x4.self)
     }
 
     gl.unmapBuffer(frame[.viewXf])
@@ -577,30 +834,39 @@ extension Akari.ShadowAtlas
     let kernel = kernels[.cullPunctual]
     for (i, (capture, entry)) in zip(captures, culling).enumerated()
     {
-      kernel.set(.params, SIMD4<Int32>(Int32(entry.count),
-                                       Int32(views.count),
-                                       Int32(slot * entry.count),
-                                       0))
-      kernel.bind(entry.bounds,
-                  frame[.punctualViews],
-                  frame[.viewXf],
-                  rects[i],
-                  entry.visibility,
-                  entry.instanceView)
-      kernel.dispatch((entry.count + 63) / 64)
+      for (group, views) in groups.enumerated()
+      {
+        let place = slot + group
+        kernel.set(.params, SIMD4<Int32>(Int32(entry.count),
+                                         Int32(views.count | (splitsSolid ? groups.count << 16 : 0)),
+                                         Int32(place * entry.count),
+                                         Int32(DrawPlan.start(of: group, in: groups))))
+        kernel.bind(entry.boundsRead,
+                    frame[.punctualViews],
+                    frame[.viewXf],
+                    rects[i],
+                    entry.visibility,
+                    entry.instanceView,
+                    splitsSolid ? entry.solid : entry.boundsRead)
+        kernel.dispatch((entry.count + 63) / 64)
 
-      guard labgl.captureEncodeCulled(capture,
-                                      visibility: entry.visibility,
-                                      offset: Int32(slot * entry.count * MemoryLayout<UInt32>.size),
-                                      slot: UInt32(slot + Self.cullSlotBase),
-                                      instanceStride: UInt32(Self.maxViews)) != 0
-      else { return false }
+        for list in 0 ..< lists
+        {
+          let place = place + list * groups.count
+          guard labgl.captureEncodeCulled(capture,
+                                          visibility: entry.visibility,
+                                          offset: Int32(place * entry.count * MemoryLayout<UInt32>.size),
+                                          slot: UInt32(place + Self.cullSlotBase),
+                                          instanceStride: UInt32(Self.maxViews)) != 0
+          else { return false }
+        }
+      }
     }
 
     return true
   }
 
-  /// one culling state per capture drawn, in the same order.
+  /// One culling state per capture drawn, in the same order.
   private func ensureCulling(count: Int)
   {
     while culling.count > count
@@ -616,13 +882,40 @@ extension Akari.ShadowAtlas
     }
   }
 
+  /// Gives the gpu which draws are solid. When `solid` doesn't line up with the draws, none of them are.
+  private func storeSolid(_ solid: [Bool],
+                          culling index: Int) -> Bool
+  {
+    let count = culling[index].count
+    let solid = solid.count == count ? solid : [Bool](repeating: false, count: count)
+    if culling[index].solid != 0, culling[index].solidDraws == solid { return true }
+
+    // A frame in flight may still read the old buffer.
+    if culling[index].solid != 0 { gl.deleteBuffer(culling[index].solid) }
+    culling[index].solid = makeBuffer(LGL_BUFFER_COMPUTE_READ | LGL_BUFFER_MAP_WRITE,
+                                      UInt32.self,
+                                      count: count)
+    guard culling[index].solid != 0 else { return false }
+
+    withMappedBuffer(culling[index].solid, as: UInt32.self)
+    { p in
+      for (draw, isSolid) in solid.enumerated()
+      {
+        p[draw] = isSolid ? 1 : 0
+      }
+    }
+    culling[index].solidDraws = solid
+    return true
+  }
+
   /// `bounds` replaces the capture's own per draw bounds when its draws move.
   private func ensureDrawBounds(capture: OpaquePointer,
                                 culling index: Int,
-                                bounds override: [Float]?) -> Bool
+                                bounds override: DrawBounds?) -> Bool
   {
     var entry = culling[index]
     defer { culling[index] = entry }
+    entry.movingBounds = 0
 
     let generation = labgl.captureGeneration(capture)
     if generation != entry.generation
@@ -656,32 +949,39 @@ extension Akari.ShadowAtlas
         entry.instanceView = makeBuffer(LGL_BUFFER_COMPUTE_READ | LGL_BUFFER_COMPUTE_WRITE,
                                         UInt32.self,
                                         count: Self.maxViews * count)
+        entry.solid = 0
         entry.capacity = count
       }
 
-      guard
-        entry.bounds != 0,
-        entry.visibility != 0,
-        let p = gl.mapBuffer(entry.bounds)
-      else { return false }
+      guard entry.bounds != 0, entry.visibility != 0 else { return false }
 
-      if let override, override.count == count * 6
+      if case let .buffer(moving) = override
       {
-        override.withUnsafeBytes { p.copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
+        entry.movingBounds = moving
       }
       else
       {
-        memcpy(p, bounds, count * 6 * MemoryLayout<Float>.size)
+        guard let p = gl.mapBuffer(entry.bounds) else { return false }
+
+        if case let .values(values) = override, values.count == count * 6
+        {
+          values.withUnsafeBytes { p.copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
+        }
+        else
+        {
+          memcpy(p, bounds, count * 6 * MemoryLayout<Float>.size)
+        }
+
+        gl.unmapBuffer(entry.bounds)
       }
 
-      gl.unmapBuffer(entry.bounds)
       entry.count = count
     }
 
     return entry.count > 0
   }
 
-  /// retires every tile to render of the views just drawn, covered by a caster or not.
+  /// Retires every tile to render of the views just drawn, whether a caster covered it or not.
   func retireDrawn(views: [Int])
   {
     guard
@@ -708,8 +1008,8 @@ extension Akari.ShadowAtlas
     kernel.dispatch((Self.maxViews * Self.tilemapRes * Self.tilemapRes + 63) / 64)
   }
 
-  /// resets the static pages about to be redrawn to the far value.
-  private func dispatchPageClear()
+  /// Resets the static pages that are about to be redrawn to the far value.
+  private func dispatchPageClear(leavesCells: Bool)
   {
     guard
       kernels[.pageClear].isBuilt,
@@ -718,15 +1018,20 @@ extension Akari.ShadowAtlas
                     args: buffers[.clearArgsStatic])
     else { return }
 
-    kernels[.pageClear].bind(frame[.clearListStatic])
+    kernels[.pageClear].set(.params, SIMD4<Int32>(leavesCells ? 1 : 0,
+                                                  0,
+                                                  0,
+                                                  0))
+    kernels[.pageClear].bind(frame[.clearListStatic], frame[.viewCell])
     kernels[.pageClear].image(staticAtlas,
                               at: 0,
                               format: GLenum(GL_R32UI))
     kernels[.pageClear].dispatch(indirect: buffers[.clearArgsStatic])
   }
 
-  /// seeds every page about to be redrawn with its static depth.
-  private func dispatchPageCopy()
+  /// Seeds every page that is about to be redrawn with its static depth. `leavesCells` leaves out the ones that the
+  /// cells fill whole.
+  private func dispatchPageCopy(leavesCells: Bool)
   {
     guard
       kernels[.pageCopy].isBuilt,
@@ -735,7 +1040,11 @@ extension Akari.ShadowAtlas
                     args: buffers[.clearArgs])
     else { return }
 
-    kernels[.pageCopy].bind(frame[.clearList])
+    kernels[.pageCopy].set(.params, SIMD4<Int32>(leavesCells ? 1 : 0,
+                                                 0,
+                                                 0,
+                                                 0))
+    kernels[.pageCopy].bind(frame[.clearList], frame[.viewCell])
     kernels[.pageCopy].image(staticAtlas,
                              at: 0,
                              format: GLenum(GL_R32UI))
@@ -745,7 +1054,7 @@ extension Akari.ShadowAtlas
     kernels[.pageCopy].dispatch(indirect: buffers[.clearArgs])
   }
 
-  /// lists the pages a render map draws into, as the indirect page kernels' z.
+  /// Lists the pages a render map draws into, as the indirect page kernels' z.
   private func buildPageList(renderMap: GLuint,
                              list: GLuint,
                              args: GLuint) -> Bool
@@ -761,9 +1070,13 @@ extension Akari.ShadowAtlas
     return true
   }
 
-  private func beginAtlasPass()
+  private func beginAtlasPass(_ target: GLuint)
   {
-    gl.bindRenderTarget(atlasTarget)
+    gl.bindRenderTarget(target)
+
+    // The captures turn the depth test back on, so depth left by an earlier pass would reject this one's casters.
+    gl.clearDepth(0)
+    gl.clear(mask: GLbitfield(GL_DEPTH_BUFFER_BIT))
     gl.disable(GLenum(GL_BLEND))
     gl.disable(GL_CULL_FACE)
     gl.disable(GL_DEPTH_TEST)
@@ -771,10 +1084,10 @@ extension Akari.ShadowAtlas
     gl.enable(GLenum(GL_SCISSOR_TEST))
   }
 
+  /// Culling stays off, because the static replays take it as they find it and draw both sides of a mesh.
   private func endAtlasPass()
   {
     gl.disable(GLenum(GL_SCISSOR_TEST))
-    gl.enable(GL_CULL_FACE)
     gl.enable(GL_DEPTH_TEST)
     gl.depthMask(GLboolean(1))
     gl.bindRenderTarget(gl.rootRenderTarget())

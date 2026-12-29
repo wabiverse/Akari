@@ -136,7 +136,7 @@ extension Akari.ShadowAtlas
     """
   }
 
-  /// keeps a stale point light tile in use until it is drawn so its face does not redraw every frame
+  /// Keeps a stale point light tile in use until it is drawn, so its face does not redraw every frame.
   static let holdStaleBody = """
       if (tilemapBase < \(maxPunctualTilemaps * tilesPerTilemap) && !tile.is_used && tile.do_update && tile.is_allocated
           && !tile.is_dynamic) { tile.is_used = true; }
@@ -554,7 +554,7 @@ extension Akari.ShadowAtlas
     }
     """
 
-  /// a tile is resident once drawn into the page it still owns.
+  /// A tile is resident once it is drawn into the page it still owns.
   static let pageTableBody = """
       int slot = index / \(tilesPerTilemap);
       int local = index % \(tilesPerTilemap);
@@ -574,7 +574,8 @@ extension Akari.ShadowAtlas
         : vec4(0.0);
     """
 
-  /// whether this frame draws a tile in its view's rect, and a static redraw in the static one, the budget left the rest for later
+  /// Whether this frame draws a tile in its view's rect, and a static redraw in the static one. The budget left the
+  /// rest for later.
   static let inRenderRectFunction = """
     bool inRenderRect(uint rect, int x, int y)
     {
@@ -587,7 +588,7 @@ extension Akari.ShadowAtlas
     }
     """
 
-  /// the per view indirection the surface shader reads.
+  /// The per view indirection the surface shader reads.
   static let renderMapBody = """
       if (local < \(tilemapRes * tilemapRes))
       {
@@ -667,7 +668,7 @@ extension Akari.ShadowAtlas
       int2 texel = int2(col * \(pageResolution) + int(gid.x), int(gid.y));
     """
 
-  /// sets whether a toRender tile has been rendered of each drawn view.
+  /// Sets whether a toRender tile has been rendered, for each drawn view.
   static let retireDrawnBody = """
       if (gid >= \(maxViews * tilemapRes * tilemapRes)u) return;
       int view = int(gid / \(tilemapRes * tilemapRes)u);
@@ -820,9 +821,10 @@ extension Akari.ShadowAtlas
       VEC3 lo = VEC3(bounds[draw * 6 + 0], bounds[draw * 6 + 1], bounds[draw * 6 + 2]);
       VEC3 hi = VEC3(bounds[draw * 6 + 3], bounds[draw * 6 + 4], bounds[draw * 6 + 5]);
       uint n = 0u;
-      for (int k = 0; k < PARAMS.y; ++k)
+      int viewCount = PARAMS.y & 0xFFFF;
+      for (int k = 0; k < viewCount; ++k)
       {
-        int view = candidate_views[k];
+        int view = candidate_views[PARAMS.w + k];
         uint rect = render_rect[view];
         if (rect == 0u) continue;
         float size = float(view >= \(punctualViewBase) ? (\(tilemapRes) >> ((view - \(punctualViewBase)) % \(lodCount)))
@@ -843,11 +845,16 @@ extension Akari.ShadowAtlas
         }
         if (out0 < 8 && out1 < 8 && out2 < 8 && out3 < 8 && out4 < 8 && out5 < 8)
         {
-          instance_view[draw * \(maxViews) + int(n)] = uint(view);
+          instance_view[draw * \(maxViews) + PARAMS.w + int(n)] = uint(view);
           n += 1u;
         }
       }
-      visibility[PARAMS.z + draw] = n;
+
+      // Solid draws go to a list of their own, this many lists further on, when they draw with their own shader.
+      int solidOffset = (PARAMS.y >> 16) * drawCount;
+      bool isSolid = solidOffset > 0 && solid[draw] != 0u;
+      visibility[PARAMS.z + draw] = isSolid ? 0u : n;
+      if (solidOffset > 0) visibility[PARAMS.z + solidOffset + draw] = isSolid ? n : 0u;
     """
 
   static let cullPunctualGLSL = """
@@ -859,6 +866,7 @@ extension Akari.ShadowAtlas
     layout(std430, binding = 3) buffer RenderRect { uint render_rect[]; };
     layout(std430, binding = 4) buffer Visibility { uint visibility[]; };
     layout(std430, binding = 5) buffer InstanceView { uint instance_view[]; };
+    layout(std430, binding = 6) buffer Solid { uint solid[]; };
     uniform ivec4 u_params;
     #define PARAMS u_params
     #define VEC2 vec2
@@ -888,6 +896,7 @@ extension Akari.ShadowAtlas
                              device const uint* render_rect [[buffer(4)]],
                              device uint* visibility [[buffer(5)]],
                              device uint* instance_view [[buffer(6)]],
+                             device const uint* solid [[buffer(7)]],
                              uint3 gid3 [[thread_position_in_grid]])
     {
       uint gid = gid3.x;
@@ -908,21 +917,28 @@ extension Akari.ShadowAtlas
     }
     """
 
+  /// Skips the pages that `cellResolve` fills whole.
+  static let leaveCellPages = "if (u.params.x != 0 && view_cell[clear_list[\(maxPage)u + gid.z] / \(tilemapRes * tilemapRes)u] >= 0) return;"
+
   static let pageClearMSL = """
     #include <metal_stdlib>
     using namespace metal;
     #define int2 int2
-    kernel void compute_main(device uint* clear_list [[buffer(1)]],
+    struct U { int4 params; };
+    kernel void compute_main(constant U& u [[buffer(0)]],
+                             device uint* clear_list [[buffer(1)]],
+                             device const int* view_cell [[buffer(2)]],
                              texture2d_array<uint, access::write> u_atlas [[texture(0)]],
                              uint3 gid3 [[thread_position_in_grid]])
     {
       uint3 gid = gid3;
+      \(leaveCellPages)
       \(pageClearBody)
       u_atlas.write(uint4(0xFFFFFFFF), uint2(texel), uint(layer));
     }
     """
 
-  /// copies each listed page's static depth into the atlas, the base the dynamic casters draw over.
+  /// Copies each listed page's static depth into the atlas, as the base the dynamic casters draw over.
   static let pageCopyGLSL = """
     #version 430
     layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
@@ -940,14 +956,49 @@ extension Akari.ShadowAtlas
   static let pageCopyMSL = """
     #include <metal_stdlib>
     using namespace metal;
-    kernel void compute_main(device uint* clear_list [[buffer(1)]],
+    struct U { int4 params; };
+    kernel void compute_main(constant U& u [[buffer(0)]],
+                             device uint* clear_list [[buffer(1)]],
+                             device const int* view_cell [[buffer(2)]],
                              texture2d_array<uint, access::read> u_static [[texture(0)]],
                              texture2d_array<uint, access::write> u_atlas [[texture(1)]],
                              uint3 gid3 [[thread_position_in_grid]])
     {
       uint3 gid = gid3;
+      \(leaveCellPages)
       \(pageClearBody)
       u_atlas.write(u_static.read(uint2(texel), uint(layer)), uint2(texel), uint(layer));
+    }
+    """
+
+  /// Lowers each listed page to the nearest depth its cube face drew into a cell. The cells hold reversed depth, with
+  /// zero where nothing was drawn.
+  static let cellResolveMSL = """
+    #include <metal_stdlib>
+    using namespace metal;
+    struct U { int4 params; };
+    kernel void compute_main(constant U& u [[buffer(0)]],
+                             device uint* clear_list [[buffer(1)]],
+                             device const int* view_cell [[buffer(2)]],
+                             depth2d<float, access::read> u_cells [[texture(0)]],
+                             texture2d_array<uint, access::write> u_atlas [[texture(1)]],
+                             texture2d_array<uint, access::read> u_base [[texture(2)]],
+                             uint3 gid3 [[thread_position_in_grid]])
+    {
+      uint3 gid = gid3;
+      uint entry = clear_list[\(maxPage)u + gid.z];
+      int cell = view_cell[entry / \(tilemapRes * tilemapRes)u];
+      if (cell < 0 || (cell >> 10) != u.params.x) return;
+
+      uint local = entry % \(tilemapRes * tilemapRes)u;
+      uint2 tile = uint2(local % \(tilemapRes)u, local / \(tilemapRes)u);
+      uint2 first = uint2(uint(cell) & 31u, (uint(cell) >> 5u) & 31u);
+      float reversed = u_cells.read((first + tile) * \(pageResolution)u + gid.xy);
+      uint nearest = reversed > 0.0 ? as_type<uint>(1.0 - reversed) : 0xFFFFFFFFu;
+
+      \(pageClearBody)
+      if (u.params.y != 0) nearest = min(nearest, u_base.read(uint2(texel), uint(layer)).r);
+      u_atlas.write(uint4(nearest), uint2(texel), uint(layer));
     }
     """
 }

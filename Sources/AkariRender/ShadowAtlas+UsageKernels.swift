@@ -86,7 +86,7 @@ extension Akari.ShadowAtlas
     }
     """
 
-  /// tiles a sun's penumbra reaches past the tiles it falls on, so pages stand ready around them.
+  /// The tiles a sun's penumbra reaches past the tiles it falls on, so pages stand ready around them.
   static let penumbraTiles = 2
 
   static let dilateUsageDirectionalGLSL = """
@@ -146,7 +146,7 @@ extension Akari.ShadowAtlas
     }
     """
 
-  /// for punctual shadows of the directional dilate, at every lod.
+  /// The punctual shadow version of the directional dilate, at every lod.
   static let dilateUsagePunctualGLSL = """
     #version 430
     layout(local_size_x = \(tilemapRes), local_size_y = \(tilemapRes), local_size_z = 1) in;
@@ -294,7 +294,7 @@ extension Akari.ShadowAtlas
     }
     """
 
-  /// per screen pixel, per active light.
+  /// Runs per screen pixel, per active light.
   static let tagUsagePunctualCommon = """
     int akpFaceIndex(vec3 lL)
     {
@@ -431,8 +431,8 @@ extension Akari.ShadowAtlas
     }
     """
 
-  /// every lit face keeps its coarsest page as the stand in while a finer one streams in, and the faces of still lights
-  /// keep every page of their level, whatever the camera sees
+  /// Every lit face keeps its coarsest page as the stand in while a finer one streams in, and the faces of still lights
+  /// keep every page of their level, whatever the camera sees.
   static let tagResidentBody = """
       uint tilemap = gid / \(punctualCubePages / facesPerLight)u;
       uint local = gid % \(punctualCubePages / facesPerLight)u;
@@ -513,6 +513,17 @@ extension Akari.ShadowAtlas
       return level - lodMin;
     }
 
+    void tagLevel(int i, vec3 posEye)
+    {
+      vec4 clip = levelMatrix(i) * vec4(posEye, 1.0);
+      if (clip.w <= 0.0) return;
+      vec3 ndc = clip.xyz / clip.w;
+      ivec2 tile = clamp(ivec2((ndc.xy * 0.5 + 0.5) * \(Float(tilemapRes))),
+                         ivec2(0), ivec2(\(tilemapRes - 1)));
+      int tileIdx = levelSlot(i) * \(tilesPerTilemap) + tile.y * \(tilemapRes) + tile.x;
+      atomicOr(tiles_buf[tileIdx], 0x80000000u);
+    }
+
     void main()
     {
       ivec2 screenSize = u_params.xy;
@@ -525,27 +536,26 @@ extension Akari.ShadowAtlas
       posEye = (u_eyeToFitEye * vec4(posEye, 1.0)).xyz;
 
       int i = pickLevelIndex(posEye, isClipmap, u_lodRange.x, u_lodRange.y);
-      if (i >= 0 && i < levelCount)
-      {
-        vec4 clip = levelMatrix(i) * vec4(posEye, 1.0);
-        if (clip.w > 0.0)
-        {
-          vec3 ndc = clip.xyz / clip.w;
-          ivec2 tile = clamp(ivec2((ndc.xy * 0.5 + 0.5) * \(Float(tilemapRes))),
-                             ivec2(0), ivec2(\(tilemapRes - 1)));
-          int slot = levelSlot(i);
-          int tileIdx = slot * \(tilesPerTilemap) + tile.y * \(tilemapRes) + tile.x;
-          atomicOr(tiles_buf[tileIdx], 0x80000000u);
-        }
-      }
+      if (i >= 0 && i < levelCount) tagLevel(i, posEye);
+
+      // The coarsest level stands in wherever a finer tile still waits to be drawn, or the spot would show as lit.
+      if (i != levelCount - 1) tagLevel(levelCount - 1, posEye);
     }
     """
 
   static let tagUsageDirectionalMSL = """
     #include <metal_stdlib>
     using namespace metal;
-    struct U { float4x4 eyeToFitEye; float4x4 eyeToLightRotation;
-              float4 directionalRefOffset; int4 params; int4 lodRange; };
+    struct U
+    {
+      float4x4 eyeToFitEye;
+      float4x4 eyeToLightRotation;
+      float4 directionalRefOffset;
+      int4 params;
+      int4 lodRange;
+      float4 waterPlane;
+      float4 waterBounce;
+    };
 
     inline float4x4 levelMatrix(int i, texture2d<float> dataTex) {
       return float4x4(dataTex.read(uint2(0, \(directionalTilemapBase) + i)),
@@ -574,25 +584,7 @@ extension Akari.ShadowAtlas
       return level - lodMin;
     }
 
-    kernel void compute_main(constant U& u [[buffer(0)]],
-                             device atomic_uint* tiles_buf [[buffer(1)]],
-                             texture2d<float> posTex [[texture(0)]],
-                             texture2d<float> dataTex [[texture(1)]],
-                             sampler posSampler [[sampler(0)]],
-                             uint2 gid [[thread_position_in_grid]])
-    {
-      int2 screenSize = u.params.xy;
-      int levelCount = u.params.z;
-      bool isClipmap = u.params.w != 0;
-      int2 pixel = int2(gid);
-      if (pixel.x >= screenSize.x || pixel.y >= screenSize.y) return;
-      float3 posEye = posTex.read(uint2(pixel)).xyz;
-      if (all(posEye == float3(0))) return;
-      posEye = (u.eyeToFitEye * float4(posEye, 1.0)).xyz;
-
-      int i = pickLevelIndex(posEye, isClipmap, u.lodRange.x, u.lodRange.y, u);
-      if (i < 0 || i >= levelCount) return;
-
+    inline void tagLevel(int i, float3 posEye, device atomic_uint* tiles_buf, texture2d<float> dataTex) {
       float4 clip = levelMatrix(i, dataTex) * float4(posEye, 1.0);
       if (clip.w <= 0.0) return;
       float3 ndc = clip.xyz / clip.w;
@@ -601,6 +593,35 @@ extension Akari.ShadowAtlas
       int slot = levelSlot(i, dataTex);
       int tileIdx = slot * \(tilesPerTilemap) + tile.y * \(tilemapRes) + tile.x;
       atomic_fetch_or_explicit(&tiles_buf[tileIdx], 0x80000000u, memory_order_relaxed);
+    }
+
+    inline void tagTile(float3 posEye, constant U& u, device atomic_uint* tiles_buf, texture2d<float> dataTex) {
+      int i = pickLevelIndex(posEye, u.params.w != 0, u.lodRange.x, u.lodRange.y, u);
+      if (i >= 0 && i < u.params.z) tagLevel(i, posEye, tiles_buf, dataTex);
+
+      // The coarsest level stands in wherever a finer tile still waits to be drawn, or the spot would show as lit.
+      if (i != u.params.z - 1) tagLevel(u.params.z - 1, posEye, tiles_buf, dataTex);
+    }
+
+    kernel void compute_main(constant U& u [[buffer(0)]],
+                             device atomic_uint* tiles_buf [[buffer(1)]],
+                             texture2d<float> posTex [[texture(0)]],
+                             texture2d<float> dataTex [[texture(1)]],
+                             sampler posSampler [[sampler(0)]],
+                             uint2 gid [[thread_position_in_grid]])
+    {
+      int2 screenSize = u.params.xy;
+      int2 pixel = int2(gid);
+      if (pixel.x >= screenSize.x || pixel.y >= screenSize.y) return;
+      float3 posEye = posTex.read(uint2(pixel)).xyz;
+      if (all(posEye == float3(0))) return;
+      posEye = (u.eyeToFitEye * float4(posEye, 1.0)).xyz;
+      tagTile(posEye, u, tiles_buf, dataTex);
+
+      // A surface above water is lit by the sun coming off it, so the shadows over that water are needed too.
+      float height = dot(u.waterPlane.xyz, posEye) + u.waterPlane.w;
+      if (u.waterBounce.w < 0.5 || height <= 0.0) return;
+      tagTile(posEye - u.waterBounce.xyz * (height / dot(u.waterPlane.xyz, u.waterBounce.xyz)), u, tiles_buf, dataTex);
     }
     """
 
@@ -830,7 +851,7 @@ extension Akari.ShadowAtlas
     layout(local_size_x = \(tilemapRes), local_size_y = \(tilemapRes), local_size_z = 1) in;
     shared uint tiles_local[\(tilesPerTilemap)];
 
-    // a tile whose page holds its drawn depth, so a coarser tile may give way to it.
+    // Returns whether a tile's page holds its drawn depth, so a coarser tile may give way to it.
     shared uint ready_local[\(tilesPerTilemap)];
     shared uint levels_rendered;
     shared uint force_base_page;
@@ -863,7 +884,8 @@ extension Akari.ShadowAtlas
           int tile_offset = tileOffsetLds(tile_co, lod);
           uint tile_data = tiles_buf[tilemapBase + tile_offset];
 
-          // used, allocated and not waiting on a static draw, a dynamic redraw always lands this frame.
+          // The tile is used, allocated and not waiting on a static draw, since a dynamic redraw always lands this
+          // frame.
           ready_local[tile_offset] = (tile_data & (0x80000000u | 0x10000000u | 0x20000000u)) == (0x80000000u | 0x10000000u) ? 1u : 0u;
           if ((tile_data & 0x80000000u) == 0u) { tile_data &= ~0x20002000u; }
           else { force_base_page = 1u; }
@@ -884,7 +906,8 @@ extension Akari.ShadowAtlas
           int t2 = tileOffsetLds(prevCo + ivec2(0, 1), prevLod);
           int t3 = tileOffsetLds(prevCo + ivec2(1, 1), prevLod);
 
-          // a coarser tile stays the fallback until its four finer ones are drawn, else a deferred tile would show lit
+          // A coarser tile stays the fallback until its four finer tiles are drawn, since otherwise a deferred tile
+          // would show as lit.
           bool isMasked = ((tiles_local[t0] & tiles_local[t1] & tiles_local[t2] & tiles_local[t3])
                           & 0x80000000u) != 0u
                        && (ready_local[t0] & ready_local[t1] & ready_local[t2] & ready_local[t3]) != 0u;
@@ -986,7 +1009,7 @@ extension Akari.ShadowAtlas
     {
       threadgroup uint tiles_local[\(tilesPerTilemap)];
 
-      // a tile whose page holds its drawn depth, so a coarser tile may give way to it.
+      // Returns whether a tile's page holds its drawn depth, so a coarser tile may give way to it.
       threadgroup uint ready_local[\(tilesPerTilemap)];
       threadgroup atomic_uint levels_rendered;
       threadgroup uint force_base_page;
@@ -1004,7 +1027,8 @@ extension Akari.ShadowAtlas
           int tile_offset = tileOffsetLds(tile_co, lod);
           uint tile_data = tiles_buf[tilemapBase + tile_offset];
 
-          // used, allocated and not waiting on a static draw, a dynamic redraw always lands this frame.
+          // The tile is used, allocated and not waiting on a static draw, since a dynamic redraw always lands this
+          // frame.
           ready_local[tile_offset] = (tile_data & (0x80000000u | 0x10000000u | 0x20000000u)) == (0x80000000u | 0x10000000u) ? 1u : 0u;
           if ((tile_data & 0x80000000u) == 0u) { tile_data &= ~0x20002000u; }
           else { force_base_page = 1u; }
@@ -1025,7 +1049,8 @@ extension Akari.ShadowAtlas
           int t2 = tileOffsetLds(prevCo + int2(0, 1), prevLod);
           int t3 = tileOffsetLds(prevCo + int2(1, 1), prevLod);
 
-          // a coarser tile stays the fallback until its four finer ones are drawn, else a deferred tile would show lit
+          // A coarser tile stays the fallback until its four finer tiles are drawn, since otherwise a deferred tile
+          // would show as lit.
           bool isMasked = ((tiles_local[t0] & tiles_local[t1] & tiles_local[t2] & tiles_local[t3])
                           & 0x80000000u) != 0u
                        && (ready_local[t0] & ready_local[t1] & ready_local[t2] & ready_local[t3]) != 0u;

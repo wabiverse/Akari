@@ -42,19 +42,19 @@ import AkariCore
 
 extension Akari.ShadowAtlas
 {
-  /// holds the sun's levels coarse while it moves, then forces a few fine redraws once it settles
+  /// Holds the sun's levels coarse while it moves, then forces a few fine redraws once it settles.
   struct SunMotion
   {
     static let movingLodBias: Float = 2
-    /// long enough to bridge a slow slider drag's gaps between steps.
+    /// This is long enough to bridge the gaps between steps of a slow slider drag.
     static let holdDuration = 45
-    /// frames the fine levels stay forced after the bias drops.
+    /// The frames the fine levels stay forced after the bias drops.
     static let settleDuration = 5
 
-    /// starts pointing up so the shadows fly in on a scene's first load, kept on purpose for now
+    /// This starts pointing up so the shadows fly in on a scene's first load, which is kept on purpose for now.
     private(set) var smoothDirection: SIMD3<Float> = .init(0, 1, 0)
 
-    /// jumps to the sun instead of gliding, for when the sky trades its sun for the moon and neither shines
+    /// Jumps to the sun instead of gliding, for when the sky trades its sun for the moon and neither shines.
     var jumps = false
 
     private var movingFrames = 0
@@ -65,12 +65,12 @@ extension Akari.ShadowAtlas
       movingFrames > 0 ? Self.movingLodBias : 0
     }
 
-    /// fraction of the way to the sun each viewport frame glides.
+    /// The fraction of the way to the sun the glide moves each viewport frame.
     static let blendFactor: Float = 0.08
-    /// how near the glide gets before it lands on the sun, about 0.03 degrees, which saves redraws
+    /// How near the glide gets before it lands on the sun, about 0.03 degrees, which saves redraws.
     static let arrivalDistance: Float = 5e-4
 
-    /// true when the directional pages redraw this frame, `snap` lands right on the sun for final renders
+    /// Returns true when the directional pages redraw this frame. `snap` lands right on the sun for final renders.
     mutating func advance(to direction: SIMD3<Float>,
                           snap: Bool = false) -> Bool
     {
@@ -124,14 +124,14 @@ extension Akari.ShadowAtlas
     private var lastLevel: [Int32?] = Array(repeating: nil, count: maxDirectionalTilemaps)
     private var lastDepth: [SIMD3<Float>?] = Array(repeating: nil, count: maxDirectionalTilemaps)
     private var lastGlass: Bool?
-    /// per directional slot offset.
+    /// The offset per directional slot.
     private(set) var pendingShift: [SIMD2<Int32>] = Array(repeating: .zero, count: maxDirectionalTilemaps)
 
-    /// directional tilemaps active as of the last `render`, in loop position order.
+    /// The directional tilemaps active as of the last `render`, in loop position order.
     var slots: [Int] = []
     var view: Akari.Matrix4 = .identity
 
-    /// stable per tilemap slot for each active directional entry, in fit order.
+    /// Returns a stable per tilemap slot for each active directional entry, in fit order.
     mutating func assignSlots(_ directional: [Cascade],
                               technique: ShadowSettings.Technique) -> [Int]
     {
@@ -159,11 +159,13 @@ extension Akari.ShadowAtlas
       }
     }
 
-    /// `glass` is whether the sun has a glass map, which leaves the glass out of its pages, so a change redraws every level.
+    /// `glass` is whether the sun has a glass map, which leaves the glass out of its pages, so a change redraws every
+    /// level. A level that was off last frame redraws too, since nothing told its pages about what moved while it was off.
     mutating func updateShifts(_ directional: [Cascade],
                                slots: [Int],
                                glass: Bool)
     {
+      let shownBefore = Set(self.slots)
       pendingShift = Array(repeating: .zero, count: maxDirectionalTilemaps)
       let glassChanged = lastGlass.map { $0 != glass } ?? false
       lastGlass = glass
@@ -173,7 +175,10 @@ extension Akari.ShadowAtlas
         let gridOffset = SIMD2<Int32>(cascade.gridOffsetX, cascade.gridOffsetY)
         let rotationFingerprint = rotationOnlyFingerprint(cascade.view)
 
-        var isDirty = lastGridOffset[offset] == nil || glassChanged
+        var isDirty = lastGridOffset[offset] == nil
+          || glassChanged
+          || !shownBefore.contains(offset)
+
         if let lastRotation = lastRotationFingerprint[offset], lastRotation != rotationFingerprint
         {
           isDirty = true
@@ -214,11 +219,13 @@ extension Akari.ShadowAtlas
   struct PunctualHistory
   {
     private var lastFingerprint: [UInt64?] = Array(repeating: nil, count: maxPunctualTilemaps)
-    /// punctual only dirty bits, slot 32 and up spill into the next words
+    /// The dirty bits for punctual lights only. Slots 32 and up spill into the next words.
     var pendingDirty: SIMD4<Int32> = .zero
+    /// The frames since each face last moved.
+    private(set) var stillFrames = Array(repeating: 0, count: maxPunctualTilemaps)
 
-    /// marks a face dirty when its view moved, or when its light gained or lost a glass map. A light with a glass map leaves the
-    /// glass out of its pages, so pages drawn before the change hold the wrong glass until they redraw.
+    /// Marks a face dirty when its view moved, or when its light gained or lost a glass map. A light with a glass map
+    /// leaves the glass out of its pages, so pages drawn before the change hold the wrong glass until they redraw.
     mutating func update(_ punctualFaces: [[PunctualFace]],
                          glassSlots: UInt32)
     {
@@ -229,6 +236,7 @@ extension Akari.ShadowAtlas
         {
           let slot = lightIdx * facesPerLight + face
           let key = fingerprint(punctualFaces[lightIdx][face].viewProjection) ^ glass
+          stillFrames[slot] = lastFingerprint[slot] == key ? stillFrames[slot] + 1 : 0
           if
             let last = lastFingerprint[slot],
             last != key
@@ -242,7 +250,7 @@ extension Akari.ShadowAtlas
     }
   }
 
-  /// what `markPageUsage` fit for `render` to draw this frame.
+  /// What `markPageUsage` fit for `render` to draw this frame.
   struct FrameFit
   {
     var directional: [Cascade] = []
@@ -254,15 +262,19 @@ extension Akari.ShadowAtlas
     var isCurrent = false
     var castersMoved = false
     var redraw = CasterRedraw.none
-    /// moved static caster boxes, uploaded to `Frame.movedStaticBoxes`, whose tiles redraw.
+    /// The moved static caster boxes, uploaded to `Frame.movedStaticBoxes`, whose tiles redraw.
     var staticRedraw = 0
+    /// Every moved caster box of this frame, six floats each.
+    var movedBoxes: [Float] = []
+    /// The point light faces whose pages this frame makes stale.
+    var staleFaces: Set<Int> = []
   }
 
-  /// what a scene change left stale in the shadow pages.
+  /// What a scene change left stale in the shadow pages.
   enum CasterRedraw: Equatable
   {
     case none
-    /// only around this many moved boxes, uploaded to `Frame.movedBoxes`.
+    /// Only around this many moved boxes, uploaded to `Frame.movedBoxes`.
     case boxes(Int)
     case all
 
@@ -272,13 +284,13 @@ extension Akari.ShadowAtlas
     }
   }
 
-  /// a batch's caster boxes and keys, read in place, for finding the casters that moved between revisions
+  /// A batch's caster boxes and keys, read in place, for finding the casters that moved between revisions.
   public typealias Casters = (bounds: [Float], keys: [UInt64])
 
-  /// finds the casters that moved or changed between scene revisions.
+  /// Finds the casters that moved or changed between scene revisions.
   struct CasterMotion
   {
-    /// each caster's hash of its box and key, sorted, with where it sits across `parts`.
+    /// Each caster's hash of its box and key, sorted, with where it sits across `parts`.
     private var previous: (hashes: [UInt64], order: [Int32], parts: [Casters])?
 
     private static func sorted(_ parts: [Casters]) -> (hashes: [UInt64], order: [Int32])
@@ -319,7 +331,8 @@ extension Akari.ShadowAtlas
       return []
     }
 
-    /// the old and new boxes of every changed caster merged down to `limit`, nil on the first frame when every shadow redraws
+    /// Returns the old and new boxes of every changed caster, merged down to `limit`. Returns nil on the first frame,
+    /// when every shadow redraws.
     mutating func movedBoxes(_ parts: [Casters],
                              limit: Int) -> [Float]?
     {
@@ -352,7 +365,7 @@ extension Akari.ShadowAtlas
       return moved.count / 6 > limit ? Self.merge(moved, into: limit) : moved
     }
 
-    /// unions neighboring boxes in morton order into `limit` boxes
+    /// Unions neighboring boxes in morton order into `limit` boxes.
     private static func merge(_ boxes: [Float],
                               into limit: Int) -> [Float]
     {

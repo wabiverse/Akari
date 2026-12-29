@@ -42,20 +42,32 @@ import AkariCore
 
 extension Akari.RenderGraph
 {
-  /// blurs the sun shadow along one axis by each pixel's soft edge width.
+  /// Blurs the sun shadow along one axis by each pixel's soft edge width.
   struct SunShadowBlurShader: FullscreenShader
   {
     let axis: BlurAxis
 
-    var name: String { "sun-shadow-blur-\(axis.suffix)" }
+    var name: String
+    {
+      "sun-shadow-blur-\(axis.suffix)"
+    }
 
-    /// the accumulated shadow for the horizontal pass, the horizontal blur for the vertical one.
-    var source: TextureRef { axis == .horizontal ? SunShadowAccumBuffer.sunShadowAccum.ref : SunShadowBlurBuffer.sunShadowBlurH.ref }
+    /// The accumulated shadow for the horizontal pass, and the horizontal blur for the vertical pass.
+    var source: TextureRef
+    {
+      axis == .horizontal ? SunShadowAccumBuffer.sunShadowAccum.ref : SunShadowBlurBuffer.sunShadowBlurH.ref
+    }
 
-    var target: TextureRef { axis == .horizontal ? SunShadowBlurBuffer.sunShadowBlurH.ref : SunShadowSoftBuffer.sunShadowSoft.ref }
+    var target: TextureRef
+    {
+      axis == .horizontal ? SunShadowBlurBuffer.sunShadowBlurH.ref : SunShadowSoftBuffer.sunShadowSoft.ref
+    }
 
-    /// the channel holding the soft edge width, which the horizontal pass hands on in green.
-    var edge: String { axis == .horizontal ? "b" : "g" }
+    /// The channel holding the soft edge width, which the horizontal pass hands on in green.
+    var edge: String
+    {
+      axis == .horizontal ? "b" : "g"
+    }
 
     var uniforms: [Declaration]
     {
@@ -64,7 +76,7 @@ extension Akari.RenderGraph
       Sampler(GBuffer.normal)
     }
 
-    /// the vertical pass writes the finished shadow, the horizontal one keeps the edge width for it.
+    /// The vertical pass writes the finished shadow, and the horizontal pass keeps the edge width for it.
     func result(_ vector: String) -> String
     {
       axis == .horizontal ? "\(vector)(sum / wsum, center.b, 0.0, 0.0)" : "\(vector)(sum / wsum)"
@@ -73,7 +85,7 @@ extension Akari.RenderGraph
     var fragmentGLSL: String
     {
       #"""
-      // blurs the sun shadow along one axis by each pixel's soft edge width, stopping at depth and normal edges.
+      // Blurs the sun shadow along one axis by each pixel's soft edge width, stopping at depth and normal edges.
       void main()
       {
         ivec2 size = textureSize(\#(source.sampler), 0);
@@ -92,7 +104,7 @@ extension Akari.RenderGraph
             ivec2 p = clamp(c + ivec2(\#(axis.step)) * int(round(x)), ivec2(0), size - 1);
             vec4 s = texelFetch(\#(source.sampler), p, 0);
 
-            // neighboring shadowed pixels use the narrower edge so wide penumbras don't smear contact shadows.
+            // Neighboring shadowed pixels use the narrower edge, so wide penumbras don't smear contact shadows.
             float r = center.\#(edge) > 0.0 && s.\#(edge) > 0.0 ? min(center.\#(edge), s.\#(edge)) : max(center.\#(edge), s.\#(edge));
             if (abs(x) > r) continue;
             vec4 n = texelFetch(u_normal_texture, p, 0);
@@ -131,7 +143,7 @@ extension Akari.RenderGraph
             int2 p = clamp(c + int2(\#(axis.step)) * int(round(x)), int2(0), size - 1);
             float4 s = \#(source.sampler).read(uint2(p));
 
-            // neighboring shadowed pixels use the narrower edge so wide penumbras don't smear contact shadows.
+            // Neighboring shadowed pixels use the narrower edge, so wide penumbras don't smear contact shadows.
             float r = center.\#(edge) > 0.0 && s.\#(edge) > 0.0 ? min(center.\#(edge), s.\#(edge)) : max(center.\#(edge), s.\#(edge));
             if (abs(x) > r) continue;
             float4 n = u_normal_texture.read(uint2(p));

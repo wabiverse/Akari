@@ -72,10 +72,19 @@ extension Akari.ShadowAtlas
     {
       float4 position [[position]];
       uint   view [[user(akari_view)]];
+    #if !AKARI_SOLID
       float2 uv [[user(akari_uv)]];
       float  primId [[user(akari_prim)]];
+    #endif
       float  clip [[clip_distance]] [4];
     };
+
+    // A solid caster only needs its position, which leaves the rest of the vertex unread.
+    #if AKARI_SOLID
+    #define CARRY_MATERIAL
+    #else
+    #define CARRY_MATERIAL out.uv = in.a_texcoord; out.primId = in.a_color.r;
+    #endif
     struct FragIn
     {
       float4 position [[position]];
@@ -115,8 +124,7 @@ extension Akari.ShadowAtlas
                              constant LabGLBuiltins& B [[buffer(3)]])
     {
       VertOut out;
-      out.uv = in.a_texcoord;
-      out.primId = in.a_color.r;
+      CARRY_MATERIAL
       out.position = B.u_modelviewProjection * in.a_position;
       out.position.z = (out.position.z + out.position.w) * 0.5;
       out.view = uint(u.u_viewBase);
@@ -133,8 +141,7 @@ extension Akari.ShadowAtlas
                                                  uint base [[base_instance]])
     {
       VertOut out;
-      out.uv = in.a_texcoord;
-      out.primId = in.a_color.r;
+      CARRY_MATERIAL
       out.position = B.u_modelviewProjection * (instanceXf[instanceIndex[instance - base]] * in.a_position);
       out.position.z = (out.position.z + out.position.w) * 0.5;
       out.view = uint(u.u_viewBase);
@@ -150,8 +157,7 @@ extension Akari.ShadowAtlas
                                        ushort ampId [[amplification_id]])
     {
       VertOut out;
-      out.uv = in.a_texcoord;
-      out.primId = in.a_color.r;
+      CARRY_MATERIAL
       out.position = viewsXf[ampId] * in.a_position;
       out.view = uint(u.u_viewBase) + uint(ampId);
       clipToRect(out, render_rect, out.view);
@@ -159,7 +165,8 @@ extension Akari.ShadowAtlas
       return out;
     }
 
-    // amplified instanced draws read instance matrices from buffer 1 and per view matrices from buffer 7, the culled replay rebinds buffer 4
+    // Amplified instanced draws read instance matrices from buffer 1 and per view matrices from buffer 7, and the
+    // culled replay rebinds buffer 4.
     vertex VertOut vert_amplified_instanced_main(VertIn in [[stage_in]],
                                                  constant float4x4* instanceXf [[buffer(1)]],
                                                  constant U& u [[buffer(2)]],
@@ -172,8 +179,7 @@ extension Akari.ShadowAtlas
                                                  uint base [[base_instance]])
     {
       VertOut out;
-      out.uv = in.a_texcoord;
-      out.primId = in.a_color.r;
+      CARRY_MATERIAL
       out.view = uint(u.u_viewBase) + uint(ampId);
       out.position = viewsXf[out.view] * (instanceXf[instanceIndex[instance - base]] * in.a_position);
       clipToRect(out, render_rect, out.view);
@@ -188,24 +194,30 @@ extension Akari.ShadowAtlas
                                                 const device uint* render_rect [[buffer(5)]],
                                                 const device float4x4* view_xf [[buffer(7)]],
                                                 const device uint* instance_view [[buffer(8)]],
+    #if AKARI_CELLS
+                                                const device int* view_cell [[buffer(9)]],
+    #endif
                                                 ushort ampId [[amplification_id]],
                                                 uint instance [[instance_id]],
                                                  uint base [[base_instance]])
     {
       VertOut out;
-      out.uv = in.a_texcoord;
-      out.primId = in.a_color.r;
+      CARRY_MATERIAL
       if (u.u_viewBase < 0)
       {
-        out.view = instance_view[instance];
+        out.view = instance_view[instance + uint(-1 - u.u_viewBase)];
         out.position = (view_xf[out.view] * model) * in.a_position;
         clipToRect(out, render_rect, out.view);
 
-        // point and spot light levels fill only a corner of the atlas view, sun levels fill all of it.
+        // Point and spot light levels fill only a corner of the atlas view, while sun levels fill all of it.
         if (out.view >= \(punctualViewBase)u)
         {
           float s = 1.0 / float(1u << ((out.view - \(punctualViewBase)u) % \(lodCount)u));
           out.position.xy = (out.position.xy + out.position.w) * s - out.position.w;
+    #if AKARI_CELLS
+          int cell = view_cell[out.view];
+          out.position.xy += float2(cell & 31, (cell >> 5) & 31) * (2.0 / \(tilemapRes).0) * out.position.w;
+    #endif
         }
       }
       else
@@ -214,7 +226,12 @@ extension Akari.ShadowAtlas
         out.view = uint(u.u_viewBase) + uint(ampId);
         clipToRect(out, render_rect, out.view);
       }
+    #if AKARI_CELLS
+      // The captures replay the camera's greater test, so the cells keep depth reversed.
+      out.position.z = (out.position.w - out.position.z) * 0.5;
+    #else
       out.position.z = (out.position.z + out.position.w) * 0.5;
+    #endif
       return out;
     }
 
@@ -224,8 +241,7 @@ extension Akari.ShadowAtlas
                                       constant float4x4& model [[buffer(4)]])
     {
       VertOut out;
-      out.uv = in.a_texcoord;
-      out.primId = in.a_color.r;
+      CARRY_MATERIAL
       out.position = (viewsXf[0] * model) * in.a_position;
       out.position.z = (out.position.z + out.position.w) * 0.5;
       out.view = uint(u.u_viewBase);
@@ -244,20 +260,37 @@ extension Akari.ShadowAtlas
       texture2d<float> atlas [[id(0)]];
     };
 
+    // A cell keeps its nearest texel through the depth test, and the rest write straight to the pages.
+    #if AKARI_SOLID
+    fragment void frag_main()
+    {
+    }
+    #else
+    #if AKARI_CELLS
+    #define SKIP { discard_fragment(); return; }
+    #else
+    #define SKIP return
+    #endif
+
     fragment void frag_main(FragIn in [[stage_in]],
+    #if !AKARI_CELLS
                             const device uint* render_map [[buffer(0)]],
                             constant AtlasImages& images [[buffer(1)]],
-                            constant U& u [[buffer(2)]],
                             const device int* slot_of_view [[buffer(4)]],
+    #else
+                            const device int* view_cell [[buffer(4)]],
+    #endif
+                            constant U& u [[buffer(2)]],
                             constant MaterialImages& constants [[buffer(5)]],
                             constant MaterialImages& materials [[buffer(6)]],
                             constant MaterialImages& styles [[buffer(7)]])
     {
-      // the uv's derivatives are taken before any branch so the atlas lookup below picks its level from the whole quad
+      // The uv's derivatives are taken before any branch, so the atlas lookup below picks its level from the whole
+      // quad.
       float2 duvX = dfdx(in.uv);
       float2 duvY = dfdy(in.uv);
 
-      // texel 4's w is 2 for prims whose material never cuts holes, so skip the alpha test.
+      // Texel 4's w is 2 for prims whose material never cuts holes, so skip the alpha test.
       bool solid = false;
       if ((u.u_alphaTest & 2) != 0)
       {
@@ -266,17 +299,23 @@ extension Akari.ShadowAtlas
         if (id >= 0 && perRow > 0 && id / perRow < int(styles.atlas.get_height()))
         {
           float4 flags = styles.atlas.read(uint2((id % perRow) * 8 + 4, id / perRow));
-          if (flags.z > 0.5) return;
+          if (flags.z > 0.5) SKIP;
           if (flags.y > 0.5)
           {
-            // glass shadows each light once, lights with glass maps get the tinted shadow there and the rest block a share of texels here
+            // Glass shadows each light once. Lights with glass maps get the tinted shadow there, and the rest block a
+            // share of texels here.
             int view = int(in.view);
             bool sun = view < \(punctualViewBase);
             int slot = sun ? -1 : (view - \(punctualViewBase)) / \(lodCount * facesPerLight);
-            if (sun ? u.u_glassSun != 0 : ((u.u_glassSlots >> slot) & 1) != 0) return;
+            if (sun ? u.u_glassSun != 0 : ((u.u_glassSlots >> slot) & 1) != 0) SKIP;
 
-            // refraction bends light out of the shadow even for clear glass, so it blocks at least half.
-            if (fract(52.9829189 * fract(dot(in.position.xy, float2(0.06711056, 0.00583715)))) >= mix(0.5, 1.0, flags.w)) return;
+            // Refraction bends light out of the shadow even for clear glass, so it blocks at least half.
+            float2 at = in.position.xy;
+    #if AKARI_CELLS
+            int cell = view_cell[int(in.view)];
+            at -= float2(cell & 31, (cell >> 5) & 31) * \(pageResolution).0;
+    #endif
+            if (fract(52.9829189 * fract(dot(at, float2(0.06711056, 0.00583715)))) >= mix(0.5, 1.0, flags.w)) SKIP;
             solid = true;
           }
           else
@@ -287,12 +326,12 @@ extension Akari.ShadowAtlas
       }
       if ((u.u_alphaTest & 1) != 0 && !solid)
       {
-        // untextured materials keep their constants row in the uv, only textured ones sample the atlas
+        // Untextured materials keep their constants row in the uv, and only textured ones sample the atlas.
         int row = int(-in.uv.x + 0.5) - 1;
         float4 mat;
         if (row >= 0)
         {
-          // 128 material rows share a scanline
+          // 128 material rows share a scanline.
           uint line = uint(row) >> 7u;
           uint base = uint(row & 127) * 4u;
           mat = float4(0.0, 0.0, constants.atlas.read(uint2(base, line)).a,
@@ -305,8 +344,21 @@ extension Akari.ShadowAtlas
           float2 auv = atlasPlace(in.uv, constants.atlas, scale);
           mat = materials.atlas.sample(linear, auv, gradient2d(duvX * scale, duvY * scale));
         }
-        if (mat.b < (mat.a > 0.0 ? mat.a : 0.5)) return;
+
+        // The least threshold marks presence, which blocks that share of the light.
+        float kept = mat.a > 0.01 ? mat.a : 0.5;
+        if (mat.a > 0.002 && mat.a <= 0.01)
+        {
+          float2 at = in.position.xy;
+    #if AKARI_CELLS
+          int cell = view_cell[int(in.view)];
+          at -= float2(cell & 31, (cell >> 5) & 31) * \(pageResolution).0;
+    #endif
+          kept = max(fract(52.9829189 * fract(dot(at, float2(0.06711056, 0.00583715)))), 1e-3);
+        }
+        if (mat.b < kept) SKIP;
       }
+    #if !AKARI_CELLS
       int2 texel = int2(in.position.xy);
       int2 tile = texel >> \(pageShift);
       int view = int(in.view);
@@ -329,6 +381,14 @@ extension Akari.ShadowAtlas
                               uint(texel.y & \(pageResolution - 1)));
       images.atlas.atomic_fetch_min(out_texel, uint(page / \(pagesPerLayer)),
                                     as_type<uint>(in.position.z));
+    #endif
     }
+    #endif
     """
+
+  /// The same shader for a light's cube faces drawn to cells of a depth buffer, which rejects hidden texels.
+  static let depthCellsMSL = "#define AKARI_CELLS 1\n" + depthMSL
+
+  /// The cells shader for casters without holes, which only needs the depth.
+  static let solidCellsMSL = "#define AKARI_SOLID 1\n" + depthCellsMSL
 }

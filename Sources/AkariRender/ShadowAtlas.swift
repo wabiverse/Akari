@@ -40,35 +40,34 @@
 
 import AkariCore
 import LabGL
-import simd
 
 public extension Akari
 {
-  /// the shadow tile and page pipeline every shadow casting light shares
+  /// The shadow tile and page pipeline that every shadow casting light shares.
   final class ShadowAtlas
   {
-    /// a rendered directional view, everything the deferred shader needs to sample it.
+    /// A rendered directional view, with everything the deferred shader needs to sample it.
     public struct View: Sendable
     {
-      /// world -> light clip space.
+      /// Transforms world space into light clip space.
       public var matrix: Matrix4
-      /// view depth this cascade covers up to, or a clipmap level's own light space radius.
+      /// The view depth this cascade covers up to, or a clipmap level's own light space radius.
       public var splitFar: Float
     }
 
-    /// the froxel grid the volume scatter pass lights this frame.
+    /// The froxel grid the volume scatter pass lights this frame.
     public struct VolumeFroxels: Sendable
     {
-      /// froxels per slice, the volume atlas's 8x8 slice tiles.
+      /// The froxels per slice, laid out in the volume atlas's 8x8 slice tiles.
       public var gridWidth: Int
       public var gridHeight: Int
-      /// view depth range, slices spaced across it.
+      /// The view depth range, with the slices spaced across it.
       public var near: Float
       public var far: Float
       public var inverseProjection: Matrix4
-      /// farthest view depth per froxel column.
+      /// The farthest view depth per froxel column.
       public var depthTexture: GLuint
-      /// the sun level offset for froxels.
+      /// The sun level offset for froxels.
       public var sunLevelBias: Int
 
       public init(gridWidth: Int,
@@ -89,19 +88,20 @@ public extension Akari
       }
     }
 
-    /// the directional light's fitted basis, as the deferred shader samples it.
+    /// The directional light's fitted basis, as the deferred shader samples it.
     public struct Sun: Sendable
     {
-      /// pure light rotation basis.
+      /// The pure light rotation basis.
       public var rotation: Matrix4 = .identity
       public var eyeToLightRotation: Matrix4 = .identity
       public var refOffset: SIMD3<Float> = .zero
       public var isClipmap = true
       public var lodMin: Int32 = 0
       public var lodMax: Int32 = 0
-      /// level bias the shading pick must add.
+      /// The level bias the shading pick must add.
       public var lodBias: Float = 0
-      /// the camera view the levels were fit around. It turns a world point into the eye space that `eyeToLightRotation` reads.
+      /// The camera view the levels were fit around. It turns a world point into the eye space that
+      /// `eyeToLightRotation` reads.
       public var view: Matrix4 = .identity
     }
 
@@ -112,35 +112,49 @@ public extension Akari
     }
 
     public internal(set) var sun = Sun()
-    /// shared page pool.
+    /// The water that throws the sun back up, by its level, the way to the sun and the stage's up axis. The pages over the
+    /// water that lights what the camera sees are drawn too.
+    var mirror: (level: Float, sun: SIMD3<Float>, zUp: Bool)?
+    /// The shared page pool.
     public internal(set) var atlas: GLuint = 0
-    /// each page's depth from static casters alone, what dynamic casters redraw on top of
+    /// Each page's depth from static casters alone, which is what dynamic casters redraw on top of.
     var staticAtlas: GLuint = 0
-    /// per tilemap slot data.
+    /// The per tilemap slot data.
     public internal(set) var data: GLuint = 0
     public internal(set) var pageTable: GLuint = 0
 
     var kernels = Akari.ComputeKernels<Kernel>()
     var depthShader: GLuint = 0
+    /// Draws a point light's faces to cells of the spill depth.
+    var cellShader: GLuint = 0
+    /// Draws casters without holes to the same cells. It runs nothing per texel, so the gpu drops hidden ones early.
+    var solidCellShader: GLuint = 0
     var buffers = Akari.GPUBuffers<Buffer>()
-    /// per directional view, its tilemap slot when it has tiles to render.
+    /// For each directional view, its tilemap slot when it has tiles to render.
     var renderViewReadback: GLuint = 0
-    /// draws every stale tile in the frame it goes stale rather than spreading them over frames by the budget
+    /// The totals in `readCounts`, copied out each frame.
+    var readCountReadback: GLuint = 0
+    /// Draws every stale tile in the frame it goes stale, rather than spreading them over frames by the budget.
     public var drawsEveryTile = false
-    /// keeps the point lights from stepping to finer pages, playback would see every secondary shadow sharpen at once
+    /// Keeps the point lights from stepping to finer pages, since playback would see every secondary shadow sharpen at
+    /// once.
     public var holdsFiner = false
-    /// keeps drawn point light pages in a file and restores them from it instead of redrawing them
+    /// Whether a game is running, which spreads a changed scene's shadows over frames so none of them stalls.
+    public var pacesLevels = false
+    /// Keeps drawn point light pages in a file, and restores them from it instead of redrawing them.
     public var streamsPages = true
-    /// the timeline frame playback shows, nil while stopped, what the page store prefetches the coming frames by
+    /// The timeline frame playback shows, which the page store prefetches the coming frames by. It is nil while
+    /// stopped.
     public var timelineFrame: Int?
     public internal(set) var storeStats = PageStoreStats()
     var store: PageStore?
     var storeScene = StoreScene()
-    /// a failed open or load keeps the store shut until the atlas is rebuilt
+    /// A failed open or load keeps the store shut until the atlas is rebuilt.
     var storeFailed = false
-    /// gpu reports in a row that showed no view waiting on the tile budget
+    /// The gpu reports in a row that showed no view waiting on the tile budget.
     var backlogClearReports = 0
-    /// whether stale tiles are still waiting on the per frame budget, a host that stops drawing a still view must keep going until they are in
+    /// Whether stale tiles are still waiting on the per frame budget. A host that stops drawing a still view must keep
+    /// going until they are in.
     public var hasTileBacklog: Bool
     {
       renderViewReadback != 0 && backlogClearReports < Self.backlogClearedAfter
@@ -156,9 +170,16 @@ public extension Akari
     var culling: [DrawCulling] = []
     var casters = CasterBounds()
     var amplification = Amplification()
-    /// transient depth test, one tilemap of texels.
+    /// The transient depth test, one tilemap of texels.
     var atlasDepth: GLuint = 0
     var atlasTarget: GLuint = 0
+    /// The same, kept in memory for the passes with too many triangles for the gpu to hold at once. It is made the
+    /// first time a scene needs it.
+    var spillDepth: GLuint = 0
+    var spillTarget: GLuint = 0
+    /// The same for the groups that fill only the first rows of cells, by how many rows each holds. The gpu clears and
+    /// stores a whole target on every pass, whatever is drawn to it.
+    var shortSpills: [Int: (depth: GLuint, target: GLuint)] = [:]
     var dataPixels = [Float](repeating: 0, count: dataTextureWidth * 4 * maxTilemaps)
     var resourcesReady = false
 
@@ -166,35 +187,37 @@ public extension Akari
     var directionalHistory = DirectionalHistory()
     var punctualHistory = PunctualHistory()
     var lastSceneRevision: UInt64 = .max
-    /// this frame's fit, made before the usage tags so they land on the tiles it draws.
+    /// This frame's fit, made before the usage tags so they land on the tiles it draws.
     var frameFit = FrameFit()
     var casterMotion = CasterMotion()
     var staticMotion = CasterMotion()
     var casterRedraw = CasterRedraw.none
     var pressure = PunctualPressure()
-    /// the slots whose lights keep full resolution until the pool runs out for them too.
+    /// The slots whose lights keep full resolution until the pool runs out for them too.
     public var mainSlots: Set<Int> = []
-    /// each slot's light and the frames it has held still, a still light keeps its whole cube resident
+    /// Each slot's light and the frames it has held still. A still light keeps its whole cube resident.
     var stillLights = [(position: SIMD3<Float>?, frames: Int)](repeating: (nil, 0), count: maxPunctualLights)
-    /// the material atlas, whose opacity lets light through the static casters.
+    /// The material atlas, whose opacity lets light through the static casters.
     public var materialAtlas: GLuint = 0
-    /// untextured materials' constants, what the alpha test reads for them
+    /// The untextured materials' constants, which is what the alpha test reads for them.
     public var materialConstants: GLuint = 0
-    /// each prim's style texels, whose emitter flag keeps a mesh out of the maps.
+    /// Each prim's style texels, whose emitter flag keeps a mesh out of the maps.
     public var styles: GLuint = 0
-    /// whether the sun's glass map shadows the glass, which keeps it out of the sun's views here.
+    /// Whether the sun's glass map shadows the glass, which keeps the glass out of the sun's views here.
     public var glassSun = false
-    /// the punctual slots whose lights shadow the glass through their glass maps, a bit a slot.
+    /// The punctual slots whose lights shadow the glass through their glass maps, with one bit per slot.
     public var glassSlots: UInt32 = 0
-    /// whether every dynamic caster is glass that the glass maps already shadow. Those draws are culled from every view, so they add
-    /// nothing over a page restored from the store.
+    /// Whether every dynamic caster is glass that the glass maps already shadow. Those draws are culled from every
+    /// view, so they add nothing over a page restored from the store.
     public var dynamicCastersCulled = false
-    /// counts the frames that drew any of the sun's pages. Light traced against those pages watches this count to know when to look
-    /// again.
+    /// How far each light stands from where its shadows are held.
+    var punctualDrift: [SIMD3<Float>] = []
+    /// Counts the frames that drew any of the sun's pages.
     public internal(set) var sunPageRevision: UInt64 = 0
-    /// the same count for each punctual slot's pages.
+    /// The same count for each punctual slot's pages.
     public internal(set) var punctualPageRevisions = [UInt64](repeating: 0, count: maxPunctualLights)
-    /// counts the frames that restored pages from the store. Those pages hold what an earlier run drew for the same scene.
+    /// Counts the frames that restored pages from the store. Those pages hold what an earlier run drew for the same
+    /// scene.
     public internal(set) var restoredPageRevision: UInt64 = 0
 
     public init()
@@ -205,16 +228,72 @@ public extension Akari
       release()
     }
 
-    /// lods a slot's pages step past `punctualLevel`, zero unless the pool overflows, the secondary lights coarsen first
+    /// The lods a slot's pages step past `punctualLevel`, either because the pool is running short or because the
+    /// texels are finer than the screen pixels they shade. The secondary lights coarsen first when the pool runs short.
     public func lodBias(slot: Int) -> Float
     {
       let span = Self.lodMax - Self.punctualLevel
       let secondary = min(pressure.level, span)
       let main = min(max(pressure.level - span, 0), span)
-      return Float(mainSlots.contains(slot) ? main : secondary)
+      return Float(min(max(mainSlots.contains(slot) ? main : secondary, footprints[slot].level), span))
     }
 
-    /// raised while the page pool runs short, coarsening the secondary lights first.
+    /// Each slot's level past `punctualLevel` that keeps its texels no finer than the screen pixels they shade, the way
+    /// virtual shadow maps size a light's pages from its screen footprint, along with the frames a coarser level has
+    /// been wanted.
+    var footprints = [(level: Int, want: Int, frames: Int)](repeating: (0, 0, 0), count: maxPunctualLights)
+
+    /// The frames a light must want a coarser level before it takes it. It takes a finer one at once.
+    static let footprintSettle = 60
+
+    /// Fits each light's level to the screen, so a texel at the edge of its reach is as wide as a pixel where that edge
+    /// comes nearest the camera.
+    func fitFootprints(camera: Camera,
+                       screenHeight: Int,
+                       lights: [Akari.Lux.PointLight],
+                       lightCount: Int)
+    {
+      let inverseView = camera.view.inverse()
+      let eye = SIMD3(inverseView[3, 0], inverseView[3, 1], inverseView[3, 2])
+      let focal = abs(camera.projection[1, 1])
+      let span = Self.lodMax - Self.punctualLevel
+      let faceTexels = Float(Self.tilemapRes * Self.pageResolution >> Self.punctualLevel)
+      for slot in 0 ..< Self.maxPunctualLights
+      {
+        var want = 0
+        if slot < lightCount, camera.isPerspective, focal > 0, screenHeight > 0
+        {
+          // A texel at distance r from the light spans 2 r / texels, and a pixel at distance d from the camera spans 2
+          // d / (focal height).
+          let reach = lights[slot].reach
+          let gap = Akari.Math.length(lights[slot].position - eye) - reach
+          if gap > 0
+          {
+            let needed = reach * focal * Float(screenHeight) / gap
+            while want < span, faceTexels / Float(1 << (want + 1)) >= needed
+            {
+              want += 1
+            }
+          }
+        }
+
+        var fit = footprints[slot]
+        if want <= fit.level
+        {
+          fit = (want, want, 0)
+        }
+        else
+        {
+          fit.frames = want == fit.want ? fit.frames + 1 : 1
+          fit.want = want
+          if fit.frames >= Self.footprintSettle { fit.level = want }
+        }
+
+        footprints[slot] = fit
+      }
+    }
+
+    /// This is raised while the page pool runs short, coarsening the secondary lights first.
     struct PunctualPressure
     {
       var level = 0
@@ -223,7 +302,7 @@ public extension Akari
       var sinceDrop = Int.max / 2
       var settle = 0
 
-      /// steps a level coarser when the pool ran short and finer once finer levels comfortably fit
+      /// Steps a level coarser when the pool ran short, and finer once finer levels comfortably fit.
       mutating func adapt(short: Bool,
                           fitsFiner: Bool)
       {
@@ -235,7 +314,7 @@ public extension Akari
         }
         else if short, level < 2 * (lodMax - punctualLevel)
         {
-          // pressed again before the next try was due, so the finer level didn't fit and waits longer.
+          // The pool was pressed again before the next try was due, so the finer level didn't fit and waits longer.
           if sinceDrop < hold * 4 { hold = min(hold * 2, 1920) }
           level += 1
           headroom = 0
@@ -263,14 +342,15 @@ public extension Akari
     {
       withMappedBuffer(buffers[.pagesInfo], as: Int32.self)
       { info in
-        // failed pages lose their shadow for a frame, so step coarser while a tenth of the pool is free and finer only with plenty to spare
+        // Failed pages lose their shadow for a frame, so step coarser while a tenth of the pool is free, and finer only
+        // with plenty to spare.
         let used = Int(info[7])
         pressure.adapt(short: info[5] > 0 || used > Self.maxPage * 9 / 10,
                        fitsFiner: !holdsFiner && used * 4 < Self.maxPage * 4 / 5)
       }
     }
 
-    /// fits this frame's views, then tags and allocates the pages it samples.
+    /// Fits this frame's views, then tags and allocates the pages it samples.
     public func markPageUsage(gbufferPosition: GLuint,
                               camera: Camera,
                               screenWidth: Int,
@@ -297,6 +377,10 @@ public extension Akari
       ringCursor = (ringCursor + 1) % Self.bufferRing
       let lightCount = min(lights.count, Self.maxPunctualLights)
       adaptPunctualBias()
+      fitFootprints(camera: camera,
+                    screenHeight: screenHeight,
+                    lights: lights,
+                    lightCount: lightCount)
 
       fitViews(camera: camera,
                lightDirection: lightDirection,
@@ -315,13 +399,13 @@ public extension Akari
       {
         casterRedraw = findCasterRedraw(dynamicCasters)
 
-        // the static pages hold what the static captures drew, the tiles under what changed in them redraw.
+        // The static pages hold what the static captures drew, and the tiles under what changed in them redraw.
         let staticRedraw = findStaticRedraw(staticCasters)
         if staticRedraw == nil { casterRedraw = .all }
         frameFit.staticRedraw = staticRedraw ?? 0
         if casterRedraw == .all
           || !kernels[.tagUpdatePunctual].isBuilt
-          || frameFit.staticRedraw > 0
+          || (frameFit.staticRedraw > 0 && !kernels[.tagUpdatePunctualStatic].isBuilt)
         {
           punctualDirty = SIMD4(repeating: -1)
         }
@@ -335,20 +419,42 @@ public extension Akari
       frameFit.redraw = sceneChanged ? casterRedraw : .none
       punctualDirty = beginStoreFrame(dirty: punctualDirty,
                                       staticCasters: staticCasters)
+      frameFit.staleFaces = findStaleFaces(dirty: punctualDirty,
+                                           lights: lights,
+                                           lightCount: lightCount)
       dispatchBeginFrame(dirty: punctualDirty)
       dispatchTilemapShift(forceFullShift: frameFit.redraw == .all)
+
+      // A changed static caster redraws only the point light tiles it reaches, as a moved dynamic one does, so a mesh
+      // that starts moving leaves the pages of every light it can't reach as they are.
       if sceneChanged, case let .boxes(count) = casterRedraw
       {
-        dispatchTagUpdatePunctual(boxCount: count,
+        dispatchTagUpdatePunctual(.tagUpdatePunctual,
+                                  boxes: .movedBoxes,
+                                  boxCount: count,
                                   lights: lights,
                                   lightCount: lightCount)
+        dispatchTagUpdatePunctual(.tagUpdatePunctualStatic,
+                                  boxes: .movedStaticBoxes,
+                                  boxCount: frameFit.staticRedraw,
+                                  lights: lights,
+                                  lightCount: lightCount)
+        dispatchTagUpdatePunctual(.readMovedPunctual,
+                                  boxes: .movedBoxes,
+                                  boxCount: count,
+                                  lights: lights,
+                                  lightCount: lightCount,
+                                  into: [
+                                    .readCells,
+                                    .readCounts,
+                                  ])
       }
 
       let invView = camera.view.inverse()
       let sunActive = !directionalHistory.slots.isEmpty
 
-      // the gbuffer positions are in the eye space of the frame that drew them, reading them with this frame's view
-      // tags pages beside the surfaces, so a moving camera left the pages it shades unmarked
+      // The gbuffer positions are in the eye space of the frame that drew them. Reading them with this frame's view
+      // tags pages beside the surfaces, so a moving camera left the pages it shades unmarked.
       let gbufferInvView = (gbufferView ?? camera.view).inverse()
 
       if let volume, sunActive || lightCount > 0
@@ -378,10 +484,11 @@ public extension Akari
       }
 
       dispatchPageAllocation()
-      dispatchStoreRestore(hasDynamicCasters: !dynamicCastersCulled && dynamicCasters.contains { !$0.keys.isEmpty })
+      dispatchStoreRestore(hasDynamicCasters: !dynamicCastersCulled
+        && dynamicCasters.contains { !$0.keys.isEmpty })
     }
 
-    /// fits every active tilemap and lays out its views, before the usage tags.
+    /// Fits every active tilemap and lays out its views, before the usage tags.
     private func fitViews(camera: Camera,
                           lightDirection: SIMD3<Float>,
                           sceneBounds: (min: SIMD3<Float>, max: SIMD3<Float>),
@@ -392,11 +499,12 @@ public extension Akari
     {
       let corners = Self.sceneCorners(sceneBounds)
 
-      // the sun covers the scene with one level, a coarser one while it moves or when it is wide, never by the camera
+      // The sun's levels are coarser while it moves or when it is wide.
       let sunChanged = sunMotion.advance(to: lightDirection, snap: snapSun)
       let fit = Self.fitScene(camera: camera,
                               lightDirection: sunMotion.smoothDirection,
                               sceneCorners: corners,
+                              sunRadius: settings.sunRadius,
                               levelBias: Int((settings.levelLodBias + sunMotion.lodBias).rounded()))
 
       let directional = fit.cascades
@@ -448,10 +556,14 @@ public extension Akari
       directionalHistory.view = camera.view
     }
 
-    /// draws the stale views of what `markPageUsage` fit this frame.
+    /// Draws the stale views of what `markPageUsage` fit this frame. `solidDraws` marks the draws of each capture that
+    /// cast every texel they cover.
     public func render(staticCaptures: [OpaquePointer],
                        dynamicCaptures: [OpaquePointer],
-                       dynamicDrawBounds: [[Float]?],
+                       dynamicDrawBounds: [DrawBounds?],
+                       solidDraws: [[Bool]],
+                       staticTriangles: Int,
+                       dynamicTriangles: Int,
                        casters: [Casters]) -> [View]
     {
       guard ensureResources(), frameFit.isCurrent else { return [] }
@@ -470,22 +582,30 @@ public extension Akari
                                  redraw: redraw,
                                  staticRedraw: frameFit.staticRedraw)
 
-      // sun motion refreshes visible stale pages within the frame budget.
+      // Sun motion refreshes visible stale pages within the frame budget.
+      let paces = pacesLevels
+        && !drawsEveryTile
+        && !frameFit.sunChanged
       let atomic = drawsEveryTile
-        || frameFit.staticRedraw > 0
-        || redraw == .all
+        || (!paces && (frameFit.staticRedraw > 0 || redraw == .all))
       let budget = atomic
         ? Int(Int32.max)
         : frameFit.sunChanged ? Self.movingSunTileBudget
+        : paces ? Self.gameTileBudget
         : holdsFiner ? Self.playbackTileBudget : Self.renderTileBudget
-      dispatchSelectViews(budget: budget)
+      dispatchSelectViews(budget: budget,
+                          sunLevels: paces ? Self.gameSunLevels : 0)
       dispatchPageTable()
+      dispatchReadCount()
 
       let forceDirectional = redraw.isNeeded || frameFit.staticRedraw > 0
 
       let drawn = drawViews(staticCaptures: staticCaptures,
                             dynamicCaptures: dynamicCaptures,
                             dynamicDrawBounds: dynamicDrawBounds,
+                            solidDraws: solidDraws,
+                            staticTriangles: staticTriangles,
+                            dynamicTriangles: dynamicTriangles,
                             directional: directional,
                             directionalSlots: directionalSlots,
                             punctualFaces: punctualFaces,
@@ -499,7 +619,7 @@ public extension Akari
       return directional.map { View(matrix: $0.viewProjection, splitFar: $0.splitFar) }
     }
 
-    /// bumps the revision of every light whose pages were drawn this frame.
+    /// Bumps the revision of every light whose pages were drawn this frame.
     func countPageRevisions(drawn: [Int])
     {
       var sun = false
@@ -522,8 +642,8 @@ public extension Akari
       }
     }
 
-    /// pages restored from the store changed what some light's pages hold, though only back to what was drawn for this scene
-    /// before.
+    /// Pages restored from the store changed what some light's pages hold, though only back to what was drawn for this
+    /// scene before.
     func countRestoredPages()
     {
       restoredPageRevision &+= 1
