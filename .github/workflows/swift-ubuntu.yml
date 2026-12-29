@@ -1,0 +1,53 @@
+name: Swift (Ubuntu x86/64)
+
+on: [push, workflow_dispatch]
+
+# a build takes hours, so it finishes, and only the newest push waits behind it
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+
+jobs:
+  build:
+    name: Swift ${{ matrix.swift }} on ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-24.04]
+        swift: ["6.3.2"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: swift-actions/setup-swift@v3
+        with:
+          swift-version: ${{ matrix.swift }}
+          skip-verify-signature: true
+      - uses: actions/checkout@v4
+      - name: 🔥 Refresh Index
+        run: sudo apt update && sudo apt install -y liblzma-dev
+      - name: 👨‍💻 Install CxxStdlib
+        run: sudo apt install libstdc++-12-dev
+      - name: 🗜️ Install DEFLATE
+        run: sudo apt install libdeflate-dev
+      - name: 📙 Install BZ2
+        run: sudo apt install libbz2-dev
+      - name: 📓 Install ZLib
+        run: sudo apt install zlib1g-dev
+      - name: 🐍 Install Python
+        run: sudo apt install python3-dev
+      - name: 🖼 Install FreeGLUT
+        run: sudo apt install freeglut3-dev
+      - name: 🚀 Install Boost
+        run: sudo apt install libboost-all-dev
+      - name: 🖥️ Install X11
+        run: sudo apt install libxcursor-dev libxt-dev libxi-dev libxinerama-dev libxrandr-dev
+      - name: 🌋 Install Vulkan
+        run: sudo apt install libvulkan-dev
+      - name: 💻 Install GTK
+        run: sudo apt install libgtk-4-dev clang
+      - name: 🔨 Build
+        run: swift build -c release --product Kraken
+      - name: 📦 Upload Artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: kraken-release-ubuntu-artifacts
+          path: |
+            .build/x86_64-unknown-linux-gnu/release/Kraken
+            .build/x86_64-unknown-linux-gnu/release/*.resources

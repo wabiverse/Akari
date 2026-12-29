@@ -1,0 +1,40 @@
+name: Run Tests (Microsoft Windows)
+
+on: [push, workflow_dispatch]
+
+# a build takes hours, so it finishes, and only the newest push waits behind it
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+
+jobs:
+  build:
+    name: Swift ${{ matrix.swift }} on ${{ matrix.os }}
+    strategy:
+      matrix:
+        # windows-latest has visual studio 2026, whose c++ library needs clang 22 and swift 6.4 still has 21
+        os: [windows-2022]
+        swift: ["6.3.2"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: compnerd/gha-setup-swift@main
+        with:
+          branch: swift-6.3-release
+          tag: 6.3-RELEASE
+      - name: Configure Git for Windows
+        run: git config --global core.protectNTFS false
+      - uses: actions/checkout@v4
+      - name: 🐍 Find Python
+        run: |
+          $python = python -c "import sys; print(sys.base_prefix)"
+          if (-not (Test-Path "$python\include\pyconfig.h")) { throw "no python headers in $python" }
+          "PYTHON_ROOT=$python" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      # modules stay off for c++ as they are on macos, microsoft's c++ headers do not build as modules
+      - name: 🔨 Build
+        run: >-
+          swift build --build-system swiftbuild --product Kraken
+          -Xcxx -fno-modules
+          -Xcc "-I$env:PYTHON_ROOT\include" -Xcxx "-I$env:PYTHON_ROOT\include"
+          -Xlinker "/LIBPATH:$env:PYTHON_ROOT\libs"
+      # the tests press keys and buttons through appkit, so they stop here until they know winui too
+      - name: 🧪 UI Tests
+        run: swift test --package-path Tests/KrakenUI --no-parallel

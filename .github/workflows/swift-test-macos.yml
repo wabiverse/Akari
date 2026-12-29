@@ -1,0 +1,28 @@
+name: Run Tests (macOS arm64)
+
+on: [push, workflow_dispatch]
+
+# a build takes hours, so it finishes, and only the newest push waits behind it
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+
+jobs:
+  test:
+    name: Akari on ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [xcode-27]
+    runs-on: ${{ matrix.os }}
+    env:
+      SWIFT_COLLECTIVE_DYNAMIC_LIBRARIES: 1
+      WITH_APPLE_SWIFTUSD: 0
+    steps:
+      - uses: actions/checkout@v4
+      # the kraken ui tests run in swift-macos.yml, on the app it bundles
+      - name: 🧪 Test
+        run: |
+          # swiftpm opens every openusd package at once, more files than a mac shell allows by default
+          ulimit -Sn 10240
+          # usdview links akari's library by name, so it has to be there first
+          swift build --product Akari
+          swift test

@@ -1,0 +1,89 @@
+name: Swift (macOS arm64)
+
+on:
+  push:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: Run only the UI tests, on the Kraken that this earlier run built
+        required: false
+
+# a build takes hours, so it finishes, and only the newest push waits behind it
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.run }}
+
+jobs:
+  build:
+    name: Kraken on ${{ matrix.os }}
+    if: ${{ !inputs.run }}
+    strategy:
+      matrix:
+        os: [xcode-27]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: 🦦 Install Swift Bundler
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SWIFT_BUNDLER_TAG: v3.1.0-furby.2
+        run: |
+          gh release download "$SWIFT_BUNDLER_TAG" --repo furbytm/swift-bundler --pattern 'swift-bundler-*-macos-universal*'
+          shasum -a 256 -c swift-bundler-*-macos-universal.sha256
+          chmod +x swift-bundler-*-macos-universal
+          sudo mv swift-bundler-*-macos-universal /usr/local/bin/swift-bundler
+          rm swift-bundler-*-macos-universal.sha256
+          swift-bundler --version
+      - name: 📦 Build & Bundle
+        run: make bundle PACKAGES=resolve
+      # an artifact keeps no links or permissions, and the app needs both
+      - name: 🗜️ Pack
+        run: tar -czf Kraken.tar.gz -C .build/bundler/apps/Kraken Kraken.app
+      - name: 📦 Upload Artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: kraken-release-macos-artifacts
+          path: Kraken.tar.gz
+
+  test-ui:
+    name: Kraken UI Tests on ${{ matrix.os }}
+    needs: build
+    if: ${{ !cancelled() && (inputs.run || needs.build.result == 'success') }}
+    permissions:
+      actions: read
+      contents: read
+    strategy:
+      matrix:
+        os: [xcode-27]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - name: 📦 Download Kraken
+        uses: actions/download-artifact@v7
+        with:
+          name: kraken-release-macos-artifacts
+          run-id: ${{ inputs.run || github.run_id }}
+          github-token: ${{ github.token }}
+      - name: 🗜️ Unpack
+        run: |
+          mkdir -p .build/bundler/apps/Kraken
+          tar -xzf Kraken.tar.gz -C .build/bundler/apps/Kraken
+      # kraken's window is as large as the screen, and a small one cuts the panels off that the tests click in
+      - name: 🖥️ Enlarge Screen
+        run: swift Tools/ci-screen.swift
+      - name: 🧪 UI Tests
+        timeout-minutes: 60
+        env:
+          KRAKEN_PICTURES: ${{ github.workspace }}/Tests/KrakenUI/pictures
+        run: |
+          mkdir -p "$KRAKEN_PICTURES"
+          make test-ui TEST_FLAGS="--no-parallel --xunit-output ui-tests.xml"
+      - name: 📦 Upload Results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: kraken-ui-test-results
+          path: |
+            Tests/KrakenUI/*.xml
+            Tests/KrakenUI/pictures
+            ~/Library/Logs/DiagnosticReports/Kraken*

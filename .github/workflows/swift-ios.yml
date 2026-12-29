@@ -1,0 +1,37 @@
+name: Swift (iOS 18)
+
+on: [push, workflow_dispatch]
+
+# a build takes hours, so it finishes, and only the newest push waits behind it
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+
+jobs:
+  build:
+    name: Kraken for iOS on ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [xcode-27]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: 🦦 Install Swift Bundler
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SWIFT_BUNDLER_TAG: v3.1.0-furby.2
+        run: |
+          gh release download "$SWIFT_BUNDLER_TAG" --repo furbytm/swift-bundler --pattern 'swift-bundler-*-macos-universal*'
+          shasum -a 256 -c swift-bundler-*-macos-universal.sha256
+          chmod +x swift-bundler-*-macos-universal
+          sudo mv swift-bundler-*-macos-universal /usr/local/bin/swift-bundler
+          rm swift-bundler-*-macos-universal.sha256
+          swift-bundler --version
+      - name: 📦 Build & Bundle
+        run: make bundle PACKAGES=resolve PLATFORM=iOSSimulator
+      - name: 🗜️ Pack
+        run: tar -czf Kraken.tar.gz -C .build/bundler/apps/Kraken Kraken.app
+      - name: 📦 Upload Artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: kraken-ios-artifacts
+          path: Kraken.tar.gz
