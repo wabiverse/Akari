@@ -44,7 +44,6 @@ import CxxStdlib
 import Foundation
 import HdAkari
 import HydraKit
-import simd
 import protocol SwiftCrossUI.ObservableObject
 import struct SwiftCrossUI.ViewSize
 #if os(macOS)
@@ -55,7 +54,7 @@ import class SwiftCrossUI.Published
 
 extension Kraken
 {
-  /// the 3d viewport's editing state, its modes, tools, selection and 3d cursor
+  /// The 3D viewport's editing state: its modes, tools, selection and 3D cursor.
   @MainActor
   final class Layout: ObservableObject
   {
@@ -63,6 +62,20 @@ extension Kraken
     {
       case object
       case edit
+      /// Posing a character's bones, which control Tab does.
+      case pose
+      /// Building the skeleton itself, which Tab does with a character's bones.
+      case bones
+      /// Painting how much of a mesh follows each bone.
+      case weights
+
+      /// Whether a character is posing in it.
+      var poses: Bool
+      {
+        self == .pose
+          || self == .bones
+          || self == .weights
+      }
     }
 
     enum Tool: Int, CaseIterable
@@ -73,23 +86,53 @@ extension Kraken
       case rotate
       case scale
       case transform
+
+      var title: String
+      {
+        switch self
+        {
+          case .select: "Select"
+          case .cursor: "Cursor"
+          case .move: "Move"
+          case .rotate: "Rotate"
+          case .scale: "Scale"
+          case .transform: "Transform"
+        }
+      }
+
+      var help: String
+      {
+        switch self
+        {
+          case .select: "Picks what you click, or everything inside a box you drag"
+          case .cursor: "Places the 3D cursor, where new objects appear"
+          case .move: "Moves the selection along the arrows. G moves it freely"
+          case .rotate: "Turns the selection around the rings. R turns it freely"
+          case .scale: "Resizes the selection along the handles. S resizes it freely"
+          case .transform: "Moves, turns and resizes with one set of handles"
+        }
+      }
     }
 
     enum Tab: String, CaseIterable
     {
       case layout = "Layout"
-      /// dressing a set out of the asset libraries, objects down the side and materials along the bottom
+      /// Dressing a set out of the asset libraries, with objects down the side and materials along the bottom.
       case assets = "Assets"
       case modeling = "Modeling"
       case shading = "Shading"
       case sculpting = "Sculpting"
+      /// Plays the clips of a rigged character, picked from a list down the side.
+      case animation = "Animation"
+      /// Plays the stage as a game. Godot runs it, and Akari draws it.
+      case game = "Game"
     }
 
     struct Widget
     {
       var path: String
       var kind: Kraken.SceneEdit.WidgetKind
-      var world: simd_double4x4
+      var world: Akari.Math.Double4x4
       var size: Double
       var size2: Double
       var angle: Double
@@ -101,43 +144,101 @@ extension Kraken
 
     struct Placement
     {
-      var local: simd_double4x4
-      var parent: simd_double4x4
+      var local: Akari.Math.Double4x4
+      var parent: Akari.Math.Double4x4
 
-      var world: simd_double4x4
+      var world: Akari.Math.Double4x4
       {
         parent * local
       }
     }
 
     @Published var tab: Tab = .layout
+    {
+      didSet
+      {
+        // A character picked before the tab opened still needs its pictures.
+        if tab == .animation, oldValue != tab, let character = inspector.character
+        {
+          PoseThumbnails.shared.prepare(character: character,
+                                        layout: self)
+        }
+        // Each tab opens with all of its areas.
+        if oldValue != tab { maximized = nil }
+      }
+    }
+
+    /// The usd skel characters of the scene, found when the animation tab opens.
+    @Published var characters: [String] = []
     @Published var mode: Mode = .object
 
-    /// the icons of object, edit and sculpt mode, the same in their menu, the header and the touch bar
+    /// The icons of object, edit and sculpt mode, which are the same in their menu, the header and the touch bar.
     static let objectSymbol = "cube"
     static let editSymbol = "point.3.filled.connected.trianglepath.dotted"
     static let sculptSymbol = "hand.draw.fill"
+    static let poseSymbol = "figure.stand"
+    static let weightsSymbol = "paintbrush"
 
-    /// the icon of the mode the viewport is in
+    /// The drawn icon of the mode the viewport is in, which is the same in its menu and the header.
+    var modeIcon: ModeIcon
+    {
+      guard tab != .sculpting else { return .sculpt }
+
+      return switch mode
+      {
+        case .object: .object
+        case .edit,
+             .bones: .edit
+        case .pose: .pose
+        case .weights: .weights
+      }
+    }
+
+    /// The system symbol of the mode the viewport is in, for the touch bar's button.
     var modeSymbol: String
     {
-      tab == .sculpting ? Self.sculptSymbol : mode == .edit ? Self.editSymbol : Self.objectSymbol
+      guard tab != .sculpting else { return Self.sculptSymbol }
+
+      return switch mode
+      {
+        case .object: Self.objectSymbol
+        case .edit,
+             .bones: Self.editSymbol
+        case .pose: Self.poseSymbol
+        case .weights: Self.weightsSymbol
+      }
+    }
+
+    /// The name of the mode the viewport is in, which is the same in its header, its menu and the corner of the
+    /// viewport.
+    var modeName: String
+    {
+      guard tab != .sculpting else { return "Sculpt Mode" }
+
+      return switch mode
+      {
+        case .object: "Object Mode"
+        case .edit,
+             .bones: "Edit Mode"
+        case .pose: "Pose Mode"
+        case .weights: "Weight Paint"
+      }
     }
 
     @Published var shading: ViewportShading = .rendered
     @Published var tool: Tool = .select
     @Published var selectMode: SelectMode = .vertex
     @Published var selection: [String] = []
-    /// the light probe bake the viewport is waiting on, for the status bar and the touch top bar
+    /// The light probe bake the viewport is waiting on, for the status bar and the touch top bar.
     var probeBake: Akari.RenderEngine.ProbeBake?
     {
       bakeWatch.bake
     }
 
-    /// its own model, so a progress tick only redraws the progress and not every panel
+    /// The bake progress has its own model, so that a progress tick only redraws the progress and not every panel.
     let bakeWatch = BakeWatch()
 
-    /// the add panel views library assets in a studio instead of adding them, kept between launches
+    /// Whether the add panel views library assets in a studio instead of adding them, kept between launches.
     @Published var viewsAssets = UserDefaults.standard.bool(forKey: Layout.viewsAssetsKey)
     {
       didSet
@@ -149,45 +250,85 @@ extension Kraken
 
     private static let viewsAssetsKey = "KrakenViewsAssets"
 
-    /// the studio the add panel shows assets in while it views them
+    /// The studio the add panel shows assets in while it views them.
     lazy var viewer = AssetViewer(host: hydra, scene: engine)
     @Published var overlays = true
     {
       didSet { applyOverlays() }
     }
 
-    /// the shot's layers, strongest first, and the department layer edits go to
+    /// Whether a game runs in the viewport. The viewport then shows only the game, with none of the editor's overlays
+    /// and tools.
+    @Published private(set) var playsGame = false
+    {
+      didSet { applyOverlays() }
+    }
+
+    /// Called by the game session to tell the layout as the game starts and stops.
+    func gameRuns(_ runs: Bool)
+    {
+      guard runs != playsGame else { return }
+
+      playsGame = runs
+      driver?.outlinesSelection = !runs
+      settings?.outlinesSelection = !runs
+
+      // A popup menu left open would sit over the game, so it closes as the game starts.
+      #if os(macOS)
+        if runs { MenuPanel.closeAll() }
+      #endif
+    }
+
+    /// Whether the game fills the screen, with every editor bar and panel put away around its viewport.
+    @Published private(set) var gameFillsScreen = false
+
+    /// Called by the game session to tell the layout as the game fills the screen and leaves it.
+    func gameFills(_ fills: Bool)
+    {
+      guard fills != gameFillsScreen else { return }
+
+      gameFillsScreen = fills
+    }
+
+    /// The shot's layers, strongest first, and the department layer that edits go to.
     @Published var layers: [(identifier: String, name: String)] = []
     @Published var department = ""
 
-    /// the variant edits go into, nil while editing the layer itself
+    /// The variant that edits go into, or nil while editing the layer itself.
     @Published var editingVariant: String?
 
-    /// the render settings the hud edits, for scripts
+    /// The render settings the HUD edits, for scripts.
     var settings: HUDState?
     {
       didSet { settings?.world = world }
     }
+
     @Published var xray = false
     @Published var showsToolbar = true
+    /// Whether the viewport draws every empty. When this is off, an empty only shows while it is selected.
+    @Published var showsEmpties = false
 
-    /// transforms snap to whole steps the way a held ctrl does, for when there's no keyboard
+    /// Whether transforms snap to whole steps the way a held ctrl key makes them, for when there is no keyboard.
     @Published var snaps = false
 
-    /// the screen's safe area as the touch layout last saw it, which swiftcrossui's own size misses after a rotation
+    /// The screen's safe area as the touch layout last saw it, which SwiftCrossUI's own size misses after a rotation.
     @Published var safeArea: ViewSize?
 
-    /// picks add to the selection the way a held shift does, for when there's no keyboard
+    /// Whether picks add to the selection the way a held shift key makes them, for when there is no keyboard.
     @Published var extendsSelection = false
 
     weak var viewport: LayoutView?
     var cursor = SIMD3<Double>.zero
     var widgets: [Widget] = []
     var placements: [String: Placement] = [:]
+    /// The selected prims that are groups, like an xform that holds other prims. The viewport marks each one's pivot
+    /// with a small axis marker, since a group has no drawing of its own.
+    var selectedGroups: [String] = []
     var mesh: EditMesh?
-    var meshWorld = matrix_identity_double4x4
+    var meshWorld = Akari.Math.Double4x4.identity
 
-    /// the message the viewport shows at the bottom. every message is also posted to the info log, and failures post as errors
+    /// The message the viewport shows at the bottom. Every message is also posted to the info log, and failures post as
+    /// errors.
     var status = ""
     {
       didSet
@@ -197,31 +338,46 @@ extension Kraken
       }
     }
 
-    /// counts up with every status message, so the viewport shows a repeated message again
+    /// Counts up with every status message, so that the viewport shows a repeated message again.
     private(set) var statusSerial = 0
 
-    /// the live numbers shown while a transform or a light handle is dragged. they replace the status message but never go to the log
+    /// The live numbers shown while a transform or a light handle is dragged. They replace the status message but never
+    /// go to the log.
     var readout = ""
     {
       didSet { readoutSince = Date() }
     }
+
+    /// The bevel just made in edit mode, kept until something else changes the mesh so that its panel can retune it.
+    @Published var lastBevel: Bevel.Last?
 
     private(set) var readoutSince = Date.distantPast
 
     let hydra: Hydra.RenderEngine
     let engine: Akari.RenderEngine
     let inspector: Inspector
+    /// The character the animation tab poses from its avars.
+    let posing = PoseSession()
+    /// The clip the animation tab plays on a character, straight to the renderer.
+    let clipPreview = ClipPreview()
+    /// How the animation tab fits another character's clips to the selected one.
+    let retargeting = RetargetSession()
+    let footPlanting = FootPlantSession()
+    /// The garment that drapes in the viewport.
+    let cloth = Cloth.Session()
+    /// The node graph being edited.
+    let nodes = Nodes.Session()
 
-    /// the renderer the scene's viewport draws with, kept for as long as the layout lives.
+    /// The renderer the scene's viewport draws with, kept for as long as the layout lives.
     lazy var viewportRenderer = ViewportRenderer(hydra: hydra)
 
-    /// keyframe editing for the properties, viewport and dope sheet
+    /// Keyframe editing for the properties, the viewport and the dope sheet.
     lazy var keyframes = Keyframes(layout: self)
 
-    /// the sky and fog the world tab edits and keys
+    /// The sky and fog that the world tab edits and keys.
     lazy var world = WorldState(layout: self)
 
-    /// the sculpting session the sculpting tab works in
+    /// The sculpting session that the sculpting tab works in.
     lazy var sculpt: Sculpt =
     {
       let sculpt = Sculpt()
@@ -229,37 +385,102 @@ extension Kraken
       return sculpt
     }()
 
+    /// The game that the game tab plays.
+    lazy var shadingWatch = ShadingWatch(layout: self)
+
+    lazy var game: GameSession =
+    {
+      let game = GameSession()
+      game.layout = self
+      return game
+    }()
+
     let driver: Akari.FrameDriver?
 
-    /// the stage up axis and units, kept current as scenes open and change
-    var isZUp: Bool
-    var metersPerUnit: Double
+    /// The stage's up axis and units, kept current as scenes open and as edits, undo and redo change them.
+    @Published var stageMetrics: StageMetrics
 
-    /// whether anything was edited since the scene was opened or last saved
+    /// The stage's up axis and units, as a panel shows them.
+    struct StageMetrics: Equatable
+    {
+      var isZUp: Bool
+      var metersPerUnit: Double
+      var kilogramsPerUnit: Double
+      var timeCodesPerSecond: Double
+    }
+
+    /// Whether the stage's up axis is z.
+    var isZUp: Bool
+    {
+      stageMetrics.isZUp
+    }
+
+    /// How many meters one unit of the stage is.
+    var metersPerUnit: Double
+    {
+      stageMetrics.metersPerUnit
+    }
+
+    /// Whether anything was edited since the scene was opened or last saved.
     var edited = false
 
-    /// the scene's file, nil for a new scene that only lives in memory
+    /// The scene's file, or nil for a new scene that only lives in memory.
     var sceneURL: URL?
 
-    /// the app's part of a scene change, its title, render output, playback range and probes
+    /// The app's part of a scene change: its title, render output, playback range and probes.
     var adoptStage: (@MainActor (URL?, [Double]) -> Void)?
 
-    /// toggles in and out of the render camera's view, what numpad 0 does
+    /// Toggles in and out of the render camera's view, which is what numpad 0 does.
     var toggleCamera: (@MainActor () -> Void)?
 
-    /// opens the preferences, what command comma does
+    /// Whether the viewport looks through a camera of the scene.
+    var looksThroughCamera: (@MainActor () -> Bool)?
+
+    /// Opens the preferences, which is what command comma does.
     var showPreferences: (@MainActor () -> Void)?
 
-    /// whether the orbit view projects parallel rays
+    /// Whether the orbit view projects parallel rays.
     @Published var orthographic = false
 
-    /// whether the orthographic view came from an axis snap, orbiting away then turns it back to perspective
+    /// Whether the orthographic view came from an axis snap. Orbiting away then turns it back to perspective.
     var axisOrthographic = false
 
-    /// bumped whenever the scene's prims change, for views listing them
+    /// Bumped whenever the scene's prims change, for the views that list them.
     var sceneRevision = 0
 
-    /// set while a modal transform owns the selection's placements, or a light handle owns its widget
+    /// Whether the outliner lists every prim on the stage, including material networks, rather than only the scene.
+    var outlinerShowsEverything = false
+
+    /// The sizes of the workspace's areas. They are kept in their own object so that dragging an edge only lays out the
+    /// areas it resizes.
+    let areas = AreaSizes()
+
+    /// Shows a script in the script editor, once the workspace has one.
+    var openScript: (URL) -> Void = { _ in }
+
+    /// What each area shows when it differs from the tab, keyed by tab and area.
+    @Published var areaKinds: [String: AreaKind] = [:]
+    /// The areas that splitting made inside each workspace area, keyed by tab and area. An area that was never split
+    /// has none.
+    @Published var areaTrees: [String: AreaNode] = [:]
+    /// the split areas as an edge drags them, which take the place of the ones above until it lets go
+    var draggedTrees: [String: AreaNode] = [:]
+    /// The workspace areas that joins took in, keyed by tab and area. They stay away until something brings them back.
+    @Published var goneAreas: Set<String> = []
+    /// Hides a workspace area that a join took in, when the workspace can hide it. The workspace sets it.
+    var hidesArea: ((AreaSlot) -> Bool)?
+    /// Whether the workspace's toggles and the open tab show a workspace area. The workspace sets it.
+    var showsArea: ((AreaSlot) -> Bool)?
+    /// Viewports shown outside the middle area, keyed by tab and area.
+    var extraViewports: [String: ExtraViewport] = [:]
+    /// The area filling the window, or none when every area shows.
+    @Published var maximized: AreaSlot?
+    /// Shows an editor in an area. The workspace sets this to make room for it.
+    lazy var pickArea: (AreaKind, AreaSlot) -> Void =
+    { [weak self] kind, slot in self?.setAreaKind(kind,
+                                                  in: slot) }
+
+    /// Set while a modal transform owns the selection's placements, or while a light handle owns its widget.
     var dragging: Drag?
     {
       didSet { engine.labfx.isEditing = dragging != nil }
@@ -271,13 +492,16 @@ extension Kraken
     var rescan = true
     var refreshing = false
 
-    /// the undo history. it only changes on the frame queue, in order with the edits it records
+    /// The undo history. It only changes on the frame queue, in order with the edits it records.
     let history = History()
 
-    /// returns the frame range and rate that a save writes into the scene, or nil when the user hasn't changed them
+    /// Returns the frame range and rate that a save writes into the scene, or nil when the user hasn't changed them.
     var timelineToSave: (@MainActor () -> Authoring.Timeline?)?
 
-    /// the current selection. each action stores it so undo and redo can select it again
+    /// Brings the playback and the renders up to the stage's time codes per second after an edit changes them.
+    var adoptTimeCodes: (@MainActor (Double) -> Void)?
+
+    /// The current selection. Each action stores it so that undo and redo can select it again.
     private var step: Selection
     {
       Selection(prims: selection,
@@ -292,6 +516,8 @@ extension Kraken
       .modeling: .solid,
       .shading: .materialPreview,
       .sculpting: .solid,
+      .animation: .rendered,
+      .game: .rendered,
     ]
     let transformWriter = Writer()
     private let meshWriter = Writer()
@@ -306,8 +532,10 @@ extension Kraken
       self.hydra = hydra
       self.driver = driver as? Akari.FrameDriver
       inspector = Inspector(hydra: hydra)
-      isZUp = UsdGeom.getUpAxis(for: hydra.stage) == .z
-      metersPerUnit = UsdGeom.getMetersPerUnit(for: hydra.stage)
+      stageMetrics = StageMetrics(isZUp: UsdGeom.getUpAxis(for: hydra.stage) == .z,
+                                  metersPerUnit: UsdGeom.getMetersPerUnit(for: hydra.stage),
+                                  kilogramsPerUnit: Pixar.HdAkariStageKilogramsPerUnit(hydra.stage),
+                                  timeCodesPerSecond: hydra.stage.GetTimeCodesPerSecond())
 
       self.driver?.select(objects: [])
       if let launch = Kraken.parseArgs().viewport.shading { tabShading[tab] = launch }
@@ -315,8 +543,12 @@ extension Kraken
       if !Kraken.parseArgs().viewport.overlays { overlays = false }
       applyOverlays()
       inspector.layout = self
+      posing.layout = self
+      cloth.layout = self
+      nodes.layout = self
+      clipPreview.layout = self
 
-      // every action, undo and redo goes to the message bus, so the info log reads like the history
+      // Every action, undo and redo goes to the message bus, so that the info log reads like the history.
       history.onChange =
       { event, _ in
         guard !event.isEmpty else { return }
@@ -333,6 +565,7 @@ extension Kraken
         {
           self?.refresh()
           self?.followBake()
+          self?.shadingWatch.look()
           MessageBus.shared.collectUSD()
         }
       }
@@ -341,20 +574,20 @@ extension Kraken
       self.timer = timer
     }
 
-    /// picks up the viewport's light probe bake progress
+    /// Picks up the viewport's light probe bake progress.
     private func followBake()
     {
       let bake = engine.probeBake
       if bake != bakeWatch.bake { bakeWatch.bake = bake }
     }
 
-    /// the light probe bake progress.
+    /// The light probe bake progress.
     final class BakeWatch: ObservableObject
     {
       @Published var bake: Akari.RenderEngine.ProbeBake?
     }
 
-    /// one meter in the stage's units
+    /// One meter in the stage's units.
     var unit: Double
     {
       1 / max(metersPerUnit, 1e-9)
@@ -372,7 +605,7 @@ extension Kraken
 
     // MARK: stage access
 
-    /// coalesces writes where only the latest one matters, like a drag's transforms or points
+    /// Coalesces writes where only the latest one matters, like a drag's transforms or points.
     final class Writer: @unchecked Sendable
     {
       private let lock = NSLock()
@@ -414,8 +647,9 @@ extension Kraken
       hydra.performOnFrameQueue { work(hydra.stage) }
     }
 
-    /// starts a named undoable action. every stage edit asked for after this call belongs to it until the next action starts.
-    /// the action starts on the frame queue in order with the edits, so the history always matches what the journal recorded
+    /// Starts a named undoable action. Every stage edit asked for after this call belongs to it until the next action
+    /// starts. The action starts on the frame queue in order with the edits, so the history always matches what the
+    /// journal recorded.
     func checkpoint(_ name: String = "Edit")
     {
       edited = true
@@ -428,7 +662,7 @@ extension Kraken
       }
     }
 
-    /// throws away the open action and reverts what it changed, for an interaction that was cancelled
+    /// Throws away the open action and reverts what it changed, for an interaction that was cancelled.
     func cancelAction()
     {
       let history = history
@@ -462,22 +696,32 @@ extension Kraken
       restore(else: "Nothing to redo") { history.redo().map { ($0, $0.after ?? $0.before) } }
     }
 
-    /// moves through the history on the frame queue, then restores the selection, the edit mesh and the panels to match
+    /// Moves through the history on the frame queue, then restores the selection, the edit mesh and the panels to
+    /// match.
     private func restore(else empty: String,
                          _ move: @escaping @Sendable () -> (action: Action, selection: Selection)?)
     {
       let editing = mode == .edit ? mesh?.path : nil
       let time = hydra.currentTimeCode
+      let was = stageMetrics
+      nonisolated(unsafe) let engine = engine
 
       onStage
       { [self] stage in
         let moved = move()
+        if moved != nil { Modifiers.resyncGraphs(stage, time) }
         let reloaded = moved == nil ? nil : editing.map { Self.readMesh(stage, $0, time) } ?? nil
+        // An undo or redo can change the stage's up axis or units, and everything that follows them follows it.
+        let metrics = Self.adoptStageMetrics(stage,
+                                             engine: engine,
+                                             hydra: hydra,
+                                             was: was)
 
         DispatchQueue.main.async
         { [weak self] in
           guard let self else { return }
 
+          self.stageMetricsAdopted(metrics)
           guard let target = moved?.selection
           else
           {
@@ -505,25 +749,27 @@ extension Kraken
           self.primsChanged()
           self.select(target.prims)
 
-          // undo restores the keys too so refresh them
+          // Undo restores the keys too, so refresh them.
           self.inspector.reload()
           self.keyframes.changed(reload: false)
+          self.posing.reload()
         }
       }
     }
 
-    /// writes the scene's changed layers. a new scene asks for a file first and `path` saves it as that file instead
+    /// Writes the scene's changed layers. A new scene or a showcase asks for a file first, and `path` saves it as that
+    /// file instead.
     func save(as path: String? = nil,
               then done: (@MainActor () -> Void)? = nil)
     {
-      guard path != nil || !isUntitled
+      guard path != nil || !(isUntitled || isShowcase)
       else
       {
         askSaveAs(then: done)
         return
       }
 
-      // a sculpt waiting to be written goes in first so the save carries it
+      // A sculpt waiting to be written goes in first, so that the save carries it.
       if tab == .sculpting { sculpt.flush(now: true) }
 
       let time = hydra.currentTimeCode
@@ -534,13 +780,13 @@ extension Kraken
 
       onStage
       { [self] stage in
-        // close the last interaction's action first, so the save never lands in the middle of one
+        // Close the last interaction's action first, so that the save never lands in the middle of one.
         history.settle()
 
-        // applying a modifier only reaches the shot here, everything else it does stays in the session layer
+        // Applying a modifier only reaches the shot here. Everything else it does stays in the session layer.
         Modifiers.flush(stage, Modifiers.stacked(stage), time)
 
-        // the sculpt volumes written so far are what the saved surfaces hash to, so they stay cached
+        // The sculpt volumes written so far are what the saved surfaces hash to, so they stay cached.
         SculptCache.claimPending()
         let result = Authoring.save(stage,
                                     as: path,
@@ -555,10 +801,19 @@ extension Kraken
 
           self.edited = false
 
-          // saved under another name, so that file is the scene from now on
+          // The scene was saved under another name, so that file is the scene from now on.
           if let path
           {
-            self.replaceStage(with: URL(fileURLWithPath: path),
+            let saved = URL(fileURLWithPath: path)
+
+            // A showcase takes the script that plays it along, unless there is one of that name already.
+            if self.isShowcase, let scene = self.sceneURL, let script = ScriptHost.script(of: scene)
+            {
+              try? FileManager.default.copyItem(at: script,
+                                                to: saved.deletingPathExtension().appendingPathExtension("swift"))
+            }
+
+            self.replaceStage(with: saved,
                               asking: false,
                               keepView: true,
                               then: done)
@@ -574,12 +829,13 @@ extension Kraken
 
     // MARK: edit mode
 
-    /// runs `body` on the edit mesh as one undoable edit, then writes it
+    /// Runs `body` on the edit mesh as one undoable edit, then writes the mesh.
     func editMesh(_ name: String = "Edit Mesh",
-                  _ body: (inout EditMesh, simd_double4x4) -> Void)
+                  _ body: (inout EditMesh, Akari.Math.Double4x4) -> Void)
     {
       guard var current = mesh else { return }
 
+      lastBevel = nil
       checkpoint(name)
       body(&current, meshWorld)
       mesh = current
@@ -591,6 +847,7 @@ extension Kraken
       guard let mesh else { return }
 
       let path = mesh.path
+      reopenSculpt(changed: [path])
       let flat = mesh.points.flatMap { [$0.x, $0.y, $0.z] }
       let counts = mesh.faces.map { Int32($0.count) }
       let indices = mesh.faces.flatMap { $0.map(Int32.init) }
@@ -614,7 +871,7 @@ extension Kraken
       let time = hydra.currentTimeCode
       meshWriter.submit(hydra)
       { stage in
-        // the edit goes onto the cage, so the stacks result comes off first and goes back on after
+        // The edit goes onto the cage, so the stack's result comes off first and goes back on afterward.
         Modifiers.clearSession(stage, path)
         SceneEdit.setMesh(stage,
                           path,

@@ -48,10 +48,14 @@ import SwiftCrossUI
 
 extension Kraken
 {
-  /// the 3D viewport's header: the mode, the view, select, add and object menus, and the shading buttons.
+  /// The 3D viewport's header, with the mode, the view, select, add and object menus, and the shading buttons.
   struct LayoutHeader
   {
     let layout: Kraken.Layout
+    /// The area the header is in.
+    var slot = AreaSlot.center
+    /// Set for an extra viewport, which only shows its editor button and shading.
+    var extra: ExtraViewport?
   }
 
   #if os(macOS)
@@ -60,9 +64,16 @@ extension Kraken
       static let height: CGFloat = 26
 
       private let layout: Layout
+      var slot = AreaSlot.center
+      var extra: ExtraViewport?
       private var timer: Timer?
       private var targets: [(CGRect, () -> Void)] = []
       private var hovered: CGPoint?
+      /// The names of the buttons that only draw an icon, for their tooltips.
+      private var names: [(CGRect, PropertyHelp)] = []
+      private var named: CGRect?
+      /// How far the header is scrolled sideways when its buttons are wider than the area.
+      private var scroll: CGFloat = 0
       private var tracking: NSTrackingArea?
       private var askedLayers = false
 
@@ -76,7 +87,8 @@ extension Kraken
       {
         self.layout = layout
         super.init(frame: .zero)
-        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 0.1, repeats: true)
+        { [weak self] _ in
           MainActor.assumeIsolated { self?.needsDisplay = true }
         }
 
@@ -105,8 +117,14 @@ extension Kraken
       {
         super.updateTrackingAreas()
         if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: bounds, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow],
-                                  owner: self, userInfo: nil)
+        let area = NSTrackingArea(rect: bounds,
+                                  options: [
+                                    .mouseMoved,
+                                    .mouseEnteredAndExited,
+                                    .activeInKeyWindow,
+                                  ],
+                                  owner: self,
+                                  userInfo: nil)
         addTrackingArea(area)
         tracking = area
       }
@@ -115,30 +133,82 @@ extension Kraken
       {
         hovered = convert(event.locationInWindow, from: nil)
         needsDisplay = true
+
+        // The buttons are drawn in one view, so the tooltip starts over as the pointer goes from one to the next.
+        let under = names.first { isHovered($0.0) }
+        guard under?.0 != named else { return }
+
+        named = under?.0
+        if let under
+        {
+          PropertyTooltip.shared.schedule(under.1,
+                                          over: self,
+                                          part: under.0.offsetBy(dx: -scroll, dy: 0))
+        }
+        else { PropertyTooltip.shared.cancel(for: self) }
+      }
+
+      /// Names a button that only draws an icon.
+      private func name(_ rect: CGRect,
+                        _ title: String,
+                        _ summary: String = "")
+      {
+        var help = PropertyHelp(name: title, summary: summary)
+        help.isIcon = true
+        names.append((rect, help))
+      }
+
+      /// The wheel and the trackpad scroll the header sideways when its buttons run past the area's right edge.
+      override func scrollWheel(with event: NSEvent)
+      {
+        let overflow = max(naturalWidth() - bounds.width, 0)
+        guard overflow > 0
+        else
+        {
+          super.scrollWheel(with: event)
+          return
+        }
+
+        let sideways = abs(event.scrollingDeltaX) >= abs(event.scrollingDeltaY) ? event.scrollingDeltaX : event.scrollingDeltaY
+        let step = event.hasPreciseScrollingDeltas ? sideways : sideways * 12
+        scroll = min(max(scroll - step, 0), overflow)
+        needsDisplay = true
       }
 
       override func mouseExited(with _: NSEvent)
       {
         hovered = nil
+        named = nil
+        PropertyTooltip.shared.cancel(for: self)
         needsDisplay = true
       }
 
       override func mouseDown(with event: NSEvent)
       {
-        let p = convert(event.locationInWindow, from: nil)
+        var p = convert(event.locationInWindow, from: nil)
+        p.x += scroll
+        PropertyTooltip.shared.cancel(for: self)
         targets.first { $0.0.contains(p) }?.1()
         needsDisplay = true
       }
 
-      private func pop(_ kind: LayoutView.Menu, under r: CGRect)
+      private func pop(_ kind: LayoutView.Menu,
+                       under r: CGRect)
       {
         guard let viewport = layout.viewport else { return }
-        MenuPanel.show(viewport.menu(kind), at: CGPoint(x: r.minX + 12, y: r.maxY + 12), in: self)
+        MenuPanel.show(viewport.menu(kind),
+                       at: CGPoint(x: r.minX - scroll + 12, y: r.maxY + 12),
+                       in: self)
       }
 
-      private func label(_ title: String, in r: CGRect, color: NSColor = ink)
+      private func label(_ title: String,
+                         in r: CGRect,
+                         color: NSColor = ink)
       {
-        let attributes: [NSAttributedString.Key: Any] = [.font: Self.font, .foregroundColor: color]
+        let attributes: [NSAttributedString.Key: Any] = [
+          .font: Self.font,
+          .foregroundColor: color,
+        ]
         let size = (title as NSString).size(withAttributes: attributes)
         (title as NSString).draw(at: CGPoint(x: r.midX - size.width / 2, y: r.midY - size.height / 2),
                                  withAttributes: attributes)
@@ -149,15 +219,62 @@ extension Kraken
         (title as NSString).size(withAttributes: [.font: Self.font]).width
       }
 
-      private func fill(_ r: CGRect, _ color: NSColor, radius: CGFloat = 4)
+      private func fill(_ r: CGRect,
+                        _ color: NSColor,
+                        radius: CGFloat = 4)
       {
         color.setFill()
-        NSBezierPath(roundedRect: r, xRadius: radius, yRadius: radius).fill()
+        NSBezierPath(roundedRect: r,
+                     xRadius: radius,
+                     yRadius: radius).fill()
       }
 
       private func isHovered(_ r: CGRect) -> Bool
       {
-        hovered.map(r.contains) ?? false
+        hovered.map { r.contains(CGPoint(x: $0.x + scroll, y: $0.y)) } ?? false
+      }
+
+      /// The menus that follow the mode, which change with the tab and the mode.
+      private var menus: [(String, LayoutView.Menu)]
+      {
+        layout.tab == .sculpting
+          ? [
+            ("View", .sculptView),
+            ("Sculpt", .sculpt),
+            ("Mask", .mask),
+            ("Add", .sculptAdd),
+          ]
+          : [
+            ("View", .view),
+            ("Select", .select),
+            ("Add", .add),
+            layout.mode == .edit ? ("Mesh", .mesh) : ("Object", .object),
+          ]
+          + (layout.mode == .edit ? [("Edge", LayoutView.Menu.edge)] : [])
+      }
+
+      private var layerTitle: String
+      {
+        "Layer: \(layout.departmentName)  ▾"
+      }
+
+      /// The width every button needs side by side, with the same gaps that `draw` leaves between them.
+      /// When the area is narrower than this, the buttons keep their places and run past its right edge.
+      private func naturalWidth() -> CGFloat
+      {
+        let start: CGFloat = 6 + AreaKindButton.width + 8
+        if extra != nil { return start + 8 + 26 * 4 + 8 }
+
+        let sculpting = layout.tab == .sculpting
+        var left = start + width(layout.modeName) + 48 + 10
+        if layout.mode == .edit, !sculpting { left += 24 * 3 + 10 }
+        left += menus.reduce(0) { $0 + width($1.0) + 16 + 2 }
+
+        let layer = width(layerTitle) + 20
+        let right = sculpting
+          ? 26 * CGFloat(SculptShading.allCases.count) + 12 + layer
+          : 26 * 4 + 8 + 26 + 8 + 26 + 12 + layer
+        return left + 12 + right + 8
       }
 
       override func draw(_: NSRect)
@@ -165,17 +282,72 @@ extension Kraken
         Self.background.setFill()
         bounds.fill()
         targets = []
-        let y: CGFloat = 3, h: CGFloat = Self.height - 6
+        names = []
+
+        // Every button keeps its place at the area's leading edge. A narrow area shows the
+        // header's start and hides the rest past its right edge, where scrolling reaches it.
+        let natural = naturalWidth()
+        scroll = min(max(scroll, 0), max(natural - bounds.width, 0))
+        let maxX = max(bounds.width, natural)
+        NSGraphicsContext.current?.cgContext.translateBy(x: -scroll, y: 0)
+        defer
+        {
+          NSGraphicsContext.current?.cgContext.translateBy(x: scroll, y: 0)
+          EdgeFade.draw(in: bounds,
+                        color: Self.background,
+                        leading: scroll > 0,
+                        trailing: scroll < natural - bounds.width)
+        }
+
+        let y: CGFloat = 3
+        let h: CGFloat = Self.height - 6
         var x: CGFloat = 6
 
-        let sculpting = layout.tab == .sculpting
-        let mode = sculpting ? "Sculpt Mode" : layout.mode == .edit ? "Edit Mode" : "Object Mode"
+        let kindRect = CGRect(x: x,
+                              y: y,
+                              width: AreaKindButton.width,
+                              height: h)
+        AreaKindButtonView.draw(layout.areaKind(in: slot),
+                                in: kindRect,
+                                hovered: isHovered(kindRect))
+        targets.append((kindRect, { [weak self] in
+          guard let self else { return }
+          AreaKindMenu.show(for: slot,
+                            layout: layout,
+                            at: CGPoint(x: kindRect.minX - scroll + 12, y: kindRect.maxY + 12),
+                            in: self)
+        }))
+        name(kindRect, "Editor", "Picks what this area shows")
+        x = kindRect.maxX + 8
 
-        // the mode's icon leads its name, the same icon its menu shows
-        let modeRect = CGRect(x: x, y: y, width: width(mode) + 48, height: h)
+        if let extra
+        {
+          drawShadingButtons(right: maxX - 8,
+                             y: y,
+                             h: h,
+                             shown: extra.shading) { extra.setShading($0) }
+          return
+        }
+
+        let sculpting = layout.tab == .sculpting
+        let mode = layout.modeName
+
+        // The mode's icon comes before its name, and it is the same icon the mode's menu shows.
+        let modeRect = CGRect(x: x,
+                              y: y,
+                              width: width(mode) + 48,
+                              height: h)
         fill(modeRect, isHovered(modeRect) ? Self.button.highlight(withLevel: 0.1) ?? Self.button : Self.button)
-        drawSymbol(layout.modeSymbol, in: CGRect(x: modeRect.minX + 6, y: modeRect.midY - 6.5, width: 13, height: 13))
-        label(mode + "  ▾", in: CGRect(x: modeRect.minX + 18, y: modeRect.minY, width: modeRect.width - 18, height: modeRect.height))
+        layout.modeIcon.draw(in: CGRect(x: modeRect.minX + 6,
+                                        y: modeRect.midY - 6.5,
+                                        width: 13,
+                                        height: 13),
+                             color: Self.ink)
+        label(mode + "  ▾",
+              in: CGRect(x: modeRect.minX + 18,
+                         y: modeRect.minY,
+                         width: modeRect.width - 18,
+                         height: modeRect.height))
         targets.append((modeRect, { [weak self] in self?.pop(.mode, under: modeRect) }))
         x = modeRect.maxX + 10
 
@@ -183,82 +355,108 @@ extension Kraken
         {
           for (i, select) in [SelectMode.vertex, .edge, .face].enumerated()
           {
-            let r = CGRect(x: x + CGFloat(i) * 24, y: y, width: 24, height: h)
-            fill(r, layout.selectMode == select ? Self.accent : isHovered(r) ? Self.button.highlight(withLevel: 0.1)! : Self.button,
+            let r = CGRect(x: x + CGFloat(i) * 24,
+                           y: y,
+                           width: 24,
+                           height: h)
+            fill(r,
+                 layout.selectMode == select ? Self.accent : isHovered(r) ? Self.button.highlight(withLevel: 0.1)! : Self.button,
                  radius: 3)
             drawSelectIcon(select, in: r.insetBy(dx: 6, dy: 4))
             targets.append((r, { [weak self] in self?.layout.setSelectMode(select) }))
+            name(r, [
+              "Vertices",
+              "Edges",
+              "Faces",
+            ][i])
           }
 
           x += 24 * 3 + 10
         }
 
-        let menus: [(String, LayoutView.Menu)] = sculpting
-          ? [("View", .sculptView), ("Sculpt", .sculpt), ("Mask", .mask), ("Add", .sculptAdd)]
-          : [("View", .view), ("Select", .select), ("Add", .add), layout.mode == .edit ? ("Mesh", .mesh) : ("Object", .object)]
-            + (layout.mode == .edit ? [("Edge", LayoutView.Menu.edge)] : [])
         for (title, kind) in menus
         {
-          let r = CGRect(x: x, y: y, width: width(title) + 16, height: h)
+          let r = CGRect(x: x,
+                         y: y,
+                         width: width(title) + 16,
+                         height: h)
           if isHovered(r) { fill(r, Self.button) }
           label(title, in: r)
           targets.append((r, { [weak self] in self?.pop(kind, under: r) }))
           x = r.maxX + 2
         }
 
-        var right = bounds.maxX - 8
+        var right = maxX - 8
 
-        // the sculpt viewport has looks of its own in place of the scene's shading and overlays
+        // The sculpt viewport has looks of its own in place of the scene's shading and overlays.
         if sculpting
         {
           let sculpt = layout.sculpt
           let looks = SculptShading.allCases
-          let group = CGRect(x: right - 26 * CGFloat(looks.count), y: y, width: 26 * CGFloat(looks.count), height: h)
+          let group = CGRect(x: right - 26 * CGFloat(looks.count),
+                             y: y,
+                             width: 26 * CGFloat(looks.count),
+                             height: h)
           fill(group, Self.button)
           for (i, look) in looks.enumerated()
           {
-            let r = CGRect(x: group.minX + CGFloat(i) * 26, y: y, width: 26, height: h)
+            let r = CGRect(x: group.minX + CGFloat(i) * 26,
+                           y: y,
+                           width: 26,
+                           height: h)
             if sculpt.shading == look { fill(r, Self.accent, radius: 3) }
             else if isHovered(r) { fill(r, Self.button.highlight(withLevel: 0.12)!, radius: 3) }
-            drawSymbol(look.symbol, in: CGRect(x: r.midX - 6.5, y: r.midY - 6.5, width: 13, height: 13))
+            drawSymbol(look.symbol, in: CGRect(x: r.midX - 6.5,
+                                               y: r.midY - 6.5,
+                                               width: 13,
+                                               height: 13))
             targets.append((r, { sculpt.shading = look }))
+            name(r, look.rawValue)
           }
 
           right = group.minX - 12
-          drawLayer(right: right, after: x, y: y, h: h)
+          drawLayer(right: right,
+                    after: x,
+                    y: y,
+                    h: h)
           return
         }
 
-        let modes: [ViewportShading] = [.wireframe, .solid, .materialPreview, .rendered]
-        let group = CGRect(x: right - 26 * 4, y: y, width: 26 * 4, height: h)
-        fill(group, Self.button)
-        for (i, shading) in modes.enumerated()
-        {
-          let r = CGRect(x: group.minX + CGFloat(i) * 26, y: y, width: 26, height: h)
-          if layout.shading == shading { fill(r, Self.accent, radius: 3) }
-          else if isHovered(r) { fill(r, Self.button.highlight(withLevel: 0.12)!, radius: 3) }
-          drawShadingIcon(shading, in: CGRect(x: r.midX - 6.5, y: r.midY - 6.5, width: 13, height: 13))
-          targets.append((r, { [weak self] in self?.layout.setShading(shading) }))
-        }
+        right = drawShadingButtons(right: right,
+                                   y: y,
+                                   h: h,
+                                   shown: layout.shading) { [weak self] in self?.layout.setShading($0) }
 
-        right = group.minX - 8
-
-        let xray = CGRect(x: right - 26, y: y, width: 26, height: h)
+        let xray = CGRect(x: right - 26,
+                          y: y,
+                          width: 26,
+                          height: h)
         fill(xray, layout.xray ? Self.accent : Self.button)
         drawXrayIcon(in: xray.insetBy(dx: 7, dy: 4))
         targets.append((xray, { [weak self] in self?.layout.xray.toggle() }))
+        name(xray, "X-Ray", "Shows what lies behind the surface")
         right = xray.minX - 8
 
-        let overlays = CGRect(x: right - 26, y: y, width: 26, height: h)
+        let overlays = CGRect(x: right - 26,
+                              y: y,
+                              width: 26,
+                              height: h)
         fill(overlays, layout.overlays ? Self.accent : Self.button)
         drawOverlayIcon(in: overlays.insetBy(dx: 6, dy: 4))
         targets.append((overlays, { [weak self] in self?.layout.overlays.toggle() }))
+        name(overlays, "Overlays", "Shows the grid, bones and gizmos over the scene")
         right = overlays.minX - 12
-        drawLayer(right: right, after: x, y: y, h: h)
+        drawLayer(right: right,
+                  after: x,
+                  y: y,
+                  h: h)
       }
 
-      /// the department layer edits go into, as far right as it fits
-      private func drawLayer(right: CGFloat, after x: CGFloat, y: CGFloat, h: CGFloat)
+      /// The department layer that edits go into, placed as far right as it fits.
+      private func drawLayer(right: CGFloat,
+                             after x: CGFloat,
+                             y: CGFloat,
+                             h: CGFloat)
       {
         if layout.layers.isEmpty, !askedLayers
         {
@@ -266,8 +464,11 @@ extension Kraken
           layout.refreshLayers()
         }
 
-        let title = "Layer: \(layout.departmentName)  ▾"
-        let layerRect = CGRect(x: right - width(title) - 20, y: y, width: width(title) + 20, height: h)
+        let title = layerTitle
+        let layerRect = CGRect(x: right - width(title) - 20,
+                               y: y,
+                               width: width(title) + 20,
+                               height: h)
         if layerRect.minX > x
         {
           fill(layerRect, isHovered(layerRect) ? Self.button.highlight(withLevel: 0.1) ?? Self.button : Self.button)
@@ -279,21 +480,31 @@ extension Kraken
         }
       }
 
-      private func drawSymbol(_ name: String, in r: CGRect)
+      private func drawSymbol(_ name: String,
+                              in r: CGRect)
       {
         let configuration = NSImage.SymbolConfiguration(pointSize: 11, weight: .regular)
           .applying(NSImage.SymbolConfiguration(paletteColors: [Self.ink]))
-        guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(configuration)
+        guard let image = NSImage(systemSymbolName: name,
+                                  accessibilityDescription: nil)?.withSymbolConfiguration(configuration)
         else { return }
 
         let size = image.size
         let scale = min(r.width / size.width, r.height / size.height, 1)
         let drawn = CGSize(width: size.width * scale, height: size.height * scale)
-        image.draw(in: CGRect(x: r.midX - drawn.width / 2, y: r.midY - drawn.height / 2, width: drawn.width, height: drawn.height),
-                   from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        image.draw(in: CGRect(x: r.midX - drawn.width / 2,
+                              y: r.midY - drawn.height / 2,
+                              width: drawn.width,
+                              height: drawn.height),
+                   from: .zero,
+                   operation: .sourceOver,
+                   fraction: 1,
+                   respectFlipped: true,
+                   hints: nil)
       }
 
-      private func drawSelectIcon(_ mode: SelectMode, in r: CGRect)
+      private func drawSelectIcon(_ mode: SelectMode,
+                                  in r: CGRect)
       {
         let square = NSBezierPath(rect: r)
         Self.ink.withAlphaComponent(0.5).setStroke()
@@ -304,7 +515,10 @@ extension Kraken
         switch mode
         {
           case .vertex:
-            NSBezierPath(ovalIn: CGRect(x: r.minX - 2.5, y: r.maxY - 2.5, width: 5, height: 5)).fill()
+            NSBezierPath(ovalIn: CGRect(x: r.minX - 2.5,
+                                        y: r.maxY - 2.5,
+                                        width: 5,
+                                        height: 5)).fill()
           case .edge:
             let edge = NSBezierPath()
             edge.move(to: CGPoint(x: r.minX, y: r.maxY))
@@ -316,7 +530,51 @@ extension Kraken
         }
       }
 
-      private func drawShadingIcon(_ shading: ViewportShading, in r: CGRect)
+      /// Draws the shading buttons up to `right` and returns where they start.
+      @discardableResult
+      private func drawShadingButtons(right: CGFloat,
+                                      y: CGFloat,
+                                      h: CGFloat,
+                                      shown: ViewportShading,
+                                      set: @escaping (ViewportShading) -> Void) -> CGFloat
+      {
+        let modes: [ViewportShading] = [
+          .wireframe,
+          .solid,
+          .materialPreview,
+          .rendered,
+        ]
+        let group = CGRect(x: right - 26 * 4,
+                           y: y,
+                           width: 26 * 4,
+                           height: h)
+        fill(group, Self.button)
+        for (i, shading) in modes.enumerated()
+        {
+          let r = CGRect(x: group.minX + CGFloat(i) * 26,
+                         y: y,
+                         width: 26,
+                         height: h)
+          if shown == shading { fill(r, Self.accent, radius: 3) }
+          else if isHovered(r) { fill(r, Self.button.highlight(withLevel: 0.12)!, radius: 3) }
+          drawShadingIcon(shading, in: CGRect(x: r.midX - 6.5,
+                                              y: r.midY - 6.5,
+                                              width: 13,
+                                              height: 13))
+          targets.append((r, { set(shading) }))
+          name(r, [
+            "Wireframe",
+            "Solid",
+            "Material Preview",
+            "Rendered",
+          ][i])
+        }
+
+        return group.minX - 8
+      }
+
+      private func drawShadingIcon(_ shading: ViewportShading,
+                                   in r: CGRect)
       {
         let circle = NSBezierPath(ovalIn: r)
         circle.lineWidth = 1.2
@@ -338,8 +596,14 @@ extension Kraken
             NSGraphicsContext.saveGraphicsState()
             circle.addClip()
             Self.ink.setFill()
-            CGRect(x: r.minX, y: r.minY, width: r.width / 2, height: r.height / 2).fill()
-            CGRect(x: r.midX, y: r.midY, width: r.width / 2, height: r.height / 2).fill()
+            CGRect(x: r.minX,
+                   y: r.minY,
+                   width: r.width / 2,
+                   height: r.height / 2).fill()
+            CGRect(x: r.midX,
+                   y: r.midY,
+                   width: r.width / 2,
+                   height: r.height / 2).fill()
             NSGraphicsContext.restoreGraphicsState()
           case .rendered:
             NSGradient(starting: NSColor.white, ending: NSColor(white: 0.35, alpha: 1))?
@@ -349,8 +613,14 @@ extension Kraken
 
       private func drawXrayIcon(in r: CGRect)
       {
-        let back = NSBezierPath(rect: CGRect(x: r.minX + 4, y: r.minY, width: r.width - 4, height: r.height - 4))
-        let front = NSBezierPath(rect: CGRect(x: r.minX, y: r.minY + 4, width: r.width - 4, height: r.height - 4))
+        let back = NSBezierPath(rect: CGRect(x: r.minX + 4,
+                                             y: r.minY,
+                                             width: r.width - 4,
+                                             height: r.height - 4))
+        let front = NSBezierPath(rect: CGRect(x: r.minX,
+                                              y: r.minY + 4,
+                                              width: r.width - 4,
+                                              height: r.height - 4))
         Self.ink.setStroke()
         back.lineWidth = 1
         back.stroke()
@@ -362,9 +632,15 @@ extension Kraken
       private func drawOverlayIcon(in r: CGRect)
       {
         Self.ink.setStroke()
-        for dx in [0.0, r.width * 0.4]
+        for dx in [
+          0.0,
+          r.width * 0.4,
+        ]
         {
-          let circle = NSBezierPath(ovalIn: CGRect(x: r.minX + dx, y: r.minY + 1, width: r.width * 0.6, height: r.width * 0.6))
+          let circle = NSBezierPath(ovalIn: CGRect(x: r.minX + dx,
+                                                   y: r.minY + 1,
+                                                   width: r.width * 0.6,
+                                                   height: r.width * 0.6))
           circle.lineWidth = 1.2
           circle.stroke()
         }
@@ -378,20 +654,29 @@ extension Kraken
   {
     func makeNSView(context _: Context) -> Kraken.LayoutHeaderView
     {
-      Kraken.LayoutHeaderView(layout: layout)
+      let view = Kraken.LayoutHeaderView(layout: layout)
+      view.slot = slot
+      view.extra = extra
+      return view
     }
 
-    func updateNSView(_ view: Kraken.LayoutHeaderView, context _: Context)
+    func updateNSView(_ view: Kraken.LayoutHeaderView,
+                      context _: Context)
     {
+      view.slot = slot
+      view.extra = extra
       view.needsDisplay = true
     }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView _: Kraken.LayoutHeaderView, context _: Context) -> ViewSize
+    func sizeThatFits(_ proposal: ProposedViewSize,
+                      nsView _: Kraken.LayoutHeaderView,
+                      context _: Context) -> ViewSize
     {
       ViewSize(proposal.width ?? 800, Double(Kraken.LayoutHeaderView.height))
     }
 
-    static func dismantleNSView(_ nsView: Kraken.LayoutHeaderView, coordinator _: Void)
+    static func dismantleNSView(_ nsView: Kraken.LayoutHeaderView,
+                                coordinator _: Void)
     {
       MainActor.assumeIsolated { nsView.stop() }
     }

@@ -71,12 +71,12 @@ import HydraKit
   public typealias PlatformBackend = UIKitBackend
 #endif
 
-extension Kraken
+extension Kraken.Lib
 {
-  /// opens and makes the stages kraken works on, and sets up the app around them
+  /// Opens and makes the stages Kraken works on, and sets up the app around them.
   enum StageManager
   {
-    /// raises the open file limit to 8192, launchd starts apps with a much lower one
+    /// Raises the open file limit to 8192, since launchd starts apps with a much lower one.
     static func raiseOpenFileLimit()
     {
       #if canImport(Darwin)
@@ -90,7 +90,7 @@ extension Kraken
       #endif
     }
 
-    /// ios starts apps at the root of the file system, so relative paths go to the app's documents instead
+    /// iOS starts apps at the root of the file system, so relative paths go to the app's documents instead.
     static func enterWorkingFolder()
     {
       #if !os(macOS)
@@ -98,17 +98,32 @@ extension Kraken
       #endif
     }
 
-    /// the folder holding the bundled asset library
-    nonisolated static let libraryHome = Bundle.akariResource("AssetLibrary", in: "Akari_Kraken")?.deletingLastPathComponent()
+    /// The folder holding the bundled asset library.
+    nonisolated static let libraryHome = Bundle.akariResource("AssetLibrary",
+                                                              in: "Akari_Kraken")?.deletingLastPathComponent()
 
-    /// a bundled library file as a path usd finds through its search path, nil outside the library
+    /// A bundled library file as a path that usd finds through its search path, or nil outside the library.
     nonisolated static func libraryPath(_ file: String) -> String?
     {
-      guard let range = file.range(of: "/AssetLibrary/"), file.contains("Akari_Kraken") else { return nil }
+      // The library sits in a bundle of its own next to the app's, or straight in the app's resources.
+      guard
+        let range = file.range(of: "/AssetLibrary/"),
+        isShipped(file)
+        || file.contains("Akari_Kraken")
+        || file.contains("/Kraken.app/")
+      else { return nil }
       return "AssetLibrary/" + file[range.upperBound...]
     }
 
-    /// adds the bundled library to the usd search path
+    /// Returns whether a file is part of the library that ships with this Kraken, which is never written to.
+    nonisolated static func isShipped(_ file: String) -> Bool
+    {
+      guard let home = libraryHome?.path else { return false }
+
+      return file.hasPrefix(home + "/AssetLibrary/")
+    }
+
+    /// Adds the bundled library to the usd search path.
     static func searchLibrary()
     {
       guard let home = libraryHome?.path else { return }
@@ -117,13 +132,13 @@ extension Kraken
       setenv("PXR_AR_DEFAULT_SEARCH_PATH", others + home, 1)
     }
 
-    /// opens a stage with its library paths pointed at this install
+    /// Opens a stage with its library paths pointed at this install.
     nonisolated static func openStage(_ path: String) -> UsdStage
     {
       withExtendedLifetime(repairLibraryPaths(path)) { UsdStage.open(path) }
     }
 
-    /// points library paths saved by an older install at this one, keep the layers alive until the stage opens
+    /// Points library paths saved by an older install at this one. The layers have to stay alive until the stage opens.
     private nonisolated static func repairLibraryPaths(_ path: String) -> [Pixar.SdfLayerRefPtr]
     {
       var held: [Pixar.SdfLayerRefPtr] = []
@@ -150,7 +165,7 @@ extension Kraken
           }
           else if URL(fileURLWithPath: asset).lastPathComponent.hasPrefix(stem)
           {
-            // department layers can reference the library too
+            // Department layers can reference the library too.
             repair(URL(fileURLWithPath: asset, relativeTo: folder).standardizedFileURL.path)
           }
         }
@@ -173,7 +188,7 @@ extension Kraken
       Console.detail("registered \(url.path)", from: .akari)
     }
 
-    /// frames the stage from the front right and above, back far enough to see around it.
+    /// Frames the stage from the front right and above, far enough back to see around it.
     static func frameStartView(_ hydra: Hydra.RenderEngine)
     {
       hydra.setupCamera()
@@ -181,28 +196,19 @@ extension Kraken
       hydra.viewCamera.distance *= 2
     }
 
-    /// a new default cube scene, only in memory until it's saved.
+    /// A new in-memory scene with just the cube that Add > Cube makes. It has no wrapper prim,
+    /// default prim or material, so select all and delete leaves it empty. Saving sets a
+    /// default prim once the scene has a single root.
     static func newStage() -> UsdStage
     {
       let stage = UsdStage.createInMemory("untitled.usda")
       _ = UsdGeom.setUpAxis(for: stage, to: .y)
       _ = UsdGeom.setMetersPerUnit(for: stage, to: 1)
-      UsdGeom.Xform.define(stage, path: Sdf.Path("/World"))
 
-      stage.definePrim("/Materials", type: .scope)
-      let material = UsdShade.Material.define(stage, path: Sdf.Path("/Materials/DefaultMaterial"))
-      var shader = UsdShade.Shader.define(stage, path: Sdf.Path("/Materials/DefaultMaterial/PxrSurface"))
-      shader.createIdAttr(.pxrSurface)
-      shader.createInput(for: .diffuseGain, type: .float).set(Float(1))
-      shader.createInput(for: .diffuseColor, type: .color3f).set(Pixar.GfVec3f(0.8, 0.8, 0.8))
-      shader.createInput(for: .specularFaceColor, type: .color3f).set(Pixar.GfVec3f(0.04, 0.04, 0.04))
-      shader.createInput(for: .specularEdgeColor, type: .color3f).set(Pixar.GfVec3f(1, 1, 1))
-      shader.createInput(for: .specularRoughness, type: .float).set(Float(0.2))
-      material.createSurfaceOutput(renderContext: .riRenderContext).connectTo(source: shader.createOutput(for: .out, type: .token))
-
-      let cube = UsdGeom.Cube.define(stage, path: Sdf.Path("/World/Cube"))
-      UsdShade.MaterialBindingAPI.apply(cube).bind(material)
-
+      // The starting cube is not an edit to undo.
+      Pixar.HdAkariJournalSuspend(true)
+      defer { Pixar.HdAkariJournalSuspend(false) }
+      _ = Kraken.SceneEdit.add(stage, .cube, at: .zero)
       return stage
     }
 
@@ -214,10 +220,11 @@ extension Kraken
     static func openOrCreateStage() -> (stage: UsdStage, fileURL: URL?)
     {
       guard let path = Kraken.parseArgs().scene else { return buildStage() }
-      guard let problem = KrakenArgs.usdProblem(path) else
+      guard let problem = KrakenArgs.usdProblem(path)
+      else
       {
         let stage = openStage(path)
-        SceneEdit.adoptLegacyBindings(stage)
+        Kraken.SceneEdit.adoptLegacyBindings(stage)
         return (stage: stage, fileURL: URL(filePath: path))
       }
       Console.error(problem.message)

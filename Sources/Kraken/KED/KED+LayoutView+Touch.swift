@@ -43,20 +43,24 @@ import HydraKit
 #if !os(macOS)
   import UIKit
 
-  /// the viewport under fingers, one finger orbits or drags, two pan and pinch, a tap selects and multi finger taps undo and redo
+  /// The viewport under fingers. One finger orbits or drags, two fingers pan and pinch, a tap selects, and multi finger
+  /// taps undo and redo.
   extension Kraken.LayoutView
   {
     struct TouchState
     {
       enum Drag
       {
-        case none, orbit, press, pie
+        case none
+        case orbit
+        case press
+        case pie
       }
 
       var drag = Drag.none
     }
 
-    /// taps add to the selection while the toggle for it is on.
+    /// Taps add to the selection while its toggle is on.
     private var extending: Bool
     {
       layout.extendsSelection
@@ -84,7 +88,15 @@ import HydraKit
       let redo = UITapGestureRecognizer(target: self, action: #selector(redoTapped))
       redo.numberOfTouchesRequired = 3
 
-      [drag, pan, pinch, tap, doubleTap, undo, redo].forEach(addGestureRecognizer)
+      [
+        drag,
+        pan,
+        pinch,
+        tap,
+        doubleTap,
+        undo,
+        redo,
+      ].forEach(addGestureRecognizer)
       addInteraction(UIContextMenuInteraction(delegate: self))
     }
 
@@ -105,7 +117,8 @@ import HydraKit
           moveDrag(gesture, to: p)
         case .ended:
           endDrag(gesture)
-        case .cancelled, .failed:
+        case .cancelled,
+             .failed:
           if modal != nil { cancel() }
           press = nil
           box = nil
@@ -115,7 +128,7 @@ import HydraKit
       }
     }
 
-    /// picks what a drag works on from where the finger first landed.
+    /// Picks what a drag works on from where the finger first landed.
     private func beginDrag(at start: CGPoint)
     {
       mouse = start
@@ -125,7 +138,7 @@ import HydraKit
       }
       else if var modal
       {
-        // a transform started from a menu follows the finger from where it lands.
+        // A transform started from a menu follows the finger from where it lands.
         modal.start = start
         modal.confirmOnRelease = true
         self.modal = modal
@@ -152,7 +165,8 @@ import HydraKit
       }
     }
 
-    private func moveDrag(_ gesture: UIPanGestureRecognizer, to p: CGPoint)
+    private func moveDrag(_ gesture: UIPanGestureRecognizer,
+                          to p: CGPoint)
     {
       switch touch.drag
       {
@@ -175,7 +189,7 @@ import HydraKit
       switch touch.drag
       {
         case .orbit:
-          // the release speed keeps the view turning, as a coast at the flick timer's rate.
+          // The release speed keeps the view turning, coasting at the flick timer's rate.
           let velocity = gesture.velocity(in: self)
           layout.flick(yaw: Double(velocity.x) / 60 * 0.4, pitch: Double(velocity.y) / 60 * 0.4)
         case .press:
@@ -207,7 +221,7 @@ import HydraKit
       click(p, extend: extending)
     }
 
-    /// in edit mode a double tap picks the edge loop under it, otherwise it frames the selection.
+    /// In edit mode a double tap picks the edge loop under it, and otherwise it frames the selection.
     @objc private func doubleTapped(_ gesture: UITapGestureRecognizer)
     {
       let p = gesture.location(in: self)
@@ -225,12 +239,12 @@ import HydraKit
       layout.redo()
     }
 
-    /// hands the tap to a property waiting to pick a point in the scene, focus distance and such.
+    /// Hands the tap to a property that is waiting to pick a point in the scene, such as the focus distance.
     private func pickForProperty(at p: CGPoint)
     {
       let hydra = layout.hydra
 
-      // the pick reads the point y up.
+      // The pick reads the point as y up.
       hydra.pick(at: CGPoint(x: p.x, y: bounds.height - p.y), viewSize: bounds.size)
       { result in
         hydra.onPick?(result)
@@ -245,22 +259,24 @@ import HydraKit
       layout.hydra.stopFlick()
       let d = gesture.translation(in: self)
       gesture.setTranslation(.zero, in: self)
-      layout.hydra.pan(deltaX: Double(d.x), deltaY: Double(d.y), viewHeight: Double(bounds.height))
+      layout.hydra.pan(deltaX: Double(d.x),
+                       deltaY: Double(d.y),
+                       viewHeight: Double(bounds.height))
     }
 
     @objc private func pinched(_ gesture: UIPinchGestureRecognizer)
     {
       guard gesture.state == .changed || gesture.state == .began, gesture.scale > 0 else { return }
 
-      // spreading the fingers by a factor brings the camera that much closer.
-      layout.hydra.dolly(by: Double(1 / gesture.scale) - 1)
+      // Spreading the fingers by a factor brings the camera that much closer.
+      layout.dolly(by: -log(Double(gesture.scale)))
       gesture.scale = 1
     }
   }
 
   extension Kraken.LayoutView: UIGestureRecognizerDelegate
   {
-    /// two fingers pan and pinch at once.
+    /// Two fingers pan and pinch at the same time.
     func gestureRecognizer(_: UIGestureRecognizer,
                            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool
     {
@@ -275,7 +291,7 @@ import HydraKit
     {
       guard modal == nil, pie == nil, touch.drag == .none else { return nil }
 
-      // a long press on an object works on it, as long as nothing is selected yet.
+      // A long press on an object works on it, as long as nothing is selected yet.
       if layout.selection.isEmpty, layout.mode == .object { click(location, extend: false) }
       return UIContextMenuConfiguration(identifier: nil, previewProvider: nil)
       { [weak self] _ in
@@ -293,7 +309,7 @@ import HydraKit
       }
     }
 
-    /// the menu opens from a point under the finger, not a lifted copy of the whole viewport.
+    /// The menu opens from a point under the finger, not from a lifted copy of the whole viewport.
     func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
                                 configuration _: UIContextMenuConfiguration,
                                 highlightPreviewForItemWithIdentifier _: any NSCopying) -> UITargetedPreview?
@@ -316,7 +332,9 @@ import HydraKit
       let parameters = UIPreviewParameters()
       parameters.backgroundColor = .clear
       parameters.visiblePath = UIBezierPath(ovalIn: marker.bounds)
-      return UITargetedPreview(view: marker, parameters: parameters, target: UIPreviewTarget(container: self, center: point))
+      return UITargetedPreview(view: marker,
+                               parameters: parameters,
+                               target: UIPreviewTarget(container: self, center: point))
     }
   }
 #endif

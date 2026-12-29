@@ -44,7 +44,7 @@ import SwiftCrossUI
 
 extension Kraken
 {
-  /// the rendered frame, over the viewport, with the job's progress.
+  /// The rendered frame over the viewport, with the job's progress.
   @MainActor
   struct RenderResult: View
   {
@@ -61,19 +61,17 @@ extension Kraken
       {
         header
         Rectangle()
-          .fill(Color(white: 0.09))
+          .fill(Color(srgbWhite: 0.09))
           .frame(height: 1)
         ZStack
         {
-          Rectangle().fill(Color(white: 0.11))
-          if let image = job.result
-          {
-            Image(image)
-              .resizable()
-              .aspectRatio(contentMode: .fit)
-              .padding(16)
-          }
-          else
+          NativeView(make: { FrameCanvas() },
+                     update: { [job] in
+                       $0.show(job.result,
+                               stamp: job.resultStamp,
+                               size: job.resultSize)
+                     })
+          if job.result == nil
           {
             Text(job.isRendering ? "Rendering..." : "No render yet, F12 renders the current frame.")
               .font(Properties.font)
@@ -104,12 +102,12 @@ extension Kraken
         {
           Text(message)
             .font(.system(size: 10))
-            .foregroundColor(Color(white: 0.6))
+            .foregroundColor(Color(srgbWhite: 0.6))
         }
 
         if job.isRendering
         {
-          PropertiesButton("Cancel  Esc") { job.cancel() }
+          PropertiesButton("Cancel") { job.cancel() }
         }
         else
         {
@@ -118,7 +116,7 @@ extension Kraken
             PropertiesButton("Save Image") { job.saveImage() }
           }
 
-          PropertiesButton("Close  Esc") { job.closeResult() }
+          PropertiesButton("Close") { job.closeResult() }
         }
       }
       .padding(.horizontal, 10)
@@ -126,7 +124,7 @@ extension Kraken
       .background(Properties.popup)
     }
 
-    /// the render progress line, frame, tile, sample, time taken and time remaining
+    /// The render progress line, showing the frame, tile, sample, time taken and time remaining.
     static func status(_ p: Akari.FinalRender.Progress) -> String
     {
       var parts = ["Frame \(p.frame)" + (p.frameCount > 1 ? " (\(p.frameNumber)/\(p.frameCount))" : "")]
@@ -175,7 +173,7 @@ extension Kraken
     }
   }
 
-  /// a push button styled like the properties editor's fields.
+  /// A push button styled like the properties editor's fields.
   @MainActor
   struct PropertiesButton: View
   {
@@ -184,7 +182,8 @@ extension Kraken
 
     @State private var hovered = false
 
-    init(_ title: String, action: @escaping () -> Void)
+    init(_ title: String,
+         action: @escaping () -> Void)
     {
       self.title = title
       self.action = action

@@ -43,33 +43,33 @@ import CxxStdlib
 import Foundation
 import HdAkari
 import HydraKit
-import simd
 import SwiftCrossUI
 import protocol SwiftCrossUI.ObservableObject
 import class SwiftCrossUI.Published
 
 extension Kraken
 {
-  /// the object properties, for the active prim.
+  /// The object properties for the active prim.
   @MainActor
   struct ObjectProperties: View
   {
     @State private var inspector: Inspector
-    /// a new variant typed as set and variant joined by an equals sign
+    /// A new variant, typed as the set and the variant joined by an equals sign.
     @State private var newVariant = ""
+    @Environment(\.controlWidth) private var ownControlWidth
 
     init(inspector: Inspector)
     {
       _inspector = State(wrappedValue: inspector)
     }
 
-    /// the name field, renaming the prim when editing ends
+    /// The name field, which renames the prim when editing ends.
     @ViewBuilder
     private var nameField: some View
     {
       #if os(macOS)
         NativeTextField(text: Binding(get: { inspector.name }, set: { _ in }),
-                        width: Double(Properties.controlWidth),
+                        width: Double(ownControlWidth ?? Properties.controlWidth),
                         onCommit:
                         { name in
                           let trimmed = name.trimmingCharacters(in: .whitespaces)
@@ -81,7 +81,7 @@ extension Kraken
       #endif
     }
 
-    /// the prims variant sets with a field that adds one
+    /// The prim's variant sets, with a field that adds one.
     @ViewBuilder
     private var variants: some View
     {
@@ -98,20 +98,23 @@ extension Kraken
                                           inspector.layout?.selectVariant(set: set.name,
                                                                           variant: v)
                                         }
-                                      }))
+                                      }),
+                   // an empty pick takes the selection away, so the asset's own one shows again
+                   reset: { inspector.layout?.selectVariant(set: set.name, variant: "") })
         }
 
         Properties.check("Edit Inside Variant",
                          Binding(get: { inspector.layout?.editingVariant?.hasSuffix("{\(set.name)=\(set.selection)}") ?? false },
                                  set: { on in inspector.layout?.editVariant(set: set.name,
-                                                                            variant: on ? set.selection : nil) }))
+                                                                            variant: on ? set.selection : nil) }),
+                         fallback: false)
       }
 
       #if os(macOS)
         Properties.row("Add")
         {
           NativeTextField(text: $newVariant,
-                          width: Double(Properties.controlWidth),
+                          width: Double(ownControlWidth ?? Properties.controlWidth),
                           onCommit:
                           { text in
                             let parts = text.split(separator: "=",
@@ -146,10 +149,35 @@ extension Kraken
                         ][i],
                         live: true,
                         key: inspector.path.map { KeyTarget(path: $0, name: KeyTarget.transform) },
+                        help: help(title, axis: i),
+                        fallback: title == "Scale" ? 1 : 0,
                         format: format)
           }
         }
       }
+    }
+
+    /// Returns the help for one axis of the location, rotation or scale. Its Swift line names that axis of the
+    /// matching property on the prim, such as `scene["/Cube"]?.rotation.z`.
+    private func help(_ title: String,
+                      axis: Int) -> PropertyHelp?
+    {
+      guard let path = inspector.path else { return nil }
+
+      let summaries = [
+        "Location": "Where the prim sits relative to its parent, in meters",
+        "Rotation": "How the prim is turned relative to its parent, in degrees",
+        "Scale": "How large the prim is relative to its parent",
+      ]
+      let axisName = [
+        "x",
+        "y",
+        "z",
+      ][axis]
+      return PropertyHelp(name: "\(title) \(axisName.uppercased())",
+                          summary: summaries[title] ?? "",
+                          swift: "scene[\"\(path)\"]?.\(title.lowercased()).\(axisName)",
+                          dataPath: path)
     }
 
     var body: some View
@@ -184,14 +212,32 @@ extension Kraken
                        selection: inspector.$purpose.onChange
                        { p in
                          if let token = Inspector.purposes.first(where: { $0.string == p }) { inspector.token(.purpose, token) }
-                       })
+                       },
+                       help: PropertyDocs.member(inspector.path,
+                                                 "purpose",
+                                                 name: "Purpose",
+                                                 summary: "What the prim is for, which decides when it draws"),
+                       fallback: Tf.Token.default_.string)
             }
           }
 
           PropertiesPanel("Visibility")
           {
-            Properties.check("Show in Viewports & Renders", inspector.flag(.visible))
-            Properties.check("Active", inspector.flag(.active))
+            Properties.check("Show in Viewports & Renders",
+                             inspector.flag(.visible),
+                             help: PropertyDocs.member(inspector.path,
+                                                       "visible",
+                                                       name: "Visible",
+                                                       summary: "Whether the prim shows in viewports and renders"),
+                             mark: Properties.mark("visibility", inspector),
+                             fallback: true)
+            Properties.check("Active",
+                             inspector.flag(.active),
+                             help: PropertyDocs.member(inspector.path,
+                                                       "active",
+                                                       name: "Active",
+                                                       summary: "Whether the prim and everything under it is on the stage"),
+                             fallback: true)
           }
 
           PropertiesPanel("Variants", expanded: !inspector.variantSets.isEmpty)
@@ -199,9 +245,17 @@ extension Kraken
             variants
           }
 
+          GameRolePanel(inspector: inspector)
+
           PropertiesPanel("Instancing", expanded: false)
           {
-            Properties.check("Instanceable", inspector.flag(.instanceable))
+            Properties.check("Instanceable",
+                             inspector.flag(.instanceable),
+                             help: PropertyDocs.member(inspector.path,
+                                                       "instanceable",
+                                                       name: "Instanceable",
+                                                       summary: "Whether copies of the prim share one instance"),
+                             fallback: false)
           }
 
           PropertiesPanel("Custom Properties", expanded: false)
@@ -217,7 +271,7 @@ extension Kraken
     }
   }
 
-  /// the object data properties, a camera's lens or a light's.
+  /// The object data properties, such as a camera's lens or a light's settings.
   @MainActor
   struct DataProperties: View
   {
@@ -228,12 +282,13 @@ extension Kraken
       _inspector = State(wrappedValue: inspector)
     }
 
-    /// a number row, keyable when `name` is set.
+    /// A number row, which is keyable when `name` is set.
     private func field(_ label: String,
                        _ name: Tf.Token,
                        _ binding: Binding<Double>,
                        step: Double,
                        range: ClosedRange<Double> = -1e9 ... 1e9,
+                       fallback: Double? = nil,
                        _ format: @escaping (Double) -> String) -> some View
     {
       KeyedRow(label, inspector.path.map { KeyTarget(path: $0, name: name.string) }, inspector: inspector)
@@ -243,6 +298,7 @@ extension Kraken
                     step: step,
                     live: true,
                     key: inspector.path.map { KeyTarget(path: $0, name: name.string) },
+                    fallback: fallback,
                     format: format)
       }
     }
@@ -254,7 +310,22 @@ extension Kraken
         VStack(alignment: .leading, spacing: 4)
         {
           Properties.row("Name") { Readout(inspector.name) }
-          if inspector.isCamera { camera } else { light }
+          if inspector.isMesh
+          {
+            RemeshPanel(inspector: inspector)
+          }
+          else if inspector.isCamera
+          {
+            camera
+          }
+          else if inspector.title != nil
+          {
+            TitleProperties(inspector: inspector)
+          }
+          else
+          {
+            light
+          }
         }
         .padding(6)
       }
@@ -271,7 +342,13 @@ extension Kraken
                    selection: inspector.$projection.onChange
                    { p in
                      if let token = Inspector.projections.first(where: { $0.label == p })?.token { inspector.token(.projection, token) }
-                   })
+                   },
+                   help: PropertyDocs.member(inspector.path,
+                                             "projection",
+                                             name: "Projection",
+                                             summary: "Whether the camera sees in perspective or orthographic",
+                                             type: "Camera"),
+                   fallback: Inspector.projections[0].label)
         }
 
         field("Focal Length",
@@ -291,12 +368,14 @@ extension Kraken
               .clippingRange,
               inspector.number(.clippingRange, 0, fallback: 1),
               step: 0.1,
-              range: 1e-6 ... 1e9) { String(format: "%.4g", $0) }
+              range: 1e-6 ... 1e9,
+              fallback: 1) { String(format: "%.4g", $0) }
         field("End",
               .clippingRange,
               inspector.number(.clippingRange, 1, fallback: 1_000_000),
               step: 10,
-              range: 1e-6 ... 1e12) { String(format: "%.4g", $0) }
+              range: 1e-6 ... 1e12,
+              fallback: 1_000_000) { String(format: "%.4g", $0) }
       }
 
       PropertiesPanel("Camera")
@@ -327,6 +406,21 @@ extension Kraken
               step: 0.1,
               range: 0 ... 128) { $0 > 0 ? String(format: "%.1f", $0) : "Off" }
       }
+
+      // the shutter opens and closes in frames around each frame, and a final render blurs what moves in between
+      PropertiesPanel("Motion Blur")
+      {
+        field("Shutter Open",
+              UsdGeom.Camera.names.shutter.open,
+              inspector.number(UsdGeom.Camera.names.shutter.open),
+              step: 0.05,
+              range: -1 ... 1) { String(format: "%.2f fr", $0) }
+        field("Close",
+              UsdGeom.Camera.names.shutter.close,
+              inspector.number(UsdGeom.Camera.names.shutter.close),
+              step: 0.05,
+              range: -1 ... 1) { String(format: "%.2f fr", $0) }
+      }
     }
 
     @ViewBuilder
@@ -352,9 +446,13 @@ extension Kraken
         }
         Properties.row("Temperature")
         {
-          Checkbox(label: "Use",
-                   isOn: inspector.toggle(UsdLux.LightAPI.names.inputs.enableColorTemperature,
-                                          fallback: false))
+          Properties.checkbox("Use",
+                              inspector.toggle(UsdLux.LightAPI.names.inputs.enableColorTemperature,
+                                               fallback: false),
+                              help: PropertyDocs.help(inspector.path,
+                                                      UsdLux.LightAPI.names.inputs.enableColorTemperature.string,
+                                                      label: "Use Color Temperature"),
+                              fallback: false)
         }
         field("Kelvin",
               UsdLux.LightAPI.names.inputs.colorTemperature,
@@ -373,8 +471,12 @@ extension Kraken
               range: -32 ... 32) { String(format: "%+.2f EV", $0) }
         Properties.row("Normalize")
         {
-          Checkbox(label: "Power by Size",
-                   isOn: inspector.toggle(UsdLux.LightAPI.names.inputs.normalize, fallback: false))
+          Properties.checkbox("Power by Size",
+                              inspector.toggle(UsdLux.LightAPI.names.inputs.normalize, fallback: false),
+                              help: PropertyDocs.help(inspector.path,
+                                                      UsdLux.LightAPI.names.inputs.normalize.string,
+                                                      label: "Normalize"),
+                              fallback: false)
         }
         lightShape
       }
@@ -393,18 +495,19 @@ extension Kraken
               range: 0 ... 1e3) { String(format: "%.3f", $0) }
       }
 
-      if !inspector.lightTexture.isEmpty
+      if inspector.takesLightTexture
       {
-        PropertiesPanel("Texture")
+        PropertiesPanel("Texture", expanded: !inspector.lightTexture.isEmpty)
         {
-          Properties.row("File") { Readout((inspector.lightTexture as NSString).lastPathComponent) }
+          Properties.row("File") { lightTextureFile }
           Properties.row("Color Space")
           {
             Dropdown(options: Inspector.colorSpaces.map(\.label),
                      selection: inspector.$lightTextureColorSpace.onChange
                      { label in
                        if let label { inspector.pickTextureColorSpace(label) }
-                     })
+                     },
+                     fallback: Inspector.colorSpaces[0].label)
           }
         }
       }
@@ -420,8 +523,12 @@ extension Kraken
         {
           Properties.row("Shadow")
           {
-            Checkbox(label: "Cast",
-                     isOn: inspector.toggle(UsdLux.ShadowAPI.names.inputs.shadow.enable, fallback: true))
+            Properties.checkbox("Cast",
+                                inspector.toggle(UsdLux.ShadowAPI.names.inputs.shadow.enable, fallback: true),
+                                help: PropertyDocs.help(inspector.path,
+                                                        UsdLux.ShadowAPI.names.inputs.shadow.enable.string,
+                                                        label: "Cast Shadows"),
+                                fallback: true)
           }
           KeyedRow("Color",
                    inspector.path.map
@@ -436,24 +543,79 @@ extension Kraken
                        {
                          KeyTarget(path: $0,
                                    name: UsdLux.ShadowAPI.names.inputs.shadow.color.string)
-                       })
+                       },
+                       fallback: .zero)
           }
         }
       }
 
       PropertiesPanel("Visibility")
       {
-        Properties.row("Ray Visibility") { Checkbox(label: "Camera", isOn: inspector.lightCameraVisible) }
-        Properties.row("") { Checkbox(label: "Through Glass", isOn: inspector.lightRefractionVisible) }
+        Properties.row("Ray Visibility")
+        {
+          Properties.checkbox("Camera",
+                              inspector.lightCameraVisible,
+                              help: PropertyDocs.member(inspector.path,
+                                                        "cameraVisible",
+                                                        name: "Camera Visibility",
+                                                        summary: "Whether the camera sees the light itself",
+                                                        type: "Light"),
+                              fallback: true)
+        }
+        Properties.row("")
+        {
+          Properties.checkbox("Through Glass",
+                              inspector.lightRefractionVisible,
+                              help: PropertyDocs.member(inspector.path,
+                                                        "throughGlass",
+                                                        name: "Through Glass",
+                                                        summary: "Whether glass shows the light",
+                                                        type: "Light"),
+                              fallback: true)
+        }
         if isPunctual
         {
-          Properties.row("Bounce") { Checkbox(label: "Light Probes", isOn: inspector.akariLight(.probes)) }
-          Properties.row("Shadows") { Checkbox(label: "Hero Quality", isOn: inspector.akariLight(.hero)) }
+          Properties.row("Bounce")
+          {
+            Properties.checkbox("Light Probes",
+                                inspector.akariLight(.probes),
+                                help: PropertyDocs.member(inspector.path,
+                                                          "lightProbes",
+                                                          name: "Light Probes",
+                                                          summary: "Whether the light bounces into the light probes",
+                                                          type: "Light"),
+                                fallback: true)
+          }
+          Properties.row("Shadows")
+          {
+            Properties.checkbox("Hero Quality",
+                                inspector.akariLight(.hero),
+                                help: PropertyDocs.member(inspector.path,
+                                                          "heroShadows",
+                                                          name: "Hero Shadows",
+                                                          summary: "Whether the light keeps full quality shadows",
+                                                          type: "Light"),
+                                fallback: false)
+          }
         }
       }
     }
 
-    /// the lights that sit somewhere in the scene, the ones usdlux shaping, probes and hero shadows apply to
+    private var lightTextureFile: some View
+    {
+      let file = (inspector.lightTexture as NSString).lastPathComponent
+      let shown = Readout(file.isEmpty ? "None" : file)
+      #if os(macOS)
+        return TextureRow(file: file,
+                          name: "Light Texture",
+                          pick: { [inspector] in inspector.setLightTexture($0) }) { shown }
+      #else
+        return shown
+      #endif
+    }
+
+    /// Whether this is a light that sits at a place in the scene. Those are the lights that usdlux shaping, probes and
+    /// hero shadows apply to.
     private var isPunctual: Bool
     {
       inspector.typeName == .sphereLight
@@ -470,19 +632,22 @@ extension Kraken
               UsdLux.ShapingAPI.names.inputs.shaping.cone.angle,
               inspector.number(UsdLux.ShapingAPI.names.inputs.shaping.cone.angle,
                                scale: 2,
-                               fallback: 360),
+                               fallback: 180),
               step: 1,
-              range: 1 ... 360) { String(format: "%.1f°", $0) }
+              range: 1 ... 360,
+              fallback: 360) { String(format: "%.1f°", $0) }
         field("Blend",
               UsdLux.ShapingAPI.names.inputs.shaping.cone.softness,
               inspector.number(UsdLux.ShapingAPI.names.inputs.shaping.cone.softness),
               step: 0.01,
-              range: 0 ... 1) { String(format: "%.3f", $0) }
+              range: 0 ... 1,
+              fallback: 0) { String(format: "%.3f", $0) }
         field("Focus",
               UsdLux.ShapingAPI.names.inputs.shaping.focus,
               inspector.number(UsdLux.ShapingAPI.names.inputs.shaping.focus),
               step: 0.1,
-              range: 0 ... 1e3) { String(format: "%.2f", $0) }
+              range: 0 ... 1e3,
+              fallback: 0) { String(format: "%.2f", $0) }
         KeyedRow("Focus Tint",
                  inspector.path.map
                  {
@@ -497,7 +662,8 @@ extension Kraken
                      {
                        KeyTarget(path: $0,
                                  name: UsdLux.ShapingAPI.names.inputs.shaping.focusTint.string)
-                     })
+                     },
+                     fallback: .zero)
         }
       }
     }

@@ -48,7 +48,7 @@ import Foundation
 
 extension Kraken.LayoutView
 {
-  /// a radial menu opened at the pointer, its item picked by the way the pointer heads from there
+  /// A radial menu opened at the pointer. Its item is picked by the direction the pointer heads from there.
   struct Pie
   {
     struct Item
@@ -59,41 +59,67 @@ extension Kraken.LayoutView
     }
 
     var center: CGPoint
-    /// left, right, bottom and top, then the corners
+    /// Left, right, bottom and top, then the corners.
     var items: [Item]
     var opened = Date()
-    /// the key that opened it, which picks the highlighted item when let go after a drag
+    /// The key that opened the pie, which picks the highlighted item when it is let go after a drag.
     var key: UInt16
   }
 
   static let pieRadius: CGFloat = 104
   static let pieDeadZone: CGFloat = 20
-  /// how long a key has to be held before letting it go picks, so a tap leaves the pie open
+  /// How long a key has to be held before letting it go picks an item, so a tap leaves the pie open.
   static let pieHold: TimeInterval = 0.25
 
-  /// the way each slot lies from the middle, with the view's y running down
+  /// The direction each slot lies in from the middle, with the view's y running down.
   static func pieDirection(_ slot: Int) -> CGVector
   {
     let s = CGFloat(0.5).squareRoot()
-    let directions = [CGVector(dx: -1, dy: 0), CGVector(dx: 1, dy: 0), CGVector(dx: 0, dy: 1), CGVector(dx: 0, dy: -1),
-                      CGVector(dx: -s, dy: -s), CGVector(dx: s, dy: -s), CGVector(dx: -s, dy: s), CGVector(dx: s, dy: s)]
+    let directions = [
+      CGVector(dx: -1, dy: 0),
+      CGVector(dx: 1, dy: 0),
+      CGVector(dx: 0, dy: 1),
+      CGVector(dx: 0, dy: -1),
+      CGVector(dx: -s, dy: -s),
+      CGVector(dx: s, dy: -s),
+      CGVector(dx: -s, dy: s),
+      CGVector(dx: s, dy: s),
+    ]
 
     return directions[slot % directions.count]
   }
 
-  /// z switches the viewport shading
+  /// Z switches the viewport shading.
   func openShadingPie(key: UInt16)
   {
     let l = layout
-    let modes: [(String, ViewportShading)] = [("Wireframe", .wireframe), ("Solid", .solid),
-                                              ("Material Preview", .materialPreview), ("Rendered", .rendered)]
-    let items = modes.map { title, mode in Pie.Item(title: title, on: l.shading == mode) { l.setShading(mode) } }
+    let modes: [(String, ViewportShading)] = [
+      ("Wireframe", .wireframe),
+      ("Solid", .solid),
+      ("Material Preview", .materialPreview),
+      ("Rendered", .rendered),
+    ]
+    let items = modes.map { title, mode in Pie.Item(title: title,
+                                                    on: l.shading == mode) { l.setShading(mode) } }
 
-    pie = Pie(center: mouse, items: items, key: key)
+    pie = Pie(center: mouse,
+              items: items,
+              key: key)
     invalidate()
   }
 
-  /// the item the pointer heads toward, none while it stays near the middle
+  /// Control Tab switches the mode of a mesh.
+  func openModePie(key: UInt16)
+  {
+    pie = Pie(center: mouse,
+              items: modes().map { mode in Pie.Item(title: mode.title,
+                                                    on: mode.checked == true,
+                                                    run: mode.action) },
+              key: key)
+    invalidate()
+  }
+
+  /// The item the pointer heads toward, or none while it stays near the middle.
   var pieChoice: Int?
   {
     guard let pie else { return nil }
@@ -110,7 +136,7 @@ extension Kraken.LayoutView
     }
   }
 
-  /// runs the highlighted item, or just closes the pie when there is none
+  /// Runs the highlighted item, or just closes the pie when there is none.
   func choosePie()
   {
     let item = pieChoice.flatMap { pie?.items[$0] }
@@ -127,7 +153,7 @@ extension Kraken.LayoutView
   }
 
   #if os(macOS)
-    /// letting go of the key that opened it after holding it picks what it heads toward
+    /// Letting go of the key that opened the pie, after holding it, picks the item the pointer heads toward.
     func pieKeyUp(_ event: NSEvent) -> Bool
     {
       guard let pie, event.keyCode == pie.key else { return false }
@@ -144,14 +170,19 @@ extension Kraken.LayoutView
 
     let c = pie.center
     let choice = pieChoice
-    dot(c, Self.pieDeadZone - 6, PlatformColor(white: 0.12, alpha: 0.85), outline: PlatformColor(white: 1, alpha: 0.25))
+    dot(c,
+        Self.pieDeadZone - 6,
+        PlatformColor(white: 0.12, alpha: 0.85),
+        outline: PlatformColor(white: 1, alpha: 0.25))
 
     if choice != nil
     {
-      // a short arc on the ring points the way the pointer heads
+      // A short arc on the ring points in the direction the pointer heads.
       let angle = atan2(mouse.y - c.y, mouse.x - c.x)
       let arc = PlatformBezierPath()
-      arc.appendArc(withCenter: c, radius: Self.pieDeadZone - 6, startAngle: (angle - 0.5) * 180 / .pi,
+      arc.appendArc(withCenter: c,
+                    radius: Self.pieDeadZone - 6,
+                    startAngle: (angle - 0.5) * 180 / .pi,
                     endAngle: (angle + 0.5) * 180 / .pi)
       arc.lineWidth = 3
       Self.accent.setStroke()
@@ -167,11 +198,16 @@ extension Kraken.LayoutView
       let width = size.width + 28
       let height: CGFloat = 24
 
-      // side slots hang off the ring by their near edge, top and bottom ones sit centered on it
+      // Side slots hang off the ring by their near edge, while the top and bottom ones sit centered on it.
       let middle = CGPoint(x: c.x + d.dx * (Self.pieRadius + abs(d.dx) * width / 2 - abs(d.dx) * 40),
                            y: c.y + d.dy * Self.pieRadius)
-      let rect = CGRect(x: middle.x - width / 2, y: middle.y - height / 2, width: width, height: height)
-      let path = PlatformBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6)
+      let rect = CGRect(x: middle.x - width / 2,
+                        y: middle.y - height / 2,
+                        width: width,
+                        height: height)
+      let path = PlatformBezierPath(roundedRect: rect,
+                                    xRadius: 6,
+                                    yRadius: 6)
 
       (i == choice ? Self.accent : PlatformColor(white: 0.16, alpha: 0.92)).setFill()
       path.fill()
@@ -180,8 +216,11 @@ extension Kraken.LayoutView
       path.stroke()
 
       if item.on { dot(CGPoint(x: rect.minX + 11, y: rect.midY), 3, PlatformColor(white: 1, alpha: 0.9)) }
-      text(item.title, at: CGPoint(x: rect.midX + (item.on ? 5 : 0), y: rect.midY - size.height / 2), size: 12,
-           centered: true, shadow: false)
+      text(item.title,
+           at: CGPoint(x: rect.midX + (item.on ? 5 : 0), y: rect.midY - size.height / 2),
+           size: 12,
+           centered: true,
+           shadow: false)
     }
   }
 }

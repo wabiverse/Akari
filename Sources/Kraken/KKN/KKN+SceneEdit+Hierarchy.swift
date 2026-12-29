@@ -38,24 +38,27 @@
  *  . x x x . o o o . x x x . : : : .    o  x  o    . : : : .
  * ----------------------------------------------------------------- */
 
+import AkariCore
 import CxxStdlib
 import Foundation
 import HdAkari
 import HydraKit
-import simd
 
 extension Kraken.SceneEdit
 {
-  /// a variant set with its selection and variants
-  struct VariantSet: Equatable, Sendable
+  /// A variant set with its selection and variants.
+  struct VariantSet: Equatable
   {
     var name: String
     var selection: String
     var variants: [String]
   }
 
-  /// runs `body` aimed at the department layer, inside the variant being edited when the path is under it
-  nonisolated private static func aimed<T>(_ stage: UsdStage, at path: String, variant: Bool = true, _ body: () -> T) -> T
+  /// Runs `body` targeting the department layer, inside the variant being edited when the path is under it.
+  private nonisolated static func aimed<T>(_ stage: UsdStage,
+                                           at path: String,
+                                           variant: Bool = true,
+                                           _ body: () -> T) -> T
   {
     let department = Kraken.Authoring.department(stage)
     Pixar.HdAkariJournalWatch(department)
@@ -67,18 +70,24 @@ extension Kraken.SceneEdit
     return body()
   }
 
-  /// renames a prim and repoints what targets it, giving back its new path
-  nonisolated static func rename(_ stage: UsdStage, _ path: String, _ name: String) -> String
+  /// Renames a prim, repoints whatever targets it, and returns its new path.
+  nonisolated static func rename(_ stage: UsdStage,
+                                 _ path: String,
+                                 _ name: String) -> String
   {
     guard let prim = prim(stage, path), !prim.IsInstanceProxy(), !name.isEmpty else { return "" }
     if prim.name.string == name { return path }
 
     let target = uniqueChild(stage, prim.GetPath().GetParentPath(), name)
-    return aimed(stage, at: path) { String(Pixar.HdAkariMovePrim(stage, std.string(path), std.string(target.string))) }
+    return aimed(stage,
+                 at: path) { String(Pixar.HdAkariMovePrim(stage, std.string(path), std.string(target.string))) }
   }
 
-  /// moves a prim under a new parent keeping it in place, giving back its new path
-  nonisolated static func reparent(_ stage: UsdStage, _ path: String, under parent: String, _ time: Double) -> String
+  /// Moves a prim under a new parent while keeping it in place, and returns its new path.
+  nonisolated static func reparent(_ stage: UsdStage,
+                                   _ path: String,
+                                   under parent: String,
+                                   _ time: Double) -> String
   {
     guard let prim = prim(stage, path), !prim.IsInstanceProxy() else { return "" }
     let root = parent.isEmpty || parent == "/"
@@ -90,7 +99,8 @@ extension Kraken.SceneEdit
     let before = transform(stage, path, time)
     let world = before.map { Kraken.Layout.matrix($0.parent) * Kraken.Layout.matrix($0.local) }
     let target = uniqueChild(stage, parentPath, prim.name.string)
-    let moved = aimed(stage, at: path) { String(Pixar.HdAkariMovePrim(stage, std.string(path), std.string(target.string))) }
+    let moved = aimed(stage,
+                      at: path) { String(Pixar.HdAkariMovePrim(stage, std.string(path), std.string(target.string))) }
     guard !moved.isEmpty else { return "" }
 
     if let world, let after = transform(stage, moved, time)
@@ -101,42 +111,81 @@ extension Kraken.SceneEdit
     return moved
   }
 
-  /// the variant sets of a prim
-  nonisolated static func variantSets(_ stage: UsdStage, _ path: String) -> [VariantSet]
+  /// Returns the variant sets of a prim.
+  nonisolated static func variantSets(_ stage: UsdStage,
+                                      _ path: String) -> [VariantSet]
   {
     Pixar.HdAkariVariantSets(stage, std.string(path)).map
     { entry -> VariantSet in
       let parts = String(entry).components(separatedBy: "\t")
-      return VariantSet(name: parts.first ?? "", selection: parts.count > 1 ? parts[1] : "",
+      return VariantSet(name: parts.first ?? "",
+                        selection: parts.count > 1 ? parts[1] : "",
                         variants: parts.count > 2 ? Array(parts[2...]) : [])
     }
   }
 
-  /// adds a variant and its set when new in the department layer
+  /// Adds a variant, and its set when the set is new, in the department layer.
   @discardableResult
-  nonisolated static func addVariant(_ stage: UsdStage, _ path: String, set: String, variant: String, select: Bool) -> Bool
+  nonisolated static func addVariant(_ stage: UsdStage,
+                                     _ path: String,
+                                     set: String,
+                                     variant: String,
+                                     select: Bool) -> Bool
   {
-    aimed(stage, at: path, variant: false)
+    aimed(stage,
+          at: path,
+          variant: false)
     {
-      Pixar.HdAkariAddVariant(stage, std.string(path), std.string(set), std.string(variant), select)
+      Pixar.HdAkariAddVariant(stage,
+                              std.string(path),
+                              std.string(set),
+                              std.string(variant),
+                              select)
     }
   }
 
   @discardableResult
-  nonisolated static func selectVariant(_ stage: UsdStage, _ path: String, set: String, variant: String) -> Bool
+  nonisolated static func selectVariant(_ stage: UsdStage,
+                                        _ path: String,
+                                        set: String,
+                                        variant: String) -> Bool
   {
-    aimed(stage, at: path, variant: false)
+    aimed(stage,
+          at: path,
+          variant: false)
     {
-      Pixar.HdAkariSelectVariant(stage, std.string(path), std.string(set), std.string(variant))
+      Pixar.HdAkariSelectVariant(stage,
+                                 std.string(path),
+                                 std.string(set),
+                                 std.string(variant))
     }
   }
 
-  /// sets the root layer up axis, default prim and documentation, leaving empty ones alone
+  /// Sets the root layer's up axis, default prim and documentation, leaving empty ones alone.
   @discardableResult
-  nonisolated static func setStageMetadata(_ stage: UsdStage, upAxis: String = "", defaultPrim: String = "",
+  nonisolated static func setStageMetadata(_ stage: UsdStage,
+                                           upAxis: String = "",
+                                           defaultPrim: String = "",
                                            documentation: String = "") -> Bool
   {
     Pixar.HdAkariJournalWatch(stage.getRootLayer())
-    return Pixar.HdAkariSetStageMetadata(stage, std.string(upAxis), std.string(defaultPrim), std.string(documentation))
+    return Pixar.HdAkariSetStageMetadata(stage,
+                                         std.string(upAxis),
+                                         std.string(defaultPrim),
+                                         std.string(documentation))
+  }
+
+  /// Sets how many meters and kilograms one unit of the stage is, and how many time codes go by in a second, leaving
+  /// the ones passed as nil alone. The root layer keeps them, so the change can be undone and is saved with the scene.
+  nonisolated static func setStageUnits(_ stage: UsdStage,
+                                        metersPerUnit: Double? = nil,
+                                        kilogramsPerUnit: Double? = nil,
+                                        timeCodesPerSecond: Double? = nil) -> Bool
+  {
+    let root = stage.getRootLayer()
+    Pixar.HdAkariJournalWatch(root)
+    if let timeCodesPerSecond { root.pointee.SetTimeCodesPerSecond(timeCodesPerSecond) }
+
+    return Pixar.HdAkariSetStageUnits(stage, metersPerUnit ?? 0, kilogramsPerUnit ?? 0)
   }
 }

@@ -43,18 +43,18 @@ import CxxStdlib
 import Foundation
 import HdAkari
 import HydraKit
-import simd
 import SwiftCrossUI
 import protocol SwiftCrossUI.ObservableObject
 import class SwiftCrossUI.Published
 
 extension Kraken
 {
-  /// the material properties, the surface the active geometry is bound to.
+  /// The material properties for the surface the active geometry is bound to.
   @MainActor
   struct MaterialProperties: View
   {
     @State private var inspector: Inspector
+    @Environment(\.controlWidth) private var ownControlWidth
 
     init(inspector: Inspector)
     {
@@ -67,21 +67,31 @@ extension Kraken
       {
         VStack(alignment: .leading, spacing: 4)
         {
-          Properties.row("Material") { Dropdown(options: choices, selection: chosen) }
-          Properties.row("")
+          // When a material is picked on its own, the tab edits that material, so there is nothing to bind it to.
+          if inspector.isMaterial
           {
-            Text("+ New")
-              .font(Properties.font)
-              .foregroundColor(Properties.text)
-              .frame(width: Double(Properties.controlWidth), height: Double(Properties.rowHeight))
-              .background(RoundedRectangle(cornerRadius: 4).fill(Properties.field))
-              .onTapGesture { inspector.newMaterial() }
+            Properties.row("Material") { Readout(Choice(path: inspector.material).description) }
+          }
+          else
+          {
+            Properties.row("Material") { Dropdown(options: choices, selection: chosen) }
+            Properties.row("")
+            {
+              Text("+ New")
+                .font(Properties.font)
+                .foregroundColor(Properties.text)
+                .frame(width: Double(ownControlWidth ?? Properties.controlWidth),
+                       height: Double(Properties.rowHeight))
+                .background(RoundedRectangle(cornerRadius: 4).fill(Properties.field))
+                .onTapGesture { inspector.newMaterial() }
+            }
           }
 
           if !inspector.material.isEmpty
           {
             Properties.row("Surface") { Readout(inspector.shader.split(separator: "/").last.map(String.init) ?? "—") }
             Properties.row("Edits To") { Readout(inspector.materialRoute) }
+            Properties.row("") { PanelButton("Edit Nodes") { inspector.showMaterialNodes() } }
             PropertiesPanel("Preview")
             {
               MaterialPreviewView(preview: inspector.materialPreview())
@@ -102,7 +112,7 @@ extension Kraken
             {
               ForEach(Array(pages.indices), id: \.self)
               { p in
-                page(pages[p], expanded: p == 0)
+                page(pages[p], expanded: pages[p].expanded)
               }
             }
           }
@@ -111,11 +121,14 @@ extension Kraken
       }
     }
 
-    /// a stage material as the browse dropdown lists it, by its name.
+    /// A stage material as the browse dropdown lists it, by its name.
     struct Choice: Equatable, CustomStringConvertible
     {
       var path: String
-      var description: String { path.split(separator: "/").last.map(String.init) ?? path }
+      var description: String
+      {
+        path.split(separator: "/").last.map(String.init) ?? path
+      }
     }
 
     private var choices: [Choice]
@@ -129,7 +142,8 @@ extension Kraken
               set: { if let choice = $0 { inspector.bind(material: choice.path) } })
     }
 
-    private func page(_ page: Inspector.Page, expanded: Bool) -> some View
+    private func page(_ page: Inspector.Page,
+                      expanded: Bool) -> some View
     {
       PropertiesPanel(page.title, expanded: expanded)
       {
@@ -140,7 +154,9 @@ extension Kraken
 
         ForEach(Array(page.pages.indices), id: \.self)
         { p in
-          PropertiesPanel(page.pages[p].title, expanded: false, nested: true)
+          PropertiesPanel(page.pages[p].title,
+                          expanded: false,
+                          nested: true)
           {
             ForEach(page.pages[p].inputs, id: \.self)
             { i in
@@ -151,6 +167,20 @@ extension Kraken
       }
     }
 
+    /// The attribute an input is on the surface's shader.
+    private func target(_ field: Inspector.Field) -> KeyTarget?
+    {
+      inspector.shader.isEmpty ? nil : KeyTarget(path: inspector.shader, name: field.name.string)
+    }
+
+    /// Sets an input back to the default its shader's definition gives it.
+    private func reset(_ field: Inspector.Field) -> (@MainActor () -> Void)?
+    {
+      guard let target = target(field) else { return nil }
+
+      return { [inspector] in inspector.keyframes?.reset(target) }
+    }
+
     @ViewBuilder
     private func input(_ i: Int) -> some View
     {
@@ -158,38 +188,90 @@ extension Kraken
       let label = field.label.isEmpty ? Inspector.label(field.name) : field.label
       if field.checkbox, field.texture.isEmpty
       {
-        Properties.check(label, inspector.inputFlag(i))
+        let isOn = inspector.inputFlag(i)
+        let help = target(field).map(PropertyDocs.help(for:)) ?? PropertyHelp(name: label)
+        Properties.row("")
+        {
+          Checkbox(label: label, isOn: isOn)
+            .propertyHelp(help)
+            { owner in
+              var focus = PropertyDocs.toggle(owner,
+                                              help: help,
+                                              isOn: isOn,
+                                              fallback: nil)
+              focus.reset = reset(field)
+              return focus
+            }
+        }
       }
       else
       {
-        KeyedRow(label, field.texture.isEmpty && field.options.isEmpty && !inspector.shader.isEmpty
-                   ? KeyTarget(path: inspector.shader, name: field.name.string) : nil, inspector: inspector)
+        KeyedRow(label, field.texture.isEmpty
+          && field.options.isEmpty
+          && !inspector.shader.isEmpty
+          ? KeyTarget(path: inspector.shader, name: field.name.string) : nil, inspector: inspector)
         {
-          value(field, i)
+          #if os(macOS)
+            if takesTexture(field)
+            {
+              TextureRow(file: field.texture,
+                         name: label,
+                         pick: { [inspector] in inspector.setTexture(field, $0) }) { value(field, i) }
+            }
+            else { value(field, i) }
+          #else
+            value(field, i)
+          #endif
         }
       }
     }
 
+    /// Whether a picture can stand in for an input's value, which it can for a color, a number or a normal.
+    private func takesTexture(_ field: Inspector.Field) -> Bool
+    {
+      guard field.options.isEmpty, !inspector.shader.isEmpty else { return false }
+
+      return !field.texture.isEmpty
+        || field.isColor
+        || field.components == 1
+        || field.name.string.hasSuffix("ormal")
+    }
+
     @ViewBuilder
-    private func value(_ field: Inspector.Field, _ i: Int) -> some View
+    private func value(_ field: Inspector.Field,
+                       _ i: Int) -> some View
     {
       if !field.texture.isEmpty
       {
-        Readout("▣ " + field.texture)
+        Readout(field.texture)
       }
       else if !field.options.isEmpty
       {
-        Dropdown(options: field.options, selection: inspector.inputOption(i))
+        Dropdown(options: field.options,
+                 selection: inspector.inputOption(i),
+                 help: target(field).map(PropertyDocs.help(for:)),
+                 reset: reset(field))
       }
       else if field.components == 3, field.isColor
       {
         ColorField(color: inspector.inputColor(i),
-                   key: inspector.shader.isEmpty ? nil : KeyTarget(path: inspector.shader, name: field.name.string))
+                   key: inspector.shader.isEmpty ? nil : KeyTarget(path: inspector.shader,
+                                                                   name: field.name.string))
+      }
+      else if field.components == 1, let range = PxrSurfaceLayout.range(of: field.name)
+      {
+        SliderField(value: inspector.input(i),
+                    range: range,
+                    step: (range.upperBound - range.lowerBound) / 200,
+                    live: true,
+                    key: target(field)) { String(format: "%.1f", $0) }
       }
       else if field.components == 1
       {
-        NumberField(value: inspector.input(i), step: 0.01,
-                    key: inspector.shader.isEmpty ? nil : KeyTarget(path: inspector.shader, name: field.name.string))
+        NumberField(value: inspector.input(i),
+                    step: 0.01,
+                    key: inspector.shader.isEmpty ? nil : KeyTarget(path: inspector.shader,
+                                                                    name: field.name.string))
         { String(format: "%.3f", $0) }
       }
       else

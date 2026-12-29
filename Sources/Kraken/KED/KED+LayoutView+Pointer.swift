@@ -40,13 +40,24 @@
 
 import Foundation
 
-/// a press, drag and release on the viewport, shared by the mouse and the finger
+/// A press, drag and release on the viewport, shared by the mouse and the finger.
 extension Kraken.LayoutView
 {
-  /// confirms a modal, cuts an armed loop, grabs a gizmo or light handle, or starts a click or box select
-  func pressBegan(at p: CGPoint, extend: Bool) -> Bool
+  /// Confirms a modal, cuts an armed loop, grabs a gizmo or light handle, or starts a click or box select.
+  func pressBegan(at p: CGPoint,
+                  extend: Bool) -> Bool
   {
     mouse = p
+
+    if modal == nil,
+       !loopCutArmed,
+       clothPress(at: p,
+                  shift: extend) ?? rigPress(at: p,
+                                             shift: extend) ?? posePress(at: p,
+                                                                         shift: extend)
+    {
+      return true
+    }
 
     if modal != nil
     {
@@ -62,7 +73,7 @@ extension Kraken.LayoutView
       return true
     }
 
-    if navigationHit(p) { return true }
+    if navigationPressBegan(at: p) { return true }
 
     if !boxArmed, let light = lightHandle(at: p)
     {
@@ -76,14 +87,28 @@ extension Kraken.LayoutView
       return true
     }
 
+    // While posing, a press that missed every bone and handle draws a box over the bones, and a click there lets go of
+    // them.
+    if !boxArmed, poseBoxBegan(at: p, extend: extend) { return true }
+
     press = (p, extend)
     return true
   }
 
-  /// follows a modal, a light handle or a box select while the press moves
+  /// Follows a modal, a light handle or a box select while the press moves.
   func pressMoved(to p: CGPoint) -> Bool
   {
     mouse = p
+
+    if navigationDrag != nil
+    {
+      navigationPressMoved(to: p)
+      return true
+    }
+
+    if layout.cloth.pulling { return clothMoved(to: p) }
+    if rigPressed { return rigMoved(to: p) }
+    if layout.posing.viewDrag != nil { return poseMoved(to: p) }
 
     if modal != nil
     {
@@ -101,16 +126,33 @@ extension Kraken.LayoutView
 
     if box != nil || hypot(p.x - press.point.x, p.y - press.point.y) > 4
     {
-      box = CGRect(x: min(p.x, press.point.x), y: min(p.y, press.point.y),
-                   width: abs(p.x - press.point.x), height: abs(p.y - press.point.y))
+      box = CGRect(x: min(p.x, press.point.x),
+                   y: min(p.y, press.point.y),
+                   width: abs(p.x - press.point.x),
+                   height: abs(p.y - press.point.y))
     }
 
     return true
   }
 
-  /// ends whatever the press started, a short press selects what is under it
+  /// Ends whatever the press started. A short press selects what is under it.
   func pressEnded() -> Bool
   {
+    if navigationDrag != nil
+    {
+      navigationPressEnded()
+      return true
+    }
+
+    if layout.cloth.pulling
+    {
+      layout.cloth.drop()
+      return true
+    }
+
+    if rigPressed { return rigEnded() }
+    if layout.posing.viewDrag != nil { return poseEnded() }
+
     if let modal, modal.confirmOnRelease
     {
       confirm()
@@ -143,7 +185,7 @@ extension Kraken.LayoutView
     return true
   }
 
-  /// leaves a modal, an armed loop cut or the pie without doing anything
+  /// Leaves a modal, an armed loop cut or the pie without doing anything.
   func cancelPending() -> Bool
   {
     if pie != nil

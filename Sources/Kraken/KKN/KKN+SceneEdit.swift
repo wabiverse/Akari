@@ -42,14 +42,13 @@ import CxxStdlib
 import Foundation
 import HdAkari
 import HydraKit
-import simd
 
 extension Kraken
 {
-  /// the layout workspace's scene edits, each aimed where ``authoring`` routes it.
+  /// The layout workspace's scene edits, each one targeted where ``authoring`` routes it.
   enum SceneEdit
   {
-    /// what a widget draws, the camera or light its prim is.
+    /// What a widget draws, which is the kind of camera or light its prim is.
     enum WidgetKind
     {
       case camera
@@ -62,22 +61,29 @@ extension Kraken
       case cylinderLight
       case other
 
-      /// lights the viewport shows aim and size handles for.
+      /// Whether the viewport shows aim and size handles for this light.
       var hasLightHandles: Bool
       {
         switch self
         {
-          case .distantLight, .sphereLight, .spotLight, .rectLight, .diskLight: true
+          case .distantLight,
+               .sphereLight,
+               .spotLight,
+               .rectLight,
+               .diskLight: true
           default: false
         }
       }
 
-      /// widgets drawn without their transform's scale.
+      /// Whether the widget is drawn without its transform's scale.
       var ignoresScale: Bool
       {
         switch self
         {
-          case .camera, .distantLight, .sphereLight, .spotLight: true
+          case .camera,
+               .distantLight,
+               .sphereLight,
+               .spotLight: true
           default: false
         }
       }
@@ -104,10 +110,10 @@ extension Kraken
       var points: [Float] = []
       var counts: [Int32] = []
       var indices: [Int32] = []
-      /// each creased edge's two verts, and its usd crease sharpness.
+      /// Each creased edge's two verts, and its usd crease sharpness.
       var creases: [Int32] = []
       var creaseSharpness: [Float] = []
-      /// each sharp edge's two verts.
+      /// Each sharp edge's two verts.
       var sharp: [Int32] = []
     }
 
@@ -119,7 +125,7 @@ extension Kraken
       var components = 0
       var values: [Double] = [0, 0, 0]
       var texture = ""
-      /// its shader definition's label and page, a nested page after a colon.
+      /// Its shader definition's label and page, with a nested page after a colon.
       var label = ""
       var page = ""
       var options: [Option] = []
@@ -131,7 +137,10 @@ extension Kraken
       var label: String
       var value: Double
 
-      var description: String { label }
+      var description: String
+      {
+        label
+      }
     }
 
     struct Prim
@@ -147,9 +156,13 @@ extension Kraken
       var instanceable = false
       var visible = true
       var geometry = false
+      /// Whether the prim is a material that was picked on its own, which the material tab then edits directly.
+      var isMaterial = false
       var attributes: [Attribute] = []
       var material = ""
       var shader = ""
+      /// whether the surface is a pxr surface, which the material tab lays out by its lobes
+      var isPxrSurface = false
       var inputs: [Attribute] = []
       var route = ""
       var materialRoute = ""

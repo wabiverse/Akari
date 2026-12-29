@@ -38,8 +38,8 @@
  *  . x x x . o o o . x x x . : : : .    o  x  o    . : : : .
  * ----------------------------------------------------------------- */
 
+import AkariCore
 import Foundation
-import simd
 import SwiftCrossUI
 #if os(macOS)
   import AppKit
@@ -49,17 +49,17 @@ import SwiftCrossUI
 
 extension Kraken.LayoutView
 {
-  /// the dropped asset's bounds where it would land, the surface it's on and what the drop will do
+  /// The dropped asset's bounds where it would land, the surface it is on, and what the drop will do.
   func drawAssetDrop(_ camera: Kraken.ViewCamera)
   {
     guard let drop = assetDrop, !drop.finished else { return }
     let accent = PlatformColor(red: 1, green: 0.67, blue: 0.25, alpha: 1)
     if let hit = drop.hit
     {
-      // a ring lying on the surface under the pointer, and its normal
-      let n = simd_normalize(hit.normal)
-      let a = simd_normalize(simd_cross(abs(n.y) < 0.9 ? SIMD3(0, 1, 0) : SIMD3(1, 0, 0), n))
-      let b = simd_cross(n, a)
+      // A ring lying on the surface under the pointer, and its normal.
+      let n = Akari.Math.unit(hit.normal)
+      let a = Akari.Math.unit(Akari.Math.cross(abs(n.y) < 0.9 ? SIMD3(0, 1, 0) : SIMD3(1, 0, 0), n))
+      let b = Akari.Math.cross(n, a)
       let radius = camera.pixelSize(at: hit.point) * 18
       var ring: [CGPoint] = []
       var last: CGPoint?
@@ -91,7 +91,7 @@ extension Kraken.LayoutView
       {
         stroke(boxEdges(hit.lo,
                         hit.hi,
-                        matrix_identity_double4x4,
+                        .identity,
                         camera),
                accent.withAlphaComponent(0.9),
                1.5,
@@ -113,10 +113,10 @@ extension Kraken.LayoutView
          color: .white)
   }
 
-  /// the twelve edges of a box from `lo` to `hi` through `m`, as segment pairs on screen
+  /// The twelve edges of a box from `lo` to `hi` through `m`, as pairs of segment points on screen.
   private func boxEdges(_ lo: SIMD3<Double>,
                         _ hi: SIMD3<Double>,
-                        _ m: simd_double4x4,
+                        _ m: Akari.Math.Double4x4,
                         _ camera: Kraken.ViewCamera) -> [CGPoint]
   {
     let corners = (0 ..< 8).map
@@ -158,13 +158,13 @@ extension Kraken.LayoutView
 #if os(macOS)
   extension Kraken.LayoutView
   {
-    /// takes assets from the browser and usd files from the finder
+    /// Takes assets from the browser and usd files from the Finder.
     func acceptAssetDrops()
     {
       registerForDraggedTypes([.krakenAsset, .fileURL])
     }
 
-    /// the asset a drag carries, or the usd file it brings to be read first
+    /// The asset a drag carries, or the usd file it brings that has to be read first.
     private func dragged(_ info: NSDraggingInfo) -> (asset: Kraken.LibraryAsset?, file: URL?)?
     {
       let board = info.draggingPasteboard
@@ -175,9 +175,11 @@ extension Kraken.LayoutView
         return (asset, nil)
       }
 
+      // Usd files are placed as assets, and every other format is imported into the scene.
+      let readable = Kraken.AssetScan.extensions.union(Kraken.FileFormat.extensions)
       let urls = board.readObjects(forClasses: [NSURL.self],
                                    options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
-      if let file = urls.first(where: { Kraken.AssetScan.extensions.contains($0.pathExtension.lowercased()) })
+      if let file = urls.first(where: { readable.contains($0.pathExtension.lowercased()) })
       {
         return (nil, file)
       }
@@ -196,6 +198,10 @@ extension Kraken.LayoutView
       if carried.asset != nil
       {
         drop.begin()
+      }
+      else if let file = carried.file, Kraken.FileFormat(of: file) != nil
+      {
+        drop.caption = "Import \(file.lastPathComponent)"
       }
       else if let file = carried.file
       {
@@ -249,7 +255,18 @@ extension Kraken.LayoutView
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool
     {
       guard let drop = assetDrop else { return false }
-      drop.move(to: convert(sender.draggingLocation, from: nil), in: self)
+
+      let point = convert(sender.draggingLocation, from: nil)
+      if let file = dragged(sender)?.file, Kraken.FileFormat(of: file) != nil
+      {
+        drop.cancel()
+        importMesh(file, at: point)
+        window?.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+        return true
+      }
+
+      drop.move(to: point, in: self)
       drop.release()
       window?.makeKeyAndOrderFront(nil)
       NSApp.activate()
@@ -259,6 +276,32 @@ extension Kraken.LayoutView
     override func concludeDragOperation(_: NSDraggingInfo?)
     {
       invalidate()
+    }
+
+    /// Imports a mesh file onto whatever is under the point, or onto the ground there, or at the origin when the ray
+    /// misses both.
+    private func importMesh(_ file: URL,
+                            at point: CGPoint)
+    {
+      guard let camera
+      else
+      {
+        layout.importMesh(file)
+        return
+      }
+
+      let ray = camera.ray(point)
+      let time = layout.hydra.currentTimeCode
+      let layout = layout
+
+      layout.onStage
+      { stage in
+        let hit = Kraken.SceneRaycast(stage, time: time).cast(stage,
+                                                              ray.origin,
+                                                              ray.direction)
+
+        DispatchQueue.main.async { layout.importMesh(file, at: hit?.point ?? .zero) }
+      }
     }
   }
 #endif

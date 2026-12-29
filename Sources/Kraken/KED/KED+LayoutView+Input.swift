@@ -44,7 +44,6 @@ import CxxStdlib
 import Foundation
 import HdAkari
 import HydraKit
-import simd
 import SwiftCrossUI
 #if os(macOS)
   import AppKit
@@ -64,7 +63,7 @@ import SwiftCrossUI
     private func pointerInside() -> Bool
     {
       guard let window, !isHiddenOrHasHiddenAncestor else { return false }
-      return bounds.contains(convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil))
+      return bounds.contains(convert(window.convertPoint(fromScreen: Kraken.Pointer.location), from: nil))
     }
 
     private func focusViewport()
@@ -72,6 +71,17 @@ import SwiftCrossUI
       if metal == nil, let content = window?.contentView { metal = Self.find(content) { $0 is MTKView } }
 
       if let metal, window?.firstResponder !== metal { window?.makeFirstResponder(metal) }
+    }
+
+    /// Makes the viewport's window the key window and the viewport its focus. A game does this as it starts and as it
+    /// ends, so that a script editor or text field that had the keys before can't keep the editor's shortcuts from the
+    /// viewport afterward.
+    func takeKeys()
+    {
+      guard let window else { return }
+
+      if !window.isKeyWindow { window.makeKey() }
+      focusViewport()
     }
 
     static func find(_ view: NSView,
@@ -86,13 +96,18 @@ import SwiftCrossUI
       return nil
     }
 
-    /// the swiftcrossui controls over the viewport, the toolbar and the outline button, take their own clicks
+    /// The swiftcrossui controls over the viewport, the toolbar and the outline button, take their own clicks.
     private func passesThrough(_ p: CGPoint) -> Bool
     {
-      let toolbar = CGRect(x: 8,
-                           y: 8,
-                           width: 28,
-                           height: CGFloat(Kraken.Layout.Tool.allCases.count) * 30)
+      // A running game hides them, so the game takes every click.
+      guard !layout.playsGame else { return false }
+
+      typealias Toolbar = Kraken.LayoutToolbar
+      let tall = Toolbar.height(Toolbar.poseGroups(layout, layout.posing)) - Toolbar.inset * 2
+      let toolbar = CGRect(x: Toolbar.inset,
+                           y: Toolbar.inset,
+                           width: Toolbar.cell,
+                           height: tall)
       let outline = CGRect(x: bounds.maxX - 72,
                            y: 10,
                            width: 64,
@@ -100,21 +115,55 @@ import SwiftCrossUI
       return (layout.showsToolbar && toolbar.contains(p)) || outline.contains(p)
     }
 
-    /// whether a mouse event hits the viewport itself and not a control or area on top of it
+    /// Whether a mouse event hits the viewport itself, and not a control or area on top of it.
     private func owns(_ event: NSEvent) -> Bool
     {
-      guard let content = window?.contentView else { return false }
+      // a popup over the window like the info log keeps its own clicks
+      guard !Kraken.PopupLayer.holds(event), let content = window?.contentView else { return false }
+
       let point = content.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow
 
       guard let hit = content.hitTest(point) else { return true }
       return hit is MTKView || isDescendant(of: hit)
     }
 
+    /// Whether an event lands on the viewport itself and not on something over it. A key always does.
+    private func lands(_ event: NSEvent) -> Bool
+    {
+      bounds.contains(convert(event.locationInWindow, from: nil))
+        && !isHiddenOrHasHiddenAncestor
+        && (event.type == .keyDown || owns(event))
+    }
+
     func handle(_ event: NSEvent) -> Bool
     {
+      // a press on an area's corner splits or joins areas, so the viewport leaves it and the drag that follows alone
+      #if os(macOS)
+        if Kraken.AreaCorners.wants(event) || Kraken.Splash.wants(event) { return false }
+      #endif
+
+      // A running game takes the keyboard and mouse before any editor shortcut, undo included, and before an open menu,
+      // so a menu left open never keeps the game from hearing its keys.
+      if layout.tab != .sculpting,
+         window != nil,
+         event.window === window
+         || event.type == .keyDown
+         || event.type == .keyUp,
+         layout.game.handle(event,
+                            inside: lands(event))
+      {
+        return true
+      }
+
+      if isMenuOpen(), event.type == .keyDown, event.keyCode == 53
+      {
+        closeMenu()
+        return true
+      }
+
       guard !Kraken.MenuPanel.isOpen, !isMenuOpen() else { return false }
 
-      // undo and redo work wherever the pointer is, only a focused text field keeps them for its own text
+      // Undo and redo work wherever the pointer is. Only a focused text field keeps them for its own text.
       if event.type == .keyDown,
          event.window === window,
          !textEditing,
@@ -126,7 +175,18 @@ import SwiftCrossUI
         return true
       }
 
-      // the sculpt viewport lies over this one and takes its own input
+      // So do saving, opening and the preferences, which also leave a text field alone.
+      if event.type == .keyDown,
+         event.window === window,
+         event.modifierFlags.contains(.command),
+         modal == nil,
+         pie == nil,
+         documentKey(event)
+      {
+        return true
+      }
+
+      // The sculpt viewport lies over this one and takes its own input.
       guard layout.tab != .sculpting else { return false }
       guard let window,
             event.window === window
@@ -134,9 +194,7 @@ import SwiftCrossUI
             || event.type == .keyUp else { return false }
 
       let p = convert(event.locationInWindow, from: nil)
-      let inside = bounds.contains(p)
-        && !isHiddenOrHasHiddenAncestor
-        && (event.type == .keyDown || owns(event))
+      let inside = lands(event)
 
       switch event.type
       {
@@ -178,9 +236,23 @@ import SwiftCrossUI
         case .scrollWheel:
           return handleScroll(event, inside: inside)
         case .keyDown:
+          // X or delete over the pose library takes out the lit pose, like deleting anything else.
+          if !textEditing,
+             modal == nil,
+             layout.posing.libraryHovered,
+             layout.tab == .animation,
+             !pointerInside(),
+             let pose = layout.posing.selectedPose,
+             [7, 51, 117].contains(Int(event.keyCode))
+          {
+            layout.posing.removePose(pose)
+            return true
+          }
           guard !textEditing,
                 modal != nil
                 || pie != nil
+                || leanFrom != nil
+                || rigFloats
                 || pointerInside() else { return false }
           return key(event)
         case .keyUp:
@@ -200,6 +272,18 @@ import SwiftCrossUI
         return true
       }
 
+      if leanFrom != nil
+      {
+        leanMoved(to: p)
+        return true
+      }
+
+      if rigFloats
+      {
+        _ = rigMoved(to: p)
+        return true
+      }
+
       if modal != nil
       {
         update()
@@ -208,6 +292,11 @@ import SwiftCrossUI
       {
         lightHover = lightHandle(at: p)
         hover = lightHover == nil ? handle(at: p) : nil
+        poseHover(at: p)
+      }
+      else
+      {
+        layout.posing.rigging.pointer = nil
       }
 
       if loopCutArmed { updateLoopCut() }
@@ -215,7 +304,8 @@ import SwiftCrossUI
       return false
     }
 
-    /// option picks an edge loop, else a click confirms a modal, cuts an armed loop, grabs a handle or starts a select
+    /// Option picks an edge loop. Otherwise a click confirms a modal, cuts an armed loop, grabs a handle or starts a
+    /// select.
     private func handleLeftDown(_ event: NSEvent,
                                 at p: CGPoint,
                                 inside: Bool) -> Bool
@@ -228,6 +318,14 @@ import SwiftCrossUI
         choosePie()
         return true
       }
+
+      if leanFrom != nil
+      {
+        endLean(keep: true)
+        return true
+      }
+
+      if rigFloats { return rigEnded() }
 
       if isPicking() { return false }
 
@@ -277,7 +375,7 @@ import SwiftCrossUI
       return pressEnded()
     }
 
-    /// cancels a modal or an armed loop cut, shift places the 3d cursor, otherwise opens the context menu
+    /// Cancels a modal or an armed loop cut. Shift places the 3D cursor, and otherwise this opens the context menu.
     private func handleRightDown(_ event: NSEvent,
                                  at p: CGPoint,
                                  inside: Bool) -> Bool
@@ -294,6 +392,18 @@ import SwiftCrossUI
       if modal != nil
       {
         cancel()
+        return true
+      }
+
+      if leanFrom != nil
+      {
+        endLean(keep: false)
+        return true
+      }
+
+      if rigFloats
+      {
+        layout.posing.rigging.cancel()
         return true
       }
 
@@ -319,6 +429,20 @@ import SwiftCrossUI
     {
       guard inside else { return false }
 
+      // The wheel adds and removes segments while a bevel drags. A trackpad needs a full notch's worth of scrolling.
+      if var modal, modal.kind == .bevel
+      {
+        bevelScroll += Double(event.scrollingDeltaY) / (event.hasPreciseScrollingDeltas ? 12 : 1)
+        guard abs(bevelScroll) >= 1 else { return true }
+
+        let steps = Int(bevelScroll)
+        bevelScroll -= Double(steps)
+        modal.bevel.segments = min(max(modal.bevel.segments + steps, 1), 100)
+        self.modal = modal
+        update()
+        return true
+      }
+
       if event.hasPreciseScrollingDeltas
       {
         let sign: CGFloat = event.isDirectionInvertedFromDevice ? 1 : -1
@@ -329,13 +453,13 @@ import SwiftCrossUI
       }
       else
       {
-        layout.hydra.dolly(by: -Double(event.scrollingDeltaY) * 0.1)
+        layout.dolly(by: -Double(event.scrollingDeltaY) * 0.1)
       }
 
       return true
     }
 
-    /// a middle drag or a two finger swipe orbits the view, shift pans and ctrl zooms
+    /// A middle drag or a two finger swipe orbits the view, shift pans and ctrl zooms.
     private func navigate(dx: Double,
                           dy: Double,
                           flags: NSEvent.ModifierFlags,
@@ -352,7 +476,7 @@ import SwiftCrossUI
       }
       else if flags.contains(.control) || flags.contains(.command)
       {
-        hydra.dolly(by: dy * 0.01)
+        layout.dolly(by: dy * 0.01)
       }
       else
       {
@@ -362,7 +486,8 @@ import SwiftCrossUI
 
     // MARK: keys
 
-    /// reads ctrl z or command z as undo and the same with shift as redo, true for redo and nil for any other key
+    /// Reads ctrl z or command z as undo, and the same keys with shift as redo. Returns true for redo and nil for any
+    /// other key.
     static func undoKey(_ event: NSEvent) -> Bool?
     {
       let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
@@ -385,10 +510,12 @@ import SwiftCrossUI
       let char = (event.charactersIgnoringModifiers ?? "").lowercased()
 
       if modal != nil { return modalKey(code, char, shift: shift) }
+      if leanFrom != nil { return leanKey(code) }
+      if rigFloats { return rigFloatKey(code) }
 
       if pie != nil
       {
-        // the pie holds the keys while open and escape closes it
+        // The pie holds the keys while it is open, and escape closes it.
         if code == 53 { closePie() }
         return true
       }
@@ -401,17 +528,29 @@ import SwiftCrossUI
         return true
       }
 
-      if flags.contains(.command) { return documentKey(char, shift: shift) }
+      if flags.contains(.command) { return poseClipboardKey(char) }
+      if !ctrl,
+         poseKey(code,
+                 char,
+                 alt: alt,
+                 shift: shift)
+      {
+        return true
+      }
 
       let edit = layout.mode == .edit
 
       switch (code, char)
       {
+        case (48, _) where flags.contains(.control):
+          // Bones go straight between object and pose mode. A mesh has more modes than two, so they open around the
+          // pointer.
+          if layout.worksOnBones, layout.mode != .weights { layout.togglePose() } else { openModePie(key: event.keyCode) }
         case (48, _):
           layout.toggleEdit()
         case (51, _),
              (117, _):
-          if edit { popUp(.delete, at: mouse) } else { layout.deleteSelected() }
+          if edit { popUp(.delete, at: mouse) } else { layout.deletePicked() }
         case (115, _):
           layout.frameAll()
         case (65, _),
@@ -455,6 +594,8 @@ import SwiftCrossUI
           layout.keyframes.deleteTransforms(layout.selection)
         case (_, "i") where !edit:
           layout.keyframes.insertTransforms(layout.selection)
+        case (_, "b") where edit && ctrl:
+          beginBevel(vertices: shift)
         case (_, "b"):
           boxArmed = true
         case (_, "x"):
@@ -496,7 +637,7 @@ import SwiftCrossUI
         case (_, "t"):
           layout.showsToolbar.toggle()
         case (_, "f") where !edit:
-          // nothing in object mode, kept from the hydra view's own frame selected
+          // F does nothing in object mode. This is carried over from the hydra view's own frame selected.
           break
         case (_, "e") where edit && ctrl:
           popUp(.edge, at: mouse)
@@ -531,17 +672,31 @@ import SwiftCrossUI
       return true
     }
 
-    /// command s saves, with shift as a new file, command n starts a scene, command o opens one and command comma opens
-    /// the preferences
-    private func documentKey(_ char: String,
-                             shift: Bool) -> Bool
+    /// Command s saves, and with shift it saves as a new file. Command n starts a scene, command o opens one, and
+    /// command comma opens the preferences.
+    private func documentKey(_ event: NSEvent) -> Bool
     {
-      switch char
+      switch (event.charactersIgnoringModifiers ?? "").lowercased()
       {
-        case "s": shift ? saveAs() : layout.save()
+        case "s": event.modifierFlags.contains(.shift) ? saveAs() : layout.save()
         case "n": layout.newScene()
         case "o": layout.openScene()
         case ",": layout.showPreferences?()
+        default: return false
+      }
+
+      return true
+    }
+
+    /// Command c copies the pose and command v pastes it.
+    private func poseClipboardKey(_ char: String) -> Bool
+    {
+      guard layout.posing.isActive, layout.tab == .animation, !textEditing else { return false }
+
+      switch char
+      {
+        case "c": layout.posing.copyPose()
+        case "v": layout.posing.pastePose()
         default: return false
       }
 
@@ -565,10 +720,23 @@ import SwiftCrossUI
           return true
         case (51, _):
           if !modal.numeric.isEmpty { modal.numeric.removeLast() }
+        case (_, "=") where modal.kind == .bevel,
+             (_, "+") where modal.kind == .bevel,
+             (69, _) where modal.kind == .bevel:
+          modal.bevel.segments = min(modal.bevel.segments + 1, 100)
+        case (_, "-") where modal.kind == .bevel,
+             (78, _) where modal.kind == .bevel:
+          modal.bevel.segments = max(modal.bevel.segments - 1, 1)
+        case (_, "v") where modal.kind == .bevel:
+          modal.bevel.vertices.toggle()
+        case (_, "p") where modal.kind == .bevel:
+          toggleBevelProfile(&modal)
+        case (_, "c") where modal.kind == .bevel:
+          modal.bevel.clamp.toggle()
         case (_, "x"),
              (_, "y"),
              (_, "z"):
-          guard modal.kind != .inset, modal.kind != .crease, modal.along == nil else { return true }
+          guard modal.kind != .inset, modal.kind != .crease, modal.kind != .bevel, modal.along == nil else { return true }
 
           let axis = char == "x" ? 0 : char == "y" ? 1 : 2
           if modal.axis == axis, modal.plane == shift

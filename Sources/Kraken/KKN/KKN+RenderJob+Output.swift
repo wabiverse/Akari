@@ -42,37 +42,47 @@ import AkariCore
 import AkariRender
 import Foundation
 import HydraKit
-import ImageFormats
 #if os(macOS)
   import AppKit
 #endif
 
 extension Kraken.RenderJob
 {
-  /// `<scene folder>/render/<scene>_####` next to the stage, or in the home folder for a scene not saved yet
+  /// Returns `<scene folder>/render/<scene>_####` next to the stage, or a path in the home folder for a scene that
+  /// isn't saved yet. A scene that ships inside the app renders to the pictures folder, since writing into the app would
+  /// break its signature.
   nonisolated static func defaultOutputPath(for sceneFile: URL?) -> String
   {
     #if os(macOS)
-      let sceneURL = sceneFile ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("untitled.usda")
+      let home = FileManager.default.homeDirectoryForCurrentUser
+      let pictures = URL.picturesDirectory.appendingPathComponent("Kraken", isDirectory: true)
     #else
-      let sceneURL = sceneFile ?? URL.documentsDirectory.appendingPathComponent("untitled.usda")
+      let home = URL.documentsDirectory
+      let pictures = home
     #endif
 
+    let sceneURL = sceneFile ?? home.appendingPathComponent("untitled.usda")
     let name = sceneURL.deletingPathExtension().lastPathComponent
+    let app = Bundle.main.bundleURL.resolvingSymlinksInPath().path + "/"
+    if sceneURL.resolvingSymlinksInPath().path.hasPrefix(app)
+    {
+      return pictures.appendingPathComponent("\(name)_####").path
+    }
+
     return sceneURL.deletingLastPathComponent()
       .appendingPathComponent("render", isDirectory: true)
       .appendingPathComponent("\(name)_####").path
   }
 
-  /// writes the shown frame to its output file, the same as image save
+  /// Writes the shown frame to its output file, the same as image save.
   func saveImage()
   {
     guard let frame = progress?.frame else { return }
 
-    let url = output.fileURL(frame: frame).deletingPathExtension().appendingPathExtension("png")
     do
     {
-      try renderer.saveLastFrame(to: url)
+      let url = try renderer.saveLastFrame(frame: frame,
+                                           output: output)
       message = "Saved \(url.path)"
     }
     catch
@@ -83,11 +93,11 @@ extension Kraken.RenderJob
 
   func show(_ progress: Akari.FinalRender.Progress)
   {
-    if let image = progress.image,
-       image.width != result?.width || image.height != result?.height || self.progress?.frame != progress.frame
-       || self.progress?.image == nil
+    // The finished frame takes the place of the last live picture.
+    if let image = progress.image, progress.finishedFrame != shownFrame
     {
-      result = ImageFormats.Image<RGBA>(width: image.width, height: image.height, bytes: image.rgba)
+      result = image
+      shownFrame = progress.finishedFrame
     }
 
     self.progress = progress
@@ -98,10 +108,10 @@ extension Kraken.RenderJob
            case let .image(frame) = progress.job,
            renderer.lastFrame != nil
         {
-          let url = output.fileURL(frame: frame).deletingPathExtension().appendingPathExtension("png")
           do
           {
-            try renderer.saveLastFrame(to: url)
+            let url = try renderer.saveLastFrame(frame: frame,
+                                                 output: output)
             message = "Saved \(url.path)"
           }
           catch
@@ -120,7 +130,7 @@ extension Kraken.RenderJob
     }
   }
 
-  /// runs a command line render synchronously in the separate worker process
+  /// Runs a command line render synchronously in the separate worker process.
   func renderInBackground(_ job: Akari.FinalRender.Job) -> Akari.FinalRender.Status
   {
     let renderer = renderer
@@ -128,26 +138,40 @@ extension Kraken.RenderJob
     let subject = job == .animation ? "animation" : "frame"
     Console.info("rendering \(subject) to \(Console.paint(output.path, .bold))", from: .akari)
 
+    // The progress window asks for pictures by leaving a file, and takes them from the one beside it.
+    if let path = ProcessInfo.processInfo.environment["AKARI_PREVIEW"]
+    {
+      renderer.preview = .init(width: 960,
+                               wanted: { FileManager.default.fileExists(atPath: path + ".wanted") },
+                               show: { try? Kraken.RenderTick.write($0, to: URL(filePath: path)) })
+    }
+
     nonisolated(unsafe) var status = Akari.FinalRender.Status.preparing
     renderer.runBlocking(job, output: output)
     { progress in
       status = progress.status
       if progress.status == .rendering, progress.frameCount > 0, progress.samples > 0
       {
-        let frame = Double(max(progress.frameNumber - 1, 0)) + Double(progress.sample) / Double(progress.samples)
-        print("[akari-progress] \(min(frame / Double(progress.frameCount), 1))")
+        Kraken.RenderTick(frame: progress.frame,
+                          number: max(progress.frameNumber, 1),
+                          count: progress.frameCount,
+                          sample: progress.sample,
+                          samples: progress.samples).send()
       }
 
-      Self.logBackgroundProgress(progress, output: output, renderer: renderer)
+      Self.logBackgroundProgress(progress,
+                                 output: output,
+                                 renderer: renderer)
     }
 
     return status
   }
 
-  /// prints the saved line with its label in green for terminals
+  /// Prints the saved line with its label in green for terminals.
   private nonisolated static func saved(_ url: URL)
   {
     print("\(Console.paint("Saved:", .bold, .green)) '\(url.path)'")
+    Kraken.RenderTick(saved: url.path).send()
   }
 
   private nonisolated static func logBackgroundProgress(_ progress: Akari.FinalRender.Progress,
@@ -157,19 +181,19 @@ extension Kraken.RenderJob
     switch progress.status
     {
       case .rendering where progress.finishedFrame == progress.frame:
-        // keeps the usual frame line wording so tools that parse it still work
+        // Keeps the usual frame line wording so tools that parse it still work.
         let bar = Console.paint("|", .gray)
         let remaining = progress.remaining.map { " \(bar) \(Console.paint("Remaining:", .gray))\(Self.clock($0))" } ?? ""
         print("\(Console.paint("Fra:", .gray))\(Console.paint("\(progress.frame)", .bold)) \(bar) \(Console.paint("Time:", .gray))"
           + "\(Self.clock(progress.lastFrameTime))\(remaining) \(bar) \(Console.paint("Sample", .gray)) \(progress.sample)/\(progress.samples)")
-        if let url = progress.output, progress.job == .animation, output.format == .png { saved(url) }
+        if let url = progress.output, progress.job == .animation, output.format.isImageSequence { saved(url) }
       case .finished:
         if case let .image(frame) = progress.job, renderer.lastFrame != nil
         {
-          let url = output.fileURL(frame: frame).deletingPathExtension().appendingPathExtension("png")
           do
           {
-            try renderer.saveLastFrame(to: url)
+            let url = try renderer.saveLastFrame(frame: frame,
+                                                 output: output)
             saved(url)
           }
           catch
@@ -192,7 +216,7 @@ extension Kraken.RenderJob
     }
   }
 
-  /// formats seconds as `h:mm:ss.cc`, leaving out the hours when there are none
+  /// Formats seconds as `h:mm:ss.cc`, leaving out the hours when there are none.
   nonisolated static func clock(_ seconds: TimeInterval) -> String
   {
     let total = max(seconds, 0)
@@ -200,54 +224,87 @@ extension Kraken.RenderJob
     let minutes = Int(total) / 60 % 60
     let rest = total.truncatingRemainder(dividingBy: 60)
 
-    return hours > 0 ? String(format: "%d:%02d:%05.2f", hours, minutes, rest) : String(format: "%02d:%05.2f", minutes, rest)
+    let clock = String(format: "%02d:%05.2f", minutes, rest)
+    return hours > 0 ? "\(hours):\(clock)" : clock
   }
 
-  /// reloads the stage's layers and images from disk on the frame queue so hydra never draws mid reload
-  func reloadStage()
+  /// Reloads the stage's layers and images from disk on the frame queue so hydra never draws in the middle of a reload.
+  /// A layer with unsaved edits is left as it is, so refreshing after another file changed never loses work.
+  func reloadStage(then done: (@Sendable (Int) -> Void)? = nil)
   {
-    guard let hydra = renderer.hydra, let akari = renderer.akari else { return }
+    guard let hydra = renderer.hydra, let akari = renderer.akari
+    else
+    {
+      done?(0)
+      return
+    }
 
     nonisolated(unsafe) let labfx = akari.labfx
     labfx.reloadTextures()
     hydra.performOnFrameQueue
     {
-      hydra.stage.Reload()
+      var kept = 0
+      for handle in hydra.stage.GetUsedLayers(true)
+      {
+        let layer = handle.pointee
+        guard !layer.IsAnonymous() else { continue }
+
+        if layer.IsDirty()
+        {
+          kept += 1
+        }
+        else
+        {
+          _ = layer.Reload(false)
+        }
+      }
       labfx.reloadProgress = max(labfx.reloadProgress, 0.2)
+      done?(kept)
     }
   }
 
-  /// whether a reload is still running and how far along it is
+  /// Whether a reload is still running, and how far along it is.
   var reloadStatus: (pending: Bool, progress: Double)
   {
     guard let labfx = renderer.akari?.labfx else { return (false, 1) }
     return (labfx.reloadPending, Double(labfx.reloadProgress))
   }
 
-  /// f12 renders a frame, ctrl or cmd f12 the animation, f11 shows the result, esc cancels or closes, space plays
+  /// F12 renders a frame, ctrl or cmd F12 renders the animation, F11 shows the result, esc cancels or closes, and space
+  /// plays.
   func installKeyMonitor()
   {
     #if os(macOS)
       keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown)
       { [weak self] event in
         guard let self else { return event }
-        let handled = MainActor.assumeIsolated { self.handleKey(code: event.keyCode, flags: event.modifierFlags) }
+        let handled = MainActor.assumeIsolated
+        {
+          self.handleKey(code: event.keyCode,
+                         flags: event.modifierFlags)
+        }
         return handled ? nil : event
       }
     #endif
   }
 
   #if os(macOS)
-    private func handleKey(code: UInt16, flags: NSEvent.ModifierFlags) -> Bool
+    private func handleKey(code: UInt16,
+                           flags: NSEvent.ModifierFlags) -> Bool
     {
-      if NSApp.keyWindow?.firstResponder is NSText { return false }
+      // A running game takes every key, including space and the render keys.
+      if Kraken.GameSession.takesInput || NSApp.keyWindow?.firstResponder is NSText { return false }
+
+      // an open menu takes typing as its search
+      if Kraken.MenuPanel.isOpen { return false }
 
       switch code
       {
         case 49:
           playback.toggle(reverse: flags.contains(.shift) && flags.contains(.control))
           return true
-        case 123 where flags.contains(.shift), 124 where flags.contains(.shift):
+        case 123 where flags.contains(.shift),
+             124 where flags.contains(.shift):
           playback.jump(toEnd: code == 124)
           return true
         case 111:

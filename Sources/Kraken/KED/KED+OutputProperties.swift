@@ -47,7 +47,8 @@ extension Kraken
 {
   enum MediaType: CaseIterable, CustomStringConvertible
   {
-    case image, video
+    case image
+    case video
 
     var description: String
     {
@@ -77,7 +78,8 @@ extension Kraken
 
   enum AudioCodec: CaseIterable, CustomStringConvertible
   {
-    case noAudio, aac
+    case noAudio
+    case aac
 
     var description: String
     {
@@ -85,7 +87,7 @@ extension Kraken
     }
   }
 
-  /// the frame size, rate and range, and where frames are written.
+  /// The frame size, rate and range, and where frames are written.
   @MainActor
   struct OutputProperties: View
   {
@@ -96,6 +98,11 @@ extension Kraken
       _job = State(wrappedValue: job)
     }
 
+    private var factory: OutputSettings
+    {
+      RenderJob.factory
+    }
+
     var body: some View
     {
       PropertiesScroll
@@ -104,63 +111,153 @@ extension Kraken
         {
           PropertiesPanel("Format")
           {
-            Properties.row("Resolution X") { NumberField(value: job.$resolutionX, range: 4 ... 65536, unit: "px") }
-            Properties.row("Y") { NumberField(value: job.$resolutionY, range: 4 ... 65536, unit: "px") }
+            Properties.row("Resolution X")
+            {
+              NumberField(value: job.$resolutionX,
+                          range: 4 ... 65536,
+                          unit: "px",
+                          fallback: factory.resolutionX)
+            }
+            Properties.row("Y")
+            {
+              NumberField(value: job.$resolutionY,
+                          range: 4 ... 65536,
+                          unit: "px",
+                          fallback: factory.resolutionY)
+            }
             Properties.row("%")
             {
               SliderField(value: Binding(get: { Double(job.percentage) }, set: { job.percentage = Int($0) }),
-                          range: 1 ... 100, step: 1) { "\(Int($0))%" }
+                          range: 1 ... 100,
+                          step: 1,
+                          fallback: Double(factory.percentage)) { "\(Int($0))%" }
             }
 
             Spacer().frame(height: 4)
-            Properties.row("Frame Rate") { Dropdown(options: FrameRate.allCases, selection: frameRate) }
+            Properties.row("Frame Rate")
+            {
+              Dropdown(options: FrameRate.allCases,
+                       selection: frameRate,
+                       fallback: .fps24)
+            }
+            Properties.row("Playback Speed")
+            {
+              Dropdown(options: PlaybackSpeed.allCases,
+                       selection: job.playbackSpeedChoice,
+                       fallback: .normal)
+            }
             if frameRate.wrappedValue == .custom
             {
-              Properties.row("FPS") { NumberField(value: job.$fps, range: 1 ... 1000) }
+              Properties.row("FPS")
+              {
+                NumberField(value: job.$fps,
+                            range: 1 ... 1000,
+                            fallback: Int(factory.frameRate))
+              }
               Properties.row("Base")
               {
-                NumberField(value: job.$fpsBase, range: 0.001 ... 1000, step: 0.001) { String(format: "%.3f", $0) }
+                NumberField(value: job.$fpsBase,
+                            range: 0.001 ... 1000,
+                            step: 0.001,
+                            fallback: 1) { String(format: "%.3f", $0) }
               }
             }
           }
 
           PropertiesPanel("Frame Range")
           {
-            Properties.row("Frame Start") { NumberField(value: job.$frameStart) }
-            Properties.row("End") { NumberField(value: job.$frameEnd) }
-            Properties.row("Step") { NumberField(value: job.$frameStep, range: 1 ... 10000) }
+            Properties.row("Frame Start")
+            {
+              NumberField(value: job.$frameStart,
+                          fallback: factory.frameStart)
+            }
+            Properties.row("End") { NumberField(value: job.$frameEnd, fallback: factory.frameEnd) }
+            Properties.row("Step")
+            {
+              NumberField(value: job.$frameStep,
+                          range: 1 ... 10000,
+                          fallback: factory.frameStep)
+            }
           }
 
           PropertiesPanel("Output")
           {
-            PathField(text: job.$path)
-            Properties.row("Saving") { Checkbox(label: "File Extensions", isOn: job.$fileExtensions) }
+            PathField(text: job.$path, fallback: job.defaultPath)
+            Properties.row("Saving")
+            {
+              Properties.checkbox("File Extensions",
+                                  job.$fileExtensions,
+                                  fallback: factory.fileExtensions)
+            }
             Spacer().frame(height: 4)
-            Properties.row("Media Type") { Dropdown(options: MediaType.allCases, selection: mediaType) }
+            Properties.row("Media Type")
+            {
+              Dropdown(options: MediaType.allCases,
+                       selection: mediaType,
+                       fallback: .image)
+            }
             if mediaType.wrappedValue == .video
             {
               PropertiesPanel("Encoding", nested: true)
               {
-                Properties.row("Container") { Dropdown(options: VideoContainer.allCases, selection: constant(.mpeg4)) }
+                Properties.row("Container")
+                {
+                  Dropdown(options: VideoContainer.allCases,
+                           selection: constant(.mpeg4),
+                           fallback: .mpeg4)
+                }
                 PropertiesPanel("Video", nested: true)
                 {
-                  Properties.row("Video Codec") { Dropdown(options: VideoCodec.allCases, selection: constant(.h264)) }
+                  Properties.row("Video Codec")
+                  {
+                    Dropdown(options: VideoCodec.allCases,
+                             selection: constant(.h264),
+                             fallback: .h264)
+                  }
                 }
 
                 PropertiesPanel("Audio", nested: true)
                 {
-                  Properties.row("Audio Codec") { Dropdown(options: AudioCodec.allCases, selection: audioCodec) }
+                  Properties.row("Audio Codec")
+                  {
+                    Dropdown(options: AudioCodec.allCases,
+                             selection: audioCodec,
+                             fallback: factory.audio ? .aac : .noAudio)
+                  }
                 }
               }
             }
             else
             {
-              Properties.row("File Format") { Dropdown(options: [OutputFormat.png], selection: job.$format) }
-              Properties.row("Color") { Segmented(options: ColorMode.allCases, selection: job.$colorMode) }
-              Properties.row("Color Depth") { Segmented(options: ColorDepth.allCases, selection: job.$colorDepth) }
+              Properties.row("File Format")
+              {
+                Dropdown(options: OutputFormat.allCases.filter(\.isImageSequence),
+                         selection: job.$format,
+                         fallback: factory.format)
+              }
+              Properties.row("Color")
+              {
+                Segmented(options: ColorMode.allCases,
+                          selection: job.$colorMode,
+                          fallback: factory.colorMode)
+              }
+              Properties.row("Color Depth")
+              {
+                let format = job.format ?? .png
+                Segmented(options: format.colorDepths,
+                          selection: colorDepth,
+                          fallback: format.colorDepth(for: factory.colorDepth))
+              }
               Spacer().frame(height: 4)
-              Properties.row("Image Sequence") { Checkbox(label: "Overwrite", isOn: job.$overwrite) }
-              Properties.check("Placeholders", job.$placeholders)
+              Properties.row("Image Sequence")
+              {
+                Properties.checkbox("Overwrite",
+                                    job.$overwrite,
+                                    fallback: factory.overwrite)
+              }
+              Properties.check("Placeholders",
+                               job.$placeholders,
+                               fallback: factory.placeholders)
             }
           }
         }
@@ -170,7 +267,10 @@ extension Kraken
 
     private var frameRate: Binding<FrameRate?>
     {
-      Binding(get: { job.customFrameRate ? .custom : FrameRate.preset(fps: job.fps, base: job.fpsBase) ?? .custom },
+      Binding(get: {
+                job.customFrameRate ? .custom : FrameRate.preset(fps: job.fps,
+                                                                 base: job.fpsBase) ?? .custom
+              },
               set:
               { choice in
                 if let rate = choice?.rate
@@ -189,7 +289,14 @@ extension Kraken
     private var mediaType: Binding<MediaType?>
     {
       Binding(get: { job.format == .mpeg4 ? .video : .image },
-              set: { job.format = $0 == .video ? .mpeg4 : .png })
+              set: { job.format = $0 == .video ? .mpeg4 : (job.format?.isImageSequence == true ? job.format : .png) })
+    }
+
+    /// The depth the chosen file format writes, which is the nearest one it stores to the depth that was picked.
+    private var colorDepth: Binding<ColorDepth?>
+    {
+      Binding(get: { (job.format ?? .png).colorDepth(for: job.colorDepth ?? .eight) },
+              set: { job.colorDepth = $0 })
     }
 
     private var audioCodec: Binding<AudioCodec?>
@@ -203,15 +310,18 @@ extension Kraken
     }
   }
 
-  /// the camera renders look through.
+  /// The scene's camera, and the stage's up axis and units.
   @MainActor
   struct SceneProperties: View
   {
     @State private var job: RenderJob
+    @State private var layout: Layout?
 
-    init(job: RenderJob)
+    init(job: RenderJob,
+         layout: Layout?)
     {
       _job = State(wrappedValue: job)
+      _layout = State(wrappedValue: layout)
     }
 
     var body: some View
@@ -224,12 +334,211 @@ extension Kraken
           {
             Properties.row("Camera")
             {
-              Dropdown(options: job.cameras, selection: job.$camera.onChange { job.lookThrough($0) })
+              Dropdown(options: job.cameras,
+                       selection: job.$camera.onChange { job.lookThrough($0) },
+                       fallback: job.defaultCamera)
             }
+          }
+
+          if let layout
+          {
+            units(layout)
           }
         }
         .padding(6)
       }
     }
+
+    /// The stage's up axis, its length unit and its mass unit. Each change can be undone and is saved with the scene,
+    /// and the viewports, the gizmos and the renderer follow it at once.
+    private func units(_ layout: Layout) -> some View
+    {
+      PropertiesPanel("Units")
+      {
+        Properties.row("Up Axis")
+        {
+          Dropdown(options: StageUpAxis.allCases,
+                   selection: Binding(get: { layout.isZUp ? .z : .y },
+                                      set: { if let axis = $0 { layout.setStageMetadata(upAxis: axis.rawValue) } }),
+                   help: PropertyHelp(name: "Up Axis",
+                                      summary: "The axis that points up on the stage",
+                                      swift: "scene.up",
+                                      dataPath: "upAxis"),
+                   fallback: .y)
+        }
+
+        Properties.row("Length")
+        {
+          Dropdown(options: LengthUnit.allCases,
+                   selection: Binding(get: { LengthUnit(metersPerUnit: layout.metersPerUnit) },
+                                      set: { if let meters = $0?.metersPerUnit { layout.setStageUnits(metersPerUnit: meters) } }),
+                   help: PropertyHelp(name: "Length",
+                                      summary: "The length one unit of the stage stands for",
+                                      swift: "scene.metersPerUnit",
+                                      dataPath: "metersPerUnit"),
+                   fallback: .meters)
+        }
+
+        Properties.row("Meters Per Unit")
+        {
+          NumberField(value: Binding(get: { layout.metersPerUnit },
+                                     set: { if $0 > 0 { layout.setStageUnits(metersPerUnit: $0) } }),
+                      range: 1e-9 ... 1e9,
+                      step: 0.01,
+                      help: PropertyHelp(name: "Meters Per Unit",
+                                         summary: "How many meters one unit of the stage is",
+                                         swift: "scene.metersPerUnit",
+                                         dataPath: "metersPerUnit"),
+                      fallback: 1) { String(format: "%g", $0) }
+        }
+
+        Properties.row("Mass")
+        {
+          Dropdown(options: MassUnit.allCases,
+                   selection: Binding(get: { MassUnit(kilogramsPerUnit: layout.stageMetrics.kilogramsPerUnit) },
+                                      set: { if let kilograms = $0?.kilogramsPerUnit { layout.setStageUnits(kilogramsPerUnit: kilograms) } }),
+                   help: PropertyHelp(name: "Mass",
+                                      summary: "The mass one unit of the stage stands for",
+                                      swift: "scene.kilogramsPerUnit",
+                                      dataPath: "kilogramsPerUnit"),
+                   fallback: .kilograms)
+        }
+
+        Properties.row("Kilograms Per Unit")
+        {
+          NumberField(value: Binding(get: { layout.stageMetrics.kilogramsPerUnit },
+                                     set: { if $0 > 0 { layout.setStageUnits(kilogramsPerUnit: $0) } }),
+                      range: 1e-9 ... 1e9,
+                      step: 0.01,
+                      help: PropertyHelp(name: "Kilograms Per Unit",
+                                         summary: "How many kilograms one unit of mass on the stage is",
+                                         swift: "scene.kilogramsPerUnit",
+                                         dataPath: "kilogramsPerUnit"),
+                      fallback: 1) { String(format: "%g", $0) }
+        }
+
+        Properties.row("Keys Per Second")
+        {
+          NumberField(value: Binding(get: { layout.stageMetrics.timeCodesPerSecond },
+                                     set: { if $0 > 0 { layout.setStageUnits(timeCodesPerSecond: $0) } }),
+                      range: 1 ... 960,
+                      step: 1,
+                      help: PropertyHelp(name: "Keys Per Second",
+                                         summary: "How many time codes go by in a second, which sets how fast every key plays",
+                                         swift: "scene.timeCodesPerSecond",
+                                         dataPath: "timeCodesPerSecond"),
+                      fallback: 24) { String(format: "%g", $0) }
+        }
+      }
+    }
+  }
+
+  /// The axis that points up on the stage.
+  enum StageUpAxis: String, CaseIterable, CustomStringConvertible
+  {
+    case y = "Y"
+    case z = "Z"
+
+    var description: String
+    {
+      rawValue
+    }
+  }
+
+  /// The lengths one unit of a stage commonly stands for, and a custom one for any other.
+  enum LengthUnit: CaseIterable, CustomStringConvertible
+  {
+    case kilometers
+    case meters
+    case centimeters
+    case millimeters
+    case feet
+    case inches
+    case custom
+
+    /// How many meters one unit is, or nil for a custom unit.
+    var metersPerUnit: Double?
+    {
+      switch self
+      {
+        case .kilometers: 1000
+        case .meters: 1
+        case .centimeters: 0.01
+        case .millimeters: 0.001
+        case .feet: 0.3048
+        case .inches: 0.0254
+        case .custom: nil
+      }
+    }
+
+    /// The unit that `metersPerUnit` is, or custom when it is none of them.
+    init(metersPerUnit: Double)
+    {
+      self = Self.allCases.first { $0.metersPerUnit.map { abs($0 - metersPerUnit) <= $0 * 1e-6 } ?? false } ?? .custom
+    }
+
+    var description: String
+    {
+      switch self
+      {
+        case .kilometers: "Kilometers"
+        case .meters: "Meters"
+        case .centimeters: "Centimeters"
+        case .millimeters: "Millimeters"
+        case .feet: "Feet"
+        case .inches: "Inches"
+        case .custom: "Custom"
+      }
+    }
+  }
+
+  /// The masses one unit of a stage commonly stands for, and a custom one for any other.
+  enum MassUnit: CaseIterable, CustomStringConvertible
+  {
+    case kilograms
+    case grams
+    case pounds
+    case custom
+
+    /// How many kilograms one unit is, or nil for a custom unit.
+    var kilogramsPerUnit: Double?
+    {
+      switch self
+      {
+        case .kilograms: 1
+        case .grams: 0.001
+        case .pounds: 0.45359237
+        case .custom: nil
+      }
+    }
+
+    /// The unit that `kilogramsPerUnit` is, or custom when it is none of them.
+    init(kilogramsPerUnit: Double)
+    {
+      self = Self.allCases.first { $0.kilogramsPerUnit.map { abs($0 - kilogramsPerUnit) <= $0 * 1e-6 } ?? false } ?? .custom
+    }
+
+    var description: String
+    {
+      switch self
+      {
+        case .kilograms: "Kilograms"
+        case .grams: "Grams"
+        case .pounds: "Pounds"
+        case .custom: "Custom"
+      }
+    }
+  }
+}
+
+extension Kraken.RenderJob
+{
+  /// The speed picker's view of `playbackSpeed`. It is nil for a speed that a script set and that isn't one of the
+  /// presets.
+  @MainActor
+  var playbackSpeedChoice: Binding<Kraken.PlaybackSpeed?>
+  {
+    Binding(get: { Kraken.PlaybackSpeed(rawValue: self.playbackSpeed) },
+            set: { if let speed = $0 { self.playbackSpeed = speed.rawValue } })
   }
 }

@@ -39,6 +39,7 @@
  * ----------------------------------------------------------------- */
 
 import Foundation
+import Nanocolor
 import SwiftCrossUI
 #if os(macOS)
   import AppKit
@@ -46,7 +47,7 @@ import SwiftCrossUI
   import UIKit
 #endif
 
-// the native types kraken draws its custom views with, so one drawing body serves AppKit and UIKit.
+// The native types Kraken draws its custom views with, so one drawing body serves AppKit and UIKit.
 #if os(macOS)
   typealias PlatformView = NSView
   typealias PlatformColor = NSColor
@@ -59,14 +60,14 @@ import SwiftCrossUI
   typealias PlatformBezierPath = UIBezierPath
 #endif
 
-extension Kraken
+extension Kraken.Lib
 {
-  /// how kraken is held and pointed at, which picks the workspace layout and control sizes.
+  /// How Kraken is held and pointed at, which picks the workspace layout and the control sizes.
   enum FormFactor
   {
-    /// a mouse or trackpad, with a keyboard close by.
+    /// A mouse or trackpad, with a keyboard close by.
     case desktop
-    /// fingers on glass.
+    /// Fingers on glass.
     case touch
 
     static let current: FormFactor =
@@ -83,7 +84,7 @@ extension Kraken
       current == .touch
     }
 
-    /// the smallest side a control a finger has to hit should have.
+    /// The smallest side that a control a finger has to hit should have.
     static var hitTarget: Double
     {
       isTouch ? 44 : 22
@@ -93,7 +94,7 @@ extension Kraken
 
 extension PlatformView
 {
-  /// asks for the view to draw again.
+  /// Asks the view to draw again.
   func invalidate()
   {
     #if os(macOS)
@@ -103,7 +104,7 @@ extension PlatformView
     #endif
   }
 
-  /// the context the view is drawing into, inside `draw(_:)`.
+  /// The context the view is drawing into, inside `draw(_:)`.
   var drawingContext: CGContext?
   {
     #if os(macOS)
@@ -113,7 +114,7 @@ extension PlatformView
     #endif
   }
 
-  /// runs `draw` with the graphics state saved, so a clip or transform inside it stays inside it.
+  /// Runs `draw` with the graphics state saved, so a clip or transform inside it stays inside it.
   func withSavedState(_ draw: () -> Void)
   {
     drawingContext?.saveGState()
@@ -124,7 +125,8 @@ extension PlatformView
 
 extension Path
 {
-  /// the path for core graphics in a top down view, so a native view draws the same shape a SwiftCrossUI view does
+  /// The path for core graphics in a top down view, so a native view draws the same shape that a SwiftCrossUI view
+  /// does.
   var cgPath: CGPath
   {
     Self.build(actions)
@@ -167,7 +169,7 @@ extension Path
                       start,
                       end,
                       clockwise):
-          // core graphics turns the other way in a top down view, as UIBezierPath does for its own arcs
+          // Core graphics turns the other way in a top down view, as UIBezierPath does for its own arcs.
           path.addArc(center: point(center),
                       radius: radius,
                       startAngle: start,
@@ -183,6 +185,8 @@ extension Path
           if let moved = path.mutableCopy(using: &matrix) { path = moved }
         case let .subpath(inner):
           path.addPath(build(inner))
+        case .closeSubpath:
+          path.closeSubpath()
       }
     }
 
@@ -190,8 +194,62 @@ extension Path
   }
 }
 
+extension Color
+{
+  #if os(macOS)
+    /// The color spaces a color is given in and drawn from. The AppKit backend makes its colors in gamma 1.8, where a
+    /// dark gray comes out lighter than the same gray in AppKit.
+    private nonisolated(unsafe) static let spaces: (srgb: OpaquePointer, gamma18: OpaquePointer)? =
+    {
+      initColorSpaceLibrary()
+      guard let srgb = namedColorSpace("srgb_rec709_scene"),
+            let gamma18 = namedColorSpace("g18_rec709_scene")
+      else { return nil }
+
+      return (srgb, gamma18)
+    }()
+  #endif
+
+  /// A gray that draws the same as `NSColor(white:)` does.
+  init(srgbWhite white: Double,
+       opacity: Double = 1)
+  {
+    self.init(srgbRed: white,
+              green: white,
+              blue: white,
+              opacity: opacity)
+  }
+
+  /// A color that draws the same as `NSColor(srgbRed:green:blue:alpha:)` does.
+  init(srgbRed red: Double,
+       green: Double,
+       blue: Double,
+       opacity: Double = 1)
+  {
+    #if os(macOS)
+      if let spaces = Self.spaces
+      {
+        let rgb = transformColor(to: spaces.gamma18,
+                                 from: spaces.srgb,
+                                 RGB(r: Float(red),
+                                     g: Float(green),
+                                     b: Float(blue)))
+        self.init(red: Double(rgb.r),
+                  green: Double(rgb.g),
+                  blue: Double(rgb.b),
+                  opacity: opacity)
+        return
+      }
+    #endif
+    self.init(red: red,
+              green: green,
+              blue: blue,
+              opacity: opacity)
+  }
+}
+
 #if !os(macOS)
-  // UIKit spellings of the AppKit drawing calls the shared views use.
+  // UIKit spellings of the AppKit drawing calls that the shared views use.
 
   extension UIBezierPath
   {
@@ -216,7 +274,7 @@ extension Path
                controlPoint2: controlPoint2)
     }
 
-    /// angles in degrees, sweeping the way AppKit does in a flipped view.
+    /// Angles are in degrees, sweeping the way AppKit does in a flipped view.
     func appendArc(withCenter center: CGPoint,
                    radius: CGFloat,
                    startAngle: CGFloat,
@@ -233,7 +291,7 @@ extension Path
 
   extension UIColor
   {
-    /// the color mixed toward white by `level`, from 0 to 1.
+    /// The color mixed toward white by `level`, from 0 to 1.
     func highlight(withLevel level: CGFloat) -> UIColor?
     {
       var r: CGFloat = 0
@@ -264,7 +322,7 @@ extension Path
 
   extension CGRect
   {
-    /// fills the rectangle with the current fill color.
+    /// Fills the rectangle with the current fill color.
     func fill()
     {
       UIRectFill(self)

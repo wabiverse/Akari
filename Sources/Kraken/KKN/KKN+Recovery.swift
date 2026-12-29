@@ -48,19 +48,19 @@ import HydraKit
 
 extension Kraken
 {
-  /// keeps a copy of the work that hasn't been saved yet, so a crash never loses it. every running kraken writes into
-  /// a folder of its own, and quitting removes that folder. a folder that outlives its kraken means that kraken crashed,
-  /// so the next launch offers to restore what the folder holds. the scene's own files are never written here
+  /// Keeps a copy of the work that hasn't been saved yet, so a crash never loses it. Every running kraken writes into a
+  /// folder of its own, and quitting removes that folder. A folder that outlives its kraken means that kraken crashed,
+  /// so the next launch offers to restore what the folder holds. The scene's own files are never written here.
   @MainActor
   final class Recovery
   {
-    /// what a recovery folder holds. it is written as manifest.json beside the copies of the layers
+    /// What a recovery folder holds. It is written as manifest.json beside the copies of the layers.
     struct Manifest: Codable
     {
       struct Layer: Codable
       {
-        /// root and session stand for the stage's own layers, because their identifiers change from one launch to the next.
-        /// any other layer is found again by its identifier
+        /// Root and session stand for the stage's own layers, because their identifiers change from one launch to the
+        /// next. Any other layer is found again by its identifier.
         var role: String
         var identifier: String
         var file: String
@@ -72,14 +72,14 @@ extension Kraken
       var layers: [Layer] = []
     }
 
-    /// a recovery folder that a crashed kraken left behind
+    /// A recovery folder that a crashed kraken left behind.
     struct Leftover
     {
       var folder: URL
       var manifest: Manifest
     }
 
-    /// what has changed in the scene, compared from one look to the next
+    /// What has changed in the scene, compared from one check to the next.
     private struct Revision: Equatable
     {
       var actions = 0
@@ -93,49 +93,49 @@ extension Kraken
     private var subscription: MessageBus.Subscription?
     private var terminate: DispatchSourceSignal?
 
-    /// the number of actions and undos so far, which the message bus counts
+    /// The number of actions and undos so far, which the message bus counts.
     private var actions = 0
 
-    /// the revision seen on the last look, and the one the last copy holds
+    /// The revision seen on the last check, and the one the last copy holds.
     private var seen = Revision()
     private var copied = Revision()
     private var copiedAt = Date.distantPast
 
-    /// the scene the manifest names. it is nil until the first manifest is written
+    /// The scene the manifest names. It is nil until the first manifest is written.
     private var scene: String??
     private var holdsLayers = false
     private var writing = false
 
-    /// how often the scene is checked for changes, in seconds, set from the preferences
+    /// How often the scene is checked for changes, in seconds, set from the preferences.
     static var interval = 2.0
 
-    /// how long edits can keep going before a copy is made anyway, in seconds, set from the preferences
+    /// How long edits can keep going before a copy is made anyway, in seconds, set from the preferences.
     static var longest = 30.0
 
-    /// the folder that holds the recovery folders of every kraken
+    /// The folder that holds the recovery folders of every kraken.
     nonisolated static var root: URL
     {
       let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
       return support.appendingPathComponent("Kraken/Recovery", isDirectory: true)
     }
 
-    /// the recovery folder of this kraken
+    /// The recovery folder of this kraken.
     nonisolated static var folder: URL
     {
       root.appendingPathComponent(String(getpid()), isDirectory: true)
     }
 
-    /// starts keeping copies of the scene, and offers to restore the work of a kraken that crashed
+    /// Starts keeping copies of the scene, and offers to restore the work of a kraken that crashed.
     static func start(_ layout: Layout)
     {
       let recovery = Recovery(layout)
       shared = recovery
 
-      // quitting removes the folder. a crash never gets this far, so its folder stays for the next launch
+      // Quitting removes the folder. A crash never gets this far, so its folder stays for the next launch.
       atexit { try? FileManager.default.removeItem(at: Recovery.folder) }
 
       #if !os(Windows)
-        // a kill skips atexit, so it quits the usual way unless there's unsaved work for the next launch to restore
+        // A kill skips atexit, so it quits the usual way unless there's unsaved work for the next launch to restore.
         signal(SIGTERM, SIG_IGN)
         let terminate = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
         terminate.setEventHandler
@@ -160,7 +160,8 @@ extension Kraken
         recovery.terminate = terminate
       #endif
 
-      guard let newest = leftovers().first else { return }
+      // nobody is there to answer a quiet kraken, so the offer waits for the next launch
+      guard !Kraken.isQuiet, let newest = leftovers().first else { return }
 
       DispatchQueue.main.asyncAfter(deadline: .now() + 1)
       {
@@ -180,7 +181,7 @@ extension Kraken
       schedule()
     }
 
-    /// checks the scene every `interval` seconds
+    /// Checks the scene every `interval` seconds.
     private func schedule()
     {
       timer?.invalidate()
@@ -193,7 +194,7 @@ extension Kraken
       self.timer = timer
     }
 
-    /// picks up a changed interval from the preferences
+    /// Picks up a changed interval from the preferences.
     static func reschedule()
     {
       shared?.schedule()
@@ -206,7 +207,7 @@ extension Kraken
       Revision(actions: actions, journal: Int(Pixar.HdAkariJournalPosition()))
     }
 
-    /// writes a new copy once the edits have paused, and drops the copy once the scene is saved
+    /// Writes a new copy once the edits have paused, and drops the copy once the scene is saved.
     private func look()
     {
       guard let layout, !writing else { return }
@@ -215,7 +216,7 @@ extension Kraken
 
       if scene != .some(path)
       {
-        // another scene was opened, so what the folder held belongs to a scene that is gone now
+        // Another scene was opened, so what the folder held belongs to a scene that is gone now.
         scene = .some(path)
         holdsLayers = false
         Self.write(Manifest(pid: getpid(),
@@ -229,7 +230,7 @@ extension Kraken
       guard layout.edited
       else
       {
-        // everything is saved, so only the scene's name needs to be remembered
+        // Everything is saved, so only the scene's name needs to be remembered.
         if holdsLayers
         {
           holdsLayers = false
@@ -244,14 +245,14 @@ extension Kraken
 
       guard now != copied else { return }
 
-      // a copy waits until the edits pause, so a drag isn't copied over and over, but it never waits too long
+      // A copy waits until the edits pause, so a drag isn't copied over and over, but it never waits too long.
       let paused = now == seen
       guard paused || Date().timeIntervalSince(copiedAt) > Self.longest else { return }
 
       copy(now)
     }
 
-    /// copies every layer with unsaved changes into the folder, on the frame queue where the stage is edited
+    /// Copies every layer with unsaved changes into the folder, on the frame queue where the stage is edited.
     private func copy(_ revision: Revision,
                       then done: (@MainActor () -> Void)? = nil)
     {
@@ -282,8 +283,8 @@ extension Kraken
       }
     }
 
-    /// writes a copy of each changed layer beside the manifest. each copy is written to a temporary file first and then
-    /// renamed, so a crash in the middle never leaves half a copy behind
+    /// Writes a copy of each changed layer beside the manifest. Each copy is written to a temporary file first and then
+    /// renamed, so a crash in the middle never leaves half a copy behind.
     private nonisolated static func copyLayers(_ stage: UsdStage) -> [Manifest.Layer]
     {
       let folder = Self.folder
@@ -299,7 +300,8 @@ extension Kraken
         let identifier = handle.identifier
         let role = identifier == root ? "root" : identifier == session ? "session" : "layer"
 
-        // a layer that only lives in memory can't be found again after a launch, unless it is the root or the session
+        // A layer that only lives in memory can't be found again after a relaunch, unless it is the root or the session
+        // layer.
         if role == "layer", layer.IsAnonymous() { continue }
 
         let unsaved = layer.IsDirty() || (role == "root" && layer.IsAnonymous())
@@ -324,7 +326,7 @@ extension Kraken
       return layers
     }
 
-    /// writes the manifest, then removes the copies it no longer names
+    /// Writes the manifest, then removes the copies it no longer names.
     private nonisolated static func write(_ manifest: Manifest,
                                           keeping files: [String])
     {
@@ -350,7 +352,7 @@ extension Kraken
 
     // MARK: restoring
 
-    /// lists the folders that crashed krakens left behind, newest first
+    /// Lists the folders that crashed krakens left behind, newest first.
     static func leftovers() -> [Leftover]
     {
       let decoder = JSONDecoder()
@@ -373,13 +375,29 @@ extension Kraken
       return found.sorted { $0.manifest.time > $1.manifest.time }
     }
 
-    /// tells whether the kraken that wrote a folder is still running
+    /// tells whether a crashed kraken left work behind that can be restored
+    static var hasLastSession: Bool
+    {
+      leftovers().contains { $0.manifest.scene != nil || !$0.manifest.layers.isEmpty }
+    }
+
+    /// restores the work the last crashed kraken left behind without asking first
+    static func restoreLastSession(_ layout: Layout)
+    {
+      guard let newest = leftovers().first(where: { $0.manifest.scene != nil || !$0.manifest.layers.isEmpty })
+      else { return }
+
+      let name = newest.manifest.scene.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "an untitled scene"
+      restore(newest, layout, name: name)
+    }
+
+    /// Tells whether the kraken that wrote a folder is still running.
     private static func running(_ pid: Int32) -> Bool
     {
       guard kill(pid, 0) == 0 || errno == EPERM else { return false }
 
       #if os(macOS)
-        // the process could be a different program that was given the same number later
+        // The process could be a different program that was given the same number later.
         guard let app = NSRunningApplication(processIdentifier: pid) else { return false }
         return app.executableURL?.lastPathComponent == ProcessInfo.processInfo.processName
       #else
@@ -387,13 +405,13 @@ extension Kraken
       #endif
     }
 
-    /// asks whether to restore what a crashed kraken was working on
+    /// Asks whether to restore what a crashed kraken was working on.
     private static func offer(_ leftover: Leftover,
                               _ layout: Layout)
     {
       let manifest = leftover.manifest
 
-      // a crash before anything was opened or changed leaves nothing worth restoring
+      // A crash before anything was opened or changed leaves nothing worth restoring.
       guard manifest.scene != nil || !manifest.layers.isEmpty
       else
       {
@@ -405,10 +423,10 @@ extension Kraken
       let question = manifest.layers.isEmpty ? "Do you want to open it again?" : "Do you want to restore the changes you hadn't saved?"
       let message = "Kraken quit unexpectedly while you were working on \(name). \(question)"
 
-      Dialogs.choose("Restore your last session?",
-                     message: message,
-                     yes: "Restore",
-                     no: "Discard")
+      Lib.Dialogs.choose("Restore your last session?",
+                         message: message,
+                         yes: "Restore",
+                         no: "Discard")
       { restore in
         guard restore
         else
@@ -421,10 +439,10 @@ extension Kraken
       }
     }
 
-    /// opens the scene again and puts the unsaved changes back into its layers. the scene's files stay untouched until
-    /// the next save. the leftover folder is removed only once this kraken holds its own copy of the restored work.
-    /// the changes go into the scene's layers before the stage opens, because changing a whole layer under an open stage
-    /// makes usd compose the entire scene a second time, which stalls a big scene for as long as opening it did
+    /// Opens the scene again and puts the unsaved changes back into its layers. The scene's files stay untouched until
+    /// the next save. The leftover folder is removed only once this kraken holds its own copy of the restored work. The
+    /// changes go into the scene's layers before the stage opens, because changing a whole layer under an open stage
+    /// makes usd compose the entire scene a second time, which stalls a big scene for as long as opening it did.
     private static func restore(_ leftover: Leftover,
                                 _ layout: Layout,
                                 name: String)
@@ -433,12 +451,12 @@ extension Kraken
       let folder = leftover.folder
       let url = manifest.scene.map { URL(fileURLWithPath: $0) }.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
 
-      // layers of a saved file are restored before the stage opens. the session layer and an untitled root only exist
-      // once the stage does, so they are restored after it opens
+      // Layers of a saved file are restored before the stage opens. The session layer and an untitled root only exist
+      // once the stage does, so they are restored after it opens.
       let early = url == nil ? [] : manifest.layers.filter { $0.role != "session" }
       let late = manifest.layers.filter { url == nil || $0.role == "session" }
 
-      // the current scene is closed first, so the scene's layers open fresh instead of being the ones it already shows
+      // The current scene is closed first, so the scene's layers open fresh instead of being the ones it already shows.
       layout.replaceStage(with: nil, asking: false)
       { [weak layout] in
         guard let layout else { return }
@@ -455,7 +473,7 @@ extension Kraken
 
             layout.replaceStage(with: url, asking: false)
             { [weak layout] in
-              // the prepared layers are kept open until the stage holds them
+              // The prepared layers are kept open until the stage holds them.
               withExtendedLifetime(prepared.held) {}
               guard let layout else { return }
 
@@ -481,14 +499,14 @@ extension Kraken
       }
     }
 
-    /// layers opened ahead of the stage, with the recovered changes already in them
+    /// Layers opened ahead of the stage, with the recovered changes already in them.
     private struct Prepared: @unchecked Sendable
     {
       var held: [Pixar.SdfLayerRefPtr] = []
       var restored = 0
     }
 
-    /// opens each layer of a saved scene and puts its recovered changes into it, before any stage composes it
+    /// Opens each layer of a saved scene and puts its recovered changes into it, before any stage composes it.
     private nonisolated static func prepareLayers(_ layers: [Manifest.Layer],
                                                   scene: String?,
                                                   from folder: URL) -> Prepared
@@ -525,7 +543,7 @@ extension Kraken
       return prepared
     }
 
-    /// marks the restored scene as unsaved and keeps a copy of it before the leftover folder goes away
+    /// Marks the restored scene as unsaved and keeps a copy of it before the leftover folder goes away.
     private static func finish(_ layout: Layout,
                                restored: Int,
                                name: String,
@@ -546,7 +564,7 @@ extension Kraken
       { try? FileManager.default.removeItem(at: folder) }
     }
 
-    /// puts each copied layer back into the matching layer of the stage, and returns how many were restored
+    /// Puts each copied layer back into the matching layer of the stage, and returns how many were restored.
     private nonisolated static func restoreLayers(_ layers: [Manifest.Layer],
                                                   from folder: URL,
                                                   into stage: UsdStage) -> Int

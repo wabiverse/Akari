@@ -44,7 +44,6 @@ import CxxStdlib
 import Foundation
 import HdAkari
 import HydraKit
-import simd
 import SwiftCrossUI
 #if os(macOS)
   import AppKit
@@ -98,6 +97,7 @@ extension Kraken.LayoutView
       Entry("Only Faces") { l.editMesh { mesh, _ in mesh.delete(.faces) } },
     ]
     let edges: [Entry] = [
+      Entry("Bevel Edges", "b", .control) { [weak self] in self?.beginBevel(vertices: false) },
       Entry("Edge Crease", "e", .shift) { [weak self] in self?.begin(.crease) },
       Entry("Mark Sharp") { l.editMesh { mesh, _ in mesh.markSharp(true) } },
       Entry("Clear Sharp") { l.editMesh { mesh, _ in mesh.markSharp(false) } },
@@ -111,7 +111,7 @@ extension Kraken.LayoutView
       Entry("By Distance") { l.editMesh { mesh, _ in mesh.mergeByDistance(Float(0.0001 * l.unit)) } },
     ]
 
-    // edit mode writes its mesh back first so the remesh reads the latest shape
+    // Edit mode writes its mesh back first, so the remesh reads the latest shape.
     let remesh =
     { (faces: Int, symmetry: Int?) in
       if l.mode == .edit { l.exitEdit() }
@@ -130,7 +130,7 @@ extension Kraken.LayoutView
       case .add:
         items.append(Entry.header(edit ? "Add Mesh" : "Add"))
 
-        /// each entry shows the icon of what it adds, the same icon the swift console draws
+        /// Each entry shows the icon of what it adds, the same icon the swift console draws.
         func adding(_ kind: Kraken.AddKind,
                     _ title: String? = nil,
                     _ action: @escaping () -> Void) -> Entry
@@ -157,9 +157,13 @@ extension Kraken.LayoutView
         else
         {
           items.append(group("Mesh", .mesh, meshes))
+          items.append(Entry("Text") { l.addText() })
+          let armatures: [Entry] = Kraken.AddKind.armatures.map { kind in adding(kind) { l.add(kind) } }
+          items.append(group("Armature", .armature, armatures))
           let lights: [Entry] = Kraken.AddKind.lights.map { kind in adding(kind) { l.add(kind) } }
           items.append(group("Light", .pointLight, lights))
           items.append(adding(.camera) { l.add(.camera) })
+          items.append(Entry.submenu("Title", Akari.Title.Kind.allCases.map { kind in Entry(kind.rawValue) { l.addTitle(kind) } }))
           items.append(group("Empty", .empty, [adding(.empty, "Plain Axes") { l.add(.empty) }]))
         }
       case .delete:
@@ -170,7 +174,7 @@ extension Kraken.LayoutView
         }
         else
         {
-          items.append(Entry("Delete") { l.deleteSelected() })
+          items.append(Entry("Delete") { l.deletePicked() })
         }
       case .snap:
         items.append(Entry.header("Snap"))
@@ -197,6 +201,7 @@ extension Kraken.LayoutView
           Entry("Subdivide") { l.editMesh { mesh, _ in mesh.subdivide() } },
           Entry("Extrude", "e") { [weak self] in self?.extrude() },
           Entry("Inset Faces", "i") { [weak self] in self?.begin(.inset) },
+          Entry("Bevel Edges", "b", .control) { [weak self] in self?.beginBevel(vertices: false) },
           Entry("Loop Cut", "r", .control) { [weak self] in self?.armLoopCut() },
           Entry("Fill", "f") { l.editMesh { mesh, _ in _ = mesh.fill() } },
           Entry("Duplicate", "d", .shift) { [weak self] in self?.duplicate() },
@@ -219,7 +224,7 @@ extension Kraken.LayoutView
           Entry.submenu("Remesh", remeshes),
           Entry.separator,
           Entry("Duplicate Objects", "d", .shift) { [weak self] in self?.duplicate() },
-          Entry("Delete") { l.deleteSelected() },
+          Entry("Delete") { l.deletePicked() },
           Entry.separator,
           Entry.submenu("Snap", snap),
           Entry("Hide Selected", "h") { l.hideSelected() },
@@ -231,9 +236,12 @@ extension Kraken.LayoutView
         toolbar.checked = layout.showsToolbar
         var orthographic = Entry("Orthographic") { l.toggleOrthographic() }
         orthographic.checked = layout.orthographic
+        var empties = Entry("Show All Empties") { l.showsEmpties.toggle() }
+        empties.checked = layout.showsEmpties
 
         items += [
           toolbar,
+          empties,
           Entry.separator,
           Entry("Frame Selected") { l.frameSelected() },
           Entry("Frame All") { l.frameAll() },
@@ -283,10 +291,12 @@ extension Kraken.LayoutView
           Entry.submenu("Snap", snap),
           Entry.separator,
           Entry("Duplicate Objects", "d", .shift) { [weak self] in self?.duplicate() },
-          Entry("Delete") { l.deleteSelected() },
+          Entry("Delete") { l.deletePicked() },
           Entry("Join", "j", .control) { l.joinSelected() },
           Entry.separator,
           Entry("Parent to Active", "p", .control) { l.parentSelected() },
+          Entry("Bind to Bones") { l.bindSelected() },
+          Entry("Unbind from Bones") { l.unbindSelected() },
           Entry.separator,
           Entry.submenu("Show/Hide", [
             Entry("Show Hidden", "h", .option) { l.unhideAll() },
@@ -298,6 +308,8 @@ extension Kraken.LayoutView
           Entry.submenu("Transform", transform),
           Entry("Extrude", "e") { [weak self] in self?.extrude() },
           Entry("Inset Faces", "i") { [weak self] in self?.begin(.inset) },
+          Entry("Bevel Edges", "b", .control) { [weak self] in self?.beginBevel(vertices: false) },
+          Entry("Bevel Vertices", "b", [.shift, .control]) { [weak self] in self?.beginBevel(vertices: true) },
           Entry("Subdivide") { l.editMesh { mesh, _ in mesh.subdivide() } },
           Entry("Loop Cut", "r", .control) { [weak self] in self?.armLoopCut() },
           Entry("Fill", "f") { l.editMesh { mesh, _ in _ = mesh.fill() } },
@@ -317,24 +329,7 @@ extension Kraken.LayoutView
           Entry("Subdivide") { l.editMesh { mesh, _ in mesh.subdivide() } },
         ]
       case .mode:
-        let sculpting = l.tab == .sculpting
-        var object = Entry("Object Mode") { if l.tab == .sculpting { l.open(.layout) } else { l.exitEdit() } }
-        object.checked = !edit && !sculpting
-        object.symbol = Kraken.Layout.objectSymbol
-
-        var editing = Entry("Edit Mode") { if l.tab == .sculpting { l.open(.modeling) } else { l.enterEdit() } }
-        editing.checked = edit && !sculpting
-        editing.symbol = Kraken.Layout.editSymbol
-
-        var sculpt = Entry("Sculpt Mode") { l.open(.sculpting) }
-        sculpt.checked = sculpting
-        sculpt.symbol = Kraken.Layout.sculptSymbol
-
-        items += [
-          object,
-          editing,
-          sculpt,
-        ]
+        items += modes()
       case .sculptView:
         let sculpt = l.sculpt
         var toolbar = Entry("Toolbar") { l.showsToolbar.toggle() }
@@ -406,7 +401,79 @@ extension Kraken.LayoutView
     return items
   }
 
-  /// opens a menu at `p` drawn the native way
+  /// The modes that the selection can be worked in, each with its icon and key. The one in use is checked.
+  func modes() -> [Entry]
+  {
+    let l = layout
+    let sculpting = l.tab == .sculpting
+    let bones = l.worksOnBones
+    let mesh = l.inspector.isMesh
+    let character = l.inspector.character ?? l.posing.character
+
+    func entry(_ title: String,
+               _ icon: Kraken.ModeIcon,
+               _ on: Bool,
+               _ character: String = "",
+               _ modifiers: Entry.Key.Modifiers = [],
+               action: @escaping () -> Void) -> Entry
+    {
+      var entry = Entry(title,
+                        character,
+                        modifiers,
+                        action: action)
+      entry.checked = on && !sculpting
+      entry.modeIcon = icon
+      return entry
+    }
+
+    var modes = [
+      entry("Object Mode", .object, l.mode == .object)
+      {
+        if sculpting { l.open(.layout) } else if l.mode.poses { l.exitPose() } else { l.exitEdit() }
+      },
+      entry("Edit Mode",
+            .edit,
+            l.mode == .edit || l.mode == .bones,
+            "⇥")
+      {
+        if sculpting { l.open(.modeling) }
+        else if bones, !(l.mode == .weights && mesh) { l.turn(to: .bones) }
+        else { l.enterEdit() }
+      },
+    ]
+    if !bones
+      || mesh
+      || sculpting
+    {
+      var sculpt = entry("Sculpt Mode", .sculpt, false) { l.open(.sculpting) }
+      sculpt.checked = sculpting
+      modes.append(sculpt)
+    }
+    if character != nil
+    {
+      let pose = entry("Pose Mode",
+                       .pose,
+                       l.mode == .pose,
+                       bones ? "⇥" : "",
+                       bones ? .control : [])
+      {
+        if sculpting { l.open(.animation) }
+        l.enterPose()
+      }
+      let weights = entry("Weight Paint", .weights, l.mode == .weights)
+      {
+        if sculpting { l.open(.animation) }
+        l.turn(to: .weights)
+      }
+      modes += [
+        pose,
+        weights,
+      ]
+    }
+    return modes
+  }
+
+  /// Opens a menu at `p`, drawn the native way.
   func popUp(_ kind: Menu,
              at p: CGPoint)
   {
@@ -422,7 +489,7 @@ extension Kraken.LayoutView
   }
 
   #if os(macOS)
-    /// a menu item that runs a closure, used by the outliner's own menus
+    /// A menu item that runs a closure, used by the outliner's own menus.
     typealias Action = Kraken.MenuAction
 
     func menu(_ kind: Menu) -> NSMenu

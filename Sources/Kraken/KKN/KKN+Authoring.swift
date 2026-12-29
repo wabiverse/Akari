@@ -42,14 +42,15 @@ import CxxStdlib
 import Foundation
 import HdAkari
 import HydraKit
-import simd
 
 extension Kraken
 {
-  /// where scene edits land, each department in its own shot sublayer, instance edits through their class or asset, variant prims inside their variant, the session layer never saved
+  /// Decides where scene edits land. Each department has its own shot sublayer, instance edits go through their class
+  /// or asset, variant prims are edited inside their variant, and the session layer is never saved.
   enum Authoring
   {
-    /// the prim to author an edit of `path` on, the stage it's on, aimed at where it lands, and a name for there.
+    /// The prim to author an edit of `path` on, the stage it is on aimed at where the edit lands, and a name for that
+    /// place.
     struct Site
     {
       var prim: UsdPrim
@@ -75,14 +76,12 @@ extension Kraken
       stage.editTarget
     }
 
-
-
     nonisolated static func target(_ layer: SdfLayerHandle) -> Pixar.UsdEditTarget
     {
       Pixar.UsdEditTarget(layer, Pixar.SdfLayerOffset(offset: 0, scale: 1))
     }
 
-    /// the department layer edits go to, the stage's edit target.
+    /// Returns the department layer that edits go to, which is the stage's edit target.
     nonisolated static func department(_ stage: UsdStage) -> SdfLayerHandle
     {
       #if compiler(>=6.4) && canImport(Usd)
@@ -92,28 +91,34 @@ extension Kraken
       #endif
     }
 
-    /// the shot's layers, strongest first, without the session layer.
+    /// Returns the shot's layers, strongest first, without the session layer.
     nonisolated static func layers(_ stage: UsdStage) -> [(identifier: String, name: String)]
     {
       stage.GetLayerStack(false).map { (identifier($0), layerName($0)) }
     }
 
-    /// makes the layer `identifier` names the department layer.
-    nonisolated static func work(in identifier: String, _ stage: UsdStage)
+    /// Makes the layer that `identifier` names the department layer.
+    nonisolated static func work(in identifier: String,
+                                 _ stage: UsdStage)
     {
       guard let layer = stage.GetLayerStack(true).first(where: { Self.identifier($0) == identifier }) else { return }
       Pixar.HdAkariJournalWatch(layer)
       stage.SetEditTarget(target(layer))
     }
 
-    /// a shot's departments, as presto splits a shot's work into its layers.
-    enum Department: String, CaseIterable, Sendable
+    /// A shot's departments, the way Presto splits a shot's work into its layers.
+    enum Department: String, CaseIterable
     {
-      case layout = "Layout", animation = "Animation", lookDev = "Look Dev", lighting = "Lighting", fx = "FX"
+      case layout = "Layout"
+      case animation = "Animation"
+      case lookDev = "Look Dev"
+      case lighting = "Lighting"
+      case fx = "FX"
     }
 
-    /// adds a department sublayer next to the root layer, strongest, and works in it.
-    nonisolated static func newDepartment(_ department: Department, _ stage: UsdStage) -> String?
+    /// Adds a department sublayer next to the root layer as the strongest layer, and works in it.
+    nonisolated static func newDepartment(_ department: Department,
+                                          _ stage: UsdStage) -> String?
     {
       let root = stage.getRootLayer()
       let rootLayer = root.pointee
@@ -140,61 +145,86 @@ extension Kraken
       return identifier
     }
 
-    nonisolated(unsafe) private static var departments: [Pixar.SdfLayerRefPtr] = []
+    private nonisolated(unsafe) static var departments: [Pixar.SdfLayerRefPtr] = []
 
-    /// the variant edits go into while editing one
+    /// The variant that edits go into while one is being edited.
     nonisolated(unsafe) static var variantEdit: (prim: String, set: String, variant: String)?
 
-    /// where edits under the variant being edited land, nil when none is or the path is outside it
-    nonisolated static func editingVariant(_ department: SdfLayerHandle, for path: Sdf.Path? = nil)
+    /// Returns where edits under the variant being edited land, or nil when no variant is being edited or the path is
+    /// outside it.
+    nonisolated static func editingVariant(_ department: SdfLayerHandle,
+                                           for path: Sdf.Path? = nil)
       -> (target: Pixar.UsdEditTarget, label: String)?
     {
       guard let edit = variantEdit else { return nil }
       if let path, !path.HasPrefix(Sdf.Path(edit.prim)) { return nil }
-      let selection = String(Pixar.HdAkariVariantSelectionPath(std.string(edit.prim), std.string(edit.set),
+      let selection = String(Pixar.HdAkariVariantSelectionPath(std.string(edit.prim),
+                                                               std.string(edit.set),
                                                                std.string(edit.variant)))
       guard !selection.isEmpty else { return nil }
       return (Pixar.UsdEditTarget.ForLocalDirectVariant(department, Sdf.Path(selection)), "{\(edit.set)=\(edit.variant)}")
     }
 
-    /// the department layer, inside the variant being edited when there is one
-    nonisolated static func departmentTarget(_ stage: UsdStage, for path: Sdf.Path? = nil) -> Pixar.UsdEditTarget
+    /// Returns the department layer, inside the variant being edited when there is one.
+    nonisolated static func departmentTarget(_ stage: UsdStage,
+                                             for path: Sdf.Path? = nil) -> Pixar.UsdEditTarget
     {
       let department = department(stage)
       return editingVariant(department, for: path)?.target ?? target(department)
     }
-    nonisolated(unsafe) private static var assetStages: [String: Pixar.UsdStage] = [:]
 
-    /// journals the shot's layers for undo.
+    private nonisolated(unsafe) static var assetStages: [String: Pixar.UsdStage] = [:]
+
+    /// Journals the shot's layers for undo.
     nonisolated static func watch(_ stage: UsdStage)
     {
-      for layer in stage.GetLayerStack(true) { Pixar.HdAkariJournalWatch(layer) }
+      for layer in stage.GetLayerStack(true)
+      {
+        Pixar.HdAkariJournalWatch(layer)
+      }
     }
 
-    /// where an edit of the prim at `path` lands, nil when nothing can take it.
-    nonisolated static func site(_ stage: UsdStage, _ path: String) -> Site?
+    /// Returns where an edit of the prim at `path` lands, or nil when nothing can take it.
+    nonisolated static func site(_ stage: UsdStage,
+                                 _ path: String) -> Site?
     {
       let prim = stage.GetPrimAtPath(Sdf.Path(path))
       guard prim.isValid else { return nil }
       let department = department(stage)
       let name = layerName(department)
-      guard prim.IsInstanceProxy() else
+      guard prim.IsInstanceProxy()
+      else
       {
         if let variant = editingVariant(department, for: prim.GetPath())
         {
-          return Site(prim: prim, stage: stage, target: variant.target, layer: department, label: "\(name) · \(variant.label)")
+          return Site(prim: prim,
+                      stage: stage,
+                      target: variant.target,
+                      layer: department,
+                      label: "\(name) · \(variant.label)")
         }
 
         if let variant = variantTarget(prim, department)
         {
-          return Site(prim: prim, stage: stage, target: variant.target, layer: department, label: "\(name) · \(variant.label)")
+          return Site(prim: prim,
+                      stage: stage,
+                      target: variant.target,
+                      layer: department,
+                      label: "\(name) · \(variant.label)")
         }
 
-        return Site(prim: prim, stage: stage, target: target(department), layer: department, label: name)
+        return Site(prim: prim,
+                    stage: stage,
+                    target: target(department),
+                    layer: department,
+                    label: name)
       }
 
       var instance = prim
-      while instance.isValid, !instance.isInstance { instance = instance.parent }
+      while instance.isValid, !instance.isInstance
+      {
+        instance = instance.parent
+      }
       guard instance.isValid else { return nil }
       let relative = prim.path.makeRelativePath(to: instance.path)
 
@@ -212,7 +242,11 @@ extension Kraken
         if fresh { _ = root.SetSpecifier(Pixar.SdfSpecifierClass) }
         let target = stage.OverridePrim(classPath.append(path: relative))
         guard target.isValid else { continue }
-        return Site(prim: target, stage: stage, target: edit, layer: department, label: "\(name) · class \(classPath.string.split(separator: "/").last.map(String.init) ?? "")")
+        return Site(prim: target,
+                    stage: stage,
+                    target: edit,
+                    layer: department,
+                    label: "\(name) · class \(classPath.string.split(separator: "/").last.map(String.init) ?? "")")
       }
 
       var references = Pixar.UsdPrimCompositionQuery.GetDirectReferences(instance)
@@ -220,8 +254,10 @@ extension Kraken
       {
         let layer = arc.GetTargetLayer()
         guard !layer.pointee.IsAnonymous() else { continue }
-        let specPath = arc.GetTargetPrimPath().append(path: relative)
-        guard !specPath.IsEmpty() else { continue }
+        // an arc whose file is missing or names no prim leads nowhere
+        let rootPath = arc.GetTargetPrimPath()
+        guard !rootPath.IsEmpty() else { continue }
+        let specPath = rootPath.append(path: relative)
         Pixar.HdAkariJournalWatch(layer)
         let key = identifier(layer)
         if assetStages[key] == nil
@@ -233,14 +269,19 @@ extension Kraken
         let assetStage = assetRef
         let target = assetStage.overridePrim(path: specPath)
         guard target.isValid else { continue }
-        return Site(prim: target, stage: assetStage, target: Self.target(layer), layer: layer, label: "\(layerName(layer)) (asset)")
+        return Site(prim: target,
+                    stage: assetStage,
+                    target: Self.target(layer),
+                    layer: layer,
+                    label: "\(layerName(layer)) (asset)")
       }
 
       return nil
     }
 
-    /// the variant of the department's layer defining `prim`, if one does.
-    nonisolated private static func variantTarget(_ prim: UsdPrim, _ department: SdfLayerHandle)
+    /// Returns the variant of the department's layer that defines `prim`, if one does.
+    private nonisolated static func variantTarget(_ prim: UsdPrim,
+                                                  _ department: SdfLayerHandle)
       -> (target: Pixar.UsdEditTarget, label: String)?
     {
       var filter = Pixar.UsdPrimCompositionQuery.Filter()
@@ -252,11 +293,15 @@ extension Kraken
         let layer = arc.GetTargetLayer()
         guard identifier(layer) == id else { continue }
 
-        // the arc targets the prims spec inside the variant, its edit target is the variant selection path above it
+        // The arc targets the prim's spec inside the variant, so its edit target is the variant selection path above
+        // it.
         let target = arc.GetTargetPrimPath()
         guard layer.pointee.HasSpec(target) else { continue }
         var selectionPath = target
-        while !selectionPath.IsEmpty(), !selectionPath.IsPrimVariantSelectionPath() { selectionPath = selectionPath.GetParentPath() }
+        while !selectionPath.IsEmpty(), !selectionPath.IsPrimVariantSelectionPath()
+        {
+          selectionPath = selectionPath.GetParentPath()
+        }
         guard !selectionPath.IsEmpty() else { continue }
         let selection = selectionPath.GetVariantSelection()
         return (Pixar.UsdEditTarget.ForLocalDirectVariant(layer, selectionPath),
@@ -266,9 +311,11 @@ extension Kraken
       return nil
     }
 
-    /// runs `body` on where an edit of `path` lands, aimed there, journaled for undo.
+    /// Runs `body` aimed at where an edit of `path` lands, journaled for undo.
     @discardableResult
-    nonisolated static func edit(_ stage: UsdStage, _ path: String, _ body: (UsdPrim, UsdStage) -> Bool) -> Bool
+    nonisolated static func edit(_ stage: UsdStage,
+                                 _ path: String,
+                                 _ body: (UsdPrim, UsdStage) -> Bool) -> Bool
     {
       guard let site = site(stage, path) else { return false }
       Pixar.HdAkariJournalWatch(site.layer)
@@ -278,9 +325,11 @@ extension Kraken
       return body(site.prim, site.stage)
     }
 
-    /// runs `body` aimed at the department layer.
+    /// Runs `body` aimed at the department layer.
     @discardableResult
-    nonisolated static func inDepartment<T>(_ stage: UsdStage, for path: Sdf.Path? = nil, _ body: () -> T) -> T
+    nonisolated static func inDepartment<T>(_ stage: UsdStage,
+                                            for path: Sdf.Path? = nil,
+                                            _ body: () -> T) -> T
     {
       let department = department(stage)
       Pixar.HdAkariJournalWatch(department)
@@ -290,8 +339,9 @@ extension Kraken
       return body()
     }
 
-    /// runs `body` aimed at the session layer, for what only the viewport shows.
-    nonisolated static func inSession(_ stage: UsdStage, _ body: () -> Void)
+    /// Runs `body` aimed at the session layer, for what only the viewport shows.
+    nonisolated static func inSession(_ stage: UsdStage,
+                                      _ body: () -> Void)
     {
       let session = stage.GetSessionLayer()
       Pixar.HdAkariJournalWatch(session)
@@ -301,23 +351,36 @@ extension Kraken
       body()
     }
 
-    /// the frame range and frame rate that a scene file stores in its root layer metadata
-    struct Timeline: Sendable, Equatable
+    /// Runs `body` without the undo history seeing what it changes, for a preview that is taken off again.
+    nonisolated static func unrecorded(_ body: () -> Void)
+    {
+      Pixar.HdAkariJournalSuspend(true)
+      defer { Pixar.HdAkariJournalSuspend(false) }
+
+      body()
+    }
+
+    /// The frame range and frame rate that a scene file stores in its root layer metadata.
+    struct Timeline: Equatable
     {
       var start: Double
       var end: Double
       var rate: Double
     }
 
-    /// saves every changed layer and returns the names of any that failed. with a path, the root layer is exported to that file instead.
-    /// a timeline gets written into the root layer first. the undo history is kept, so a saved edit can still be undone
-    nonisolated static func save(_ stage: UsdStage, as path: String?, timeline: Timeline? = nil) -> (saved: Bool, failed: [String])
+    /// Saves every changed layer and returns the names of any that failed. With a path, the root layer is exported to
+    /// that file instead. A timeline gets written into the root layer first. The undo history is kept, so a saved edit
+    /// can still be undone.
+    nonisolated static func save(_ stage: UsdStage,
+                                 as path: String?,
+                                 timeline: Timeline? = nil) -> (saved: Bool, failed: [String])
     {
       var failed: [String] = []
       let root = identifier(stage.getRootLayer())
       let session = identifier(stage.GetSessionLayer())
 
       if let timeline { write(timeline, into: stage.getRootLayer().pointee) }
+      settleDefaultPrim(stage)
 
       for handle in stage.GetUsedLayers(true)
       {
@@ -340,26 +403,133 @@ extension Kraken
         if !wrote { failed.append(layerName(handle)) }
       }
 
+      if let path, failed.isEmpty { failed += settleCopy(stage, at: URL(fileURLWithPath: path)) }
       return (failed.isEmpty, failed)
     }
 
-    /// writes the range and playback rate into the live root layer, so the next save carries them like any other edit.
-    /// the file is never touched from outside, because a crate save rewrites the file in place and expects its old bytes.
-    /// the rate goes into framesPerSecond only. a new timeCodesPerSecond would make usd recompose every prim,
-    /// which stalls big scenes for half a minute, so it keeps the rate the scene already composes with
-    nonisolated static func write(_ timeline: Timeline, into layer: Pixar.SdfLayer)
+    /// Makes a scene that was just saved under another name whole. It gets its own copies of the layers that belong to
+    /// the scene, such as its sculpts and departments, and its other links find their files from where it is now.
+    /// Returns the names of the layers that couldn't be written.
+    private nonisolated static func settleCopy(_ stage: UsdStage,
+                                               at copy: URL) -> [String]
     {
-      // the timeline belongs to the output properties, so undo never takes back what a save wrote
+      let root = stage.getRootLayer()
+      let original = URL(fileURLWithPath: root.realPath).standardizedFileURL
+      guard !root.pointee.IsAnonymous(), original != copy.standardizedFileURL else { return [] }
+
+      let opened = Pixar.SdfLayer.FindOrOpen(std.string(copy.path), Pixar.SdfLayer.FileFormatArguments())
+      guard Pixar.HdAkariIsLayer(opened) else { return [copy.lastPathComponent] }
+
+      let stem = original.deletingPathExtension().lastPathComponent
+      let newStem = copy.deletingPathExtension().lastPathComponent
+      let from = original.deletingLastPathComponent()
+      let to = copy.deletingLastPathComponent()
+      var failed: [String] = []
+
+      for handle in stage.GetLayerStack(false)
+      {
+        let file = URL(fileURLWithPath: handle.realPath).standardizedFileURL
+        let name = file.lastPathComponent
+        guard file.deletingLastPathComponent() == from,
+              file != original,
+              name.hasPrefix(stem + ".") || name.hasPrefix(stem + "_") else { continue }
+
+        let newName = newStem + name.dropFirst(stem.count)
+        let target = to.appendingPathComponent(newName).path
+        guard handle.pointee.Export(std.string(target), std.string(), Pixar.SdfLayer.FileFormatArguments())
+        else
+        {
+          failed.append(newName)
+          continue
+        }
+
+        for link in [
+          name,
+          "./" + name,
+        ]
+        {
+          _ = opened.pointee.UpdateCompositionAssetDependency(std.string(link), std.string("./" + newName))
+        }
+        if !moveLinks(in: Pixar.SdfLayer.FindOrOpen(std.string(target), Pixar.SdfLayer.FileFormatArguments()),
+                      from,
+                      to)
+        {
+          failed.append(newName)
+        }
+      }
+
+      if !moveLinks(in: opened, from, to) { failed.append(copy.lastPathComponent) }
+      return failed
+    }
+
+    /// Points a copied layer's links at the files they meant in the folder it came from, and saves it.
+    private nonisolated static func moveLinks(in layer: Pixar.SdfLayerRefPtr,
+                                              _ from: URL,
+                                              _ to: URL) -> Bool
+    {
+      guard Pixar.HdAkariIsLayer(layer) else { return false }
+
+      if from != to { Pixar.HdAkariMoveAssetPaths(layer, std.string(from.path), std.string(to.path)) }
+      return !layer.pointee.IsDirty() || layer.pointee.Save(false)
+    }
+
+    /// Makes a single root prim the default prim, so a file that references this one gets it.
+    /// With several roots or none there is no default prim, and one that points at a removed prim
+    /// is cleared. A default prim the animator set is kept.
+    nonisolated static func settleDefaultPrim(_ stage: UsdStage)
+    {
+      guard !stage.GetDefaultPrim().isValid else { return }
+
+      // Session layer prims like the onion skins are never saved.
+      let layers = stage.GetLayerStack(false)
+      let roots = SceneEdit.children(stage.getPseudoRoot()).filter
+      { prim in
+        layers.contains { $0.pointee.HasSpec(prim.GetPath()) }
+      }
+
+      // The default prim is part of the save, so undo leaves it alone.
+      Pixar.HdAkariJournalSuspend(true)
+      defer { Pixar.HdAkariJournalSuspend(false) }
+      if roots.count == 1, let root = roots.first
+      {
+        _ = SceneEdit.setStageMetadata(stage, defaultPrim: root.GetPath().string)
+      }
+      else if stage.getRootLayer().pointee.HasDefaultPrim()
+      {
+        _ = SceneEdit.setStageMetadata(stage, defaultPrim: "/")
+      }
+    }
+
+    /// Writes the range and playback rate into the live root layer, so that the next save carries them like any other
+    /// edit. The file is never touched from outside, because a crate save rewrites the file in place and expects its
+    /// old bytes. The rate goes into framesPerSecond only. A new timeCodesPerSecond would make usd recompose every
+    /// prim, which stalls big scenes for half a minute, so the layer keeps the rate the scene already composes with.
+    nonisolated static func write(_ timeline: Timeline,
+                                  into layer: Pixar.SdfLayer)
+    {
+      // The timeline belongs to the output properties, so undo never takes back what a save wrote.
       Pixar.HdAkariJournalSuspend(true)
       defer { Pixar.HdAkariJournalSuspend(false) }
 
-      // the time code rate falls back to the frame rate when it isn't authored, so it is pinned to what it is now
-      // before the frame rate changes. pinning it to the same value doesn't recompose anything
+      // The time code rate falls back to the frame rate when it isn't authored, so it is pinned to its current value
+      // before the frame rate changes. Pinning it to the same value doesn't recompose anything.
       if !layer.HasTimeCodesPerSecond() { layer.SetTimeCodesPerSecond(layer.GetTimeCodesPerSecond()) }
 
-      if !layer.HasStartTimeCode() || layer.GetStartTimeCode() != timeline.start { layer.SetStartTimeCode(timeline.start) }
-      if !layer.HasEndTimeCode() || layer.GetEndTimeCode() != timeline.end { layer.SetEndTimeCode(timeline.end) }
-      if !layer.HasFramesPerSecond() || layer.GetFramesPerSecond() != timeline.rate { layer.SetFramesPerSecond(timeline.rate) }
+      if !layer.HasStartTimeCode()
+        || layer.GetStartTimeCode() != timeline.start
+      {
+        layer.SetStartTimeCode(timeline.start)
+      }
+      if !layer.HasEndTimeCode()
+        || layer.GetEndTimeCode() != timeline.end
+      {
+        layer.SetEndTimeCode(timeline.end)
+      }
+      if !layer.HasFramesPerSecond()
+        || layer.GetFramesPerSecond() != timeline.rate
+      {
+        layer.SetFramesPerSecond(timeline.rate)
+      }
     }
   }
 }

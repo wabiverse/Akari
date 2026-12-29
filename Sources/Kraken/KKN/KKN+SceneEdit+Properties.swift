@@ -42,7 +42,6 @@ import CxxStdlib
 import Foundation
 import HdAkari
 import HydraKit
-import simd
 
 extension Kraken.SceneEdit
 {
@@ -74,7 +73,7 @@ extension Kraken.SceneEdit
                      values: numbers)
   }
 
-  /// `shader`'s definition in the sdr registry, nil when none is registered.
+  /// Returns `shader`'s definition in the sdr registry, or nil when none is registered.
   nonisolated static func definition(_ shader: Pixar.UsdShadeShader) -> Pixar.SdrShaderNode?
   {
     var id = Tf.Token()
@@ -87,7 +86,30 @@ extension Kraken.SceneEdit
     #endif
   }
 
-  /// the type `name` takes when `prim` is a shader whose definition has that input.
+  /// Returns the numbers of the default that the definition of the shader at `path` gives the input `name`, or nil
+  /// when it isn't a shader input with a default.
+  nonisolated static func definedDefault(_ stage: UsdStage,
+                                         _ path: String,
+                                         _ name: Tf.Token) -> [Double]?
+  {
+    let namespace = Tf.Token.inputs.string
+    guard let prim = prim(stage, path), prim.isA(.shader), name.string.hasPrefix(namespace) else { return nil }
+    let input = Tf.Token(String(name.string.dropFirst(namespace.count)))
+
+    #if compiler(>=6.4) && canImport(Usd)
+      guard let property = definition(Pixar.UsdShadeShader(prim))?.GetShaderInput(input) else { return nil }
+    #else
+      guard let property = definition(Pixar.UsdShadeShader(prim))?.__GetShaderInputUnsafe(input).pointee else { return nil }
+    #endif
+
+    var n = [Double](repeating: .nan, count: 3)
+    let count = Int(Pixar.HdAkariValueNumbers(property.defaultValueAsSdfType, &n))
+    guard count > 0 else { return nil }
+
+    return Array(n.prefix(count))
+  }
+
+  /// Returns the type that `name` takes when `prim` is a shader whose definition has that input.
   nonisolated static func definedType(_ prim: UsdPrim,
                                       _ name: Tf.Token) -> Sdf.ValueTypeName?
   {
@@ -106,6 +128,58 @@ extension Kraken.SceneEdit
     #endif
 
     return property.sdfType
+  }
+
+  /// Returns what each attribute of the prim at `path` does, by attribute name. The descriptions come from the
+  /// attributes' schemas and shader nodes.
+  nonisolated static func documentation(_ stage: UsdStage,
+                                        _ path: String) -> [String: String]
+  {
+    var docs: [String: String] = [:]
+    for entry in Pixar.HdAkariPropertyDocs(stage, std.string(path)).map({ String($0) })
+    {
+      guard let tab = entry.firstIndex(of: "\t") else { continue }
+
+      docs[String(entry[..<tab])] = String(entry[entry.index(after: tab)...])
+    }
+    return docs
+  }
+
+  /// Sets an attribute back to its default value in the department layer, on the given frame when the attribute is
+  /// animated.
+  @discardableResult
+  nonisolated static func resetToDefault(_ stage: UsdStage,
+                                         _ path: String,
+                                         _ name: String,
+                                         _ time: Double) -> Bool
+  {
+    Kraken.Authoring.inDepartment(stage, for: Sdf.Path(path))
+    {
+      Pixar.HdAkariResetToDefault(stage,
+                                  std.string(path),
+                                  std.string(name),
+                                  time)
+    }
+  }
+
+  /// Returns the shader the material tab edits for `material`: its pxr surface when it has one, which is the look
+  /// akari shades, and otherwise its universal surface. The flag tells whether it is the pxr surface.
+  nonisolated static func surfaceShader(_ material: Pixar.UsdShadeMaterial) -> (shader: Pixar.UsdShadeShader,
+                                                                                isPxrSurface: Bool)
+  {
+    var ri = Pixar.TfTokenVector()
+    ri.push_back(.riRenderContext)
+    let rman = material.ComputeSurfaceSource(ri, nil, nil)
+    var id = Tf.Token()
+    let lookdev = rman.GetPrim().isValid
+      && rman.GetShaderId(&id)
+      && id == UsdShade.Shader.ShaderId.pxrSurface.getToken()
+    if lookdev { return (rman, true) }
+
+    var contexts = Pixar.TfTokenVector()
+    contexts.push_back(.universalRenderContext)
+    contexts.push_back(.riRenderContext)
+    return (material.ComputeSurfaceSource(contexts, nil, nil), false)
   }
 
   nonisolated static func boundMaterial(_ prim: UsdPrim) -> Pixar.UsdShadeMaterial?
@@ -155,21 +229,16 @@ extension Kraken.SceneEdit
       && !out.camera
       && !out.light)
     out.attributes = prim.GetAuthoredAttributes().map { describe($0, t) }
-    guard out.geometry, let material = boundMaterial(prim) else { return out }
+    out.isMaterial = prim.isA(.material)
+    // A material that is picked on its own is edited directly, and geometry edits the material that is bound to it.
+    let edited: Pixar.UsdShadeMaterial? = out.isMaterial ? Pixar.UsdShadeMaterial(prim)
+      : out.geometry ? boundMaterial(prim) : nil
+    guard let material = edited else { return out }
     out.material = material.GetPath().string
-    var ri = Pixar.TfTokenVector()
-    ri.push_back(.riRenderContext)
-    let rman = material.ComputeSurfaceSource(ri, nil, nil)
-    var id = Tf.Token()
-    let lookdev = rman.GetPrim().isValid
-      && rman.GetShaderId(&id)
-      && id == UsdShade.Shader.ShaderId.pxrSurface.getToken()
-    var contexts = Pixar.TfTokenVector()
-    contexts.push_back(.universalRenderContext)
-    contexts.push_back(.riRenderContext)
-    let shader = lookdev ? rman : material.ComputeSurfaceSource(contexts, nil, nil)
+    let (shader, lookdev) = surfaceShader(material)
     guard shader.GetPrim().isValid else { return out }
     out.shader = shader.GetPath().string
+    out.isPxrSurface = lookdev
     out.materialRoute = Kraken.Authoring.site(stage, out.shader)?.label ?? ""
     func described(_ input: Pixar.UsdShadeInput) -> Attribute
     {
@@ -182,12 +251,19 @@ extension Kraken.SceneEdit
       return a
     }
 
-    // every input the definition has, at its default until authored, on the page the definition puts it.
+    // Every input the definition has is listed, at its default until authored, on the page the definition puts it on.
     var listed = Set<Tf.Token>()
     if let node = definition(shader)
     {
       for name in node.shaderInputNames
       {
+        // a pxr surface lists only the inputs that akari shades, so every control changes the picture
+        if lookdev, !Pixar.HdAkariPxrSurfaceShades(name)
+        {
+          listed.insert(name)
+          continue
+        }
+
         #if compiler(>=6.4) && canImport(Usd)
           guard let property = node.GetShaderInput(name) else { continue }
         #else
@@ -200,7 +276,7 @@ extension Kraken.SceneEdit
                      property.defaultValueAsSdfType,
                      type: property.sdfType,
                      animated: false)
-        a.label = property.label.string
+        a.label = lookdev ? Kraken.PxrSurfaceLayout.labels[name.string] ?? property.label.string : property.label.string
         a.page = property.page.string
         a.options = property.options.map
         {
@@ -221,7 +297,7 @@ extension Kraken.SceneEdit
     return out
   }
 
-  /// the texture file, or else the shader, feeding `input`, empty when nothing does.
+  /// Returns the texture file, or otherwise the shader, feeding `input`, or an empty string when nothing does.
   nonisolated static func source(of input: Pixar.UsdShadeInput,
                                  _ t: Pixar.UsdTimeCode) -> String
   {
@@ -272,7 +348,24 @@ extension Kraken.SceneEdit
     }
   }
 
-  /// animated attributes get a key at `time`, since their time samples would override a default value.
+  /// Returns the numbers the attribute holds at `time`, as many as its value has, or none when it has no value a
+  /// number can show.
+  nonisolated static func numbers(_ stage: UsdStage,
+                                  _ path: String,
+                                  _ name: Tf.Token,
+                                  _ time: Double) -> [Double]
+  {
+    guard let attribute = prim(stage, path)?.attribute(named: name) else { return [] }
+
+    var value = Pixar.VtValue()
+    var n = [Double](repeating: .nan, count: 3)
+    guard attribute.Get(&value, Pixar.UsdTimeCode(time)) else { return [] }
+
+    let count = Int(Pixar.HdAkariValueNumbers(value, &n))
+    return Array(n.prefix(count))
+  }
+
+  /// Animated attributes get a key at `time`, since their time samples would override a default value.
   @discardableResult
   nonisolated static func setValue(_ stage: UsdStage,
                                    _ path: String,
@@ -302,7 +395,8 @@ extension Kraken.SceneEdit
     return wrote
   }
 
-  /// applies usdlux's shaping or shadow api to a light before one of its inputs is written, hydra reads them as schema inputs
+  /// Applies usdlux's shaping or shadow api to a light before one of its inputs is written, because hydra reads them as
+  /// schema inputs.
   nonisolated static func applyLightSchema(_ stage: UsdStage,
                                            _ path: String,
                                            for name: Tf.Token)
@@ -315,7 +409,7 @@ extension Kraken.SceneEdit
     }
   }
 
-  /// writes up to three numbers to `attribute`, converted to its type, at `time`.
+  /// Writes up to three numbers to `attribute`, converted to its type, at `time`.
   nonisolated static func assign(_ attribute: Usd.Attribute,
                                  _ values: [Double],
                                  _ time: Pixar.UsdTimeCode) -> Bool
@@ -359,7 +453,7 @@ extension Kraken.SceneEdit
     }
   }
 
-  /// tags an attribute with the color space its value is in, an empty one clears the tag back to the default
+  /// Tags an attribute with the color space its value is in. An empty color space clears the tag back to the default.
   @discardableResult
   nonisolated static func setColorSpace(_ stage: UsdStage,
                                         _ path: String,
@@ -376,12 +470,29 @@ extension Kraken.SceneEdit
     }
   }
 
+  /// Marks a prim of a referenced file as deleted. Such a prim can only be turned off, so the mark tells it apart from
+  /// one that was unchecked and should stay in the outliner to be checked again.
+  nonisolated static var deletedKey: Pixar.TfToken
+  {
+    Tf.Token("akari:deleted")
+  }
+
+  /// Returns whether a prim was deleted rather than turned off.
+  nonisolated static func deleted(_ prim: UsdPrim) -> Bool
+  {
+    !prim.IsActive() && prim.HasCustomDataKey(deletedKey)
+  }
+
   @discardableResult
   nonisolated static func setActive(_ stage: UsdStage,
                                     _ path: String,
                                     _ active: Bool) -> Bool
   {
-    Kraken.Authoring.edit(stage, path) { prim, _ in prim.SetActive(active) }
+    Kraken.Authoring.edit(stage, path)
+    { prim, _ in
+      if prim.HasCustomDataKey(deletedKey) { prim.ClearCustomDataByKey(deletedKey) }
+      return prim.SetActive(active)
+    }
   }
 
   @discardableResult
@@ -392,7 +503,7 @@ extension Kraken.SceneEdit
     Kraken.Authoring.edit(stage, path) { prim, _ in prim.SetInstanceable(instanceable) }
   }
 
-  /// the UsdPreviewSurface on the universal surface of the material whose ri surface is `shader`.
+  /// Returns the UsdPreviewSurface on the universal surface of the material whose ri surface is `shader`.
   nonisolated static func previewOf(_ shader: UsdPrim) -> UsdPrim?
   {
     var p = shader.GetParent()
@@ -417,16 +528,18 @@ extension Kraken.SceneEdit
     return source(.universalRenderContext, .usdPreviewSurface)
   }
 
-  /// writes `shader`'s PxrSurface onto its preview with HdAkari's mapping, skipping connected inputs.
+  /// Writes `shader`'s PxrSurface onto the UsdPreviewSurface that other apps draw, with HdAkari's mapping. A material
+  /// without one gets it on its first edit, and pictures are read the same way on both.
   nonisolated static func syncPreview(_ stage: UsdStage,
                                       _ shader: UsdPrim)
   {
-    guard let preview = previewOf(shader) else { return }
+    guard let preview = previewOf(shader) ?? addPreview(stage, for: shader) else { return }
     let t = Pixar.UsdTimeCode.Default()
     let pxr = Pixar.UsdShadeShader(shader)
     let surface = Pixar.UsdShadeShader(preview)
 
-    /// an input a shader doesn't have comes back without a prim, which usd throws on, not just invalid.
+    /// An input that a shader doesn't have comes back without a prim, which usd throws on, rather than just being
+    /// invalid.
     func authored(_ s: Pixar.UsdShadeShader,
                   _ input: Kraken.ShaderInput) -> Pixar.UsdShadeInput?
     {
@@ -484,15 +597,19 @@ extension Kraken.SceneEdit
 
       return true
     }
+    copyTextures(stage,
+                 from: shader,
+                 to: preview,
+                 isMetal: look.metallic > 0.5)
   }
 
-  /// every material on the stage by path
+  /// Returns every material on the stage by path.
   nonisolated static func materials(_ stage: UsdStage) -> [String]
   {
     stage.traverse().filter { $0.isA(.material) }.map { $0.GetPath().string }
   }
 
-  /// binds the material at `material` to the prim at `path`.
+  /// Binds the material at `material` to the prim at `path`.
   @discardableResult
   nonisolated static func bindMaterial(_ stage: UsdStage,
                                        _ path: String,
@@ -514,7 +631,7 @@ extension Kraken.SceneEdit
     return newMaterial(stage, binding: target)
   }
 
-  /// a new material in a scope, bound to a prim when given
+  /// Makes a new material in a scope, bound to a prim when one is given.
   nonisolated static func newMaterial(_ stage: UsdStage,
                                       binding target: UsdPrim?,
                                       named name: String = "Material",

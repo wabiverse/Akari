@@ -45,91 +45,97 @@ import Foundation
 import HdAkari
 import HydraKit
 
-/// everything kraken takes on its command line, parsed once
+/// Everything Kraken takes on its command line, parsed once.
 public struct KrakenArgs
 {
-  /// a usage problem and the exit code it gets, 2 for a wrong flag or file kind and 1 for a missing file
+  /// A usage problem and the exit code it gets: 2 for a wrong flag or file kind, and 1 for a missing file.
   public struct Problem
   {
     public var message: String
     public var code: Int32
   }
 
-  /// final render options for rendering with akari from the command line
+  /// Final render options for rendering with akari from the command line.
   public struct Render
   {
-    /// b renders without opening the viewport while keeping akari in the dock
+    /// The b flag renders without opening the viewport, while keeping akari in the dock.
     public var background = false
-    /// the child process that performs a background render
+    /// Whether this is the child process that performs a background render.
     var backgroundWorker = false
-    /// a renders the animation, f one frame
+    /// Whether this is the child process that shows a background render in the menu bar.
+    var backgroundMenu = false
+    /// The a flag renders the animation, and the f flag renders one frame.
     public var job: Akari.FinalRender.Job?
-    /// o, with runs of hashes becoming the frame number
+    /// The o flag's output path, where runs of hashes become the frame number.
     public var path: String?
-    /// s, e and j
+    /// The s, e and j flags.
     public var frameStart: Int?
     public var frameEnd: Int?
     public var frameStep: Int?
-    /// png or mpeg4
+    /// Png, exr or mpeg4.
     public var format: OutputFormat?
+    /// the bits per channel, where an exr writes 16 as half floats and 32 as full floats
+    public var colorDepth: ColorDepth?
     public var resolution: (width: Int, height: Int)?
     public var percentage: Int?
     public var samples: Int?
-    /// a camera prim path or viewport
+    /// A camera prim path, or viewport.
     public var camera: String?
     public var frameRate: Double?
     public var quality: RenderQuality?
   }
 
-  /// how the viewport starts
+  /// How the viewport starts.
   public struct Viewport
   {
     public var shading: ViewportShading?
     public var overlays = true
-    /// subdivision surfaces draw their cage unless asked otherwise, as other usd apps do
+    /// Subdivision surfaces draw their cage unless asked otherwise, as other usd apps do.
     public var refineLevel = 0
     public var frame: Double?
     public var play = false
   }
 
-  /// the swift scripts to run and how
+  /// The swift scripts to run, and how to run them.
   public struct Scripts
   {
     public var files: [URL] = []
-    /// the exit code when a script fails, quitting after the scripts
+    /// The exit code when a script fails, quitting after the scripts have run.
     public var failureCode: Int32?
     public var quit = false
-    /// builds the script module, prints the flags editors need and exits
+    /// Builds the script module, prints the flags that editors need and exits.
     public var sdk = false
-    /// the view follows what the scripts build
+    /// The view follows what the scripts build.
     public var follow = false
-    /// seconds to wait between edits
+    /// The number of seconds to wait between edits.
     public var pace: Double?
-    /// opens the script socket at launch for outside tools
+    /// Opens the script socket at launch for outside tools.
     public var socket = false
-    /// everything after a double dash, the scripts own arguments
+    /// Everything after a double dash, which are the scripts' own arguments.
     public var passthrough: [String] = []
   }
 
-  /// the scene to open, absolute
+  /// Works out of the way, without focus or a dock icon and under every other app's windows.
+  public var noFocus = false
+  /// The scene to open, as an absolute path.
   public var scene: String?
-  /// a lattice motion file with its prototype ranges beside it as json
+  /// A lattice motion file, with its prototype ranges beside it as json.
   public var latticeMotion: String?
-  /// an image the sculpting tab shows and paints from, absolute
+  /// An image the sculpting tab shows and paints from, as an absolute path.
   public var sculptReference: String?
-  /// the look the sculpting tab starts in, clay, studio or painterly
+  /// The look the sculpting tab starts in, which is clay, studio or painterly.
   public var sculptShading: String?
   public var render = Render()
   public var viewport = Viewport()
   public var scripts = Scripts()
-  /// usage problems that stop kraken before it launches
+  /// Usage problems that stop Kraken before it launches.
   public var problems: [Problem] = []
-  /// flags kraken ignored
+  /// Flags that Kraken ignored.
   public var warnings: [String] = []
-  /// h prints the usage and exits
+  /// The h flag prints the usage and exits.
   public var help = false
 
-  /// what kraken help prints
+  /// What kraken help prints.
   public static let usage = """
     usage: kraken [scene.usda] [options] [-- script arguments]
 
@@ -153,7 +159,8 @@ public struct KrakenArgs
       -s, --frame-start <frame>     the first frame of the animation
       -e, --frame-end <frame>       the last frame of the animation
       -j, --frame-jump <step>       render every nth frame
-      -F, --render-format <format>  PNG or MPEG4
+      -F, --render-format <format>  PNG, EXR or MPEG4, an EXR keeps the scene linear light
+      --color-depth <bits>          8 or 16 for PNG, 16 or 32 for EXR
       --resolution <w>x<h>          the render size
       --percentage <n>              scale the render size
       --samples <n>                 render samples
@@ -172,47 +179,84 @@ public struct KrakenArgs
       --                            everything after goes to the scripts as their own arguments
 
     other
+      --no-focus                    stay under other windows and never take the focus
       --lattice-motion <file>       drive the lattice bulb from a motion file
       -h, --help                    print this and exit
     """
 
-  /// points at the usage after a bad flag
+  /// Points at the usage after a bad flag.
   public static let hint = "run kraken --help to see every flag"
 
-  /// the files the usd flag opens
-  public static let usdExtensions: Set<String> = ["usd", "usda", "usdc", "usdz"]
+  /// The files the usd flag opens.
+  public static let usdExtensions: Set<String> = [
+    "usd",
+    "usda",
+    "usdc",
+    "usdz",
+  ]
 
-  /// the launch arguments, parsed on first use
+  /// The launch arguments, parsed on first use.
   nonisolated(unsafe) static let current = parse(CommandLine.arguments)
 
-  /// why a file cant be opened as a scene and its exit code, nil when it opens
-  public static func usdProblem(_ path: String, parse: Bool = true) -> Problem?
+  /// Why a file can't be opened as a scene, and its exit code, or nil when it opens.
+  public static func usdProblem(_ path: String,
+                                parse: Bool = true) -> Problem?
   {
     let ext = URL(fileURLWithPath: path).pathExtension.lowercased()
-    if ext == "swift" { return Problem(message: "\(path) is a Swift script, run it with -S \(path)", code: 2) }
-    if !usdExtensions.contains(ext) { return Problem(message: "\(path) isn't a USD scene, --usd opens .usd, .usda, .usdc and .usdz files", code: 2) }
-    if !FileManager.default.isReadableFile(atPath: path) { return Problem(message: "USD scene not found or unreadable: \(path)", code: 1) }
-    if parse, !Pixar.HdAkariLayerOpens(std.string(path)) { return Problem(message: "USD scene failed to parse: \(path)", code: 1) }
+    if ext == "swift"
+    {
+      return Problem(message: "\(path) is a Swift script, run it with -S \(path)",
+                     code: 2)
+    }
+    if !usdExtensions.contains(ext)
+    {
+      return Problem(message: "\(path) isn't a USD scene, --usd opens .usd, .usda, .usdc and .usdz files",
+                     code: 2)
+    }
+    if !FileManager.default.isReadableFile(atPath: path)
+    {
+      return Problem(message: "USD scene not found or unreadable: \(path)",
+                     code: 1)
+    }
+    if parse, !Pixar.HdAkariLayerOpens(std.string(path))
+    {
+      return Problem(message: "USD scene failed to parse: \(path)",
+                     code: 1)
+    }
     return nil
   }
 
-  /// why a file cant be run as a script and its exit code, nil when it can
-  public static func scriptProblem(_ url: URL, as given: String) -> Problem?
+  /// Why a file can't be run as a script, and its exit code, or nil when it can.
+  public static func scriptProblem(_ url: URL,
+                                   as given: String) -> Problem?
   {
     let ext = url.pathExtension.lowercased()
-    if usdExtensions.contains(ext) { return Problem(message: "\(given) is a USD scene, open it with --usd \(given)", code: 2) }
-    if ext != "swift" { return Problem(message: "\(given) isn't a Swift script, -S runs .swift files", code: 2) }
-    if !FileManager.default.isReadableFile(atPath: url.path) { return Problem(message: "Swift script not found or unreadable: \(url.path)", code: 1) }
+    if usdExtensions.contains(ext)
+    {
+      return Problem(message: "\(given) is a USD scene, open it with --usd \(given)",
+                     code: 2)
+    }
+    if ext != "swift"
+    {
+      return Problem(message: "\(given) isn't a Swift script, -S runs .swift files",
+                     code: 2)
+    }
+    if !FileManager.default.isReadableFile(atPath: url.path)
+    {
+      return Problem(message: "Swift script not found or unreadable: \(url.path)",
+                     code: 1)
+    }
     return nil
   }
 
-  /// parses kraken arguments, the first being the executable
+  /// Parses Kraken's arguments, the first of which is the executable.
   public static func parse(_ arguments: [String]) -> KrakenArgs
   {
     var args = KrakenArgs()
     let list = Array(arguments.dropFirst())
 
-    // a relaunched background render runs from elsewhere so relative paths are the shells
+    // A relaunched background render runs from somewhere else, so relative paths are resolved against the shell's
+    // directory.
     let cwd = URL(fileURLWithPath: ProcessInfo.processInfo.environment["AKARI_CWD"] ?? FileManager.default.currentDirectoryPath,
                   isDirectory: true)
     func resolve(_ path: String) -> URL
@@ -235,14 +279,24 @@ public struct KrakenArgs
 
     func number<T: LosslessStringConvertible>(_ what: String) -> T?
     {
-      guard let value = next().flatMap(T.init) else { needs(what); return nil }
+      guard let value = next().flatMap(T.init)
+      else
+      {
+        needs(what)
+        return nil
+      }
       return value
     }
 
     func script(_ given: String)
     {
       let url = resolve(given)
-      if let problem = scriptProblem(url, as: given) { args.problems.append(problem) } else { args.scripts.files.append(url) }
+      if let problem = scriptProblem(url,
+                                     as: given)
+      {
+        args.problems.append(problem)
+      }
+      else { args.scripts.files.append(url) }
     }
 
     func scene(_ given: String)
@@ -250,7 +304,8 @@ public struct KrakenArgs
       let path = resolve(given).path
       if let problem = usdProblem(path, parse: false)
       {
-        args.problems.append(Problem(message: problem.message.replacingOccurrences(of: path, with: given), code: problem.code))
+        args.problems.append(Problem(message: problem.message.replacingOccurrences(of: path, with: given),
+                                     code: problem.code))
       }
       else
       {
@@ -266,7 +321,8 @@ public struct KrakenArgs
         case "--":
           args.scripts.passthrough = Array(list[(i + 1)...])
           i = list.count
-        case "-h", "--help": args.help = true
+        case "-h",
+             "--help": args.help = true
         case "--usd":
           if let path = next() { scene(path) } else { needs("a .usd, .usda, .usdc or .usdz file") }
         case "--sculpt-shading":
@@ -275,21 +331,39 @@ public struct KrakenArgs
           if let path = next() { args.sculptReference = resolve(path).path } else { needs("an image file") }
         case "--lattice-motion":
           if let path = next() { args.latticeMotion = resolve(path).path } else { needs("a motion file") }
-
-        case "-b", "--background": args.render.background = true
+        case "-b",
+             "--background": args.render.background = true
         case "--akari-background-worker": args.render.backgroundWorker = true
-        case "-a", "--render-anim": args.render.job = .animation
-        case "-f", "--render-frame": if let frame: Int = number("a frame number") { args.render.job = .image(frame: frame) }
-        case "-o", "--render-output": if let path = next() { args.render.path = path } else { needs("an output path") }
-        case "-s", "--frame-start": args.render.frameStart = number("a frame number")
-        case "-e", "--frame-end": args.render.frameEnd = number("a frame number")
-        case "-j", "--frame-jump": args.render.frameStep = number("a frame step")
-        case "-F", "--render-format":
+        case "--akari-background-menu": args.render.backgroundMenu = true
+        case "-a",
+             "--render-anim": args.render.job = .animation
+        case "-f",
+             "--render-frame": if let frame: Int = number("a frame number") { args.render.job = .image(frame: frame) }
+        case "-o",
+             "--render-output": if let path = next() { args.render.path = path } else { needs("an output path") }
+        case "-s",
+             "--frame-start": args.render.frameStart = number("a frame number")
+        case "-e",
+             "--frame-end": args.render.frameEnd = number("a frame number")
+        case "-j",
+             "--frame-jump": args.render.frameStep = number("a frame step")
+        case "-F",
+             "--render-format":
           switch next()?.uppercased()
           {
             case "PNG": args.render.format = .png
-            case "MPEG4", "FFMPEG", "MP4": args.render.format = .mpeg4
-            default: needs("PNG or MPEG4")
+            case "EXR",
+                 "OPEN_EXR",
+                 "OPENEXR": args.render.format = .exr
+            case "MPEG4",
+                 "FFMPEG",
+                 "MP4": args.render.format = .mpeg4
+            default: needs("PNG, EXR or MPEG4")
+          }
+        case "--color-depth":
+          if let bits: Int = number("8, 16 or 32")
+          {
+            if let depth = ColorDepth(rawValue: bits) { args.render.colorDepth = depth } else { needs("8, 16 or 32") }
           }
         case "--resolution":
           let size = next()?.lowercased().split(separator: "x").compactMap { Int($0) } ?? []
@@ -301,7 +375,6 @@ public struct KrakenArgs
         case "--quality":
           if let quality = next().flatMap(RenderQuality.init) { args.render.quality = quality }
           else { needs("one of \(RenderQuality.allCases.map { "\($0)" }.joined(separator: ", "))") }
-
         case "--shading":
           var name = next()?.lowercased() ?? ""
           if name == "material" { name = "materialpreview" }
@@ -312,14 +385,18 @@ public struct KrakenArgs
           if let level: Int = number("a level from 0 to 8") { args.viewport.refineLevel = min(max(level, 0), 8) }
         case "--frame": args.viewport.frame = number("a frame number")
         case "--play": args.viewport.play = true
-
-        case "-S", "--swift", "--script":
+        case "-S",
+             "--swift",
+             "--script":
           if let file = next() { script(file) } else { needs("a .swift file") }
-        case "--swift-expr", "--script-expr":
+        case "--swift-expr",
+             "--script-expr":
           if let code = next()
           {
             let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("kraken-expr-\(getpid())-\(i).swift")
-            try? "import Kraken\n\n\(code)\n".write(to: url, atomically: true, encoding: .utf8)
+            try? "import Kraken\n\n\(code)\n".write(to: url,
+                                                    atomically: true,
+                                                    encoding: .utf8)
             args.scripts.files.append(url)
           }
           else { needs("swift statements") }
@@ -330,9 +407,9 @@ public struct KrakenArgs
         case "--follow": args.scripts.follow = true
         case "--pace": args.scripts.pace = number("seconds")
         case "--script-socket": args.scripts.socket = true
-
+        case "--no-focus": args.noFocus = true
         default:
-          // a bare scene or script path opens or runs it
+          // A bare scene or script path opens or runs it.
           if !flag.hasPrefix("-")
           {
             let ext = URL(fileURLWithPath: flag).pathExtension.lowercased()
@@ -341,12 +418,17 @@ public struct KrakenArgs
             else { args.warnings.append("ignoring \(flag)") }
           }
 
-          // macos adds its own flags to apps it launches
-          else if !["-NS", "-Apple", "-psn"].contains(where: flag.hasPrefix)
+          else
           {
-            args.warnings.append("ignoring unknown flag \(flag)")
+            // macOS and Xcode add their own flags to the apps they launch, like -NSDocumentRevisionsDebugMode YES.
+            let system = [
+              "-NS",
+              "-Apple",
+              "-psn",
+            ].contains(where: flag.hasPrefix)
+            if !system { args.warnings.append("ignoring unknown flag \(flag)") }
 
-            // a plain word after it is most likely its value
+            // A plain word after it is most likely its value.
             if i + 1 < list.count, !list[i + 1].hasPrefix("-")
             {
               let ext = URL(fileURLWithPath: list[i + 1]).pathExtension.lowercased()
@@ -360,7 +442,7 @@ public struct KrakenArgs
 
     if args.scene == nil, let path = ProcessInfo.processInfo.environment["KRAKEN_USD_SCENE"], !path.isEmpty { scene(path) }
 
-    // background only quits after scripts, a background render handles itself
+    // Background mode only quits after scripts, since a background render handles quitting itself.
     if args.render.background, !args.scripts.files.isEmpty { args.scripts.quit = true }
     if args.scripts.files.isEmpty { args.scripts.quit = false }
     return args
@@ -369,7 +451,7 @@ public struct KrakenArgs
 
 extension Kraken
 {
-  /// the launch arguments, parsed once
+  /// The launch arguments, parsed once.
   nonisolated static func parseArgs() -> KrakenArgs
   {
     KrakenArgs.current

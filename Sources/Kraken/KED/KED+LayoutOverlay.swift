@@ -42,22 +42,24 @@ import SwiftCrossUI
 
 extension Kraken
 {
-  /// hosts the layout overlay over the viewport.
+  /// Hosts the layout overlay over the viewport.
   struct LayoutOverlay: View
   {
     let layout: Kraken.Layout
     let isPicking: @MainActor () -> Bool
     let isMenuOpen: @MainActor () -> Bool
+    let closeMenu: @MainActor () -> Void
     let toggleCamera: @MainActor () -> Void
 
     var body: some View
     {
       NativeView(make: { [layout] in LayoutView(layout: layout) },
-                 update: { [layout, isPicking, isMenuOpen, toggleCamera] view in
-                   // the view outlives a `Workspace` re-init, so it follows the current layout.
+                 update: { [layout, isPicking, isMenuOpen, closeMenu, toggleCamera] view in
+                   // The view outlives a `Workspace` re-init, so it follows the current layout.
                    view.layout = layout
                    view.isPicking = isPicking
                    view.isMenuOpen = isMenuOpen
+                   view.closeMenu = closeMenu
                    view.toggleCamera = toggleCamera
                    layout.viewport = view
                  },

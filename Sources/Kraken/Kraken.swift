@@ -59,9 +59,9 @@ import SwiftCrossUI
   import UIKitBackend
 #endif
 
-// kraken, the universal realtime creation suite, rendered by akari.
+// Kraken, the universal realtime creation suite, rendered by akari.
 #if !os(macOS)
-  // only macos supports headless renders for now
+  // Only macOS supports headless renders for now.
   @main
 #endif
 struct Kraken: App
@@ -77,50 +77,58 @@ struct Kraken: App
   let renderJob: RenderJob
   let timeline: Timeline
   let isHeadlessRender: Bool
+  /// Whether Kraken runs in the background, where it opens no window.
+  let isWindowless: Bool
 
   @State var scene: Kraken.SceneFile
 
   init()
   {
-    // a child that dies, like the language server or the repl, or a script client that hangs up would otherwise take
-    // kraken down with it on the next write. the write fails with an error instead
+    // A child that dies, like the language server or the repl, or a script client that hangs up, would otherwise take
+    // Kraken down with it on the next write. The write fails with an error instead.
     #if !os(Windows)
       signal(SIGPIPE, SIG_IGN)
     #endif
 
-    // the engine compiles its shaders before there is a window, so the bus listens first
+    // The engine compiles its shaders before there is a window, so the bus listens first.
     MessageBus.shared.listenToEngine()
 
-    StageManager.raiseOpenFileLimit()
-    StageManager.enterWorkingFolder()
+    Lib.StageManager.raiseOpenFileLimit()
+    Lib.StageManager.enterWorkingFolder()
 
-    StageManager.searchLibrary()
+    Lib.StageManager.searchLibrary()
     Pixar.Bundler.shared.setup(.resources)
 
-    StageManager.registerAkariPlugin()
+    Lib.StageManager.registerAkariPlugin()
 
     let args = Kraken.parseArgs()
     let render = args.render
     #if os(macOS)
       isHeadlessRender = render.backgroundWorker
+      isWindowless = render.background
     #else
       isHeadlessRender = false
+      isWindowless = false
     #endif
 
-    var renderSettings = RenderSettings(quality: render.quality ?? .high)
+    var renderSettings = RenderSettings(quality: render.quality ?? Kraken.HUDState.openingQuality)
     renderSettings.subdivision = args.viewport.refineLevel
     engine = Akari.RenderEngine(settings: renderSettings)
     registerAkariRenderer(engine: engine)
 
-    let newScene: (stage: UsdStage, fileURL: URL?) = StageManager.openOrCreateStage()
+    let newScene: (stage: UsdStage, fileURL: URL?) = Lib.StageManager.openOrCreateStage()
 
     engine.labfx.setStageUpAxis(isZUp: UsdGeom.getUpAxis(for: newScene.stage) == .z)
     engine.labfx.setStageMetersPerUnit(UsdGeom.getMetersPerUnit(for: newScene.stage))
 
     let lattice = args.latticeMotion.flatMap { LatticeBulbDriver(motionFile: $0) }
 
-    // akari reads what the meshes ask for off this stage, so it has to know it before hydra syncs anything
+    // Akari reads what the meshes ask for off this stage, so it has to know the stage before hydra syncs anything.
     Pixar.HdAkariSetSyncStage(newScene.stage)
+
+    // Hydra only looks for scene indices while it builds its render index, so the one that games move prims through
+    // comes first.
+    Kraken.GameXforms.shared.register()
 
     hydra = Hydra.RenderEngine(stage: newScene.stage,
                                selectionColor: Pixar.GfVec4f(1.0,
@@ -130,11 +138,11 @@ struct Kraken: App
                                selectionOutlineWidth: 8,
                                rendererPluginId: Tf.Token(Akari.rendererPluginId))
 
-    // subdivision surfaces draw their cage by default, and `--refine-level` overrides it.
+    // Subdivision surfaces draw their cage by default, and `--refine-level` overrides it.
     hydra.complexity = RenderSettings.complexity(subdivision: engine.settings.subdivision)
-    StageManager.frameStartView(hydra)
+    Lib.StageManager.frameStartView(hydra)
 
-    // a scene opened at launch skips the layouts own open, so its modifier stacks are evaluated here
+    // A scene opened at launch skips the layout's own open, so its modifier stacks are evaluated here.
     let stageHost = hydra
     stageHost.performOnFrameQueue { Kraken.Modifiers.syncAll(stageHost.stage, stageHost.currentTimeCode) }
     let frameDriver = Akari.FrameDriver(hydra: hydra, akari: engine)
@@ -147,12 +155,19 @@ struct Kraken: App
 
     let playback = Akari.Playback(hydra: hydra, akari: engine)
     frameDriver.playback = playback
+    playback.onTime = { stage, time in Kraken.Modifiers.follow(stage, time) }
     if let lattice
     {
       lattice.inner = frameDriver
       lattice.time = { (playback.frame - playback.range.lowerBound) / playback.timeCodesPerSecond }
       hydra.frameDelegate = lattice
     }
+
+    // A running game's moves go into the store before the rest of the frame.
+    let gameXforms = Kraken.GameXforms.shared
+    if let lattice { gameXforms.inner = lattice } else { gameXforms.inner = frameDriver }
+    hydra.frameDelegate = gameXforms
+    cameraView.heldTransform = { gameXforms.world($0) }
 
     let newRenderJob = RenderJob(renderer: Akari.FinalRender(hydra: hydra, akari: engine),
                                  cameraView: cameraView,
@@ -180,15 +195,29 @@ struct Kraken: App
     newLayout.world.reload()
     layout = newLayout
 
-    // scripts given with s run once the window is up
+    // The workspace ties the timeline to the scene, and without a window there is no workspace.
+    if isWindowless
+    {
+      newLayout.adoptStage = { _, _ in newRenderJob.adoptStage() }
+      newLayout.timelineToSave = { newRenderJob.timelineToSave }
+      newLayout.adoptTimeCodes = { newRenderJob.adoptTimeCodes($0) }
+    }
+
+    // Scripts given with s run once the window is up.
     let scripts = args.scripts
     if !isHeadlessRender, scripts.socket { ScriptServer.start(newLayout, shared: true) }
 
-    // the saved preferences reach the caches and the recovery before either is first used
+    // The saved preferences reach the caches and the recovery before either one is first used.
     _ = Preferences.shared
 
-    // keeps a copy of unsaved work, and offers to restore it after a crash
-    if !isHeadlessRender { Recovery.start(newLayout) }
+    #if os(macOS)
+      if !isWindowless { WindowChrome.install() }
+    #endif
+
+    // Keeps a copy of unsaved work, and offers to restore it after a crash. Nobody could answer that offer without a
+    // window.
+    if !isWindowless { Recovery.start(newLayout) }
+    PoseThumbnails.shared.isShown = !isWindowless
     if !isHeadlessRender, !scripts.files.isEmpty
     {
       DispatchQueue.main.asyncAfter(deadline: .now() + 2)
@@ -216,9 +245,11 @@ struct Kraken: App
                 scene: $scene)
         .environment(\.colorScheme, .dark)
     }
-    .defaultLaunchBehavior(isHeadlessRender ? .suppressed : .presented)
+    .defaultSize(width: WorkspaceSize.first.x,
+                 height: WorkspaceSize.first.y)
+    .defaultLaunchBehavior(isWindowless ? .suppressed : .presented)
 
-    // the preferences open in a window of their own where the platform has more than one
+    // The preferences open in a window of their own where the platform has more than one window.
     Window("Preferences", id: PreferencesView.windowID)
     {
       PreferencesView()
@@ -228,4 +259,22 @@ struct Kraken: App
                  height: PreferencesView.defaultHeight)
     .defaultLaunchBehavior(.suppressed)
   }
+}
+
+extension Kraken
+{
+  /// the kernel holds the scene, its authoring and the models the editors show
+  enum Kernel {}
+
+  /// the editors draw and drive each kind of area, like the viewport and the outliner
+  enum Editors {}
+
+  /// the interface holds the widgets the editors and the window are built from
+  enum UI {}
+
+  /// the window manager lays out the areas, the menus and the status bar
+  enum WM {}
+
+  /// the library holds the platform, console and file helpers everything else uses
+  enum Lib {}
 }

@@ -40,13 +40,15 @@
 
 import Foundation
 
-/// kraken terminal output, colored in a terminal and plain in pipes, logs or with no color set
+/// Kraken's terminal output, colored in a terminal and plain in pipes, logs, or when no color is set.
 public enum Console
 {
-  /// who a line is from
+  /// Who a line is from.
   public enum Source: String
   {
-    case kraken, akari, lattice
+    case kraken
+    case akari
+    case lattice
 
     var color: Style
     {
@@ -61,10 +63,18 @@ public enum Console
 
   public enum Style: String
   {
-    case bold = "1", dim = "2", red = "31", green = "32", yellow = "33", blue = "34", magenta = "35", cyan = "36", gray = "90"
+    case bold = "1"
+    case dim = "2"
+    case red = "31"
+    case green = "32"
+    case yellow = "33"
+    case blue = "34"
+    case magenta = "35"
+    case cyan = "36"
+    case gray = "90"
   }
 
-  /// a relaunched background render writes through a pipe, so its parent passes the terminals colors on
+  /// A relaunched background render writes through a pipe, so its parent passes on the terminal's colors.
   public static let colors: Bool =
   {
     let env = ProcessInfo.processInfo.environment
@@ -72,8 +82,9 @@ public enum Console
     return env["AKARI_COLOR"] == "1" || isatty(STDOUT_FILENO) != 0
   }()
 
-  /// text in styles when colors are on
-  public static func paint(_ text: String, _ styles: Style...) -> String
+  /// Text in styles, when colors are on.
+  public static func paint(_ text: String,
+                           _ styles: Style...) -> String
   {
     guard colors, !styles.isEmpty else { return text }
     return "\u{1B}[\(styles.map(\.rawValue).joined(separator: ";"))m\(text)\u{1B}[0m"
@@ -84,38 +95,45 @@ public enum Console
     colors ? paint(source.rawValue, .bold, source.color) : "[\(source.rawValue)]"
   }
 
-  private static func write(_ line: String, error: Bool = false)
+  /// Writes a line to the terminal, and drops it if the terminal is gone.
+  private static func write(_ line: String,
+                            error: Bool = false)
   {
-    (error ? FileHandle.standardError : FileHandle.standardOutput).write(Data((line + "\n").utf8))
+    try? (error ? FileHandle.standardError : FileHandle.standardOutput).write(contentsOf: Data((line + "\n").utf8))
   }
 
-  public static func info(_ message: String, from source: Source = .kraken)
+  public static func info(_ message: String,
+                          from source: Source = .kraken)
   {
     write("\(tag(source)) \(message)")
   }
 
-  public static func success(_ message: String, from source: Source = .kraken)
+  public static func success(_ message: String,
+                             from source: Source = .kraken)
   {
     write("\(tag(source)) \(paint("✓", .bold, .green)) \(message)")
   }
 
-  public static func warn(_ message: String, from source: Source = .kraken)
+  public static func warn(_ message: String,
+                          from source: Source = .kraken)
   {
     write("\(tag(source)) \(paint("warning:", .bold, .yellow)) \(message)", error: true)
   }
 
-  public static func error(_ message: String, from source: Source = .kraken)
+  public static func error(_ message: String,
+                           from source: Source = .kraken)
   {
     write("\(tag(source)) \(paint("error:", .bold, .red)) \(message)", error: true)
   }
 
-  /// a quiet detail line
-  public static func detail(_ message: String, from source: Source = .kraken)
+  /// A quiet detail line.
+  public static func detail(_ message: String,
+                            from source: Source = .kraken)
   {
     write("\(tag(source)) \(paint(message, .dim))")
   }
 
-  /// the usage with its headings and flags picked out
+  /// The usage, with its headings and flags picked out.
   public static func usage(_ text: String)
   {
     guard colors else { return write(text) }
@@ -124,13 +142,17 @@ public enum Console
       let line = String(raw)
       if line.hasPrefix("usage:") { return paint("usage:", .bold) + String(line.dropFirst(6)) }
 
-      // headings sit flush left
+      // Headings sit flush left.
       if !line.isEmpty, !line.hasPrefix(" ") { return paint(line, .bold, .magenta) }
 
-      // a flag column then its description
-      guard let split = line.range(of: "  ", options: [], range: line.index(line.startIndex, offsetBy: min(4, line.count)) ..< line.endIndex)
+      // A flag column, then its description.
+      guard let split = line.range(of: "  ",
+                                   options: [],
+                                   range: line.index(line.startIndex,
+                                                     offsetBy: min(4, line.count)) ..< line.endIndex)
       else { return line }
-      let flags = String(line[..<split.lowerBound]), rest = String(line[split.lowerBound...])
+      let flags = String(line[..<split.lowerBound])
+      let rest = String(line[split.lowerBound...])
       return paint(flags, .cyan) + paint(rest, .dim)
     }
 

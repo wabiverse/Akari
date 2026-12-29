@@ -48,24 +48,94 @@ import class SwiftCrossUI.Published
 
 extension Kraken
 {
-  /// akari's procedural sky and planet primvars, `primvars:akari:atmosphere:*` and `:planet:*`, and the sphere's radius.
-  enum PlanetPrimvar: String, CaseIterable, Sendable
+  /// Akari's procedural sky and planet primvars, `primvars:akari:atmosphere:*` and `:planet:*`, and the sphere's
+  /// radius.
+  enum PlanetPrimvar: String, CaseIterable
   {
-    case radius, atmosphere, planet
-    case thickness, rayleighScaleHeight, mieScaleHeight, mieAnisotropy, ozoneCenter, ozoneWidth
-    case nightIntensity, aerialPerspectiveDistance, skyIntensity, halo, haloRadius, haloStreaks, haloShadow
-    case rayleighScattering, mieScattering, mieAbsorption, ozoneAbsorption, groundAlbedo, haloColor
-    case groundTexture, nightTexture
-    case seed, seaLevel, continentScale, mountainHeight, vegetation, desert, iceCaps, oceanRoughness
-    case cloudCoverage, cloudAltitude, cloudRotation, cloudEvolution, cloudOpacity, cloudScale
-    case cloudThickness, cityIntensity, cityDensity, cloudSwirl, detail, cloudSoftness, cloudShading, waves
-    case waveTime, fillIntensity, rimIntensity, bloomAmount, oceanColor, landColorLow, landColorHigh
-    case forestColor, desertColor, shallowColor, rockColor, snowColor, bloomColor, fillColor, rimColor
+    case radius
+    case atmosphere
+    case planet
+    case thickness
+    case rayleighScaleHeight
+    case mieScaleHeight
+    case mieAnisotropy
+    case ozoneCenter
+    case ozoneWidth
+    case nightIntensity
+    case aerialPerspectiveDistance
+    case skyIntensity
+    case halo
+    case haloRadius
+    case haloStreaks
+    case haloShadow
+    case rayleighScattering
+    case mieScattering
+    case mieAbsorption
+    case ozoneAbsorption
+    case groundAlbedo
+    case haloColor
+    case groundTexture
+    case nightTexture
+    case seed
+    case seaLevel
+    case continentScale
+    case mountainHeight
+    case vegetation
+    case desert
+    case iceCaps
+    case oceanRoughness
+    case cloudCoverage
+    case cloudAltitude
+    case cloudRotation
+    case cloudEvolution
+    case cloudOpacity
+    case cloudScale
+    case cloudThickness
+    case cityIntensity
+    case cityDensity
+    case cloudSwirl
+    case detail
+    case cloudSoftness
+    case cloudShading
+    case waves
+    case waveTime
+    case fillIntensity
+    case rimIntensity
+    case bloomAmount
+    case oceanColor
+    case landColorLow
+    case landColorHigh
+    case forestColor
+    case desertColor
+    case shallowColor
+    case rockColor
+    case snowColor
+    case bloomColor
+    case fillColor
+    case rimColor
 
     private static let atmosphereInputs: Set<PlanetPrimvar> = [
-      .thickness, .rayleighScaleHeight, .mieScaleHeight, .mieAnisotropy, .ozoneCenter, .ozoneWidth, .nightIntensity,
-      .aerialPerspectiveDistance, .skyIntensity, .halo, .haloRadius, .haloStreaks, .haloShadow, .rayleighScattering,
-      .mieScattering, .mieAbsorption, .ozoneAbsorption, .groundAlbedo, .haloColor, .groundTexture, .nightTexture,
+      .thickness,
+      .rayleighScaleHeight,
+      .mieScaleHeight,
+      .mieAnisotropy,
+      .ozoneCenter,
+      .ozoneWidth,
+      .nightIntensity,
+      .aerialPerspectiveDistance,
+      .skyIntensity,
+      .halo,
+      .haloRadius,
+      .haloStreaks,
+      .haloShadow,
+      .rayleighScattering,
+      .mieScattering,
+      .mieAbsorption,
+      .ozoneAbsorption,
+      .groundAlbedo,
+      .haloColor,
+      .groundTexture,
+      .nightTexture,
     ]
 
     var token: Tf.Token
@@ -73,13 +143,14 @@ extension Kraken
       switch self
       {
         case .radius: .radius
-        case .atmosphere, .planet: Tf.Token("primvars:akari:" + rawValue)
+        case .atmosphere,
+             .planet: Tf.Token("primvars:akari:" + rawValue)
         default: Tf.Token("primvars:akari:" + (Self.atmosphereInputs.contains(self) ? "atmosphere:" : "planet:") + rawValue)
       }
     }
   }
 
-  /// edits the procedural atmosphere and planet primvars on the hydra frame queue.
+  /// Edits the procedural atmosphere and planet primvars on the hydra frame queue.
   @MainActor
   final class PlanetPropertiesState: ObservableObject
   {
@@ -173,7 +244,11 @@ extension Kraken
         $0.attribute(named: PlanetPrimvar.atmosphere.token) != nil ||
           $0.attribute(named: PlanetPrimvar.planet.token) != nil
       })
-      else { primPath = nil; return }
+      else
+      {
+        primPath = nil
+        return
+      }
 
       primPath = prim.path.string
 
@@ -278,20 +353,36 @@ extension Kraken
               set: { self.setBool(name, $0) })
     }
 
-    func colorBinding(_ name: PlanetPrimvar, in environment: EnvironmentValues) -> Binding<Color>
+    func colorBinding(_ name: PlanetPrimvar) -> Binding<SIMD3<Float>>
     {
-      Binding(get:
-        {
-          let c = self.colors[name, default: Self.colorDefaults[name] ?? .zero]
-          return Color(red: c.x, green: c.y, blue: c.z)
-        },
-        set:
-        { value in
-          let resolved = value.resolve(in: environment)
-          let color = SIMD3<Double>(Double(resolved.red), Double(resolved.green), Double(resolved.blue))
-          self.colors[name] = color
-          self.writeColor(name, color)
-        })
+      Binding(get: { SIMD3<Float>(self.colors[name] ?? Self.colorDefaults[name] ?? .zero) },
+              set:
+              { value in
+                let color = SIMD3<Double>(value)
+                self.colors[name] = color
+                self.writeColor(name, color)
+              })
+    }
+
+    /// What each primvar resets to.
+    static func fallback(_ name: PlanetPrimvar) -> Double
+    {
+      floatDefaults[name] ?? 0
+    }
+
+    static func fallback(on name: PlanetPrimvar) -> Bool
+    {
+      booleanDefaults[name] ?? false
+    }
+
+    static func fallback(color name: PlanetPrimvar) -> SIMD3<Float>
+    {
+      SIMD3<Float>(colorDefaults[name] ?? .zero)
+    }
+
+    static func fallback(asset name: PlanetPrimvar) -> String
+    {
+      assetDefaults[name] ?? ""
     }
 
     func assetBinding(_ name: PlanetPrimvar) -> Binding<String>
@@ -304,7 +395,8 @@ extension Kraken
               })
     }
 
-    private func setFloat(_ name: PlanetPrimvar, _ value: Double)
+    private func setFloat(_ name: PlanetPrimvar,
+                          _ value: Double)
     {
       floats[name] = value
       let path = primPath
@@ -315,12 +407,15 @@ extension Kraken
         let prim = hydra.stage.getPrim(at: path)
 
         let previous = hydra.stage.editTarget
-        hydra.stage.SetEditTarget(Pixar.UsdEditTarget(hydra.stage.GetSessionLayer(), Pixar.SdfLayerOffset(offset: 0, scale: 1)))
+        hydra.stage.SetEditTarget(Pixar.UsdEditTarget(hydra.stage.GetSessionLayer(), Pixar.SdfLayerOffset(offset: 0,
+                                                                                                          scale: 1)))
         defer { hydra.stage.SetEditTarget(previous) }
 
         let type: Pixar.SdfValueTypeNameType = name == .radius ? .double : .float
         guard let attribute = prim.attribute(named: name.token)
-          ?? prim.createAttribute(name: name.token, typeName: Sdf.getValueType(for: type), custom: true)
+          ?? prim.createAttribute(name: name.token,
+                                  typeName: Sdf.getValueType(for: type),
+                                  custom: true)
         else { return }
 
         switch attribute.typeName
@@ -333,7 +428,8 @@ extension Kraken
       }
     }
 
-    private func setBool(_ name: PlanetPrimvar, _ value: Bool)
+    private func setBool(_ name: PlanetPrimvar,
+                         _ value: Bool)
     {
       booleans[name] = value
       let path = primPath
@@ -343,11 +439,14 @@ extension Kraken
         let prim = hydra.stage.getPrim(at: path)
 
         let previous = hydra.stage.editTarget
-        hydra.stage.SetEditTarget(Pixar.UsdEditTarget(hydra.stage.GetSessionLayer(), Pixar.SdfLayerOffset(offset: 0, scale: 1)))
+        hydra.stage.SetEditTarget(Pixar.UsdEditTarget(hydra.stage.GetSessionLayer(), Pixar.SdfLayerOffset(offset: 0,
+                                                                                                          scale: 1)))
         defer { hydra.stage.SetEditTarget(previous) }
 
         guard let attribute = prim.attribute(named: name.token)
-          ?? prim.createAttribute(name: name.token, typeName: .bool, custom: true)
+          ?? prim.createAttribute(name: name.token,
+                                  typeName: .bool,
+                                  custom: true)
         else { return }
 
         switch attribute.typeName
@@ -361,7 +460,8 @@ extension Kraken
       }
     }
 
-    func writeColor(_ name: PlanetPrimvar, _ value: SIMD3<Double>)
+    func writeColor(_ name: PlanetPrimvar,
+                    _ value: SIMD3<Double>)
     {
       let path = primPath
       hydra.performOnFrameQueue
@@ -370,11 +470,14 @@ extension Kraken
         let prim = hydra.stage.getPrim(at: path)
 
         let previous = hydra.stage.editTarget
-        hydra.stage.SetEditTarget(Pixar.UsdEditTarget(hydra.stage.GetSessionLayer(), Pixar.SdfLayerOffset(offset: 0, scale: 1)))
+        hydra.stage.SetEditTarget(Pixar.UsdEditTarget(hydra.stage.GetSessionLayer(), Pixar.SdfLayerOffset(offset: 0,
+                                                                                                          scale: 1)))
         defer { hydra.stage.SetEditTarget(previous) }
 
         guard let attribute = prim.attribute(named: name.token)
-          ?? prim.createAttribute(name: name.token, typeName: .color3f, custom: true)
+          ?? prim.createAttribute(name: name.token,
+                                  typeName: .color3f,
+                                  custom: true)
         else { return }
 
         switch attribute.typeName
@@ -393,7 +496,8 @@ extension Kraken
       }
     }
 
-    private func writeAsset(_ name: PlanetPrimvar, _ value: String)
+    private func writeAsset(_ name: PlanetPrimvar,
+                            _ value: String)
     {
       let path = primPath
       hydra.performOnFrameQueue
@@ -402,11 +506,14 @@ extension Kraken
         let prim = hydra.stage.getPrim(at: path)
 
         let previous = hydra.stage.editTarget
-        hydra.stage.SetEditTarget(Pixar.UsdEditTarget(hydra.stage.GetSessionLayer(), Pixar.SdfLayerOffset(offset: 0, scale: 1)))
+        hydra.stage.SetEditTarget(Pixar.UsdEditTarget(hydra.stage.GetSessionLayer(), Pixar.SdfLayerOffset(offset: 0,
+                                                                                                          scale: 1)))
         defer { hydra.stage.SetEditTarget(previous) }
 
         guard let attribute = prim.attribute(named: name.token)
-          ?? prim.createAttribute(name: name.token, typeName: .asset, custom: true)
+          ?? prim.createAttribute(name: name.token,
+                                  typeName: .asset,
+                                  custom: true)
         else { return }
 
         switch attribute.typeName
@@ -420,16 +527,16 @@ extension Kraken
     }
   }
 
-  /// the scene-authored atmosphere and procedural planet controls.
+  /// The scene-authored atmosphere and procedural planet controls.
   @MainActor
   struct PlanetProperties: View
   {
-    @Environment(\.self) private var environment
-
+    @Environment(\.controlWidth) private var ownControlWidth
     @State private var state: PlanetPropertiesState
     @State private var renderSettings: HUDState
 
-    init(state: PlanetPropertiesState, renderSettings: HUDState)
+    init(state: PlanetPropertiesState,
+         renderSettings: HUDState)
     {
       _state = State(wrappedValue: state)
       _renderSettings = State(wrappedValue: renderSettings)
@@ -439,116 +546,251 @@ extension Kraken
     {
       VStack(alignment: .leading, spacing: 4)
       {
-          if let path = state.primPath
+        if let path = state.primPath
+        {
+          Text(path)
+            .font(.system(size: 10))
+            .foregroundColor(Color(srgbWhite: 0.58))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+
+          PropertiesPanel("Cloud March Quality")
           {
-            Text(path)
-              .font(.system(size: 10))
-              .foregroundColor(Color(white: 0.58))
-              .padding(.horizontal, 6)
-              .padding(.vertical, 3)
-
-            PropertiesPanel("Cloud March Quality")
-            {
-              floatRow("Viewport Steps", value: renderSettings.binding(\.planetCloudMarchSteps),
-                       range: 8 ... 128, step: 1, format: { "\(Int($0))" })
-              floatRow("Final Render Steps", value: renderSettings.binding(\.renderPlanetCloudMarchSteps),
-                       range: 8 ... 128, step: 1, format: { "\(Int($0))" })
-            }
-
-            PropertiesPanel("Atmosphere", toggle: state.boolBinding(.atmosphere))
-            {
-              floatRow("Thickness", key: .thickness, range: 0.01 ... 1000,
-                       step: 1, unit: "km")
-              colorRow("Rayleigh", key: .rayleighScattering)
-              floatRow("Rayleigh Height", key: .rayleighScaleHeight, range: 0.01 ... 100,
-                       step: 0.1, unit: "km")
-              colorRow("Mie Scattering", key: .mieScattering)
-              colorRow("Mie Absorption", key: .mieAbsorption)
-              floatRow("Mie Height", key: .mieScaleHeight, range: 0.01 ... 100,
-                       step: 0.1, unit: "km")
-              floatRow("Mie Anisotropy", key: .mieAnisotropy, range: -0.99 ... 0.99,
-                       step: 0.01)
-              colorRow("Ozone Absorption", key: .ozoneAbsorption)
-              floatRow("Ozone Center", key: .ozoneCenter, range: 0 ... 100,
-                       step: 0.1, unit: "km")
-              floatRow("Ozone Width", key: .ozoneWidth, range: 0.01 ... 100,
-                       step: 0.1, unit: "km")
-              colorRow("Ground Albedo", key: .groundAlbedo)
-              assetRow("Ground Texture", key: .groundTexture)
-              assetRow("Night Texture", key: .nightTexture)
-              floatRow("Night Intensity", key: .nightIntensity, range: 0 ... 100,
-                       step: 0.1)
-              floatRow("Aerial Distance", key: .aerialPerspectiveDistance,
-                       range: 0.01 ... 10000, step: 1, unit: "km")
-              floatRow("Sky Intensity", key: .skyIntensity, range: 0 ... 100,
-                       step: 0.1)
-            }
-
-            PropertiesPanel("Planet", toggle: state.boolBinding(.planet))
-            {
-              floatRow("Radius", key: .radius, range: 0.001 ... 1e10, step: 100,
-                       unit: "units", format: { String(format: "%.0f", $0) })
-              floatRow("Seed", key: .seed, range: -100_000 ... 100_000,
-                       step: 1, format: { String(format: "%.0f", $0) })
-              floatRow("Sea Level", key: .seaLevel, range: 0 ... 1, step: 0.01)
-              floatRow("Continent Scale", key: .continentScale, range: 0.01 ... 20, step: 0.01)
-              floatRow("Mountain Height", key: .mountainHeight, range: 0 ... 100, step: 0.1, unit: "km")
-              floatRow("Vegetation", key: .vegetation, range: 0 ... 1, step: 0.01)
-              floatRow("Desert", key: .desert, range: 0 ... 1, step: 0.01)
-              floatRow("Ice Caps", key: .iceCaps, range: 0 ... 1, step: 0.01)
-              colorRow("Ocean Color", key: .oceanColor)
-              floatRow("Ocean Roughness", key: .oceanRoughness, range: 0.02 ... 1, step: 0.01)
-            }
-
-            PropertiesPanel("Clouds")
-            {
-              floatRow("Coverage", key: .cloudCoverage, range: 0 ... 1, step: 0.01)
-              floatRow("Altitude", key: .cloudAltitude, range: 0 ... 1000, step: 1, unit: "km")
-              floatRow("Thickness", key: .cloudThickness, range: 0.01 ... 1000, step: 1, unit: "km")
-              floatRow("Opacity", key: .cloudOpacity, range: 0 ... 1, step: 0.01)
-              floatRow("Scale", key: .cloudScale, range: 0.01 ... 20, step: 0.01)
-              floatRow("Rotation", key: .cloudRotation, range: -360 ... 360, step: 1, unit: "°")
-              floatRow("Evolution", key: .cloudEvolution, range: -10000 ... 10000, step: 0.1)
-              floatRow("Swirl", key: .cloudSwirl, range: 0 ... 2, step: 0.01)
-              floatRow("Softness", key: .cloudSoftness, range: 0 ... 1, step: 0.01)
-              floatRow("Shading", key: .cloudShading, range: 0 ... 1, step: 0.01)
-            }
-
-            PropertiesPanel("Surface Detail")
-            {
-              floatRow("Detail", key: .detail, range: 0 ... 2, step: 0.01)
-              floatRow("Waves", key: .waves, range: 0 ... 2, step: 0.01)
-              floatRow("Wave Time", key: .waveTime, range: -10000 ... 10000, step: 0.1, unit: "s")
-              floatRow("City Intensity", key: .cityIntensity, range: 0 ... 100, step: 0.01)
-              floatRow("City Density", key: .cityDensity, range: 0 ... 1, step: 0.01)
-            }
-
-            PropertiesPanel("Planet Palette")
-            {
-              colorRow("Land Low", key: .landColorLow)
-              colorRow("Land High", key: .landColorHigh)
-              colorRow("Forest", key: .forestColor)
-              colorRow("Desert", key: .desertColor)
-              colorRow("Shallow Water", key: .shallowColor)
-              colorRow("Rock", key: .rockColor)
-              colorRow("Snow", key: .snowColor)
-              colorRow("Bloom", key: .bloomColor)
-              floatRow("Bloom Amount", key: .bloomAmount, range: 0 ... 1, step: 0.01)
-            }
-
-            PropertiesPanel("Halo, Fill & Rim")
-            {
-              floatRow("Halo", key: .halo, range: 0 ... 4, step: 0.01)
-              colorRow("Halo Color", key: .haloColor)
-              floatRow("Halo Radius", key: .haloRadius, range: 0 ... 4, step: 0.01)
-              floatRow("Halo Streaks", key: .haloStreaks, range: 0 ... 1, step: 0.01)
-              floatRow("Halo Shadow", key: .haloShadow, range: 0 ... 1, step: 0.01)
-              floatRow("Fill Intensity", key: .fillIntensity, range: 0 ... 10, step: 0.01)
-              colorRow("Fill Color", key: .fillColor)
-              floatRow("Rim Intensity", key: .rimIntensity, range: 0 ... 1, step: 0.01)
-              colorRow("Rim Color", key: .rimColor)
-            }
+            floatRow("Viewport Steps",
+                     value: renderSettings.binding(\.planetCloudMarchSteps),
+                     range: 8 ... 128,
+                     step: 1,
+                     fallback: renderSettings.fallback(\.planetCloudMarchSteps),
+                     format: { "\(Int($0))" })
+            floatRow("Final Render Steps",
+                     value: renderSettings.binding(\.renderPlanetCloudMarchSteps),
+                     range: 8 ... 128,
+                     step: 1,
+                     fallback: renderSettings.fallback(\.renderPlanetCloudMarchSteps),
+                     format: { "\(Int($0))" })
           }
+
+          PropertiesPanel("Atmosphere",
+                          toggle: state.boolBinding(.atmosphere),
+                          fallback: PlanetPropertiesState.fallback(on: .atmosphere))
+          {
+            floatRow("Thickness",
+                     key: .thickness,
+                     range: 0.01 ... 1000,
+                     step: 1,
+                     unit: "km")
+            colorRow("Rayleigh", key: .rayleighScattering)
+            floatRow("Rayleigh Height",
+                     key: .rayleighScaleHeight,
+                     range: 0.01 ... 100,
+                     step: 0.1,
+                     unit: "km")
+            colorRow("Mie Scattering", key: .mieScattering)
+            colorRow("Mie Absorption", key: .mieAbsorption)
+            floatRow("Mie Height",
+                     key: .mieScaleHeight,
+                     range: 0.01 ... 100,
+                     step: 0.1,
+                     unit: "km")
+            floatRow("Mie Anisotropy",
+                     key: .mieAnisotropy,
+                     range: -0.99 ... 0.99,
+                     step: 0.01)
+            colorRow("Ozone Absorption", key: .ozoneAbsorption)
+            floatRow("Ozone Center",
+                     key: .ozoneCenter,
+                     range: 0 ... 100,
+                     step: 0.1,
+                     unit: "km")
+            floatRow("Ozone Width",
+                     key: .ozoneWidth,
+                     range: 0.01 ... 100,
+                     step: 0.1,
+                     unit: "km")
+            colorRow("Ground Albedo", key: .groundAlbedo)
+            assetRow("Ground Texture", key: .groundTexture)
+            assetRow("Night Texture", key: .nightTexture)
+            floatRow("Night Intensity",
+                     key: .nightIntensity,
+                     range: 0 ... 100,
+                     step: 0.1)
+            floatRow("Aerial Distance",
+                     key: .aerialPerspectiveDistance,
+                     range: 0.01 ... 10000,
+                     step: 1,
+                     unit: "km")
+            floatRow("Sky Intensity",
+                     key: .skyIntensity,
+                     range: 0 ... 100,
+                     step: 0.1)
+          }
+
+          PropertiesPanel("Planet",
+                          toggle: state.boolBinding(.planet),
+                          fallback: PlanetPropertiesState.fallback(on: .planet))
+          {
+            floatRow("Radius",
+                     key: .radius,
+                     range: 0.001 ... 1e10,
+                     step: 100,
+                     unit: "units",
+                     format: { String(format: "%.0f", $0) })
+            floatRow("Seed",
+                     key: .seed,
+                     range: -100_000 ... 100_000,
+                     step: 1,
+                     format: { String(format: "%.0f", $0) })
+            floatRow("Sea Level",
+                     key: .seaLevel,
+                     range: 0 ... 1,
+                     step: 0.01)
+            floatRow("Continent Scale",
+                     key: .continentScale,
+                     range: 0.01 ... 20,
+                     step: 0.01)
+            floatRow("Mountain Height",
+                     key: .mountainHeight,
+                     range: 0 ... 100,
+                     step: 0.1,
+                     unit: "km")
+            floatRow("Vegetation",
+                     key: .vegetation,
+                     range: 0 ... 1,
+                     step: 0.01)
+            floatRow("Desert",
+                     key: .desert,
+                     range: 0 ... 1,
+                     step: 0.01)
+            floatRow("Ice Caps",
+                     key: .iceCaps,
+                     range: 0 ... 1,
+                     step: 0.01)
+            colorRow("Ocean Color", key: .oceanColor)
+            floatRow("Ocean Roughness",
+                     key: .oceanRoughness,
+                     range: 0.02 ... 1,
+                     step: 0.01)
+          }
+
+          PropertiesPanel("Clouds")
+          {
+            floatRow("Coverage",
+                     key: .cloudCoverage,
+                     range: 0 ... 1,
+                     step: 0.01)
+            floatRow("Altitude",
+                     key: .cloudAltitude,
+                     range: 0 ... 1000,
+                     step: 1,
+                     unit: "km")
+            floatRow("Thickness",
+                     key: .cloudThickness,
+                     range: 0.01 ... 1000,
+                     step: 1,
+                     unit: "km")
+            floatRow("Opacity",
+                     key: .cloudOpacity,
+                     range: 0 ... 1,
+                     step: 0.01)
+            floatRow("Scale",
+                     key: .cloudScale,
+                     range: 0.01 ... 20,
+                     step: 0.01)
+            floatRow("Rotation",
+                     key: .cloudRotation,
+                     range: -360 ... 360,
+                     step: 1,
+                     unit: "°")
+            floatRow("Evolution",
+                     key: .cloudEvolution,
+                     range: -10000 ... 10000,
+                     step: 0.1)
+            floatRow("Swirl",
+                     key: .cloudSwirl,
+                     range: 0 ... 2,
+                     step: 0.01)
+            floatRow("Softness",
+                     key: .cloudSoftness,
+                     range: 0 ... 1,
+                     step: 0.01)
+            floatRow("Shading",
+                     key: .cloudShading,
+                     range: 0 ... 1,
+                     step: 0.01)
+          }
+
+          PropertiesPanel("Surface Detail")
+          {
+            floatRow("Detail",
+                     key: .detail,
+                     range: 0 ... 2,
+                     step: 0.01)
+            floatRow("Waves",
+                     key: .waves,
+                     range: 0 ... 2,
+                     step: 0.01)
+            floatRow("Wave Time",
+                     key: .waveTime,
+                     range: -10000 ... 10000,
+                     step: 0.1,
+                     unit: "s")
+            floatRow("City Intensity",
+                     key: .cityIntensity,
+                     range: 0 ... 100,
+                     step: 0.01)
+            floatRow("City Density",
+                     key: .cityDensity,
+                     range: 0 ... 1,
+                     step: 0.01)
+          }
+
+          PropertiesPanel("Planet Palette")
+          {
+            colorRow("Land Low", key: .landColorLow)
+            colorRow("Land High", key: .landColorHigh)
+            colorRow("Forest", key: .forestColor)
+            colorRow("Desert", key: .desertColor)
+            colorRow("Shallow Water", key: .shallowColor)
+            colorRow("Rock", key: .rockColor)
+            colorRow("Snow", key: .snowColor)
+            colorRow("Bloom", key: .bloomColor)
+            floatRow("Bloom Amount",
+                     key: .bloomAmount,
+                     range: 0 ... 1,
+                     step: 0.01)
+          }
+
+          PropertiesPanel("Halo, Fill & Rim")
+          {
+            floatRow("Halo",
+                     key: .halo,
+                     range: 0 ... 4,
+                     step: 0.01)
+            colorRow("Halo Color", key: .haloColor)
+            floatRow("Halo Radius",
+                     key: .haloRadius,
+                     range: 0 ... 4,
+                     step: 0.01)
+            floatRow("Halo Streaks",
+                     key: .haloStreaks,
+                     range: 0 ... 1,
+                     step: 0.01)
+            floatRow("Halo Shadow",
+                     key: .haloShadow,
+                     range: 0 ... 1,
+                     step: 0.01)
+            floatRow("Fill Intensity",
+                     key: .fillIntensity,
+                     range: 0 ... 10,
+                     step: 0.01)
+            colorRow("Fill Color", key: .fillColor)
+            floatRow("Rim Intensity",
+                     key: .rimIntensity,
+                     range: 0 ... 1,
+                     step: 0.01)
+            colorRow("Rim Color", key: .rimColor)
+          }
+        }
       }
     }
 
@@ -564,41 +806,55 @@ extension Kraken
         return String(format: "%.3f", value)
       }
 
-      return floatRow(label, value: state.floatBinding(key), range: range, step: step, format: display)
+      return floatRow(label,
+                      value: state.floatBinding(key),
+                      range: range,
+                      step: step,
+                      fallback: PlanetPropertiesState.fallback(key),
+                      format: display)
     }
 
     private func floatRow(_ label: String,
                           value: Binding<Double>,
                           range: ClosedRange<Double>,
                           step: Double,
+                          fallback: Double,
                           format: @escaping (Double) -> String) -> some View
     {
       Properties.row(label)
       {
-        SliderField(value: value, range: range, step: step, format: format)
+        SliderField(value: value,
+                    range: range,
+                    step: step,
+                    fallback: fallback,
+                    format: format)
       }
     }
 
-    private func colorRow(_ label: String, key: PlanetPrimvar) -> some View
+    private func colorRow(_ label: String,
+                          key: PlanetPrimvar) -> some View
     {
       Properties.row(label)
       {
-        ColorPicker(selection: state.colorBinding(key, in: environment)) {}
-          .font(.system(size: 11))
-          .frame(width: Double(Properties.controlWidth))
+        ColorField(color: state.colorBinding(key),
+                   fallback: PlanetPropertiesState.fallback(color: key))
       }
     }
 
-    private func assetRow(_ label: String, key: PlanetPrimvar) -> some View
+    private func assetRow(_ label: String,
+                          key: PlanetPrimvar) -> some View
     {
-      Properties.row(label)
+      let width = Double(ownControlWidth ?? Properties.controlWidth) - Double(PropertiesPanel<EmptyView>.inset)
+      return Properties.row(label)
       {
         #if os(macOS)
-          NativeTextField(text: state.assetBinding(key), width: Double(Properties.controlWidth))
+          NativeTextField(text: state.assetBinding(key),
+                          width: width,
+                          fallback: PlanetPropertiesState.fallback(asset: key))
         #else
           TextField("", text: state.assetBinding(key))
             .font(Properties.font)
-            .frame(width: Double(Properties.controlWidth))
+            .frame(width: width)
         #endif
       }
     }

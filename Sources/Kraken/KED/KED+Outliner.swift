@@ -50,23 +50,37 @@ import SwiftCrossUI
 
 extension Kraken
 {
-  /// the outliner over the stage's prims, their hierarchy, types and composition, with selection, hiding and deactivating
+  /// The outliner lists the stage's prims with their hierarchy, types and composition, and lets you select, hide and
+  /// deactivate them.
   struct PrimOutliner
   {
     let layout: Kraken.Layout
+    /// The area it shows in, for its editor button.
+    var slot: AreaSlot?
     static let height: Double = 260
   }
 
-  /// what a row's icon shows a prim as
-  enum OutlinerKind: Sendable
+  /// What a row's icon shows a prim as.
+  enum OutlinerKind
   {
-    case geometry, camera, light, shading, group, other
+    case geometry
+    case camera
+    case light
+    case shading
+    case group
+    case bone
+    case clip
+    case other
   }
 
-  /// a composition arc on a row, badged as usdview does.
-  enum OutlinerArc: CaseIterable, Sendable
+  /// A composition arc on a row, shown as a badge.
+  enum OutlinerArc: CaseIterable
   {
-    case references, payloads, variants, inherits, specializes
+    case references
+    case payloads
+    case variants
+    case inherits
+    case specializes
 
     var letter: String
     {
@@ -81,11 +95,13 @@ extension Kraken
     }
   }
 
-  struct OutlinerRow: Sendable
+  struct OutlinerRow
   {
     var path = ""
     var name = ""
     var kind = OutlinerKind.other
+    /// The prim's schema type, which decides its icon.
+    var type = ""
     var depth = 0
     var hasChildren = false
     var active = true
@@ -93,7 +109,16 @@ extension Kraken
     var hidden = false
     var instance = false
     var proxy = false
+    /// A group that holds nothing and has nothing authored on it, which the outliner dims.
+    var bare = false
     var arcs: [OutlinerArc] = []
+    /// A bone of a skeleton, which isn't a prim. It holds the skeleton's path and the joint's path inside it. Its row's
+    /// path is the two joined, so it opens and closes under the skeleton as a prim would.
+    var skeleton: String?
+    var joint: String?
+    /// For a material row listed under the geometry it is bound to, this is the path of that geometry. The row's own
+    /// path is the material's path, so picking the row selects the material and the properties panel edits it.
+    var holder: String?
   }
 
   enum OutlinerScan
@@ -104,44 +129,221 @@ extension Kraken
         ? prim.GetFilteredChildren(Pixar.UsdTraverseInstanceProxies())
         : prim.GetAllChildren()
       var out: [UsdPrim] = []
-      while let child = range.next() { out.append(child) }
+      while let child = range.next()
+      {
+        out.append(child)
+      }
       return out
     }
 
-    nonisolated static func hasChildren(_ prim: UsdPrim) -> Bool
+    /// Returns whether a prim is part of a material network, which means it is a material, a shader or a node graph.
+    nonisolated static func shading(_ prim: UsdPrim) -> Bool
     {
-      var range = prim.isInstance || prim.IsInstanceProxy()
-        ? prim.GetFilteredChildren(Pixar.UsdTraverseInstanceProxies())
-        : prim.GetAllChildren()
-      return range.next() != nil
+      prim.isA(.material)
+        || prim.isA(.shader)
+        || prim.isA(.nodeGraph)
     }
 
-    /// the rows under the expanded prims, in order, the pseudo root's children at depth 0.
-    nonisolated static func rows(_ stage: UsdStage, expanded: Set<String>) -> [OutlinerRow]
+    /// returns whether a prim sets up the render, which means it is render settings, a product, a var or a pass
+    nonisolated static func rendering(_ prim: UsdPrim) -> Bool
+    {
+      prim.isA(.renderSettingsBase)
+        || prim.isA(.renderVar)
+        || prim.isA(.renderPass)
+    }
+
+    /// returns whether a scope holds nothing but prims the scene view hides, the way a looks scope holds materials
+    nonisolated static func holdsOnlyHidden(_ prim: UsdPrim) -> Bool
+    {
+      guard prim.isA(.scope) || prim.typeName.IsEmpty() else { return false }
+
+      let inside = children(prim)
+      return !inside.isEmpty && inside.allSatisfy(hides)
+    }
+
+    /// returns whether the scene view leaves a prim out, like material networks, render setup and the scopes holding them
+    nonisolated static func hides(_ prim: UsdPrim) -> Bool
+    {
+      shading(prim)
+        || rendering(prim)
+        || holdsOnlyHidden(prim)
+    }
+
+    /// returns the prims a row lists under it, which leaves out the hidden ones and the deleted parts of a referenced
+    /// asset, unless every prim on the stage is shown. A prim that was only unchecked keeps its row
+    nonisolated static func listed(_ prim: UsdPrim,
+                                   everything: Bool) -> [UsdPrim]
+    {
+      let all = children(prim)
+      return everything ? all : all.filter { !hides($0) && !SceneEdit.deleted($0) }
+    }
+
+    /// Returns the material the scene view lists under a piece of geometry. For a mesh or another gprim, it is the
+    /// bound material. For a geom subset, it is the subset's material when that differs from its mesh's material.
+    nonisolated static func material(_ prim: UsdPrim) -> String?
+    {
+      func bound(_ p: UsdPrim) -> String?
+      {
+        let material = Pixar.UsdShadeMaterialBindingAPI(p).ComputeBoundMaterial(.allPurpose, nil, true)
+        return material.GetPrim().isValid ? material.GetPath().string : nil
+      }
+
+      if prim.isA(.gprim) { return bound(prim) }
+      guard prim.typeName.string == "GeomSubset", let own = bound(prim) else { return nil }
+
+      return own == bound(prim.GetParent()) ? nil : own
+    }
+
+    /// Returns the prims whose names contain `query`, along with every prim above them. It also returns the matching
+    /// materials that the scene view shows under geometry, so a search finds a material by name under the meshes it is
+    /// bound to.
+    nonisolated static func matches(_ stage: UsdStage,
+                                    _ query: String,
+                                    everything: Bool) -> (prims: Set<String>, materials: Set<String>)
+    {
+      var prims = Set<String>()
+      var materials = Set<String>()
+      func keep(_ prim: UsdPrim)
+      {
+        var p = prim
+        while p.isValid, !p.GetPath().IsAbsoluteRootPath(), prims.insert(p.GetPath().string).inserted
+        {
+          p = p.GetParent()
+        }
+      }
+
+      func search(_ prim: UsdPrim)
+      {
+        for child in listed(prim, everything: everything)
+        {
+          if child.name.string.localizedCaseInsensitiveContains(query) { keep(child) }
+          if !everything,
+             let material = material(child),
+             (material.split(separator: "/").last.map(String.init) ?? material).localizedCaseInsensitiveContains(query)
+          {
+            materials.insert(material)
+            keep(child)
+          }
+
+          search(child)
+        }
+      }
+
+      search(stage.GetPseudoRoot())
+      return (prims, materials)
+    }
+
+    /// The joints a skeleton names, each as a path from its root joint.
+    nonisolated static func joints(_ skeleton: UsdPrim) -> [String]
+    {
+      guard let attribute = skeleton.attribute(named: "joints") else { return [] }
+
+      return Pixar.HdAkariArrayStrings(attribute).map { String($0) }
+    }
+
+    /// Returns the rows under the expanded prims, in order, with the pseudo root's children at depth 0. The scene view
+    /// leaves out the material networks, and `everything` lists every prim on the stage as it is.
+    nonisolated static func rows(_ stage: UsdStage,
+                                 expanded: Set<String>,
+                                 everything: Bool,
+                                 query: String = "") -> [OutlinerRow]
     {
       let time = Pixar.UsdTimeCode.Default()
       var rows: [OutlinerRow] = []
-      func visit(_ prim: UsdPrim, _ depth: Int)
+      let found = query.isEmpty ? nil : matches(stage, query, everything: everything)
+
+      /// The bones of a skeleton as a tree, each placed under the joint its path names as its parent.
+      func bones(_ joints: [String],
+                 of skeleton: String,
+                 _ depth: Int)
       {
-        for child in children(prim)
+        guard !joints.isEmpty else { return }
+
+        var below: [String: [String]] = [:]
+        for joint in joints
+        {
+          let parent = joint.split(separator: "/").dropLast().joined(separator: "/")
+          below[parent, default: []].append(joint)
+        }
+        func walk(_ parent: String,
+                  _ depth: Int)
+        {
+          for joint in below[parent] ?? []
+          {
+            let path = skeleton + "/" + joint
+            let open = below[joint]?.isEmpty == false
+            rows.append(OutlinerRow(path: path,
+                                    name: joint.split(separator: "/").last.map(String.init) ?? joint,
+                                    kind: .bone,
+                                    depth: depth,
+                                    hasChildren: open,
+                                    skeleton: skeleton,
+                                    joint: joint))
+            if open, expanded.contains(path) { walk(joint, depth + 1) }
+          }
+        }
+        walk("", depth)
+      }
+
+      func visit(_ prim: UsdPrim,
+                 _ depth: Int)
+      {
+        for child in listed(prim, everything: everything)
         {
           let path = child.GetPath().string
+          // A search lists only the prims it found and the prims that hold them.
+          if let found, !found.prims.contains(path) { continue }
+
           var arcs: [OutlinerArc] = []
           if child.HasAuthoredReferences() { arcs.append(.references) }
           if child.HasAuthoredPayloads() { arcs.append(.payloads) }
           if child.HasVariantSets() { arcs.append(.variants) }
           if child.HasAuthoredInherits() { arcs.append(.inherits) }
           if child.HasAuthoredSpecializes() { arcs.append(.specializes) }
+          let type = child.typeName.string
           let kind: OutlinerKind = child.isA(.camera) ? .camera : child.hasAPI(.lightAPI) ? .light
-            : child.isA(.material) || child.isA(.shader) || child.isA(.nodeGraph) ? .shading
-            : child.isA(.gprim) || child.isA(.pointInstancer) ? .geometry
-            : child.isA(.scope) || child.typeName.IsEmpty() ? .group : .other
-          let row = OutlinerRow(path: path, name: child.name.string, kind: kind, depth: depth,
-                                hasChildren: hasChildren(child), active: child.IsActive(), defined: child.IsDefined(),
+            : shading(child) ? .shading
+            : type == "SkelAnimation" ? .clip
+            : child.isA(.gprim)
+            || child.isA(.pointInstancer) ? .geometry
+            : child.isA(.scope)
+            || child.typeName.IsEmpty() ? .group : .other
+          // A skeleton's bones aren't prims, so they are listed under it from its joints.
+          let joints = type == "Skeleton" ? Self.joints(child) : []
+          // The scene view leaves out the material scopes, so it nests the bound material under its geometry instead.
+          let material = everything ? nil : Self.material(child)
+          let row = OutlinerRow(path: path,
+                                name: child.name.string,
+                                kind: kind,
+                                type: type,
+                                depth: depth,
+                                hasChildren: !listed(child, everything: everything).isEmpty
+                                  || !joints.isEmpty
+                                  || material != nil,
+                                active: child.IsActive(),
+                                defined: child.IsDefined(),
                                 hidden: child.isA(.imageable) && SceneEdit.invisible(child, time),
-                                instance: child.isInstance, proxy: child.IsInstanceProxy(), arcs: arcs)
+                                instance: child.isInstance,
+                                proxy: child.IsInstanceProxy(),
+                                bare: arcs.isEmpty && SceneEdit.isBareGroup(child),
+                                arcs: arcs)
           rows.append(row)
-          if row.hasChildren, expanded.contains(path) { visit(child, depth + 1) }
+          // A search opens every prim it lists, so that what it found inside them shows.
+          if row.hasChildren, found != nil || expanded.contains(path)
+          {
+            if let material, found?.materials.contains(material) ?? true
+            {
+              rows.append(OutlinerRow(path: material,
+                                      name: material.split(separator: "/").last.map(String.init) ?? material,
+                                      kind: .shading,
+                                      type: "Material",
+                                      depth: depth + 1,
+                                      holder: path))
+            }
+
+            visit(child, depth + 1)
+            if found == nil { bones(joints, of: path, depth + 1) }
+          }
         }
       }
 

@@ -46,7 +46,7 @@ import HydraKit
 extension Kraken
 {
   /// stores which prims and mesh elements were selected, so undo and redo can select them again
-  struct Selection: Sendable
+  struct Selection
   {
     var prims: [String] = []
     var verts: Set<Int> = []
@@ -76,7 +76,13 @@ extension Kraken
     let previous: Action?
     let depth: Int
 
-    init(id: Int, name: String, begin: Int, end: Int, before: Selection, after: Selection?, previous: Action?)
+    init(id: Int,
+         name: String,
+         begin: Int,
+         end: Int,
+         before: Selection,
+         after: Selection?,
+         previous: Action?)
     {
       self.id = id
       self.name = name
@@ -89,9 +95,16 @@ extension Kraken
     }
 
     /// returns a copy of this action that links onto another chain
-    func linked(onto chain: Action?, after selection: Selection? = nil) -> Action
+    func linked(onto chain: Action?,
+                after selection: Selection? = nil) -> Action
     {
-      Action(id: id, name: name, begin: begin, end: end, before: before, after: selection ?? after, previous: chain)
+      Action(id: id,
+             name: name,
+             begin: begin,
+             end: end,
+             before: before,
+             after: selection ?? after,
+             previous: chain)
     }
 
     /// lists this action and every action before it, with the newest first
@@ -135,7 +148,7 @@ extension Kraken
     var onChange: (@MainActor @Sendable (_ event: String, _ snapshot: Snapshot) -> Void)?
 
     /// the action names in both chains, newest first, for menus and the info log
-    struct Snapshot: Sendable
+    struct Snapshot
     {
       var done: [String] = []
       var undone: [String] = []
@@ -147,7 +160,8 @@ extension Kraken
     }
 
     /// starts a new named action. every edit from now on belongs to it until the next action starts
-    func begin(_ name: String, selection: Selection)
+    func begin(_ name: String,
+               selection: Selection)
     {
       settle()
 
@@ -166,8 +180,13 @@ extension Kraken
         open = nil
         guard now > current.begin else { return }
 
-        push(Action(id: current.id, name: current.name, begin: current.begin, end: now, before: current.before,
-                    after: nil, previous: done))
+        push(Action(id: current.id,
+                    name: current.name,
+                    begin: current.begin,
+                    end: now,
+                    before: current.before,
+                    after: nil,
+                    previous: done))
         return
       }
 
@@ -175,7 +194,13 @@ extension Kraken
       guard now > last else { return }
 
       ids += 1
-      push(Action(id: ids, name: "Edit", begin: last, end: now, before: Selection(), after: nil, previous: done))
+      push(Action(id: ids,
+                  name: "Edit",
+                  begin: last,
+                  end: now,
+                  before: Selection(),
+                  after: nil,
+                  previous: done))
     }
 
     /// takes back the newest action. the selection passed in is what redo will select again

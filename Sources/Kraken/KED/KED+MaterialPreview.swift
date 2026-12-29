@@ -46,26 +46,30 @@ import Foundation
 import HdAkari
 import HydraKit
 import HydraKitUI
-import simd
 import SwiftCrossUI
 import protocol SwiftCrossUI.ObservableObject
 import class SwiftCrossUI.Published
 
 extension Kraken
 {
-  /// the material tab's own akari viewport, the active material on a preview shape, rendered between the scene's frames
+  /// The material tab's own akari viewport. It shows the active material on a preview shape, rendered between the
+  /// scene's frames.
   @MainActor
   final class MaterialPreview: ObservableObject
   {
     @Published private(set) var hydra: Hydra.RenderEngine?
-    /// the renderer the preview's viewport draws with, made once with the preview's engine.
+    /// The renderer the preview's viewport draws with, made once with the preview's engine.
     @Published private(set) var viewportRenderer: ViewportRenderer?
     @Published private(set) var shape = PreviewShape.sphere
 
     private let host: Hydra.RenderEngine
     private let engine: Akari.RenderEngine
     private var driver: Akari.FrameDriver?
-    private var material = ""
+    /// The path of the material it shows.
+    private(set) var material = ""
+    /// When the material last changed, from which the preview has a moment to pick it up.
+    private var wokenAt = Date()
+    private var looks = 0
 
     nonisolated static let root = "/Preview"
     nonisolated static let materialPath = "/Preview/Material"
@@ -112,10 +116,34 @@ extension Kraken
       }
     }
 
-    /// previews the material at `path` in the scene, none when empty.
+    // MARK: pace
+
+    /// Draws again because what it shows changed.
+    func wake()
+    {
+      wokenAt = Date()
+    }
+
+    /// Draws only until the picture settles, and leaves the graphics card to the scene's viewport whenever that is short
+    /// of time. It is called five times a second.
+    func pace(_ demand: ShadingWatch.Demand)
+    {
+      looks += 1
+      let settled = engine.isConverged && Date().timeIntervalSince(wokenAt) > 1
+
+      viewportRenderer?.isResting = switch demand
+      {
+        case .light: settled
+        case .heavy: settled || looks % 5 != 0
+        case .all: true
+      }
+    }
+
+    /// Previews the material at `path` in the scene, or nothing when the path is empty.
     func show(material path: String)
     {
       material = path
+      wake()
       guard let hydra else { return }
       let host = host
       hydra.performOnFrameQueue
@@ -131,6 +159,7 @@ extension Kraken
     {
       guard next != shape else { return }
       shape = next
+      wake()
       guard let hydra else { return }
       hydra.performOnFrameQueue
       {
@@ -141,7 +170,7 @@ extension Kraken
 
     // MARK: stage
 
-    /// looks at the shape a little from above, the backdrop filling the view behind it.
+    /// Looks at the shape a little from above, with the backdrop filling the view behind it.
     private nonisolated static func frame(_ hydra: Hydra.RenderEngine)
     {
       hydra.viewCamera.rotation = Pixar.GfVec3d(-12, 0, 0)
@@ -161,7 +190,7 @@ extension Kraken
       let any = Pixar.VtValue()
       let sun = UsdLux.DistantLight.define(stage, path: Sdf.Path(root).AppendChild(Tf.Token("Key")))
 
-      // the brightness of its two degree disk, 3 delivered.
+      // The brightness of its two degree disk, which delivers 3.
       sun.CreateIntensityAttr(any, false).set(Float(3135))
       sun.CreateAngleAttr(any, false).set(Float(2))
       _ = UsdGeom.Xformable(sun.GetPrim()).addXformOp(type: .rotateXYZ, precision: .float)
@@ -187,7 +216,7 @@ extension Kraken
       return stage
     }
 
-    /// a rough, plain colored surface for the backdrop.
+    /// A rough, plain colored surface for the backdrop.
     private nonisolated static func matte(_ albedo: Float,
                                           at path: Pixar.SdfPath,
                                           on stage: UsdStage) -> UsdShade.Material
@@ -224,7 +253,7 @@ extension Kraken
       return mesh.GetPrim()
     }
 
-    /// puts `shape` in place of the one shown, bound to the previewed material.
+    /// Puts `shape` in place of the one shown, bound to the previewed material.
     private nonisolated static func author(_ shape: PreviewShape,
                                            on stage: UsdStage)
     {
@@ -261,11 +290,18 @@ extension Kraken
     }
   }
 
-  /// the material preview panel: the preview, and the shapes to show it on down its side.
+  /// The material preview panel, with the preview and the shapes to show it on down its side.
   @MainActor
   struct MaterialPreviewView: View
   {
+    /// How tall the picture gets in a wide panel, which leaves the rows under it in sight.
+    private static let tallest = 340.0
+    private static let buttonWidth = 26.0
+    private static let gap = 13.0
+
     @State private var preview: MaterialPreview
+    @Environment(\.controlWidth) private var ownControlWidth
+    @Environment(\.labelWidth) private var ownLabelWidth
 
     init(preview: MaterialPreview)
     {
@@ -286,24 +322,30 @@ extension Kraken
       }
     }
 
+    /// The picture takes the width of the rows under it, less the buttons beside it.
+    private var width: Double
+    {
+      let row = (ownLabelWidth ?? Properties.labelWidth) + (ownControlWidth ?? Properties.controlWidth)
+      return max(Double(row + Properties.decoratorWidth) - Self.buttonWidth - Self.gap, 80)
+    }
+
     var body: some View
     {
-      // the shape buttons centered between the preview and the panel's edge.
-      let gap = 13.0
-      let side = Double(Properties.width - 30 - 26) - gap
-      return HStack(alignment: .top, spacing: Int(gap))
+      let width = width
+      let height = min(width * 0.8, Self.tallest)
+      return HStack(alignment: .top, spacing: Int(Self.gap))
       {
         if let renderer = preview.viewportRenderer
         {
           Hydra.Viewport(renderer, framesPerSecond: 30)
-            .frame(width: side, height: side * 0.8)
+            .frame(width: width, height: height)
             .cornerRadius(6)
         }
         else
         {
           Rectangle()
             .fill(Properties.field)
-            .frame(width: side, height: side * 0.8)
+            .frame(width: width, height: height)
             .cornerRadius(6)
         }
 
@@ -314,7 +356,7 @@ extension Kraken
             SymbolIcon(Self.symbol(shape),
                        size: 11,
                        white: preview.shape == shape ? 1 : 0.76)
-              .frame(width: 26, height: 22)
+              .frame(width: Self.buttonWidth, height: 22)
               .background(RoundedRectangle(cornerRadius: 4).fill(preview.shape == shape ? Properties.accent : Properties.field))
               .onTapGesture { preview.show(shape) }
           }

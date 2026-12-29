@@ -53,20 +53,27 @@ import LatticeUSD
   extension LatticeBulbMotion: LatticeGPUComponent {}
 #endif
 
-/// per instance inputs of the mandelbulb motion field, 12 packed floats.
+/// Per instance inputs of the mandelbulb motion field, packed as 12 floats.
 public struct LatticeBulbMotion: LatticeComponent, Equatable, Sendable
 {
-  public var dirX: Float, dirY: Float, dirZ: Float
-  public var radius: Float, angle: Float, height: Float
-  public var arrive: Float, spinRate: Float
-  public var axisX: Float, axisY: Float, axisZ: Float
+  public var dirX: Float
+  public var dirY: Float
+  public var dirZ: Float
+  public var radius: Float
+  public var angle: Float
+  public var height: Float
+  public var arrive: Float
+  public var spinRate: Float
+  public var axisX: Float
+  public var axisY: Float
+  public var axisZ: Float
   public var size: Float
 }
 
-/// runs a motion field over a lattice store on the gpu, writing each frame's instances straight into akari's buffers
+/// Runs a motion field over a lattice store on the gpu, writing each frame's instances straight into akari's buffers.
 public final class LatticeBulbDriver: Hydra.FrameDelegate
 {
-  /// retained for the process, hydra holds its frame delegate weakly.
+  /// Retained for the life of the process, since hydra holds its frame delegate weakly.
   nonisolated(unsafe) static var shared: LatticeBulbDriver?
 
   public var inner: (any Hydra.FrameDelegate)?
@@ -94,7 +101,7 @@ public final class LatticeBulbDriver: Hydra.FrameDelegate
     private var motions: MetalBackedColumn<LatticeBulbMotion>?
   #endif
 
-  /// claims the prototypes, so it has to run before the hydra engine is made.
+  /// This claims the prototypes, so it has to run before the hydra engine is made.
   public init?(motionFile: String)
   {
     guard let data = FileManager.default.contents(atPath: motionFile),
@@ -109,7 +116,9 @@ public final class LatticeBulbDriver: Hydra.FrameDelegate
     prototypes = ranges.compactMap
     {
       guard let path = $0["path"] as? String, let offset = $0["offset"] as? Int, let count = $0["count"] as? Int else { return nil }
-      return Prototype(path: path, offset: offset, count: count)
+      return Prototype(path: path,
+                       offset: offset,
+                       count: count)
     }
 
     let rows: [LatticeBulbMotion] = data.withUnsafeBytes { Array($0.bindMemory(to: LatticeBulbMotion.self)) }
@@ -117,13 +126,31 @@ public final class LatticeBulbDriver: Hydra.FrameDelegate
     #if canImport(Metal)
       guard let device = MTLCreateSystemDefaultDevice() else { return nil }
       self.device = device
-      store.register(InstanceXform.self) { MetalBackedColumn<InstanceXform>(device: device, initialCapacity: rows.count) }
-      store.register(LatticeBulbMotion.self) { MetalBackedColumn<LatticeBulbMotion>(device: device, initialCapacity: rows.count) }
+      store.register(InstanceXform.self)
+      {
+        MetalBackedColumn<InstanceXform>(device: device,
+                                         initialCapacity: rows.count)
+      }
+      store.register(LatticeBulbMotion.self)
+      {
+        MetalBackedColumn<LatticeBulbMotion>(device: device,
+                                             initialCapacity: rows.count)
+      }
       for row in rows
       {
         let entity = store.spawn()
         store.set(row, on: entity)
-        store.set(InstanceXform(tx: 0, ty: 0, tz: 0, sx: row.size, sy: row.size, sz: row.size, rx: 0, ry: 0, rz: 0, rw: 1), on: entity)
+        store.set(InstanceXform(tx: 0,
+                                ty: 0,
+                                tz: 0,
+                                sx: row.size,
+                                sy: row.size,
+                                sz: row.size,
+                                rx: 0,
+                                ry: 0,
+                                rz: 0,
+                                rw: 1),
+                  on: entity)
       }
 
       store.query(InstanceXform.self, LatticeBulbMotion.self).forEachColumnPair
@@ -164,12 +191,14 @@ public final class LatticeBulbDriver: Hydra.FrameDelegate
         var t = Float(time())
         for i in prototypes.indices
         {
-          // akari allocates the buffer when it records, and again if it records anew.
+          // Akari allocates the buffer when it records, and again if it records anew.
           guard let slot = Akari.LiveInstances.slot(prototypes[i].path), let base = slot.base else { continue }
           if slot.version != prototypes[i].version
           {
-            prototypes[i].matrices = device.makeBuffer(bytesNoCopy: base, length: slot.count * 64,
-                                                       options: .storageModeShared, deallocator: nil)
+            prototypes[i].matrices = device.makeBuffer(bytesNoCopy: base,
+                                                       length: slot.count * 64,
+                                                       options: .storageModeShared,
+                                                       deallocator: nil)
             prototypes[i].version = slot.version
           }
 
@@ -177,15 +206,31 @@ public final class LatticeBulbDriver: Hydra.FrameDelegate
           var offset = UInt32(prototypes[i].offset)
           var count = UInt32(prototypes[i].count)
           encoder.setComputePipelineState(pipeline)
-          encoder.setBuffer(xforms.metalBuffer, offset: 0, index: 0)
-          encoder.setBuffer(motions.metalBuffer, offset: 0, index: 1)
-          encoder.setBytes(&t, length: MemoryLayout<Float>.stride, index: 2)
-          encoder.setBytes(&count, length: MemoryLayout<UInt32>.stride, index: 3)
-          encoder.setBuffer(matrices, offset: 0, index: 4)
-          encoder.setBytes(&offset, length: MemoryLayout<UInt32>.stride, index: 5)
+          encoder.setBuffer(xforms.metalBuffer,
+                            offset: 0,
+                            index: 0)
+          encoder.setBuffer(motions.metalBuffer,
+                            offset: 0,
+                            index: 1)
+          encoder.setBytes(&t,
+                           length: MemoryLayout<Float>.stride,
+                           index: 2)
+          encoder.setBytes(&count,
+                           length: MemoryLayout<UInt32>.stride,
+                           index: 3)
+          encoder.setBuffer(matrices,
+                            offset: 0,
+                            index: 4)
+          encoder.setBytes(&offset,
+                           length: MemoryLayout<UInt32>.stride,
+                           index: 5)
           let width = min(pipeline.maxTotalThreadsPerThreadgroup, 256)
-          encoder.dispatchThreadgroups(MTLSize(width: (prototypes[i].count + width - 1) / width, height: 1, depth: 1),
-                                       threadsPerThreadgroup: MTLSize(width: width, height: 1, depth: 1))
+          encoder.dispatchThreadgroups(MTLSize(width: (prototypes[i].count + width - 1) / width,
+                                               height: 1,
+                                               depth: 1),
+                                       threadsPerThreadgroup: MTLSize(width: width,
+                                                                      height: 1,
+                                                                      depth: 1))
           encoder.endEncoding()
         }
 
@@ -231,7 +276,7 @@ let latticeBulbShader = """
     return 0.5f * log(max(r, 1e-6f)) * r / max(dr, 1e-6f);
   }
 
-  // instances are row major, row vector matrices, as hydra composes them.
+  // Instances are row major, row vector matrices, as hydra composes them.
   kernel void kBulbField(device InstanceXform *xforms [[buffer(0)]],
                          const device BulbMotion *motions [[buffer(1)]],
                          constant float &t [[buffer(2)]],

@@ -44,43 +44,59 @@ import CxxStdlib
 import Foundation
 import HdAkari
 import HydraKit
-import simd
 import protocol SwiftCrossUI.ObservableObject
 import class SwiftCrossUI.Published
 
 extension Kraken.Layout
 {
-  var isUntitled: Bool { sceneURL == nil }
+  var isUntitled: Bool
+  {
+    sceneURL == nil
+  }
+
+  /// Whether the scene is one of the showcases that ship with Kraken. It is saved as the user's own copy, never over the
+  /// one in the app.
+  var isShowcase: Bool
+  {
+    sceneURL.map { Kraken.Lib.StageManager.isShipped($0.standardizedFileURL.path) } ?? false
+  }
+
+  /// The folder the user keeps the scene in, where the file dialogs start.
+  private var folder: URL?
+  {
+    isShowcase ? nil : sceneURL?.deletingLastPathComponent()
+  }
 
   func askSaveAs(then done: (@MainActor () -> Void)? = nil)
   {
-    Kraken.Dialogs.saveScene(named: sceneURL?.lastPathComponent ?? "untitled.usda", near: sceneURL?.deletingLastPathComponent())
+    Kraken.Lib.Dialogs.saveScene(named: sceneURL?.lastPathComponent ?? "untitled.usda",
+                                 near: folder)
     { [weak self] url in
       self?.save(as: url.path, then: done)
     }
   }
 
-  /// file new, a scene that only lives in memory until it's saved
+  /// Handles File > New, making a scene that only lives in memory until it is saved.
   func newScene()
   {
     replaceStage(with: nil, asking: true)
   }
 
-  /// file open, for any usd scene
+  /// Handles File > Open, for any usd scene.
   func openScene()
   {
-    Kraken.Dialogs.openScene(near: sceneURL?.deletingLastPathComponent())
+    Kraken.Lib.Dialogs.openScene(near: folder)
     { [weak self] url in
       self?.replaceStage(with: url, asking: true)
     }
   }
 
-  /// asks whether to go on past unsaved edits, saving them first when asked to
+  /// Asks whether to go on past unsaved edits, saving them first when asked to.
   private func confirmDiscard(then proceed: @escaping @MainActor () -> Void)
   {
     guard edited else { return proceed() }
 
-    Kraken.Dialogs.confirmDiscard(sceneURL?.lastPathComponent ?? "untitled.usda")
+    Kraken.Lib.Dialogs.confirmDiscard(sceneURL?.lastPathComponent ?? "untitled.usda")
     { [weak self] choice in
       switch choice
       {
@@ -91,10 +107,15 @@ extension Kraken.Layout
     }
   }
 
-  /// shows the scene at `url` or a new one in place of this, `done` runs once it's up and `keepView` keeps the camera
-  func replaceStage(with url: URL?, asking: Bool, keepView: Bool = false, then done: (@MainActor () -> Void)? = nil)
+  /// Shows the scene at `url`, or a new one, in place of this one. `done` runs once it is up, and `keepView` keeps the
+  /// camera.
+  func replaceStage(with url: URL?,
+                    asking: Bool,
+                    keepView: Bool = false,
+                    then done: (@MainActor () -> Void)? = nil)
   {
-    let open = { @MainActor [weak self] in
+    let open =
+    { @MainActor [weak self] in
       guard let self else { return }
       if let url, !Pixar.HdAkariLayerOpens(std.string(url.path))
       {
@@ -103,22 +124,32 @@ extension Kraken.Layout
         return
       }
 
+      #if os(macOS)
+        // A scene from the Dock or the Finder comes in without the splash screen being clicked away.
+        Kraken.Splash.dismiss()
+      #endif
       if self.mode == .edit { self.exitEdit() }
+      // Posing belongs to the scene going away, so its onion skins and shown bones go with it.
+      self.posing.stop()
+      self.sculpt.close()
+      self.game.stop()
       nonisolated(unsafe) let engine = self.engine
       let hydra = self.hydra
       self.onStage
       { [self] _ in
-        let stage = url.map { Kraken.StageManager.openStage($0.path) } ?? Kraken.StageManager.newStage()
+        let stage = url.map { Kraken.Lib.StageManager.openStage($0.path) } ?? Kraken.Lib.StageManager.newStage()
         Kraken.SceneEdit.adoptLegacyBindings(stage)
         let view = keepView ? hydra.viewCamera : nil
 
-        // akari reads what the meshes ask for off this stage, so it has to know it before hydra syncs anything
+        // Akari reads what the meshes ask for off this stage, so it has to know the stage before hydra syncs anything.
         Pixar.HdAkariSetSyncStage(stage)
         hydra.replaceStage(stage)
-        if let view { hydra.viewCamera = view } else { Kraken.StageManager.frameStartView(hydra) }
+        if let view { hydra.viewCamera = view } else { Kraken.Lib.StageManager.frameStartView(hydra) }
 
         let zUp = UsdGeom.getUpAxis(for: stage) == .z
         let metersPerUnit = UsdGeom.getMetersPerUnit(for: stage)
+        let kilogramsPerUnit = Pixar.HdAkariStageKilogramsPerUnit(stage)
+        let timeCodesPerSecond = stage.GetTimeCodesPerSecond()
         engine.labfx.setStageUpAxis(isZUp: zUp)
         engine.labfx.setStageMetersPerUnit(metersPerUnit)
         engine.adoptColorManagement(of: stage)
@@ -133,8 +164,13 @@ extension Kraken.Layout
           guard let self else { return }
 
           self.sceneURL = url
-          self.isZUp = zUp
-          self.metersPerUnit = metersPerUnit
+          self.game.startPoint = nil
+          self.game.findStarts()
+          if let url { Kraken.RecentScenes.note(url) }
+          self.stageMetricsAdopted(StageMetrics(isZUp: zUp,
+                                                metersPerUnit: metersPerUnit,
+                                                kilogramsPerUnit: kilogramsPerUnit,
+                                                timeCodesPerSecond: timeCodesPerSecond))
 
           Kraken.Authoring.variantEdit = nil
           self.editingVariant = nil
@@ -149,7 +185,7 @@ extension Kraken.Layout
           self.primsChanged()
           self.refreshLayers()
 
-          // the scene's color management went to the engine, the panels show it
+          // The scene's color management went to the engine, and the panels show it.
           self.settings?.refresh()
           self.settings?.sceneReplaced()
           self.adoptStage?(url, probeTimes)
@@ -179,7 +215,7 @@ extension Kraken.Layout
     }
   }
 
-  /// sends edits from now on to the layer `identifier` names
+  /// Sends edits from now on to the layer that `identifier` names.
   func work(in identifier: String)
   {
     onStage { stage in Kraken.Authoring.work(in: identifier, stage) }
@@ -187,7 +223,7 @@ extension Kraken.Layout
     refreshLayers()
   }
 
-  /// adds a department sublayer to the shot and works in it
+  /// Adds a department sublayer to the shot and works in it.
   func newDepartment(_ department: Kraken.Authoring.Department)
   {
     let name = department.rawValue
@@ -214,17 +250,23 @@ extension Kraken.Layout
     sceneRevision += 1
     rescan = true
     driver?.primsChanged()
+    closeDeletedSculpt()
+    if tab == .animation { findCharacters(selecting: false) }
     refresh()
   }
 
-  nonisolated static func readMesh(_ stage: UsdStage, _ path: String, _ time: Double) -> Kraken.EditMesh?
+  nonisolated static func readMesh(_ stage: UsdStage,
+                                   _ path: String,
+                                   _ time: Double) -> Kraken.EditMesh?
   {
-    // modelling works on the mesh under the stack, the way the shot authors it, not on what it evaluates to
+    // Modelling works on the mesh under the stack, the way the shot authors it, not on what the stack evaluates to.
     let data = Kraken.Modifiers.cage(stage, path, time)
     guard data.valid else { return nil }
 
     let flat = Array(data.points)
-    let points = stride(from: 0, to: flat.count - 2, by: 3).map { SIMD3(flat[$0], flat[$0 + 1], flat[$0 + 2]) }
+    let points = stride(from: 0,
+                        to: flat.count - 2,
+                        by: 3).map { SIMD3(flat[$0], flat[$0 + 1], flat[$0 + 2]) }
 
     var faces: [[Int]] = []
     var offset = 0
@@ -242,11 +284,17 @@ extension Kraken.Layout
       creases[Kraken.Edge(Int(data.creases[2 * k]), Int(data.creases[2 * k + 1]))] = min(s / Kraken.EditMesh.creaseSharpness, 1)
     }
 
-    let sharp = stride(from: 0, to: data.sharp.count - 1, by: 2).map { Kraken.Edge(Int(data.sharp[$0]), Int(data.sharp[$0 + 1])) }
-    return Kraken.EditMesh(path: path, points: points, faces: faces, creases: creases, sharp: Set(sharp))
+    let sharp = stride(from: 0,
+                       to: data.sharp.count - 1,
+                       by: 2).map { Kraken.Edge(Int(data.sharp[$0]), Int(data.sharp[$0 + 1])) }
+    return Kraken.EditMesh(path: path,
+                           points: points,
+                           faces: faces,
+                           creases: creases,
+                           sharp: Set(sharp))
   }
 
-  /// reads the widgets and the selection's transforms back from the stage
+  /// Reads the widgets and the selection's transforms back from the stage.
   func refresh()
   {
     guard !refreshing else { return }
@@ -263,9 +311,16 @@ extension Kraken.Layout
       let paths = rescan ? Kraken.SceneEdit.widgetPaths(stage) : known
       let widgets = Kraken.SceneEdit.widgets(stage, paths, time).map
       { o in
-        Widget(path: String(o.path), kind: o.kind, world: Self.matrix(Array(o.world)), size: o.size,
-               size2: o.size2, angle: o.angle, focalLength: o.focalLength,
-               horizontalAperture: o.horizontalAperture, verticalAperture: o.verticalAperture, orthographic: o.orthographic)
+        Widget(path: String(o.path),
+               kind: o.kind,
+               world: Self.matrix(Array(o.world)),
+               size: o.size,
+               size2: o.size2,
+               angle: o.angle,
+               focalLength: o.focalLength,
+               horizontalAperture: o.horizontalAperture,
+               verticalAperture: o.verticalAperture,
+               orthographic: o.orthographic)
       }
 
       var placements: [String: Placement] = [:]
@@ -274,11 +329,14 @@ extension Kraken.Layout
         if let placement = Self.placement(stage, path, time) { placements[path] = placement }
       }
 
+      let groups = selected.filter { Kraken.SceneEdit.isGroup(stage, $0) }
+
       DispatchQueue.main.async
       { [weak self] in
         guard let self else { return }
         self.refreshing = false
         self.widgetPaths = paths
+        self.selectedGroups = groups
         if self.dragging != .light { self.widgets = widgets }
 
         for (path, placement) in placements where self.dragging == nil || !self.selection.contains(path)
@@ -297,24 +355,44 @@ extension Kraken.Layout
 
   enum Drag
   {
-    case modal, light
+    case modal
+    case light
   }
 
-  nonisolated static func placement(_ stage: UsdStage, _ path: String, _ time: Double) -> Placement?
+  nonisolated static func placement(_ stage: UsdStage,
+                                    _ path: String,
+                                    _ time: Double) -> Placement?
   {
     guard let placed = Kraken.SceneEdit.transform(stage, path, time) else { return nil }
     return Placement(local: matrix(placed.local), parent: matrix(placed.parent))
   }
 
-  nonisolated static func matrix(_ a: [Double]) -> simd_double4x4
+  nonisolated static func matrix(_ a: [Double]) -> Akari.Math.Double4x4
   {
-    guard a.count == 16 else { return matrix_identity_double4x4 }
-    return simd_double4x4(columns: (SIMD4(a[0], a[1], a[2], a[3]), SIMD4(a[4], a[5], a[6], a[7]),
-                                    SIMD4(a[8], a[9], a[10], a[11]), SIMD4(a[12], a[13], a[14], a[15])))
+    guard a.count == 16 else { return .identity }
+    return Akari.Math.Double4x4(columns: (SIMD4(a[0],
+                                                a[1],
+                                                a[2],
+                                                a[3]), SIMD4(a[4],
+                                                             a[5],
+                                                             a[6],
+                                                             a[7]),
+                                          SIMD4(a[8],
+                                                a[9],
+                                                a[10],
+                                                a[11]), SIMD4(a[12],
+                                                              a[13],
+                                                              a[14],
+                                                              a[15])))
   }
 
-  nonisolated static func array(_ m: simd_double4x4) -> [Double]
+  nonisolated static func array(_ m: Akari.Math.Double4x4) -> [Double]
   {
-    [m.columns.0, m.columns.1, m.columns.2, m.columns.3].flatMap { [$0.x, $0.y, $0.z, $0.w] }
+    [
+      m.columns.0,
+      m.columns.1,
+      m.columns.2,
+      m.columns.3,
+    ].flatMap { [$0.x, $0.y, $0.z, $0.w] }
   }
 }

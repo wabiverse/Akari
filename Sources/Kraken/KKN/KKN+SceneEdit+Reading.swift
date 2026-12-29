@@ -42,11 +42,11 @@ import CxxStdlib
 import Foundation
 import HdAkari
 import HydraKit
-import simd
 
 extension Kraken.SceneEdit
 {
-  nonisolated static func prim(_ stage: UsdStage, _ path: String) -> UsdPrim?
+  nonisolated static func prim(_ stage: UsdStage,
+                               _ path: String) -> UsdPrim?
   {
     guard Pixar.SdfPath.IsValidPathString(std.string(path), nil) else { return nil }
     let prim = stage.GetPrimAtPath(Sdf.Path(path))
@@ -65,15 +65,32 @@ extension Kraken.SceneEdit
 
   nonisolated static func matrix(_ a: [Double]) -> Pixar.GfMatrix4d
   {
-    Pixar.GfMatrix4d(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10], a[11], a[12], a[13], a[14], a[15])
+    Pixar.GfMatrix4d(a[0],
+                     a[1],
+                     a[2],
+                     a[3],
+                     a[4],
+                     a[5],
+                     a[6],
+                     a[7],
+                     a[8],
+                     a[9],
+                     a[10],
+                     a[11],
+                     a[12],
+                     a[13],
+                     a[14],
+                     a[15])
   }
 
-  nonisolated static func invisible(_ prim: UsdPrim, _ t: Pixar.UsdTimeCode) -> Bool
+  nonisolated static func invisible(_ prim: UsdPrim,
+                                    _ t: Pixar.UsdTimeCode) -> Bool
   {
     Pixar.UsdGeomImageable(prim).ComputeVisibility(t) == .invisible
   }
 
-  nonisolated static func float(_ attribute: Usd.Attribute, _ t: Pixar.UsdTimeCode) -> Double?
+  nonisolated static func float(_ attribute: Usd.Attribute,
+                                _ t: Pixar.UsdTimeCode) -> Double?
   {
     var f: Float = 0
     return attribute.Get(&f, t) ? Double(f) : nil
@@ -83,7 +100,10 @@ extension Kraken.SceneEdit
   {
     var range = prim.GetChildren()
     var out: [UsdPrim] = []
-    while let child = range.next() { out.append(child) }
+    while let child = range.next()
+    {
+      out.append(child)
+    }
     return out
   }
 
@@ -95,11 +115,43 @@ extension Kraken.SceneEdit
 
   nonisolated static func isWidget(_ prim: UsdPrim) -> Bool
   {
-    prim.isA(.camera) || prim.hasAPI(.lightAPI)
-    || (prim.typeName == .xform && !prim.isInstance && !hasAnyChild(prim))
+    prim.isA(.camera)
+      || prim.hasAPI(.lightAPI)
+      || (prim.typeName == .xform
+        && !prim.isInstance
+        && !hasAnyChild(prim))
   }
 
-  /// cameras, lights and empties, drawn as viewport widgets.
+  /// Returns whether a prim is a bare group: an xform, a scope or a prim without a type that holds nothing and has no
+  /// attributes or relationships authored on it, so it does nothing in the scene. The outliner dims these, and Purge
+  /// Empty Groups removes them.
+  nonisolated static func isBareGroup(_ prim: UsdPrim) -> Bool
+  {
+    guard prim.isValid, !prim.isInstance, !prim.IsInstanceProxy() else { return false }
+
+    let type = prim.typeName.string
+    guard type == "Xform"
+      || type == "Scope"
+      || type.isEmpty else { return false }
+
+    return !hasAnyChild(prim)
+      && prim.GetAuthoredAttributes().empty()
+      && prim.GetAuthoredRelationships().empty()
+  }
+
+  /// Returns whether the prim at `path` is a group: an xform, a scope or a prim without a type that holds other prims.
+  nonisolated static func isGroup(_ stage: UsdStage,
+                                  _ path: String) -> Bool
+  {
+    guard let prim = prim(stage, path), !prim.isInstance else { return false }
+
+    let type = prim.typeName.string
+    return (type == "Xform"
+      || type == "Scope"
+      || type.isEmpty) && hasAnyChild(prim)
+  }
+
+  /// Returns the cameras, lights and empties, which are drawn as viewport widgets.
   nonisolated static func widgetPaths(_ stage: UsdStage) -> [String]
   {
     var paths: [String] = []
@@ -107,7 +159,11 @@ extension Kraken.SceneEdit
     {
       for child in children(prim)
       {
-        if child.isA(.camera) || child.hasAPI(.lightAPI) { paths.append(child.GetPath().string); continue }
+        if child.isA(.camera) || child.hasAPI(.lightAPI)
+        {
+          paths.append(child.GetPath().string)
+          continue
+        }
         if child.typeName == .xform, !child.isInstance, !hasAnyChild(child) { paths.append(child.GetPath().string) }
         visit(child)
       }
@@ -117,7 +173,9 @@ extension Kraken.SceneEdit
     return paths
   }
 
-  nonisolated static func widgets(_ stage: UsdStage, _ paths: [String], _ time: Double) -> [Object]
+  nonisolated static func widgets(_ stage: UsdStage,
+                                  _ paths: [String],
+                                  _ time: Double) -> [Object]
   {
     let t = Pixar.UsdTimeCode(time)
     var cache = Pixar.UsdGeomXformCache(t)
@@ -146,7 +204,8 @@ extension Kraken.SceneEdit
       {
         o.kind = .sphereLight
         o.size = float(Pixar.UsdLuxSphereLight(prim).GetRadiusAttr(), t) ?? 0
-        if prim.hasAPI(.shapingAPI), let cone = float(Pixar.UsdLuxShapingAPI(prim).GetShapingConeAngleAttr(), t),
+        if prim.hasAPI(.shapingAPI),
+           let cone = float(Pixar.UsdLuxShapingAPI(prim).GetShapingConeAngleAttr(), t),
            cone < 179
         {
           o.kind = .spotLight
@@ -190,11 +249,15 @@ extension Kraken.SceneEdit
     var purposes = Pixar.TfTokenVector()
     purposes.push_back(.default_)
     purposes.push_back(.render)
-    return Pixar.UsdGeomBBoxCache(t, purposes, false, false)
+    return Pixar.UsdGeomBBoxCache(t,
+                                  purposes,
+                                  false,
+                                  false)
   }
 
-  /// what a click can select, with their centers.
-  nonisolated static func selectable(_ stage: UsdStage, _ time: Double) -> [Object]
+  /// Returns what a click can select, with their centers.
+  nonisolated static func selectable(_ stage: UsdStage,
+                                     _ time: Double) -> [Object]
   {
     let t = Pixar.UsdTimeCode(time)
     var xforms = Pixar.UsdGeomXformCache(t)
@@ -205,9 +268,12 @@ extension Kraken.SceneEdit
       for child in children(prim)
       {
         let widget = isWidget(child)
-        let object = (child.IsModel() && !child.IsGroup()) || child.isA(.gprim)
-          || child.isA(.pointInstancer) || child.isInstance
-        guard widget || object else
+        let object = (child.IsModel() && !child.IsGroup())
+          || child.isA(.gprim)
+          || child.isA(.pointInstancer)
+          || child.isInstance
+        guard widget || object
+        else
         {
           visit(child)
           continue
@@ -222,7 +288,9 @@ extension Kraken.SceneEdit
           if !range.IsEmpty() { c = range.GetMidpoint() }
         }
 
-        objects.append(Object(path: child.GetPath().string, world: rows(world), center: numbers(c)))
+        objects.append(Object(path: child.GetPath().string,
+                              world: rows(world),
+                              center: numbers(c)))
       }
     }
 
@@ -230,11 +298,15 @@ extension Kraken.SceneEdit
     return objects
   }
 
-  /// the object a click on `path` selects, its model, outside any instance.
-  nonisolated static func object(for path: String, _ stage: UsdStage) -> String
+  /// Returns the object that a click on `path` selects, which is its model, outside any instance.
+  nonisolated static func object(for path: String,
+                                 _ stage: UsdStage) -> String
   {
     guard var p = prim(stage, path) else { return path }
-    while p.isValid, p.IsInstanceProxy() { p = p.GetParent() }
+    while p.isValid, p.IsInstanceProxy()
+    {
+      p = p.GetParent()
+    }
     guard p.isValid else { return path }
     var model: UsdPrim?
     var walk = p
@@ -247,21 +319,30 @@ extension Kraken.SceneEdit
     return (model ?? p).GetPath().string
   }
 
-  /// the prim a click on `path` hit, outside any instance.
-  nonisolated static func hit(for path: String, _ stage: UsdStage) -> String
+  /// Returns the prim that a click on `path` hit, outside any instance.
+  nonisolated static func hit(for path: String,
+                              _ stage: UsdStage) -> String
   {
     guard var p = prim(stage, path) else { return path }
-    while p.isValid, p.IsInstanceProxy() { p = p.GetParent() }
+    while p.isValid, p.IsInstanceProxy()
+    {
+      p = p.GetParent()
+    }
     return p.isValid ? p.GetPath().string : path
   }
 
-  /// whether `path` is `ancestor` or a descendant of it.
-  nonisolated static func within(_ path: String, _ ancestor: String) -> Bool
+  /// Returns whether `path` is `ancestor` or a descendant of it.
+  nonisolated static func within(_ path: String,
+                                 _ ancestor: String) -> Bool
   {
-    path == ancestor || ancestor == "/" || path.hasPrefix(ancestor + "/")
+    path == ancestor
+      || ancestor == "/"
+      || path.hasPrefix(ancestor + "/")
   }
 
-  nonisolated static func transform(_ stage: UsdStage, _ path: String, _ time: Double) -> (local: [Double], parent: [Double])?
+  nonisolated static func transform(_ stage: UsdStage,
+                                    _ path: String,
+                                    _ time: Double) -> (local: [Double], parent: [Double])?
   {
     guard let prim = prim(stage, path), prim.isA(.xformable) else { return nil }
     let t = Pixar.UsdTimeCode(time)
@@ -272,7 +353,9 @@ extension Kraken.SceneEdit
     return (rows(m), resets ? rows(Pixar.GfMatrix4d(1.0)) : rows(cache.GetParentToWorldTransform(prim)))
   }
 
-  nonisolated static func worldBounds(_ stage: UsdStage, _ path: String, _ time: Double) -> [Double]?
+  nonisolated static func worldBounds(_ stage: UsdStage,
+                                      _ path: String,
+                                      _ time: Double) -> [Double]?
   {
     guard let prim = prim(stage, path) else { return nil }
     var cache = bboxCache(Pixar.UsdTimeCode(time))
@@ -286,13 +369,97 @@ extension Kraken.SceneEdit
     #endif
   }
 
-  nonisolated static func mesh(_ stage: UsdStage, _ path: String, _ time: Double) -> Mesh
+  /// Returns the bounds of what a prim draws in its own space, min followed by max, or nil when it draws nothing. The
+  /// box of a character's skeleton hangs below its feet, so a prim with a character in it is measured by its geometry.
+  nonisolated static func drawnBounds(_ prim: UsdPrim,
+                                      _ boxes: inout Pixar.UsdGeomBBoxCache,
+                                      _ t: Pixar.UsdTimeCode) -> [Double]?
   {
-    guard let prim = prim(stage, path), prim.isA(.mesh), !prim.IsInstanceProxy() else { return Mesh() }
+    guard let whole = numbers(boxes.ComputeUntransformedBound(prim).ComputeAlignedRange()) else { return nil }
+    guard hasCharacter(prim) else { return whole }
+
+    var drawn: [Double]?
+    addBounds(of: prim,
+              from: prim,
+              &boxes,
+              t,
+              to: &drawn)
+    guard let drawn else { return whole }
+
+    // a rig that scales its meshes keeps them at another size than they show at, and then only the skeleton knows it
+    let ratio = longestSide(drawn) / max(longestSide(whole), 1e-9)
+    return (0.5 ... 1.5).contains(ratio) ? drawn : whole
+  }
+
+  private nonisolated static func hasCharacter(_ prim: UsdPrim) -> Bool
+  {
+    prim.isA(.skelRoot) || Kraken.OutlinerScan.children(prim).contains(where: hasCharacter)
+  }
+
+  /// Grows a box by all the geometry that shows under a prim, measured from the prim `top`.
+  private nonisolated static func addBounds(of prim: UsdPrim,
+                                            from top: UsdPrim,
+                                            _ boxes: inout Pixar.UsdGeomBBoxCache,
+                                            _ t: Pixar.UsdTimeCode,
+                                            to box: inout [Double]?)
+  {
+    if prim.isA(.imageable), invisible(prim, t) { return }
+
+    guard prim.isA(.gprim) || prim.isA(.pointInstancer)
+    else
+    {
+      for child in Kraken.OutlinerScan.children(prim)
+      {
+        addBounds(of: child,
+                  from: top,
+                  &boxes,
+                  t,
+                  to: &box)
+      }
+      return
+    }
+
+    guard let own = numbers(boxes.ComputeRelativeBound(prim, top).ComputeAlignedRange()) else { return }
+
+    box = box.map { old in (0 ..< 6).map { $0 < 3 ? min(old[$0], own[$0]) : max(old[$0], own[$0]) } } ?? own
+  }
+
+  private nonisolated static func longestSide(_ box: [Double]) -> Double
+  {
+    max(box[3] - box[0], box[4] - box[1], box[5] - box[2])
+  }
+
+  /// Returns a range as its min followed by its max, or nil when it is empty.
+  nonisolated static func numbers(_ range: Pixar.GfRange3d) -> [Double]?
+  {
+    guard !range.IsEmpty() else { return nil }
+
+    #if compiler(>=6.4) && canImport(Usd)
+      return numbers(range.GetMinConsuming()) + numbers(range.GetMaxConsuming())
+    #else
+      return numbers(range.GetMin()) + numbers(range.GetMax())
+    #endif
+  }
+
+  nonisolated static func mesh(_ stage: UsdStage,
+                               _ path: String,
+                               _ time: Double) -> Mesh
+  {
+    guard let prim = prim(stage, path) else { return Mesh() }
+    return mesh(prim, time)
+  }
+
+  nonisolated static func mesh(_ prim: UsdPrim,
+                               _ time: Double) -> Mesh
+  {
+    guard prim.isA(.mesh), !prim.IsInstanceProxy() else { return Mesh() }
     let mesh = Pixar.UsdGeomMesh(prim)
     let t = Pixar.UsdTimeCode(time)
-    var points = Pixar.VtVec3fArray(), counts = Pixar.VtIntArray(), indices = Pixar.VtIntArray()
-    guard mesh.GetPointsAttr().Get(&points, t), mesh.GetFaceVertexCountsAttr().Get(&counts, t),
+    var points = Pixar.VtVec3fArray()
+    var counts = Pixar.VtIntArray()
+    var indices = Pixar.VtIntArray()
+    guard mesh.GetPointsAttr().Get(&points, t),
+          mesh.GetFaceVertexCountsAttr().Get(&counts, t),
           mesh.GetFaceVertexIndicesAttr().Get(&indices, t) else { return Mesh() }
     var out = Mesh(valid: true)
     let xyz: UnsafePointer<Pixar.GfVec3f>? = Overlay.cdata(points)
@@ -300,7 +467,8 @@ extension Kraken.SceneEdit
     let faceIndices: UnsafePointer<Int32>? = Overlay.cdata(indices)
     if let xyz
     {
-      out.points = Array(UnsafeBufferPointer(start: UnsafeRawPointer(xyz).assumingMemoryBound(to: Float.self), count: points.size() * 3))
+      out.points = Array(UnsafeBufferPointer(start: UnsafeRawPointer(xyz).assumingMemoryBound(to: Float.self),
+                                             count: points.size() * 3))
     }
 
     out.counts = Array(UnsafeBufferPointer(start: faceCounts, count: counts.size()))
@@ -316,15 +484,19 @@ extension Kraken.SceneEdit
     return out
   }
 
-  /// where akari keeps the edges marked sharp, each as its two verts, which usd has no schema for.
+  /// Where akari keeps the edges marked sharp, each as its two verts, since usd has no schema for them.
   nonisolated static let sharpEdgesName = Tf.Token("akari:sharpEdges")
 
-  /// each creased edge's two verts and sharpness, read off the mesh's crease chains
-  nonisolated static func creases(_ mesh: Pixar.UsdGeomMesh, _ t: Pixar.UsdTimeCode) -> (pairs: [Int32], sharpness: [Float])
+  /// Returns each creased edge's two verts and sharpness, read off the mesh's crease chains.
+  nonisolated static func creases(_ mesh: Pixar.UsdGeomMesh,
+                                  _ t: Pixar.UsdTimeCode) -> (pairs: [Int32], sharpness: [Float])
   {
-    var chainArray = Pixar.VtIntArray(), lengthArray = Pixar.VtIntArray(), sharpnessArray = Pixar.VtFloatArray()
+    var chainArray = Pixar.VtIntArray()
+    var lengthArray = Pixar.VtIntArray()
+    var sharpnessArray = Pixar.VtFloatArray()
     guard
-      mesh.GetCreaseIndicesAttr().Get(&chainArray, t), mesh.GetCreaseLengthsAttr().Get(&lengthArray, t),
+      mesh.GetCreaseIndicesAttr().Get(&chainArray, t),
+      mesh.GetCreaseLengthsAttr().Get(&lengthArray, t),
       mesh.GetCreaseSharpnessesAttr().Get(&sharpnessArray, t)
     else { return ([], []) }
     let chainData: UnsafePointer<Int32>? = Overlay.cdata(chainArray)
@@ -334,15 +506,20 @@ extension Kraken.SceneEdit
     let lengths = Array(UnsafeBufferPointer(start: lengthData, count: lengthArray.size())).map(Int.init)
     let sharpness = Array(UnsafeBufferPointer(start: sharpnessData, count: sharpnessArray.size()))
     let perEdge = sharpness.count == lengths.reduce(0) { $0 + max($1 - 1, 0) }
-    var pairs: [Int32] = [], values: [Float] = []
-    var at = 0, edge = 0
+    var pairs: [Int32] = []
+    var values: [Float] = []
+    var at = 0
+    var edge = 0
     for (k, length) in lengths.enumerated()
     {
       guard at + length <= chain.count else { break }
       for i in 0 ..< max(length - 1, 0)
       {
         let s = perEdge ? sharpness[edge] : k < sharpness.count ? sharpness[k] : 0
-        pairs += [chain[at + i], chain[at + i + 1]]
+        pairs += [
+          chain[at + i],
+          chain[at + i + 1],
+        ]
         values.append(s)
         edge += 1
       }
@@ -364,20 +541,30 @@ extension Kraken.SceneEdit
     UsdGeom.getUpAxis(for: stage) == .y
   }
 
-  nonisolated static func toStage(_ p: SIMD3<Float>, unit: Float, yUp: Bool) -> SIMD3<Float>
+  nonisolated static func toStage(_ p: SIMD3<Float>,
+                                  unit: Float,
+                                  yUp: Bool) -> SIMD3<Float>
   {
     let q = p * unit
     return yUp ? SIMD3(q.x, q.z, -q.y) : q
   }
 
-  /// a primitive's mesh as add would author it, for the edit mode preview.
-  nonisolated static func primitive(_ stage: UsdStage, _ kind: Kraken.AddKind,
+  /// Returns a primitive's mesh as add would author it, for the edit mode preview.
+  nonisolated static func primitive(_ stage: UsdStage,
+                                    _ kind: Kraken.AddKind,
                                     _ options: Kraken.AddOptions = .standard) -> Mesh
   {
     let shape = Kraken.PrimitiveShape.named(kind, options)
-    let unit = units(stage), up = yUp(stage)
+    let unit = units(stage)
+    let up = yUp(stage)
     return Mesh(valid: !shape.faces.isEmpty,
-                points: shape.points.flatMap { p -> [Float] in let q = toStage(p, unit: unit, yUp: up); return [q.x, q.y, q.z] },
-                counts: shape.faces.map { Int32($0.count) }, indices: shape.faces.flatMap { $0.map(Int32.init) })
+                points: shape.points.flatMap
+                { p -> [Float] in let q = toStage(p,
+                                                  unit: unit,
+                                                  yUp: up)
+                  return [q.x, q.y, q.z]
+                },
+                counts: shape.faces.map { Int32($0.count) },
+                indices: shape.faces.flatMap { $0.map(Int32.init) })
   }
 }

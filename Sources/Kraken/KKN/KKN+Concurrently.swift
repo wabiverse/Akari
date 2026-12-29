@@ -42,8 +42,8 @@ import Foundation
 
 extension Kraken
 {
-  /// runs body for every index across the cores and returns once all are done. each index writes only slots of its own
-  /// in the buffers it shares, or takes a lock for anything common, so the body needn't be sendable
+  /// Runs the body for every index across the cores and returns once all are done. Each index writes only its own slots
+  /// in the buffers it shares, or takes a lock for anything common, so the body doesn't need to be sendable.
   nonisolated static func concurrently(_ iterations: Int,
                                        _ body: (Int) -> Void)
   {
@@ -54,7 +54,7 @@ extension Kraken
     }
   }
 
-  /// the body of a concurrent loop, which lives only as long as the loop does
+  /// The body of a concurrent loop, which lives only as long as the loop does.
   private struct ConcurrentBody: @unchecked Sendable
   {
     let body: (Int) -> Void

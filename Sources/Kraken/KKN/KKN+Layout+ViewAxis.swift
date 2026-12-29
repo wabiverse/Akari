@@ -43,7 +43,7 @@ import HydraKit
 
 extension Kraken.Layout
 {
-  /// looks down an axis, switching to orthographic unless the view already is
+  /// Looks down an axis, switching to orthographic unless the view already is.
   func view(along axis: Hydra.RenderEngine.StandardView)
   {
     hydra.setStandardView(axis)
@@ -53,19 +53,19 @@ extension Kraken.Layout
     setOrthographic(true)
   }
 
-  /// switches between perspective and orthographic, a choice that stays while the view orbits
+  /// Switches between perspective and orthographic. The choice stays while the view orbits.
   func toggleOrthographic()
   {
     axisOrthographic = false
     setOrthographic(!orthographic)
   }
 
-  /// orbits the view by a drag along the screen, and an orthographic view from an axis snap turns back to perspective first.
-  ///
-  /// The drag turns the scene as if the pointer grabs it: dragging right turns the scene to the right and dragging
-  /// down tips its top toward the viewer. The engine's own yaw and pitch move the camera with the pointer instead,
-  /// so both are negated here.
-  func orbit(yaw: Double, pitch: Double)
+  /// Orbits the view by a drag along the screen. An orthographic view from an axis snap turns back to perspective
+  /// first. The drag turns the scene as if the pointer grabs it: dragging right turns the scene to the right, and
+  /// dragging down tips its top toward the viewer. The engine's own yaw and pitch move the camera with the pointer
+  /// instead, so both are negated here.
+  func orbit(yaw: Double,
+             pitch: Double)
   {
     if axisOrthographic
     {
@@ -76,8 +76,22 @@ extension Kraken.Layout
     hydra.orbit(deltaYaw: -yaw, deltaPitch: -pitch)
   }
 
-  /// keeps the view turning after a drag is let go, in the same direction as `orbit(yaw:pitch:)`.
-  func flick(yaw: Double, pitch: Double)
+  /// Moves the view toward what it looks at, or away from it when `amount` is positive. The view stays within fifty
+  /// kilometers, so a fast wheel can't throw it so far off that the scene is lost.
+  func dolly(by amount: Double)
+  {
+    let farthest = 50000 * unit
+    hydra.performOnFrameQueue
+    { [hydra] in
+      let distance = hydra.viewCamera.distance
+      let next = distance * exp(min(max(amount, -1), 1))
+      hydra.viewCamera.distance = min(max(next, 0.01), farthest)
+    }
+  }
+
+  /// Keeps the view turning after a drag is let go, in the same direction as `orbit(yaw:pitch:)`.
+  func flick(yaw: Double,
+             pitch: Double)
   {
     hydra.flick(deltaYaw: -yaw, deltaPitch: -pitch)
   }

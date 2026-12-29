@@ -44,7 +44,6 @@ import CxxStdlib
 import Foundation
 import HdAkari
 import HydraKit
-import simd
 import protocol SwiftCrossUI.ObservableObject
 #if os(macOS)
   import AppKit
@@ -54,7 +53,8 @@ import class SwiftCrossUI.Published
 
 extension Kraken.Layout
 {
-  func select(_ paths: [String], extend: Bool = false)
+  func select(_ paths: [String],
+              extend: Bool = false)
   {
     if extend
     {
@@ -77,13 +77,20 @@ extension Kraken.Layout
     }
 
     driver?.select(objects: selection)
-    if inspector.path != active { inspector.load(active) }
+    if inspector.path != active || inspector.wanted != active { inspector.load(active) }
     if tab == .sculpting { enterSculpt() }
     refresh()
   }
 
   func selectAll()
   {
+    // In pose mode, select all picks the bones, as the A key does.
+    if posing.isActive
+    {
+      posing.selectAll()
+      return
+    }
+
     if mode == .edit
     {
       mesh?.selectAll(true)
@@ -95,6 +102,12 @@ extension Kraken.Layout
 
   func deselectAll()
   {
+    if posing.isActive
+    {
+      posing.deselectAll()
+      return
+    }
+
     if mode == .edit { mesh?.clearSelection() }
     else { select([]) }
   }
@@ -111,7 +124,7 @@ extension Kraken.Layout
     selectable { [weak self] all in self?.select(all.map(\.path).filter { !current.contains($0) }) }
   }
 
-  /// every object a box select or select all can take, with its middle in the world
+  /// Returns every object that a box select or select all can take, with its middle in the world.
   func selectable(_ done: @escaping @MainActor @Sendable ([(path: String, center: SIMD3<Double>)]) -> Void)
   {
     let time = hydra.currentTimeCode
@@ -127,10 +140,13 @@ extension Kraken.Layout
     }
   }
 
-  /// selects what a viewport click hit or clears for nil, a first click takes the whole object and another the prim under it
-  func picked(_ path: String?, extend: Bool)
+  /// Selects what a viewport click hit, or clears the selection for nil. A first click takes the whole object, and
+  /// another click takes the prim under it.
+  func picked(_ path: String?,
+              extend: Bool)
   {
-    guard let path else
+    guard let path
+    else
     {
       if !extend { select([]) }
       return
@@ -149,10 +165,13 @@ extension Kraken.Layout
     }
   }
 
-  /// `hit` when the object or one of its prims is already selected, otherwise `object`
-  private func drilled(object: String, hit: String) -> String
+  /// Returns `hit` when the object or one of its prims is already selected, and otherwise returns `object`.
+  private func drilled(object: String,
+                       hit: String) -> String
   {
-    guard hit != object, selection.count == 1, let active,
+    guard hit != object,
+          selection.count == 1,
+          let active,
           Kraken.SceneEdit.within(active, object),
           Kraken.SceneEdit.within(hit, active)
     else { return object }

@@ -44,7 +44,6 @@ import CxxStdlib
 import Foundation
 import HdAkari
 import HydraKit
-import simd
 import protocol SwiftCrossUI.ObservableObject
 #if os(macOS)
   import AppKit
@@ -71,7 +70,10 @@ extension Kraken.Layout
       editMesh
       { mesh, world in
         let local = world.inverse * SIMD4(self.cursor, 1)
-        for v in mesh.verts { mesh.points[v] = SIMD3<Float>(SIMD3(local.x, local.y, local.z)) }
+        for v in mesh.verts
+        {
+          mesh.points[v] = SIMD3<Float>(SIMD3(local.x, local.y, local.z))
+        }
       }
 
       return
@@ -80,7 +82,7 @@ extension Kraken.Layout
     guard !selection.isEmpty else { return }
 
     checkpoint("Selection to Cursor")
-    var locals: [String: simd_double4x4] = [:]
+    var locals: [String: Akari.Math.Double4x4] = [:]
     for path in selection
     {
       guard let p = placements[path] else { continue }
@@ -94,7 +96,8 @@ extension Kraken.Layout
 
   func frameSelected()
   {
-    guard let target = pivot else
+    guard let target = pivot
+    else
     {
       hydra.frameAll()
       return
@@ -105,18 +108,17 @@ extension Kraken.Layout
     let time = hydra.currentTimeCode
     let world = meshWorld
 
-    let radius: Double
-    if mode == .edit, let mesh
+    let radius: Double = if mode == .edit, let mesh
     {
-      radius = mesh.verts.map
+      mesh.verts.map
       { v -> Double in
         let p = world * SIMD4(SIMD3<Double>(mesh.points[v]), 1)
-        return simd_distance(SIMD3(p.x, p.y, p.z), target)
+        return Akari.Math.distance(SIMD3(p.x, p.y, p.z), target)
       }.max() ?? 0
     }
     else
     {
-      radius = 0
+      0
     }
 
     onStage
@@ -125,22 +127,28 @@ extension Kraken.Layout
       var center = target
       if !paths.isEmpty
       {
-        var lo = SIMD3(repeating: Double.infinity), hi = -lo
+        var lo = SIMD3(repeating: Double.infinity)
+        var hi = -lo
         for path in paths
         {
           guard let box = Kraken.SceneEdit.worldBounds(stage, path, time) else { continue }
-          lo = simd_min(lo, SIMD3(box[0], box[1], box[2]))
-          hi = simd_max(hi, SIMD3(box[3], box[4], box[5]))
+          lo = Akari.Math.min(lo, SIMD3(box[0], box[1], box[2]))
+          hi = Akari.Math.max(hi, SIMD3(box[3], box[4], box[5]))
         }
 
         if all(lo .< .infinity), all(hi .> -.infinity)
         {
           center = (lo + hi) / 2
-          size = simd_distance(lo, hi)
+          size = Akari.Math.distance(lo, hi)
         }
       }
 
-      guard [center.x, center.y, center.z, size].allSatisfy(\.isFinite) else { return hydra.frameAll() }
+      guard [
+        center.x,
+        center.y,
+        center.z,
+        size,
+      ].allSatisfy(\.isFinite) else { return hydra.frameAll() }
 
       hydra.stopFlick()
       hydra.viewCamera.focus = Pixar.GfVec3d(center.x, center.y, center.z)
@@ -153,11 +161,13 @@ extension Kraken.Layout
     hydra.frameAll()
   }
 
-  /// points the active camera along the view
+  /// Points the active camera along the view.
   func alignCameraToView()
   {
-    guard let path = active, widgets.contains(where: { $0.path == path && $0.kind == .camera }),
-          let placement = placements[path], let camera = engine.viewportCamera
+    guard let path = active,
+          widgets.contains(where: { $0.path == path && $0.kind == .camera }),
+          let placement = placements[path],
+          let camera = engine.viewportCamera
     else
     {
       status = "Select a camera to align"
@@ -165,8 +175,8 @@ extension Kraken.Layout
     }
 
     checkpoint("Align Camera to View")
-    let view = simd_double4x4(columns: (SIMD4<Double>(camera.view.columns.0), SIMD4<Double>(camera.view.columns.1),
-                                        SIMD4<Double>(camera.view.columns.2), SIMD4<Double>(camera.view.columns.3)))
+    let view = Akari.Math.Double4x4(columns: (SIMD4<Double>(camera.view.columns.0), SIMD4<Double>(camera.view.columns.1),
+                                              SIMD4<Double>(camera.view.columns.2), SIMD4<Double>(camera.view.columns.3)))
     setLocals([path: placement.parent.inverse * view.inverse])
   }
 }

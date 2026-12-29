@@ -46,26 +46,33 @@ import UniformTypeIdentifiers
   import UIKit
 #endif
 
-extension Kraken
+extension Kraken.Lib
 {
-  /// the open, save and confirm dialogs scenes need, the native kind on each platform.
+  /// The open, save and confirm dialogs that scenes need, of the native kind on each platform.
   @MainActor
   enum Dialogs
   {
-    static let sceneTypes = ["usd", "usda", "usdc", "usdz"].compactMap { UTType(filenameExtension: $0) }
-    static let writableTypes = ["usda", "usd", "usdc"].compactMap { UTType(filenameExtension: $0) }
+    static let sceneTypes = [
+      "usd",
+      "usda",
+      "usdc",
+      "usdz",
+    ].compactMap { UTType(filenameExtension: $0) }
 
     enum Choice
     {
-      case save, discard, cancel
+      case save
+      case discard
+      case cancel
     }
 
-    /// asks whether to save edits before they'd be lost.
-    static func confirmDiscard(_ name: String, then answer: @escaping @MainActor (Choice) -> Void)
+    /// Asks whether to save edits before they would be lost.
+    static func confirmDiscard(_ name: String,
+                               then answer: @escaping @MainActor (Choice) -> Void)
     {
       let message = "Save changes to \(name) before closing?"
       #if os(macOS)
-        // the prompt can come from a scene opened in the finder, kraken has to be in front for it to be seen
+        // The prompt can come from a scene opened in the Finder, so Kraken has to be in front for it to be seen.
         NSApp.activate()
         let alert = NSAlert()
         alert.messageText = message
@@ -79,7 +86,9 @@ extension Kraken
           default: answer(.cancel)
         }
       #else
-        let alert = UIAlertController(title: message, message: nil, preferredStyle: .alert)
+        let alert = UIAlertController(title: message,
+                                      message: nil,
+                                      preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Save", style: .default) { _ in answer(.save) })
         alert.addAction(UIAlertAction(title: "Don't Save", style: .destructive) { _ in answer(.discard) })
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in answer(.cancel) })
@@ -87,8 +96,11 @@ extension Kraken
       #endif
     }
 
-    /// asks before doing something that can't be undone
-    static func confirm(_ title: String, message: String, action: String, then go: @escaping @MainActor () -> Void)
+    /// Asks before doing something that can't be undone.
+    static func confirm(_ title: String,
+                        message: String,
+                        action: String,
+                        then go: @escaping @MainActor () -> Void)
     {
       #if os(macOS)
         let alert = NSAlert()
@@ -99,15 +111,21 @@ extension Kraken
         alert.addButton(withTitle: "Cancel")
         if alert.runModal() == .alertFirstButtonReturn { go() }
       #else
-        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        let alert = UIAlertController(title: title,
+                                      message: message,
+                                      preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: action, style: .destructive) { _ in go() })
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
         present(alert)
       #endif
     }
 
-    /// asks a question with two answers. the answer is true when the first one was picked
-    static func choose(_ title: String, message: String, yes: String, no: String, then answer: @escaping @MainActor (Bool) -> Void)
+    /// Asks a question with two answers. The answer is true when the first one was picked.
+    static func choose(_ title: String,
+                       message: String,
+                       yes: String,
+                       no: String,
+                       then answer: @escaping @MainActor (Bool) -> Void)
     {
       #if os(macOS)
         NSApp.activate()
@@ -118,25 +136,28 @@ extension Kraken
         alert.addButton(withTitle: no)
         answer(alert.runModal() == .alertFirstButtonReturn)
       #else
-        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        let alert = UIAlertController(title: title,
+                                      message: message,
+                                      preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: yes, style: .default) { _ in answer(true) })
         alert.addAction(UIAlertAction(title: no, style: .destructive) { _ in answer(false) })
         present(alert)
       #endif
     }
 
-    /// picks a scene to open, on ios a folder too so the scene's layers and textures open with it
-    static func openScene(near folder: URL?, then open: @escaping @MainActor (URL) -> Void)
+    /// Picks a scene to open. On ios it picks a folder too, so the scene's layers and textures open with it.
+    static func openScene(near folder: URL?,
+                          then open: @escaping @MainActor (URL) -> Void)
     {
       #if os(macOS)
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = sceneTypes
-        panel.allowsMultipleSelection = false
-        if let folder { panel.directoryURL = folder }
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        open(url)
+        let request = Kraken.FileRequest("Open Scene",
+                                         action: "Open",
+                                         filter: .scenes,
+                                         folder: folder)
+        Kraken.FileBrowser.askOne(request, then: open)
       #else
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: sceneTypes + [.folder], asCopy: false)
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: sceneTypes + [.folder],
+                                                    asCopy: false)
         picker.directoryURL = folder
         Picker.shared.run(picker)
         { url in
@@ -153,8 +174,48 @@ extension Kraken
       #endif
     }
 
-    /// opens a scene handed over by the files app or another app, asking for its folder the way a picked one does
-    static func openHanded(_ url: URL, then open: @escaping @MainActor (URL) -> Void)
+    /// Picks files to import, with the settings of their format beside the files.
+    static func importMesh(_ format: Kraken.FileFormat,
+                           near folder: URL?,
+                           then pick: @escaping @MainActor (URL, Kraken.MeshImport.Options) -> Void)
+    {
+      #if os(macOS)
+        let settings = ImportSettings(format)
+        let grid = NSGridView(views: settings.rows)
+        grid.rowSpacing = 8
+        grid.columnSpacing = 8
+        grid.translatesAutoresizingMaskIntoConstraints = false
+
+        let options = NSView()
+        options.addSubview(grid)
+        NSLayoutConstraint.activate([
+          grid.leadingAnchor.constraint(equalTo: options.leadingAnchor, constant: 12),
+          grid.trailingAnchor.constraint(lessThanOrEqualTo: options.trailingAnchor, constant: -12),
+          grid.topAnchor.constraint(equalTo: options.topAnchor, constant: 8),
+        ])
+
+        let request = Kraken.FileRequest("Import \(format.label)",
+                                         action: "Import",
+                                         goal: .openMany,
+                                         filter: Kraken.FileFilter(title: format.label,
+                                                                   extensions: Set(format.extensions)),
+                                         folder: folder,
+                                         options: options)
+        Kraken.FileBrowser.ask(request)
+        { files in
+          let chosen = settings.options
+          files.forEach { pick($0, chosen) }
+        }
+      #else
+        let types = format.extensions.sorted().compactMap { UTType(filenameExtension: $0) }
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
+        Picker.shared.run(picker) { url in pick(url, Kraken.MeshImport.Options()) }
+      #endif
+    }
+
+    /// Opens a scene handed over by the Files app or another app, asking for its folder the way a picked scene does.
+    static func openHanded(_ url: URL,
+                           then open: @escaping @MainActor (URL) -> Void)
     {
       #if os(macOS)
         open(url)
@@ -164,31 +225,33 @@ extension Kraken
       #endif
     }
 
-    /// picks an image to sculpt and paint from
+    /// Picks an image to sculpt and paint from.
     static func openImage(then open: @escaping @MainActor (URL) -> Void)
     {
       #if os(macOS)
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.image]
-        panel.allowsMultipleSelection = false
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        open(url)
+        let request = Kraken.FileRequest("Open Picture",
+                                         action: "Open",
+                                         filter: .pictures)
+        Kraken.FileBrowser.askOne(request, then: open)
       #else
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.image], asCopy: true)
         Picker.shared.run(picker) { url in open(url) }
       #endif
     }
 
-    /// picks where to save a new scene, ios keeps new scenes in the app's documents
-    static func saveScene(named name: String, near folder: URL?, then save: @escaping @MainActor (URL) -> Void)
+    /// Picks where to save a new scene. On ios new scenes are kept in the app's documents.
+    static func saveScene(named name: String,
+                          near folder: URL?,
+                          then save: @escaping @MainActor (URL) -> Void)
     {
       #if os(macOS)
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = writableTypes
-        panel.nameFieldStringValue = name
-        if let folder { panel.directoryURL = folder }
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        save(url)
+        let request = Kraken.FileRequest("Save Scene As",
+                                         action: "Save As",
+                                         goal: .save(name),
+                                         filter: .writableScenes,
+                                         folder: folder,
+                                         ending: "usda")
+        Kraken.FileBrowser.askOne(request, then: save)
       #else
         let documents = URL.documentsDirectory
         let base = (name as NSString).deletingPathExtension
@@ -205,20 +268,21 @@ extension Kraken
     }
 
     #if !os(macOS)
-      /// the window kraken shows in.
+      /// The window Kraken shows in.
       static var window: UIWindow?
       {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         return scenes.flatMap(\.windows).first { $0.isKeyWindow } ?? scenes.first?.windows.first
       }
 
-      /// shows a controller over whatever is on screen.
+      /// Shows a controller over whatever is on screen.
       static func present(_ controller: UIViewController)
       {
         guard let root = window?.rootViewController else { return }
         let top = root.topmostPresented
 
-        // the picker is still leaving when it hands back a pick and uikit drops what's presented over it, so this waits
+        // The picker is still leaving when it hands back a pick, and uikit drops whatever is presented over it, so this
+        // waits.
         if let leaving = top.presentedViewController, leaving.isBeingDismissed, let coordinator = leaving.transitionCoordinator
         {
           coordinator.animate(alongsideTransition: nil) { _ in MainActor.assumeIsolated { present(controller) } }
@@ -228,14 +292,14 @@ extension Kraken
         top.present(controller, animated: true)
       }
 
-      /// picks a folder to keep reading from, like a library of assets
+      /// Picks a folder to keep reading from, like a library of assets.
       static func chooseFolder(then pick: @escaping @MainActor (URL) -> Void)
       {
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: false)
         Picker.shared.run(picker) { url in pick(url) }
       }
 
-      /// shows a folder of kraken's documents in the files app
+      /// Shows a folder of Kraken's documents in the Files app.
       static func showInFiles(_ folder: URL)
       {
         guard let url = URL(string: "shareddocuments://" + folder.path) else { return }
@@ -244,13 +308,17 @@ extension Kraken
 
       static func alert(_ title: String)
       {
-        let alert = UIAlertController(title: title, message: nil, preferredStyle: .alert)
+        let alert = UIAlertController(title: title,
+                                      message: nil,
+                                      preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "OK", style: .default))
         present(alert)
       }
 
-      /// asks for a scene's folder first so the layers it references can be read, unless it is a usdz or the folder is readable
-      private static func askForFolder(of url: URL, then open: @escaping @MainActor (URL) -> Void)
+      /// Asks for a scene's folder first so the layers it references can be read, unless it is a usdz or the folder is
+      /// already readable.
+      private static func askForFolder(of url: URL,
+                                       then open: @escaping @MainActor (URL) -> Void)
       {
         let folder = url.deletingLastPathComponent()
         guard url.pathExtension.lowercased() != "usdz", !Access.readable(folder) else { return open(url) }
@@ -273,9 +341,12 @@ extension Kraken
         present(alert)
       }
 
-      private static func chooseScene(_ scenes: [URL], then open: @escaping @MainActor (URL) -> Void)
+      private static func chooseScene(_ scenes: [URL],
+                                      then open: @escaping @MainActor (URL) -> Void)
       {
-        let sheet = UIAlertController(title: "Open Scene", message: nil, preferredStyle: .actionSheet)
+        let sheet = UIAlertController(title: "Open Scene",
+                                      message: nil,
+                                      preferredStyle: .actionSheet)
         for scene in scenes
         {
           sheet.addAction(UIAlertAction(title: scene.lastPathComponent, style: .default) { _ in open(scene) })
@@ -286,14 +357,15 @@ extension Kraken
         present(sheet)
       }
 
-      /// keeps the document picker's delegate alive while it's up.
+      /// Keeps the document picker's delegate alive while the picker is up.
       private final class Picker: NSObject, UIDocumentPickerDelegate
       {
         static let shared = Picker()
         private var picked: (@MainActor (URL) -> Void)?
         private var cancelled: (@MainActor () -> Void)?
 
-        func run(_ picker: UIDocumentPickerViewController, cancelled: (@MainActor () -> Void)? = nil,
+        func run(_ picker: UIDocumentPickerViewController,
+                 cancelled: (@MainActor () -> Void)? = nil,
                  then picked: @escaping @MainActor (URL) -> Void)
         {
           self.picked = picked
@@ -302,7 +374,8 @@ extension Kraken
           Dialogs.present(picker)
         }
 
-        func documentPicker(_: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL])
+        func documentPicker(_: UIDocumentPickerViewController,
+                            didPickDocumentsAt urls: [URL])
         {
           guard let url = urls.first else { return }
           MainActor.assumeIsolated { picked?(url) }
@@ -318,36 +391,47 @@ extension Kraken
         }
       }
 
-      /// holds a picked file or folder open while the app needs it, and lets go of the previous one
+      /// Holds a picked file or folder open while the app needs it, and lets go of the previous one.
       private enum Access
       {
         @MainActor private static var held: [URL] = []
 
-        /// keeping holds a scene's folder alongside the scene picked before it, otherwise the last pick is let go
-        @MainActor static func hold(_ url: URL, keeping: Bool = false)
+        /// Keeping holds a scene's folder alongside the scene picked before it. Otherwise the last pick is let go.
+        @MainActor static func hold(_ url: URL,
+                                    keeping: Bool = false)
         {
           if !keeping
           {
-            for old in held { old.stopAccessingSecurityScopedResource() }
+            for old in held
+            {
+              old.stopAccessingSecurityScopedResource()
+            }
             held.removeAll()
           }
 
           if url.startAccessingSecurityScopedResource() { held.append(url) }
         }
 
-        /// whether kraken may list a folder, which it can for its own documents and folders it was given
+        /// Whether Kraken may list a folder, which it can for its own documents and for folders it was given.
         static func readable(_ folder: URL) -> Bool
         {
           (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) != nil
         }
 
-        /// the scenes at the top of a folder, the one named after it first.
+        /// The scenes at the top level of a folder, with the one named after the folder first.
         static func scenes(in folder: URL) -> [URL]
         {
-          let names = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-          let extensions: Set<String> = ["usd", "usda", "usdc", "usdz"]
+          let names = (try? FileManager.default.contentsOfDirectory(at: folder,
+                                                                    includingPropertiesForKeys: nil)) ?? []
+          let extensions: Set = [
+            "usd",
+            "usda",
+            "usdc",
+            "usdz",
+          ]
           return names.filter { extensions.contains($0.pathExtension.lowercased()) }
-            .sorted { lhs, rhs in
+            .sorted
+            { lhs, rhs in
               let named = { (url: URL) in url.deletingPathExtension().lastPathComponent == folder.lastPathComponent }
               return named(lhs) != named(rhs) ? named(lhs) : lhs.lastPathComponent < rhs.lastPathComponent
             }

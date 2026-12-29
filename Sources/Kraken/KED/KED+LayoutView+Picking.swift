@@ -44,7 +44,6 @@ import CxxStdlib
 import Foundation
 import HdAkari
 import HydraKit
-import simd
 import SwiftCrossUI
 #if os(macOS)
   import AppKit
@@ -54,7 +53,8 @@ import SwiftCrossUI
 
 extension Kraken.LayoutView
 {
-  func click(_ p: CGPoint, extend: Bool)
+  func click(_ p: CGPoint,
+             extend: Bool)
   {
     if layout.tool == .cursor
     {
@@ -96,8 +96,9 @@ extension Kraken.LayoutView
     }
   }
 
-  /// akari answers a click from its prim id buffer a frame or so later
-  private func awaitAovPick(tries: Int, extend: Bool)
+  /// Akari answers a click from its prim id buffer a frame or so later.
+  private func awaitAovPick(tries: Int,
+                            extend: Bool)
   {
     if let path = layout.hydra.lastPickedPath
     {
@@ -105,7 +106,8 @@ extension Kraken.LayoutView
       return
     }
 
-    guard tries > 0 else
+    guard tries > 0
+    else
     {
       layout.picked(nil, extend: extend)
       return
@@ -130,7 +132,9 @@ extension Kraken.LayoutView
     return best?.0
   }
 
-  static func distance(_ p: CGPoint, _ a: CGPoint, _ b: CGPoint) -> CGFloat
+  static func distance(_ p: CGPoint,
+                       _ a: CGPoint,
+                       _ b: CGPoint) -> CGFloat
   {
     let dx = b.x - a.x
     let dy = b.y - a.y
@@ -140,8 +144,9 @@ extension Kraken.LayoutView
     return hypot(p.x - a.x - t * dx, p.y - a.y - t * dy)
   }
 
-  /// distance to a run of segments given as pairs of points
-  static func distance(_ p: CGPoint, _ segments: [CGPoint]) -> CGFloat
+  /// The distance to a run of segments given as pairs of points.
+  static func distance(_ p: CGPoint,
+                       _ segments: [CGPoint]) -> CGFloat
   {
     var best = CGFloat.infinity
     var i = 0
@@ -160,7 +165,7 @@ extension Kraken.LayoutView
     guard let camera else { return }
 
     let ray = camera.ray(p)
-    if let hit = Self.hit(.zero, layout.up, ray), simd_dot(hit - ray.origin, ray.direction) > 0
+    if let hit = Self.hit(.zero, layout.up, ray), Akari.Math.dot(hit - ray.origin, ray.direction) > 0
     {
       layout.cursor = hit
     }
@@ -170,7 +175,8 @@ extension Kraken.LayoutView
     }
   }
 
-  func select(in rect: CGRect, extend: Bool)
+  func select(in rect: CGRect,
+              extend: Bool)
   {
     guard let camera else { return }
 
@@ -178,7 +184,10 @@ extension Kraken.LayoutView
     {
       guard var mesh = layout.mesh else { return }
 
-      let view = EditView(mesh, layout.meshWorld, camera, xray: layout.xray)
+      let view = EditView(mesh,
+                          layout.meshWorld,
+                          camera,
+                          xray: layout.xray)
       if !extend { mesh.clearSelection() }
 
       switch mesh.mode
@@ -211,11 +220,11 @@ extension Kraken.LayoutView
       guard let self else { return }
 
       let inside = all.filter { camera.project($0.center).map(rect.contains) ?? false }.map(\.path)
-      self.layout.select(extend ? extra + inside.filter { !extra.contains($0) } : inside)
+      layout.select(extend ? extra + inside.filter { !extra.contains($0) } : inside)
     }
   }
 
-  /// the edit mesh as it sits on screen this frame
+  /// The edit mesh as it sits on screen this frame.
   struct EditView
   {
     var screen: [CGPoint?]
@@ -231,7 +240,10 @@ extension Kraken.LayoutView
 
     private static let cell: CGFloat = 3
 
-    init(_ mesh: Kraken.EditMesh, _ matrix: simd_double4x4, _ camera: Kraken.ViewCamera, xray: Bool)
+    init(_ mesh: Kraken.EditMesh,
+         _ matrix: Akari.Math.Double4x4,
+         _ camera: Kraken.ViewCamera,
+         xray: Bool)
     {
       self.camera = camera
       self.xray = xray
@@ -262,10 +274,10 @@ extension Kraken.LayoutView
 
     private func depthOf(_ p: SIMD3<Double>) -> Double
     {
-      camera.perspective ? simd_dot(p - camera.eye, camera.forward) : simd_dot(p, camera.forward)
+      camera.perspective ? Akari.Math.dot(p - camera.eye, camera.forward) : Akari.Math.dot(p, camera.forward)
     }
 
-    /// the mesh's own nearest depth per few pixels, used to hide its far side
+    /// The mesh's own nearest depth for every few pixels, used to hide its far side.
     private mutating func rasterize(_ mesh: Kraken.EditMesh)
     {
       columns = Int(camera.size.width / Self.cell) + 1
@@ -277,25 +289,37 @@ extension Kraken.LayoutView
       {
         for k in 1 ..< face.count - 1
         {
-          let corners = [face[0], face[k], face[k + 1]]
+          let corners = [
+            face[0],
+            face[k],
+            face[k + 1],
+          ]
           guard let a = screen[corners[0]], let b = screen[corners[1]], let c = screen[corners[2]] else { continue }
 
-          let ax = Float(a.x / Self.cell), ay = Float(a.y / Self.cell)
-          let bx = Float(b.x / Self.cell), by = Float(b.y / Self.cell)
-          let cx = Float(c.x / Self.cell), cy = Float(c.y / Self.cell)
+          let ax = Float(a.x / Self.cell)
+          let ay = Float(a.y / Self.cell)
+          let bx = Float(b.x / Self.cell)
+          let by = Float(b.y / Self.cell)
+          let cx = Float(c.x / Self.cell)
+          let cy = Float(c.y / Self.cell)
           let area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
           guard abs(area) > 1e-6 else { continue }
 
-          let x0 = max(Int(min(ax, bx, cx)), 0), x1 = min(Int(max(ax, bx, cx)) + 1, columns - 1)
-          let y0 = max(Int(min(ay, by, cy)), 0), y1 = min(Int(max(ay, by, cy)) + 1, rows - 1)
+          let x0 = max(Int(min(ax, bx, cx)), 0)
+          let x1 = min(Int(max(ax, bx, cx)) + 1, columns - 1)
+          let y0 = max(Int(min(ay, by, cy)), 0)
+          let y1 = min(Int(max(ay, by, cy)) + 1, rows - 1)
           guard x0 <= x1, y0 <= y1 else { continue }
 
-          let da = d[corners[0]], db = d[corners[1]], dc = d[corners[2]]
+          let da = d[corners[0]]
+          let db = d[corners[1]]
+          let dc = d[corners[2]]
           for y in y0 ... y1
           {
             for x in x0 ... x1
             {
-              let px = Float(x) + 0.5, py = Float(y) + 0.5
+              let px = Float(x) + 0.5
+              let py = Float(y) + 0.5
               let w0 = ((bx - px) * (cy - py) - (by - py) * (cx - px)) / area
               let w1 = ((cx - px) * (ay - py) - (cy - py) * (ax - px)) / area
               let w2 = 1 - w0 - w1
@@ -310,7 +334,7 @@ extension Kraken.LayoutView
       }
     }
 
-    /// whether a point of the mesh is in front of the rest of it
+    /// Whether a point of the mesh is in front of the rest of it.
     func sees(_ p: SIMD3<Double>) -> Bool
     {
       guard !xray, !depth.isEmpty else { return true }
@@ -330,11 +354,15 @@ extension Kraken.LayoutView
     }
   }
 
-  private func editClick(_ p: CGPoint, extend: Bool)
+  private func editClick(_ p: CGPoint,
+                         extend: Bool)
   {
     guard var mesh = layout.mesh, let camera else { return }
 
-    let view = EditView(mesh, layout.meshWorld, camera, xray: layout.xray)
+    let view = EditView(mesh,
+                        layout.meshWorld,
+                        camera,
+                        xray: layout.xray)
 
     switch mesh.mode
     {
@@ -371,7 +399,7 @@ extension Kraken.LayoutView
           let polygon = face.compactMap { view.screen[$0] }
           guard polygon.count == face.count, Self.contains(polygon, p) else { continue }
 
-          let depth = simd_distance(view.centers[f], camera.eye)
+          let depth = Akari.Math.distance(view.centers[f], camera.eye)
           if depth < (best?.1 ?? .infinity) { best = (f, depth) }
         }
 
@@ -388,7 +416,9 @@ extension Kraken.LayoutView
     layout.mesh = mesh
   }
 
-  func edge(near p: CGPoint, _ mesh: Kraken.EditMesh, _ view: EditView) -> Kraken.Edge?
+  func edge(near p: CGPoint,
+            _ mesh: Kraken.EditMesh,
+            _ view: EditView) -> Kraken.Edge?
   {
     var best: (Kraken.Edge, CGFloat)?
 
@@ -402,7 +432,8 @@ extension Kraken.LayoutView
     return best?.0
   }
 
-  static func contains(_ polygon: [CGPoint], _ p: CGPoint) -> Bool
+  static func contains(_ polygon: [CGPoint],
+                       _ p: CGPoint) -> Bool
   {
     var inside = false
     var j = polygon.count - 1
@@ -418,11 +449,15 @@ extension Kraken.LayoutView
     return inside
   }
 
-  /// alt click selects the edge loop under the pointer
-  func selectLoop(at p: CGPoint, extend: Bool)
+  /// Alt click selects the edge loop under the pointer.
+  func selectLoop(at p: CGPoint,
+                  extend: Bool)
   {
     guard var mesh = layout.mesh, let camera else { return }
-    let view = EditView(mesh, layout.meshWorld, camera, xray: layout.xray)
+    let view = EditView(mesh,
+                        layout.meshWorld,
+                        camera,
+                        xray: layout.xray)
     guard let e = edge(near: p, mesh, view) else { return }
 
     mesh.selectLoop(e, extend: extend)
@@ -432,7 +467,10 @@ extension Kraken.LayoutView
   func linkedUnderMouse()
   {
     guard var mesh = layout.mesh, let camera else { return }
-    let view = EditView(mesh, layout.meshWorld, camera, xray: layout.xray)
+    let view = EditView(mesh,
+                        layout.meshWorld,
+                        camera,
+                        xray: layout.xray)
 
     var best: (Int, CGFloat)?
     for v in mesh.points.indices where view.visible[v]
@@ -451,13 +489,17 @@ extension Kraken.LayoutView
 
   func updateLoopCut()
   {
-    guard let mesh = layout.mesh, let camera else
+    guard let mesh = layout.mesh, let camera
+    else
     {
       loopCut = nil
       return
     }
 
-    let view = EditView(mesh, layout.meshWorld, camera, xray: layout.xray)
+    let view = EditView(mesh,
+                        layout.meshWorld,
+                        camera,
+                        xray: layout.xray)
     loopCut = edge(near: mouse, mesh, view).map { ($0, mesh.ring($0)) }
   }
 }

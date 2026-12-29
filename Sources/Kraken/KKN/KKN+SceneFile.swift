@@ -42,7 +42,7 @@ import Foundation
 
 extension Kraken
 {
-  /// the scene's file, none for a new scene that's only in memory until it's saved.
+  /// The scene's file, or none for a new scene that only exists in memory until it's saved.
   struct SceneFile
   {
     var fileURL: URL?

@@ -40,18 +40,18 @@
 
 import AkariCore
 import AkariRender
+import Foundation
 import HdAkari
-import ImageFormats
 import OpenUSDKit
 import protocol SwiftCrossUI.ObservableObject
 import class SwiftCrossUI.Published
 
 extension Kraken
 {
-  /// a camera an output can render through
+  /// A camera that an output can render through.
   struct CameraChoice: Equatable, CustomStringConvertible
   {
-    /// `nil` is the viewport's own view
+    /// `nil` is the viewport's own view.
     let path: String?
 
     static let viewport = CameraChoice(path: nil)
@@ -62,10 +62,20 @@ extension Kraken
     }
   }
 
-  /// the frame rate menu, where each rate is `fps / base`
+  /// The frame rate menu, where each rate is `fps / base`.
   enum FrameRate: Equatable, CaseIterable, CustomStringConvertible
   {
-    case fps23_98, fps24, fps25, fps29_97, fps30, fps50, fps59_94, fps60, fps120, fps240, custom
+    case fps23_98
+    case fps24
+    case fps25
+    case fps29_97
+    case fps30
+    case fps50
+    case fps59_94
+    case fps60
+    case fps120
+    case fps240
+    case custom
 
     var rate: (fps: Int, base: Double)?
     {
@@ -97,13 +107,55 @@ extension Kraken
       }
     }
 
-    static func preset(fps: Int, base: Double) -> FrameRate?
+    static func preset(fps: Int,
+                       base: Double) -> FrameRate?
     {
       allCases.first { $0.rate.map { $0.fps == fps && abs($0.base - base) < 1e-6 } ?? false }
     }
   }
 
-  /// final renders with their output properties, the running job and its result
+  /// A flag that the main thread sets and the frame queue reads.
+  final class Watched: @unchecked Sendable
+  {
+    private let lock = NSLock()
+    private var on = false
+
+    var value: Bool
+    {
+      lock.withLock { on }
+    }
+
+    func set(_ on: Bool)
+    {
+      lock.withLock { self.on = on }
+    }
+  }
+
+  /// How fast the viewport plays the animation relative to the stage's own rate, for looking at motion slowed down.
+  enum PlaybackSpeed: Double, CaseIterable, CustomStringConvertible
+  {
+    case tenth = 0.1
+    case quarter = 0.25
+    case half = 0.5
+    case threeQuarters = 0.75
+    case normal = 1
+    case double = 2
+
+    var description: String
+    {
+      switch self
+      {
+        case .tenth: "0.1×"
+        case .quarter: "0.25×"
+        case .half: "0.5×"
+        case .threeQuarters: "0.75×"
+        case .normal: "Normal"
+        case .double: "2×"
+      }
+    }
+  }
+
+  /// Final renders with their output properties, the running job, and its result.
   @MainActor
   final class RenderJob: ObservableObject
   {
@@ -160,17 +212,24 @@ extension Kraken
       }
     }
 
-    /// true while the job reads the range and rate from a newly opened stage, so that reading them doesn't count as an edit
+    /// True while the job reads the range and rate from a newly opened stage, so that reading them doesn't count as an
+    /// edit.
     private var adopting = false
 
     @Published var customFrameRate: Bool
+
+    /// The viewport's playback speed, where 1 is the stage's own rate. It never touches the scene or a render.
+    @Published var playbackSpeed = 1.0
+    {
+      didSet { playback.speed = playbackSpeed }
+    }
 
     @Published var camera: CameraChoice?
     {
       didSet { fitResolution() }
     }
 
-    /// whether the render takes on the camera's shape instead of the size the stage or command line gave
+    /// Whether the render takes on the camera's shape instead of the size the stage or the command line gave.
     private var resolutionFollowsCamera = true
 
     @Published var path: String
@@ -183,13 +242,43 @@ extension Kraken
     @Published var audio: Bool
 
     @Published var progress: Akari.FinalRender.Progress?
-    @Published var result: ImageFormats.Image<RGBA>?
+    /// The frame the render view shows, live while its samples add up and complete once they have.
+    @Published var result: Akari.FinalRender.Image?
+    {
+      didSet { resultStamp += 1 }
+    }
+
+    /// Counts the pictures, so the view can tell a new one without comparing pixels.
+    private(set) var resultStamp = 0
+    var shownFrame: Int?
+
+    /// The size of the frames in this job, which the resolution fields may have moved on from.
+    private(set) var resultSize = CGSize(width: 1, height: 1)
+
     @Published var showsResult = false
+    {
+      didSet { watched.set(showsResult) }
+    }
+
+    /// Read on the frame queue, which only makes live pictures while the render view is open.
+    let watched = Watched()
     @Published var message: String?
     @Published var lookingThrough = false
     @Published var showsPassepartout = false
 
     @Published var cameras: [CameraChoice]
+
+    /// What each output property resets to.
+    nonisolated static let factory = OutputSettings()
+
+    /// Where frames are written until another path is picked.
+    let defaultPath: String
+
+    /// The camera the scene renders through until another is picked.
+    var defaultCamera: CameraChoice
+    {
+      Self.renderCamera(renderer.stageInfo) ?? cameras.first { $0 != .viewport } ?? .viewport
+    }
 
     let renderer: Akari.FinalRender
     let cameraView: Akari.CameraView
@@ -209,10 +298,16 @@ extension Kraken
       self.renderer = renderer
       self.cameraView = cameraView
       self.playback = playback
+      self.defaultPath = defaultPath
       savesSingleFrameOnCompletion = arguments.background
 
-      // a modifier can be left out of the viewport or out of a render, so the stacks evaluate again either way
-      renderer.onRenderStage = { stage, time, render in Kraken.Modifiers.syncAll(stage, time, render: render) }
+      // A modifier can be left out of the viewport or out of a render, so the stacks evaluate again either way.
+      renderer.onRenderStage =
+      { stage, time, render in Kraken.Modifiers.syncAll(stage,
+                                                        time,
+                                                        render: render) }
+      renderer.onFrameTime = { stage, time in Kraken.Modifiers.follow(stage, time) }
+      renderer.onSampleTime = { stage, time in Kraken.Modifiers.followInstances(stage, time) }
 
       let info = renderer.stageInfo
       let stageCameras = info.cameras.map { CameraChoice(path: String($0)) }
@@ -222,7 +317,7 @@ extension Kraken
 
       let defaults = OutputSettings()
       let animated = renderer.hasAuthoredTimeCodeRange
-      // the stage's render settings size the image unless the command line does
+      // The stage's render settings size the image unless the command line does.
       let authored = info.renderWidth > 0 && info.renderHeight > 0
       resolutionX = arguments.resolution?.width ?? (authored ? Int(info.renderWidth) : defaults.resolutionX)
       resolutionY = arguments.resolution?.height ?? (authored ? Int(info.renderHeight) : defaults.resolutionY)
@@ -250,7 +345,7 @@ extension Kraken
       path = arguments.path ?? defaultPath
       format = arguments.format ?? defaults.format
       colorMode = defaults.colorMode
-      colorDepth = defaults.colorDepth
+      colorDepth = arguments.colorDepth ?? defaults.colorDepth
       fileExtensions = defaults.fileExtensions
       overwrite = defaults.overwrite
       placeholders = defaults.placeholders
@@ -269,12 +364,18 @@ extension Kraken
       syncPlayback()
 
       cameraView.onArrive = { [weak self] in self?.showsPassepartout = self?.lookingThrough == true }
-      cameraView.onLeave = { [weak self] in
+      cameraView.onLeave =
+      { [weak self] in
         self?.lookingThrough = false
         self?.showsPassepartout = false
       }
 
-      if arguments.camera != nil || Self.renderCamera(info) != nil, !arguments.background { lookThrough(camera) }
+      if arguments.camera != nil
+        || Self.renderCamera(info) != nil,
+        !arguments.background
+      {
+        lookThrough(camera)
+      }
     }
 
     private static func renderCamera(_ info: Pixar.HdAkariStageInfo) -> CameraChoice?
@@ -283,7 +384,7 @@ extension Kraken
       return path.isEmpty ? nil : CameraChoice(path: path)
     }
 
-    /// takes on a newly opened scene's cameras, frame range and rate, and looks through its render camera
+    /// Takes on a newly opened scene's cameras, frame range and rate, and looks through its render camera.
     func adoptStage()
     {
       adopting = true
@@ -325,7 +426,7 @@ extension Kraken
       lookThrough(render ?? .viewport)
     }
 
-    /// the output properties as the renderer takes them
+    /// The output properties as the renderer takes them.
     var output: OutputSettings
     {
       var output = OutputSettings()
@@ -349,7 +450,7 @@ extension Kraken
       return output
     }
 
-    /// the render frame's width over its height
+    /// The render frame's width over its height.
     var aspect: Double
     {
       let size = output.pixelSize
@@ -361,7 +462,7 @@ extension Kraken
       renderer.isRunning || progress?.status.isActive == true
     }
 
-    /// the frame the viewport is on, which render image renders
+    /// The frame the viewport is on, which render image renders.
     var currentFrame: Int
     {
       Int(playback.frame.rounded(.down))
@@ -377,7 +478,7 @@ extension Kraken
       start(.animation)
     }
 
-    /// starts a job the command line asked for once the window is up
+    /// Starts a job that the command line asked for once the window is up.
     func startPendingJob()
     {
       guard let job = pendingJob else { return }
@@ -392,7 +493,14 @@ extension Kraken
 
       playback.pause()
       message = nil
+      shownFrame = nil
+      let size = output.pixelSize
+      resultSize = CGSize(width: size.width, height: size.height)
       showsResult = true
+      let watched = watched
+      renderer.preview = .init(width: 1920,
+                               wanted: { watched.value },
+                               show: { [weak self] image in DispatchQueue.main.async { self?.result = image } })
       let started = renderer.start(job, output: output)
       { [weak self] progress in
         self?.show(progress)
@@ -401,7 +509,7 @@ extension Kraken
       if !started { message = "a render is already running" }
     }
 
-    /// looks the viewport through `choice`, or its own view for `.viewport`
+    /// Looks the viewport through `choice`, or through its own view for `.viewport`.
     func lookThrough(_ choice: CameraChoice?)
     {
       cameraView.look(through: choice?.path)
@@ -409,35 +517,44 @@ extension Kraken
       showsPassepartout = false
     }
 
-    /// numpad 0 toggles in and out of the scene camera's view
+    /// Numpad 0 toggles in and out of the scene camera's view.
     func toggleCameraView()
     {
       lookThrough(lookingThrough ? .viewport : camera)
     }
 
-    /// makes the timeline play the output's frame range at its frame rate
+    /// Makes the timeline play the output's frame range at its frame rate.
     private func syncPlayback()
     {
       playback.range = Double(frameStart) ... Double(max(frameEnd, frameStart))
       playback.frameRate = output.frameRate
     }
 
-    /// becomes true once the user changes the range or rate, and from then on every save writes them into the scene
+    /// Becomes true once the user changes the range or rate, and from then on every save writes them into the scene.
     private(set) var timelineEdited = false
 
-    /// called when the user changes the range or rate, which leaves the scene with unsaved changes
+    /// Called when the user changes the range or rate, which leaves the scene with unsaved changes.
     var onTimelineEdit: (@MainActor (String) -> Void)?
 
-    /// the range and rate a save writes into the scene, or nil when the user hasn't changed them
+    /// The range and rate that a save writes into the scene, or nil when the user hasn't changed them.
     var timelineToSave: Kraken.Authoring.Timeline?
     {
       guard timelineEdited else { return nil }
 
-      return Kraken.Authoring.Timeline(start: Double(frameStart), end: Double(max(frameEnd, frameStart)), rate: output.frameRate)
+      return Kraken.Authoring.Timeline(start: Double(frameStart),
+                                       end: Double(max(frameEnd, frameStart)),
+                                       rate: output.frameRate)
     }
 
-    /// records a change to the range or rate. the live stage gets them when the scene is saved, so typing a new
-    /// rate or dragging the range never edits the stage once for every step
+    /// Follows an edit to the stage's time codes per second.
+    func adoptTimeCodes(_ perSecond: Double)
+    {
+      renderer.adoptStage()
+      playback.timeCodesPerSecond = perSecond
+    }
+
+    /// Records a change to the range or rate. The live stage gets them when the scene is saved, so typing a new rate or
+    /// dragging the range never edits the stage once for every step.
     private func timelineChanged()
     {
       guard !adopting else { return }
@@ -449,12 +566,12 @@ extension Kraken
       onTimelineEdit?("Frame range \(frameStart) to \(max(frameEnd, frameStart)) at \(shown) fps")
     }
 
-    /// shapes the render like the camera's aperture, keeping its longer side
+    /// Shapes the render like the camera's aperture, keeping its longer side.
     private func fitResolution()
     {
       guard resolutionFollowsCamera, let path = camera?.path, let aspect = renderer.apertureAspect(of: path) else { return }
 
-      // movie encoders want even sizes
+      // Movie encoders want even sizes.
       let long = max(resolutionX, resolutionY)
       let short = max(2 * Int((Double(long) / max(aspect, 1 / aspect) / 2).rounded()), 2)
       let (x, y) = aspect >= 1 ? (long, short) : (short, long)

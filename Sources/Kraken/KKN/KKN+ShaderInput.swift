@@ -42,32 +42,53 @@ import CxxStdlib
 import Foundation
 import HdAkari
 import HydraKit
-import simd
 
 extension Kraken
 {
-  /// the shader inputs akari reads or writes
+  /// The shader inputs that akari reads or writes.
   enum ShaderInput: String, CaseIterable
   {
-    case diffuseColor, diffuseGain, specularFaceColor, specularEdgeColor, specularRoughness, specularIor, presence
-    case glowColor, glowGain, clearcoatFaceColor, clearcoatEdgeColor, clearcoatRoughness, bumpNormal
-    case metallic, roughness, ior, opacity, opacityThreshold, emissiveColor, clearcoat, specularColor, normal
-    case occlusion, displacement, useSpecularWorkflow
-    case file, filename
+    case diffuseColor
+    case diffuseGain
+    case specularFaceColor
+    case specularEdgeColor
+    case specularRoughness
+    case specularIor
+    case presence
+    case glowColor
+    case glowGain
+    case clearcoatFaceColor
+    case clearcoatEdgeColor
+    case clearcoatRoughness
+    case bumpNormal
+    case metallic
+    case roughness
+    case ior
+    case opacity
+    case opacityThreshold
+    case emissiveColor
+    case clearcoat
+    case specularColor
+    case normal
+    case occlusion
+    case displacement
+    case useSpecularWorkflow
+    case file
+    case filename
 
-    /// the input's name on its shader.
+    /// The input's name on its shader.
     var token: Tf.Token
     {
       Tf.Token(rawValue)
     }
 
-    /// the input's attribute, its name in the `inputs:` namespace.
+    /// The input's attribute, which is its name in the `inputs:` namespace.
     var attribute: Tf.Token
     {
       Tf.Token(Tf.Token.inputs.string + rawValue)
     }
 
-    /// human readable label for each PxrSurface property.
+    /// The human readable label for each PxrSurface property.
     var label: String
     {
       switch self
@@ -76,14 +97,18 @@ extension Kraken
         case .diffuseGain: "Diffuse Gain"
         case .specularFaceColor: "Specular Face"
         case .specularEdgeColor: "Specular Edge"
-        case .specularIor, .ior: "IOR"
-        case .glowColor, .emissiveColor: "Emission Color"
+        case .specularIor,
+             .ior: "IOR"
+        case .glowColor,
+             .emissiveColor: "Emission Color"
         case .glowGain: "Emission Strength"
         case .clearcoatFaceColor: "Coat Face"
         case .clearcoatEdgeColor: "Coat Edge"
         case .clearcoatRoughness: "Coat Roughness"
-        case .bumpNormal, .normal: "Normal"
-        case .specularRoughness, .roughness: "Roughness"
+        case .bumpNormal,
+             .normal: "Normal"
+        case .specularRoughness,
+             .roughness: "Roughness"
         case .opacity: "Alpha"
         case .opacityThreshold: "Alpha Clip"
         case .clearcoat: "Coat Weight"
