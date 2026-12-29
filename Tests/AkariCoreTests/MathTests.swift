@@ -51,6 +51,35 @@ struct MathTests
     #expect(Akari.Math.clamp(0.5, 0, 1) == 0.5)
     #expect(Akari.Math.clamp(2, 0, 1) == 1)
     #expect(Akari.Math.clamp(7, to: 1 ... 5) == 5)
+    #expect(Akari.Math.clamp(Float.nan, 0, 1) == 0)
+  }
+
+  @Test("a number wins over one that isn't, as a ray along the side of a box needs")
+  func numbersWin()
+  {
+    let a = SIMD3<Float>(.nan, 1, 5)
+    let b = SIMD3<Float>(2, .nan, 3)
+
+    #expect(Akari.Math.min(a, b) == SIMD3(2, 1, 3))
+    #expect(Akari.Math.max(a, b) == SIMD3(2, 1, 5))
+    #expect(Akari.Math.smallest(a) == 1)
+    #expect(Akari.Math.largest(a) == 5)
+  }
+
+  @Test("lengths, distances and products of vectors")
+  func vectors()
+  {
+    let a = SIMD3<Double>(3, 0, 4)
+    let b = SIMD3<Double>(0, 0, 4)
+
+    #expect(Akari.Math.length(a) == 5)
+    #expect(Akari.Math.lengthSquared(a) == 25)
+    #expect(Akari.Math.distance(a, b) == 3)
+    #expect(Akari.Math.distanceSquared(a, b) == 9)
+    #expect(Akari.Math.dot(a, b) == 16)
+    #expect(Akari.Math.cross(SIMD3<Double>(1, 0, 0), SIMD3(0, 1, 0)) == SIMD3(0, 0, 1))
+    #expect(Akari.Math.mix(a, b, 0.5) == SIMD3(1.5, 0, 4))
+    #expect(Akari.Math.distance(Akari.Math.unit(a), SIMD3(0.6, 0, 0.8)) < 1e-12)
   }
 
   @Test("smoothstep eases between its edges and saturates outside them")

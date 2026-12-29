@@ -58,7 +58,9 @@ struct MatrixTests
   @Test("inverse undoes an arbitrary lookAt")
   func inverseRoundTrip()
   {
-    let view = Akari.Matrix4.lookAt(eye: SIMD3(3, 4, 5), target: SIMD3(0, 0, 0), up: SIMD3(0, 1, 0))
+    let view = Akari.Matrix4.lookAt(eye: SIMD3(3, 4, 5),
+                                    target: SIMD3(0, 0, 0),
+                                    up: SIMD3(0, 1, 0))
     let roundTrip = view.inverse() * view
     for c in 0 ..< 4
     {
