@@ -5,6 +5,8 @@
 # ships everything to github and testflight
 #
 # usage: Tools/Distribute/ship-all.sh 0.1.0
+#
+# IOS_PROFILE names the App Store provisioning profile when it is somewhere else than in Downloads
 
 set -euo pipefail
 
@@ -40,6 +42,6 @@ Tools/Distribute/notarize-app.sh ".build/bundler/apps/usdview/usdview.app" ".bui
 GODEBUG=http2client=0 gh release upload "v${release_version}" ".build/dist/usdview-macOS-arm64.zip" --repo "$repo" --clobber
 
 # 4. build, provision, and upload iOS app to testflight.
-make testflight IOS_PROFILE=~/Downloads/foundationwabiusdprovisioning.mobileprovision
+make testflight IOS_PROFILE="${IOS_PROFILE:-$HOME/Downloads/foundationwabiusdprovisioning.mobileprovision}"
 
 echo "✅ Successfully shipped v${release_version}!"
