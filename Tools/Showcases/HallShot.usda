@@ -1,0 +1,50 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    documentation = "The boss hall of the soulslike showcase, seen from beside the gate for its picture."
+    metersPerUnit = 1
+    renderSettingsPrimPath = "/Render/Hall"
+    subLayers = [
+        @AssetLibrary/Showcases/Games/SoulslikeGameShowcase.usda@
+    ]
+    upAxis = "Y"
+)
+
+over "World"
+{
+    over "Outside"
+    {
+        token visibility = "invisible"
+    }
+
+    # the game keeps the hall hidden until she walks in
+    over "Hall"
+    {
+        token visibility = "inherited"
+    }
+
+    over "Wayfarer"
+    {
+        float3 xformOp:rotateXYZ = (0, 184, 0)
+        double3 xformOp:translate = (-0.75, 8.46, -91.2)
+    }
+
+    def Camera "Shot"
+    {
+        float2 clippingRange = (0.1, 400)
+        float focalLength = 26
+        float horizontalAperture = 36
+        float verticalAperture = 20.25
+        float3 xformOp:rotateXYZ = (5, 3, 0)
+        double3 xformOp:translate = (0.55, 9.75, -87.6)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+    }
+}
+
+over "Render"
+{
+    over "Hall"
+    {
+        custom bool akari:feature:dof = 0
+    }
+}

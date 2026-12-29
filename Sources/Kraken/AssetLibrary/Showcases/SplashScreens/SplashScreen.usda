@@ -1,0 +1,184 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    doc = "Splash screen shot of the gothic castle on its cliff at night, looking up its lantern lit stair to the gate."
+    endTimeCode = 300
+    metersPerUnit = 1
+    renderSettingsPrimPath = "/Render/Settings"
+    startTimeCode = 0
+    timeCodesPerSecond = 30
+    upAxis = "Y"
+)
+
+def Xform "World"
+{
+    def Xform "Cliff" (
+        prepend references = @AssetLibrary/Environments/Castle/CastleCliff.usdc@
+    )
+    {
+    }
+
+    def Xform "Crag" (
+        prepend references = @AssetLibrary/Environments/Castle/CastleCrag.usdc@
+    )
+    {
+    }
+
+    def Xform "Statues" (
+        prepend references = @AssetLibrary/Environments/Castle/CastleStatues.usdc@
+    )
+    {
+    }
+
+    def Xform "Lights" (
+        prepend references = @AssetLibrary/Environments/Castle/CastleCliffLights.usda@
+    )
+    {
+    }
+
+    # banks of mist that lie in the gulf, against the feet of the towers and behind the castle
+    def Scope "Mist"
+    {
+        def Xform "Gulf"
+        {
+            custom bool primvars:akari:fogDisturber = 1
+            custom float primvars:akari:fogDisturber:lift = -0.075
+            custom float primvars:akari:fogDisturber:radius = 36
+            double3 xformOp:translate = (-34, -12, 26)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Xform "Court"
+        {
+            custom bool primvars:akari:fogDisturber = 1
+            custom float primvars:akari:fogDisturber:lift = -0.06
+            custom float primvars:akari:fogDisturber:radius = 20
+            double3 xformOp:translate = (-26, 16, -6)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Xform "LeftWing"
+        {
+            custom bool primvars:akari:fogDisturber = 1
+            custom float primvars:akari:fogDisturber:lift = -0.05
+            custom float primvars:akari:fogDisturber:radius = 22
+            double3 xformOp:translate = (-62, 11, 24)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Xform "RightFoot"
+        {
+            custom bool primvars:akari:fogDisturber = 1
+            custom float primvars:akari:fogDisturber:lift = -0.055
+            custom float primvars:akari:fogDisturber:radius = 19
+            double3 xformOp:translate = (52, 0, 27)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Xform "GateFoot"
+        {
+            custom bool primvars:akari:fogDisturber = 1
+            custom float primvars:akari:fogDisturber:lift = -0.07
+            custom float primvars:akari:fogDisturber:radius = 15
+            double3 xformOp:translate = (30, -3, 24)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Xform "RightGap"
+        {
+            custom bool primvars:akari:fogDisturber = 1
+            custom float primvars:akari:fogDisturber:lift = -0.08
+            custom float primvars:akari:fogDisturber:radius = 18
+            double3 xformOp:translate = (57, 8, -4)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Xform "Behind"
+        {
+            custom bool primvars:akari:fogDisturber = 1
+            custom float primvars:akari:fogDisturber:lift = -0.012
+            custom float primvars:akari:fogDisturber:radius = 60
+            double3 xformOp:translate = (8, 44, -60)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Xform "FarPair"
+        {
+            custom bool primvars:akari:fogDisturber = 1
+            custom float primvars:akari:fogDisturber:lift = -0.02
+            custom float primvars:akari:fogDisturber:radius = 34
+            double3 xformOp:translate = (-78, 40, -50)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+    }
+
+    # a wide lens level with the cliff top, pitched up so the towers converge the way they do in the reference shot
+    def Camera "SplashCamera"
+    {
+        float2 clippingRange = (0.1, 4000)
+        float focalLength = 16
+        float focusDistance = 80
+        float fStop = 11
+        float horizontalAperture = 36
+        float verticalAperture = 20.25
+        float3 xformOp:rotateXYZ = (18, 0, 0)
+        double3 xformOp:translate = (3.17, -1.44, 83.78)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+    }
+}
+
+def "Render"
+{
+    # a low moon rakes in from the left through breaks in a storm sky, so half the cliff lies in shadow and the gate
+    # stands in the light, with haze behind the entrance and mist in the gulf. the clouds have drifted to where they
+    # break behind the keep, and the bright cloud above them glows through
+    def RenderSettings "Settings"
+    {
+        custom float akari:bloom:strength = 0.45
+        custom float akari:bloom:threshold = 1.2
+        custom bool akari:clouds:enable = 1
+        custom float akari:clouds:altitude = 0.944
+        custom float akari:clouds:coverage = 0.816
+        custom float akari:clouds:density = 3.63
+        custom float akari:clouds:size = 0.3942
+        custom float akari:clouds:softness = 1
+        custom float akari:clouds:tear = 0.504
+        custom float akari:clouds:drift = -95.635
+        custom float akari:clouds:shadows = 1
+        custom float akari:clouds:glow = 11
+        custom float akari:dof:maxSize = 24
+        custom float akari:exposure = 0
+        custom bool akari:feature:bloom = 1
+        custom bool akari:feature:dof = 1
+        custom bool akari:feature:motionBlur = 1
+        custom token akari:look = "Punchy"
+        custom float akari:shadow:maxDistance = 400
+        custom bool akari:sky = 1
+        custom float3 akari:sky:color = (0.082, 0.143, 0.171)
+        custom float akari:sky:light = 1.35
+        custom float akari:sun:angle = 0.6
+        custom float akari:sun:azimuth = 46
+        custom float akari:sun:height = -1
+        custom float akari:sun:moonHeight = 17
+        custom float akari:sun:moonStrength = 48
+        custom float akari:sun:moonTemperature = 9500
+        custom bool akari:sun:override = 1
+        custom token akari:viewTransform = "agx"
+        custom float akari:volume:ambient = 0.52
+        custom float akari:volume:anisotropy = 0.2
+        custom float akari:volume:density = 0.0006
+        custom float akari:volume:floorHeight = -5
+        custom float akari:volume:hazeDensity = 0.0045
+        custom float akari:volume:hazeStart = 50
+        custom float akari:volume:heightFalloff = 11
+        custom float akari:volume:maxDistance = 180
+        custom float akari:volume:noiseAmount = 1
+        custom float akari:volume:noiseScale = 12
+        custom bool akari:volume:shadows = 1
+        custom float akari:volume:sunScatter = 0.065
+        custom float akari:volume:swirl = 0.7
+        custom float3 akari:volume:wind = (0.3, 0, 0.2)
+        custom bool akari:volumetrics = 1
+        rel camera = </World/SplashCamera>
+    }
+}

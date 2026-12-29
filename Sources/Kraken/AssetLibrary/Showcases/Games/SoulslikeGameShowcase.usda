@@ -1,0 +1,3131 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    doc = "Akari soulslike game showcase. The Ashen Wayfarer wakes at the far end of a winding cave and fights her way past the husks in it. The cave lets out on a bridge under the castle, whose stair climbs to a gate filled with fog, and what waits behind it in the great hall."
+    metersPerUnit = 1
+    renderSettingsPrimPath = "/Render/Settings"
+    timeCodesPerSecond = 30
+    upAxis = "Y"
+)
+
+def Xform "World"
+{
+    def PhysicsScene "Physics"
+    {
+        vector3f physics:gravityDirection = (0, -1, 0)
+        float physics:gravityMagnitude = 9.81
+    }
+
+    # everything under the open sky, which is put away while she is in the hall
+    def Xform "Outside"
+    {
+        def Xform "Walk" (
+            prepend references = @AssetLibrary/Environments/Castle/CastleWalk.usdc@
+        )
+        {
+        }
+
+        def Xform "Valley" (
+            prepend references = @AssetLibrary/Environments/Castle/CastleValley.usdc@
+        )
+        {
+        }
+
+        def Xform "Woods" (
+            prepend references = @AssetLibrary/Environments/Castle/CastleWoods.usdc@
+        )
+        {
+        }
+
+        def Xform "Keep" (
+            prepend references = @AssetLibrary/Environments/Castle/CastleKeep.usdc@
+        )
+        {
+        }
+
+        def Xform "KeepLights" (
+            prepend references = @AssetLibrary/Environments/Castle/CastleKeepLights.usda@
+        )
+        {
+        }
+
+        def Xform "Fires" (
+            prepend references = @AssetLibrary/Environments/Castle/CastleFires.usda@
+        )
+        {
+        }
+
+        def Xform "Mist"
+        {
+            double3 xformOp:translate = (0, 8.46, -73)
+            float xformOp:rotateY = 22
+            double3 xformOp:translate:foot = (-0.9, 0, -20.4)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateY", "xformOp:translate:foot"]
+
+            def Xform "Court"
+            {
+                custom bool primvars:akari:fogDisturber = 1
+                custom float primvars:akari:fogDisturber:lift = -0.06
+                custom float primvars:akari:fogDisturber:radius = 20
+                double3 xformOp:translate = (-26, 16, -6)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def Xform "LeftWing"
+            {
+                custom bool primvars:akari:fogDisturber = 1
+                custom float primvars:akari:fogDisturber:lift = -0.05
+                custom float primvars:akari:fogDisturber:radius = 22
+                double3 xformOp:translate = (-62, 11, 24)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def Xform "RightGap"
+            {
+                custom bool primvars:akari:fogDisturber = 1
+                custom float primvars:akari:fogDisturber:lift = -0.08
+                custom float primvars:akari:fogDisturber:radius = 18
+                double3 xformOp:translate = (57, 8, -4)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def Xform "Behind"
+            {
+                custom bool primvars:akari:fogDisturber = 1
+                custom float primvars:akari:fogDisturber:lift = -0.012
+                custom float primvars:akari:fogDisturber:radius = 60
+                double3 xformOp:translate = (8, 44, -60)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def Xform "FarPair"
+            {
+                custom bool primvars:akari:fogDisturber = 1
+                custom float primvars:akari:fogDisturber:lift = -0.02
+                custom float primvars:akari:fogDisturber:radius = 34
+                double3 xformOp:translate = (-78, 40, -50)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+        }
+    }
+
+    # the hall stands behind the gate, so the one fog fills its door and the castle's
+    # it is bigger than the front it hides behind, so it only shows once she walks in
+    def Xform "Hall"
+    {
+        token visibility = "invisible"
+        double3 xformOp:translate = (0, 8.46, -97.7)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Xform "Room" (
+            prepend references = @AssetLibrary/Environments/Castle/CastleHall.usdc@
+        )
+        {
+        }
+
+        def SkelRoot "Cloth" (
+            prepend references = @AssetLibrary/Environments/Castle/CastleHallCloth.usdc@
+        )
+        {
+            custom token akari:game:behavior = "Drift"
+        }
+
+        def Xform "Vicar" (
+            prepend references = @AssetLibrary/Environments/Castle/VicarsHall.usda@
+        )
+        {
+        }
+
+        def Xform "Candles" (
+            prepend references = @AssetLibrary/Environments/Castle/CastleHallLights.usda@
+        )
+        {
+        }
+    }
+
+    def Xform "FogGate" (
+        prepend references = @AssetLibrary/Environments/Castle/FogGate.usda@
+    )
+    {
+        custom token akari:game:behavior = "Drift"
+        double3 xformOp:translate = (0, 8.46, -73.2)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Xform "Wayfarer"
+    {
+        custom bool akari:game:arrows = 0
+        custom token akari:game:behavior = "AkariPlayer"
+        custom float akari:game:jump = 0
+        custom float akari:game:speed = 5
+        custom float akari:game:turnRate = 14
+        float3 xformOp:rotateXYZ = (0, 200, 0)
+        double3 xformOp:translate = (-10.2, 2.9, 102.4)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+
+        def Capsule "Body" (
+            prepend apiSchemas = ["PhysicsCollisionAPI"]
+        )
+        {
+            uniform token axis = "Y"
+            double height = 1.1
+            double radius = 0.3
+            token visibility = "invisible"
+            double3 xformOp:translate = (0, 0.85, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SkelRoot "Rig" (
+            prepend references = @AssetLibrary/Characters/AshenWayfarer.usdc@
+        )
+        {
+        }
+    }
+
+    def Xform "Rival"
+    {
+        custom bool akari:game:arrows = 0
+        custom token akari:game:behavior = "AkariPlayer"
+        custom float akari:game:jump = 0
+        custom bool akari:game:keyed = 0
+        custom float akari:game:speed = 5
+        custom float akari:game:turnRate = 10
+        float3 xformOp:rotateXYZ = (0, 0, 0)
+        double3 xformOp:translate = (0, 8.46, -99.7)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+        def Capsule "Body" (
+            prepend apiSchemas = ["PhysicsCollisionAPI"]
+        )
+        {
+            uniform token axis = "Y"
+            double height = 1.2
+            double radius = 1.2
+            token visibility = "invisible"
+            double3 xformOp:translate = (0, 1.8, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SkelRoot "Rig" (
+            prepend references = @AssetLibrary/Characters/Edrath.usdc@
+        )
+        {
+            double3 xformOp:scale = (1.95, 1.95, 1.95)
+            uniform token[] xformOpOrder = ["xformOp:scale"]
+        }
+    }
+
+    def Scope "Warnings"
+    {
+        def SphereLight "Peril" (
+            prepend apiSchemas = ["ShadowAPI"]
+        )
+        {
+            custom token akari:game:behavior = "Warning"
+            color3f inputs:color = (1, 0.1, 0.03)
+            float inputs:intensity = 160
+            float inputs:radius = 0.117
+            bool inputs:shadow:enable = 0
+            double3 xformOp:translate = (0, -12, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+    }
+
+    def Scope "Rings"
+    {
+        def Xform "R0"
+        {
+            custom token akari:game:behavior = "Ring"
+            float3 xformOp:rotateXYZ = (0, 0, 0)
+            double3 xformOp:translate = (0, -12, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Effects/EmberRing.usdc@
+            )
+            {
+            }
+
+            def SphereLight "Light" (
+                prepend apiSchemas = ["ShadowAPI"]
+            )
+            {
+                color3f inputs:color = (1, 0.5, 0.18)
+                float inputs:intensity = 60
+                float inputs:radius = 0.15
+                bool inputs:shadow:enable = 0
+                double3 xformOp:translate = (0, 0.6, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+        }
+
+        def Xform "R1"
+        {
+            custom token akari:game:behavior = "Ring"
+            float3 xformOp:rotateXYZ = (0, 0, 0)
+            double3 xformOp:translate = (0, -12, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Effects/EmberRing.usdc@
+            )
+            {
+            }
+
+            def SphereLight "Light" (
+                prepend apiSchemas = ["ShadowAPI"]
+            )
+            {
+                color3f inputs:color = (1, 0.5, 0.18)
+                float inputs:intensity = 60
+                float inputs:radius = 0.15
+                bool inputs:shadow:enable = 0
+                double3 xformOp:translate = (0, 0.6, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+        }
+
+        def Xform "R2"
+        {
+            custom token akari:game:behavior = "Ring"
+            float3 xformOp:rotateXYZ = (0, 0, 0)
+            double3 xformOp:translate = (0, -12, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Effects/EmberRing.usdc@
+            )
+            {
+            }
+
+            def SphereLight "Light" (
+                prepend apiSchemas = ["ShadowAPI"]
+            )
+            {
+                color3f inputs:color = (1, 0.5, 0.18)
+                float inputs:intensity = 60
+                float inputs:radius = 0.15
+                bool inputs:shadow:enable = 0
+                double3 xformOp:translate = (0, 0.6, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+        }
+
+        def Xform "R3"
+        {
+            custom token akari:game:behavior = "Ring"
+            float3 xformOp:rotateXYZ = (0, 0, 0)
+            double3 xformOp:translate = (0, -12, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Effects/EmberRing.usdc@
+            )
+            {
+            }
+
+            def SphereLight "Light" (
+                prepend apiSchemas = ["ShadowAPI"]
+            )
+            {
+                color3f inputs:color = (1, 0.5, 0.18)
+                float inputs:intensity = 60
+                float inputs:radius = 0.15
+                bool inputs:shadow:enable = 0
+                double3 xformOp:translate = (0, 0.6, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+        }
+    }
+
+    def "Sparks"
+    {
+        def Xform "B0"
+        {
+            custom token akari:game:behavior = "Burst"
+            float3 xformOp:rotateXYZ = (0, 0, 0)
+            double3 xformOp:translate = (0, -12, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Effects/HitEffects.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "B1"
+        {
+            custom token akari:game:behavior = "Burst"
+            float3 xformOp:rotateXYZ = (0, 0, 0)
+            double3 xformOp:translate = (0, -12, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Effects/HitEffects.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "B2"
+        {
+            custom token akari:game:behavior = "Burst"
+            float3 xformOp:rotateXYZ = (0, 0, 0)
+            double3 xformOp:translate = (0, -12, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Effects/HitEffects.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "B3"
+        {
+            custom token akari:game:behavior = "Burst"
+            float3 xformOp:rotateXYZ = (0, 0, 0)
+            double3 xformOp:translate = (0, -12, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Effects/HitEffects.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "B5"
+        {
+            custom token akari:game:behavior = "Burst"
+            float3 xformOp:rotateXYZ = (0, 0, 0)
+            double3 xformOp:translate = (0, -12, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Effects/HitEffects.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "B6"
+        {
+            custom token akari:game:behavior = "Burst"
+            float3 xformOp:rotateXYZ = (0, 0, 0)
+            double3 xformOp:translate = (0, -12, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Effects/HitEffects.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "B7"
+        {
+            custom token akari:game:behavior = "Burst"
+            float3 xformOp:rotateXYZ = (0, 0, 0)
+            double3 xformOp:translate = (0, -12, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Effects/HitEffects.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "B4"
+        {
+            custom token akari:game:behavior = "Burst"
+            float3 xformOp:rotateXYZ = (0, 0, 0)
+            double3 xformOp:translate = (0, -12, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Effects/HitEffects.usdc@
+            )
+            {
+            }
+        }
+
+    }
+
+    def Scope "Wisps"
+    {
+        def Xform "W0"
+        {
+            custom token akari:game:behavior = "Wisp"
+            float3 xformOp:rotateXYZ = (0, 0, 0)
+            double3 xformOp:translate = (0, -12, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Effects/RuneWisp.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "W1"
+        {
+            custom token akari:game:behavior = "Wisp"
+            float3 xformOp:rotateXYZ = (0, 0, 0)
+            double3 xformOp:translate = (0, -12, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Effects/RuneWisp.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "W2"
+        {
+            custom token akari:game:behavior = "Wisp"
+            float3 xformOp:rotateXYZ = (0, 0, 0)
+            double3 xformOp:translate = (0, -12, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Effects/RuneWisp.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "W3"
+        {
+            custom token akari:game:behavior = "Wisp"
+            float3 xformOp:rotateXYZ = (0, 0, 0)
+            double3 xformOp:translate = (0, -12, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Effects/RuneWisp.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "W4"
+        {
+            custom token akari:game:behavior = "Wisp"
+            float3 xformOp:rotateXYZ = (0, 0, 0)
+            double3 xformOp:translate = (0, -12, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Effects/RuneWisp.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "W5"
+        {
+            custom token akari:game:behavior = "Wisp"
+            float3 xformOp:rotateXYZ = (0, 0, 0)
+            double3 xformOp:translate = (0, -12, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Effects/RuneWisp.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "W6"
+        {
+            custom token akari:game:behavior = "Wisp"
+            float3 xformOp:rotateXYZ = (0, 0, 0)
+            double3 xformOp:translate = (0, -12, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Effects/RuneWisp.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "W7"
+        {
+            custom token akari:game:behavior = "Wisp"
+            float3 xformOp:rotateXYZ = (0, 0, 0)
+            double3 xformOp:translate = (0, -12, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Effects/RuneWisp.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "W8"
+        {
+            custom token akari:game:behavior = "Wisp"
+            float3 xformOp:rotateXYZ = (0, 0, 0)
+            double3 xformOp:translate = (0, -12, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Effects/RuneWisp.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "W9"
+        {
+            custom token akari:game:behavior = "Wisp"
+            float3 xformOp:rotateXYZ = (0, 0, 0)
+            double3 xformOp:translate = (0, -12, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Effects/RuneWisp.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "W10"
+        {
+            custom token akari:game:behavior = "Wisp"
+            float3 xformOp:rotateXYZ = (0, 0, 0)
+            double3 xformOp:translate = (0, -12, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Effects/RuneWisp.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "W11"
+        {
+            custom token akari:game:behavior = "Wisp"
+            float3 xformOp:rotateXYZ = (0, 0, 0)
+            double3 xformOp:translate = (0, -12, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Effects/RuneWisp.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "W12"
+        {
+            custom token akari:game:behavior = "Wisp"
+            float3 xformOp:rotateXYZ = (0, 0, 0)
+            double3 xformOp:translate = (0, -12, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Effects/RuneWisp.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "W13"
+        {
+            custom token akari:game:behavior = "Wisp"
+            float3 xformOp:rotateXYZ = (0, 0, 0)
+            double3 xformOp:translate = (0, -12, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Effects/RuneWisp.usdc@
+            )
+            {
+            }
+        }
+
+    }
+
+    def Xform "Cave" (
+        prepend references = @AssetLibrary/Environments/Cave/WindingCave.usdc@
+    )
+    {
+    }
+
+    def Xform "Focus"
+    {
+        custom token akari:game:behavior = "Focus"
+        double3 xformOp:translate = (-10.2, 4, 102)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Xform "TorchTripod" (
+        prepend references = @AssetLibrary/Props/TorchTripod.usdc@
+    )
+    {
+        double3 xformOp:translate = (-9.85, 2.77, 99.3)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Xform "TorchStand"
+    {
+        custom token akari:game:behavior = "Flame"
+        float3 xformOp:rotateXYZ = (0, 0, 0)
+        double3 xformOp:translate = (-9.85, 2.77, 99.3)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+        def Xform "Torch" (
+            prepend references = @AssetLibrary/Props/StandingTorch.usdc@
+        )
+        {
+        }
+
+        def Xform "Fire"
+        {
+            double3 xformOp:translate = (0, 1.09, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Effects/TorchFire.usdc@
+            )
+            {
+            }
+
+            def SphereLight "Light" (
+                prepend apiSchemas = ["ShadowAPI"]
+            )
+            {
+                bool inputs:shadow:enable = 0
+                color3f inputs:color = (1, 0.5, 0.18)
+                float inputs:intensity = 2400
+                float inputs:radius = 0.05
+                double3 xformOp:translate = (0, 0.12, 0.06)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+        }
+    }
+
+    def Scope "Torches"
+    {
+        def Xform "T0"
+        {
+            custom token akari:game:behavior = "Flame"
+            float3 xformOp:rotateXYZ = (0, 18.0, 0)
+            double3 xformOp:translate = (-7.96, 4.02, 82.56)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Xform "Torch" (
+                prepend references = @AssetLibrary/Props/WallTorch.usdc@
+            )
+            {
+            }
+
+            def Xform "Fire"
+            {
+                double3 xformOp:translate = (0, 0.436, 0.176)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                def SkelRoot "Rig" (
+                    prepend references = @AssetLibrary/Effects/TorchFire.usdc@
+                )
+                {
+                }
+
+                def SphereLight "Light" (
+                    prepend apiSchemas = ["ShadowAPI"]
+                )
+                {
+                    bool inputs:shadow:enable = 1
+                    color3f inputs:color = (1, 0.5, 0.18)
+                    float inputs:intensity = 4200
+                    float inputs:radius = 0.05
+                    double3 xformOp:translate = (0, 0.12, 0.06)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+                }
+            }
+        }
+
+        def Xform "T1"
+        {
+            custom token akari:game:behavior = "Flame"
+            float3 xformOp:rotateXYZ = (0, -165.0, 0)
+            double3 xformOp:translate = (2.07, 3.81, 90.89)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Xform "Torch" (
+                prepend references = @AssetLibrary/Props/WallTorch.usdc@
+            )
+            {
+            }
+
+            def Xform "Fire"
+            {
+                double3 xformOp:translate = (0, 0.436, 0.176)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                def SkelRoot "Rig" (
+                    prepend references = @AssetLibrary/Effects/TorchFire.usdc@
+                )
+                {
+                }
+
+                def SphereLight "Light" (
+                    prepend apiSchemas = ["ShadowAPI"]
+                )
+                {
+                    bool inputs:shadow:enable = 1
+                    color3f inputs:color = (1, 0.5, 0.18)
+                    float inputs:intensity = 4200
+                    float inputs:radius = 0.05
+                    double3 xformOp:translate = (0, 0.12, 0.06)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+                }
+            }
+        }
+
+        def Xform "T2"
+        {
+            custom token akari:game:behavior = "Flame"
+            float3 xformOp:rotateXYZ = (0, 122.0, 0)
+            double3 xformOp:translate = (12.71, 3.46, 69.67)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Xform "Torch" (
+                prepend references = @AssetLibrary/Props/WallTorch.usdc@
+            )
+            {
+            }
+
+            def Xform "Fire"
+            {
+                double3 xformOp:translate = (0, 0.436, 0.176)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                def SkelRoot "Rig" (
+                    prepend references = @AssetLibrary/Effects/TorchFire.usdc@
+                )
+                {
+                }
+
+                def SphereLight "Light" (
+                    prepend apiSchemas = ["ShadowAPI"]
+                )
+                {
+                    bool inputs:shadow:enable = 1
+                    color3f inputs:color = (1, 0.5, 0.18)
+                    float inputs:intensity = 4200
+                    float inputs:radius = 0.05
+                    double3 xformOp:translate = (0, 0.12, 0.06)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+                }
+            }
+        }
+
+        def Xform "T3"
+        {
+            custom token akari:game:behavior = "Flame"
+            float3 xformOp:rotateXYZ = (0, -15.0, 0)
+            double3 xformOp:translate = (6.69, 2.92, 54.6)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Xform "Torch" (
+                prepend references = @AssetLibrary/Props/WallTorch.usdc@
+            )
+            {
+            }
+
+            def Xform "Fire"
+            {
+                double3 xformOp:translate = (0, 0.436, 0.176)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                def SkelRoot "Rig" (
+                    prepend references = @AssetLibrary/Effects/TorchFire.usdc@
+                )
+                {
+                }
+
+                def SphereLight "Light" (
+                    prepend apiSchemas = ["ShadowAPI"]
+                )
+                {
+                    bool inputs:shadow:enable = 1
+                    color3f inputs:color = (1, 0.5, 0.18)
+                    float inputs:intensity = 4200
+                    float inputs:radius = 0.05
+                    double3 xformOp:translate = (0, 0.12, 0.06)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+                }
+            }
+        }
+
+        def Xform "T4"
+        {
+            custom token akari:game:behavior = "Flame"
+            float3 xformOp:rotateXYZ = (0, 165.0, 0)
+            double3 xformOp:translate = (-9.48, 2.81, 63.2)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Xform "Torch" (
+                prepend references = @AssetLibrary/Props/WallTorch.usdc@
+            )
+            {
+            }
+
+            def Xform "Fire"
+            {
+                double3 xformOp:translate = (0, 0.436, 0.176)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                def SkelRoot "Rig" (
+                    prepend references = @AssetLibrary/Effects/TorchFire.usdc@
+                )
+                {
+                }
+
+                def SphereLight "Light" (
+                    prepend apiSchemas = ["ShadowAPI"]
+                )
+                {
+                    bool inputs:shadow:enable = 1
+                    color3f inputs:color = (1, 0.5, 0.18)
+                    float inputs:intensity = 4200
+                    float inputs:radius = 0.05
+                    double3 xformOp:translate = (0, 0.12, 0.06)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+                }
+            }
+        }
+
+        def Xform "T5"
+        {
+            custom token akari:game:behavior = "Flame"
+            float3 xformOp:rotateXYZ = (0, 92.0, 0)
+            double3 xformOp:translate = (-24.37, 2.87, 51.57)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Xform "Torch" (
+                prepend references = @AssetLibrary/Props/WallTorch.usdc@
+            )
+            {
+            }
+
+            def Xform "Fire"
+            {
+                double3 xformOp:translate = (0, 0.436, 0.176)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                def SkelRoot "Rig" (
+                    prepend references = @AssetLibrary/Effects/TorchFire.usdc@
+                )
+                {
+                }
+
+                def SphereLight "Light" (
+                    prepend apiSchemas = ["ShadowAPI"]
+                )
+                {
+                    bool inputs:shadow:enable = 1
+                    color3f inputs:color = (1, 0.5, 0.18)
+                    float inputs:intensity = 4200
+                    float inputs:radius = 0.05
+                    double3 xformOp:translate = (0, 0.12, 0.06)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+                }
+            }
+        }
+
+        def Xform "T6"
+        {
+            custom token akari:game:behavior = "Flame"
+            float3 xformOp:rotateXYZ = (0, 32.0, 0)
+            double3 xformOp:translate = (-11.66, 2.2, 38.89)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Xform "Torch" (
+                prepend references = @AssetLibrary/Props/WallTorch.usdc@
+            )
+            {
+            }
+
+            def Xform "Fire"
+            {
+                double3 xformOp:translate = (0, 0.436, 0.176)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                def SkelRoot "Rig" (
+                    prepend references = @AssetLibrary/Effects/TorchFire.usdc@
+                )
+                {
+                }
+
+                def SphereLight "Light" (
+                    prepend apiSchemas = ["ShadowAPI"]
+                )
+                {
+                    bool inputs:shadow:enable = 1
+                    color3f inputs:color = (1, 0.5, 0.18)
+                    float inputs:intensity = 4200
+                    float inputs:radius = 0.05
+                    double3 xformOp:translate = (0, 0.12, 0.06)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+                }
+            }
+        }
+
+        def Xform "Stand0"
+        {
+            custom token akari:game:behavior = "Flame"
+            float3 xformOp:rotateXYZ = (0, 0, 0)
+            double3 xformOp:translate = (-5.2, 2.45, 89.0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Xform "Tripod" (
+                prepend references = @AssetLibrary/Props/TorchTripod.usdc@
+            )
+            {
+            }
+
+            def Xform "Torch" (
+                prepend references = @AssetLibrary/Props/StandingTorch.usdc@
+            )
+            {
+            }
+
+            def Xform "Fire"
+            {
+                double3 xformOp:translate = (0, 1.09, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                def SkelRoot "Rig" (
+                    prepend references = @AssetLibrary/Effects/TorchFire.usdc@
+                )
+                {
+                }
+
+                def SphereLight "Light" (
+                    prepend apiSchemas = ["ShadowAPI"]
+                )
+                {
+                    bool inputs:shadow:enable = 1
+                    color3f inputs:color = (1, 0.5, 0.18)
+                    float inputs:intensity = 4200
+                    float inputs:radius = 0.05
+                    double3 xformOp:translate = (0, 0.12, 0.06)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+                }
+            }
+        }
+
+        def Xform "Stand1"
+        {
+            custom token akari:game:behavior = "Flame"
+            float3 xformOp:rotateXYZ = (0, 51, 0)
+            double3 xformOp:translate = (9.2, 2.0, 81.5)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Xform "Tripod" (
+                prepend references = @AssetLibrary/Props/TorchTripod.usdc@
+            )
+            {
+            }
+
+            def Xform "Torch" (
+                prepend references = @AssetLibrary/Props/StandingTorch.usdc@
+            )
+            {
+            }
+
+            def Xform "Fire"
+            {
+                double3 xformOp:translate = (0, 1.09, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                def SkelRoot "Rig" (
+                    prepend references = @AssetLibrary/Effects/TorchFire.usdc@
+                )
+                {
+                }
+
+                def SphereLight "Light" (
+                    prepend apiSchemas = ["ShadowAPI"]
+                )
+                {
+                    bool inputs:shadow:enable = 1
+                    color3f inputs:color = (1, 0.5, 0.18)
+                    float inputs:intensity = 4200
+                    float inputs:radius = 0.05
+                    double3 xformOp:translate = (0, 0.12, 0.06)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+                }
+            }
+        }
+
+        def Xform "Stand2"
+        {
+            custom token akari:game:behavior = "Flame"
+            float3 xformOp:rotateXYZ = (0, 102, 0)
+            double3 xformOp:translate = (11.4, 1.55, 64.8)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Xform "Tripod" (
+                prepend references = @AssetLibrary/Props/TorchTripod.usdc@
+            )
+            {
+            }
+
+            def Xform "Torch" (
+                prepend references = @AssetLibrary/Props/StandingTorch.usdc@
+            )
+            {
+            }
+
+            def Xform "Fire"
+            {
+                double3 xformOp:translate = (0, 1.09, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                def SkelRoot "Rig" (
+                    prepend references = @AssetLibrary/Effects/TorchFire.usdc@
+                )
+                {
+                }
+
+                def SphereLight "Light" (
+                    prepend apiSchemas = ["ShadowAPI"]
+                )
+                {
+                    bool inputs:shadow:enable = 1
+                    color3f inputs:color = (1, 0.5, 0.18)
+                    float inputs:intensity = 4200
+                    float inputs:radius = 0.05
+                    double3 xformOp:translate = (0, 0.12, 0.06)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+                }
+            }
+        }
+
+        def Xform "Stand3"
+        {
+            custom token akari:game:behavior = "Flame"
+            float3 xformOp:rotateXYZ = (0, 153, 0)
+            double3 xformOp:translate = (-14.6, 1.07, 60.0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Xform "Tripod" (
+                prepend references = @AssetLibrary/Props/TorchTripod.usdc@
+            )
+            {
+            }
+
+            def Xform "Torch" (
+                prepend references = @AssetLibrary/Props/StandingTorch.usdc@
+            )
+            {
+            }
+
+            def Xform "Fire"
+            {
+                double3 xformOp:translate = (0, 1.09, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                def SkelRoot "Rig" (
+                    prepend references = @AssetLibrary/Effects/TorchFire.usdc@
+                )
+                {
+                }
+
+                def SphereLight "Light" (
+                    prepend apiSchemas = ["ShadowAPI"]
+                )
+                {
+                    bool inputs:shadow:enable = 1
+                    color3f inputs:color = (1, 0.5, 0.18)
+                    float inputs:intensity = 4200
+                    float inputs:radius = 0.05
+                    double3 xformOp:translate = (0, 0.12, 0.06)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+                }
+            }
+        }
+
+        def Xform "Stand4"
+        {
+            custom token akari:game:behavior = "Flame"
+            float3 xformOp:rotateXYZ = (0, 204, 0)
+            double3 xformOp:translate = (-19.4, 0.9, 53.4)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Xform "Tripod" (
+                prepend references = @AssetLibrary/Props/TorchTripod.usdc@
+            )
+            {
+            }
+
+            def Xform "Torch" (
+                prepend references = @AssetLibrary/Props/StandingTorch.usdc@
+            )
+            {
+            }
+
+            def Xform "Fire"
+            {
+                double3 xformOp:translate = (0, 1.09, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                def SkelRoot "Rig" (
+                    prepend references = @AssetLibrary/Effects/TorchFire.usdc@
+                )
+                {
+                }
+
+                def SphereLight "Light" (
+                    prepend apiSchemas = ["ShadowAPI"]
+                )
+                {
+                    bool inputs:shadow:enable = 1
+                    color3f inputs:color = (1, 0.5, 0.18)
+                    float inputs:intensity = 4200
+                    float inputs:radius = 0.05
+                    double3 xformOp:translate = (0, 0.12, 0.06)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+                }
+            }
+        }
+
+        def Xform "Stand5"
+        {
+            custom token akari:game:behavior = "Flame"
+            float3 xformOp:rotateXYZ = (0, 255, 0)
+            double3 xformOp:translate = (-22.4, 0.72, 44.6)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Xform "Tripod" (
+                prepend references = @AssetLibrary/Props/TorchTripod.usdc@
+            )
+            {
+            }
+
+            def Xform "Torch" (
+                prepend references = @AssetLibrary/Props/StandingTorch.usdc@
+            )
+            {
+            }
+
+            def Xform "Fire"
+            {
+                double3 xformOp:translate = (0, 1.09, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                def SkelRoot "Rig" (
+                    prepend references = @AssetLibrary/Effects/TorchFire.usdc@
+                )
+                {
+                }
+
+                def SphereLight "Light" (
+                    prepend apiSchemas = ["ShadowAPI"]
+                )
+                {
+                    bool inputs:shadow:enable = 1
+                    color3f inputs:color = (1, 0.5, 0.18)
+                    float inputs:intensity = 4200
+                    float inputs:radius = 0.05
+                    double3 xformOp:translate = (0, 0.12, 0.06)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+                }
+            }
+        }
+
+        def Xform "Stand6"
+        {
+            custom token akari:game:behavior = "Flame"
+            float3 xformOp:rotateXYZ = (0, 306, 0)
+            double3 xformOp:translate = (-14.6, 0.5, 40.2)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Xform "Tripod" (
+                prepend references = @AssetLibrary/Props/TorchTripod.usdc@
+            )
+            {
+            }
+
+            def Xform "Torch" (
+                prepend references = @AssetLibrary/Props/StandingTorch.usdc@
+            )
+            {
+            }
+
+            def Xform "Fire"
+            {
+                double3 xformOp:translate = (0, 1.09, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                def SkelRoot "Rig" (
+                    prepend references = @AssetLibrary/Effects/TorchFire.usdc@
+                )
+                {
+                }
+
+                def SphereLight "Light" (
+                    prepend apiSchemas = ["ShadowAPI"]
+                )
+                {
+                    bool inputs:shadow:enable = 1
+                    color3f inputs:color = (1, 0.5, 0.18)
+                    float inputs:intensity = 4200
+                    float inputs:radius = 0.05
+                    double3 xformOp:translate = (0, 0.12, 0.06)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+                }
+            }
+        }
+
+        # the last one before the open air, or the way out would be black
+        def Xform "Stand7"
+        {
+            custom token akari:game:behavior = "Flame"
+            float3 xformOp:rotateXYZ = (0, 40, 0)
+            double3 xformOp:translate = (2.25, 0.01, 30.6)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Xform "Tripod" (
+                prepend references = @AssetLibrary/Props/TorchTripod.usdc@
+            )
+            {
+            }
+
+            def Xform "Torch" (
+                prepend references = @AssetLibrary/Props/StandingTorch.usdc@
+            )
+            {
+            }
+
+            def Xform "Fire"
+            {
+                double3 xformOp:translate = (0, 1.09, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                def SkelRoot "Rig" (
+                    prepend references = @AssetLibrary/Effects/TorchFire.usdc@
+                )
+                {
+                }
+
+                def SphereLight "Light" (
+                    prepend apiSchemas = ["ShadowAPI"]
+                )
+                {
+                    bool inputs:shadow:enable = 1
+                    color3f inputs:color = (1, 0.5, 0.18)
+                    float inputs:intensity = 4200
+                    float inputs:radius = 0.05
+                    double3 xformOp:translate = (0, 0.12, 0.06)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+                }
+            }
+        }
+    }
+
+    # old stores that break when something runs, rolls or swings into them
+    def Scope "Clutter"
+    {
+        def Xform "Barrel0"
+        {
+            custom token akari:game:behavior = "Wreck"
+            float3 xformOp:rotateXYZ = (0, 15.7, 0)
+            double3 xformOp:translate = (-10.30, 2.726, 98.31)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Cylinder "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                uniform token axis = "Y"
+                double height = 0.92
+                double radius = 0.33
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.46, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Props/Barrel.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "Crate0"
+        {
+            custom token akari:game:behavior = "Wreck"
+            float3 xformOp:rotateXYZ = (0, 3.4, 0)
+            double3 xformOp:translate = (-10.94, 2.730, 97.14)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Cube "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                double size = 0.72
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.36, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Props/Crate.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "Urn0"
+        {
+            custom token akari:game:behavior = "Wreck"
+            float3 xformOp:rotateXYZ = (0, 27.3, 0)
+            double3 xformOp:translate = (-13.13, 2.769, 102.53)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Cylinder "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                uniform token axis = "Y"
+                double height = 0.58
+                double radius = 0.22
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.29, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Props/Urn.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "Urn1"
+        {
+            custom token akari:game:behavior = "Wreck"
+            float3 xformOp:rotateXYZ = (0, 11.9, 0)
+            double3 xformOp:translate = (-13.72, 2.763, 102.11)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Cylinder "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                uniform token axis = "Y"
+                double height = 0.58
+                double radius = 0.22
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.29, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Props/Urn.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "Crate1"
+        {
+            custom token akari:game:behavior = "Wreck"
+            float3 xformOp:rotateXYZ = (0, -66.6, 0)
+            double3 xformOp:translate = (-10.53, 2.574, 92.08)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Cube "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                double size = 0.72
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.36, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Props/Crate.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "Crate2"
+        {
+            custom token akari:game:behavior = "Wreck"
+            float3 xformOp:rotateXYZ = (0, -45.2, 0)
+            double3 xformOp:translate = (-10.53, 3.309, 92.08)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Cube "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                double size = 0.72
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.36, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Props/Crate.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "Barrel1"
+        {
+            custom token akari:game:behavior = "Wreck"
+            float3 xformOp:rotateXYZ = (0, -16.2, 0)
+            double3 xformOp:translate = (-10.20, 2.566, 91.31)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Cylinder "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                uniform token axis = "Y"
+                double height = 0.92
+                double radius = 0.33
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.46, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Props/Barrel.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "Barrel2"
+        {
+            custom token akari:game:behavior = "Wreck"
+            float3 xformOp:rotateXYZ = (0, -58.6, 0)
+            double3 xformOp:translate = (-1.83, 2.415, 89.90)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Cylinder "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                uniform token axis = "Y"
+                double height = 0.92
+                double radius = 0.33
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.46, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Props/Barrel.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "Barrel3"
+        {
+            custom token akari:game:behavior = "Wreck"
+            float3 xformOp:rotateXYZ = (0, -60.7, 0)
+            double3 xformOp:translate = (-1.14, 2.391, 89.39)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Cylinder "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                uniform token axis = "Y"
+                double height = 0.92
+                double radius = 0.33
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.46, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Props/Barrel.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "Urn2"
+        {
+            custom token akari:game:behavior = "Wreck"
+            float3 xformOp:rotateXYZ = (0, -94.9, 0)
+            double3 xformOp:translate = (-0.11, 2.338, 89.78)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Cylinder "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                uniform token axis = "Y"
+                double height = 0.58
+                double radius = 0.22
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.29, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Props/Urn.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "Crate3"
+        {
+            custom token akari:game:behavior = "Wreck"
+            float3 xformOp:rotateXYZ = (0, -76.0, 0)
+            double3 xformOp:translate = (2.28, 2.237, 80.68)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Cube "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                double size = 0.72
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.36, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Props/Crate.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "Crate4"
+        {
+            custom token akari:game:behavior = "Wreck"
+            float3 xformOp:rotateXYZ = (0, -93.5, 0)
+            double3 xformOp:translate = (3.21, 2.225, 80.65)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Cube "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                double size = 0.72
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.36, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Props/Crate.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "Crate5"
+        {
+            custom token akari:game:behavior = "Wreck"
+            float3 xformOp:rotateXYZ = (0, -99.8, 0)
+            double3 xformOp:translate = (2.74, 2.972, 80.63)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Cube "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                double size = 0.72
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.36, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Props/Crate.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "Urn3"
+        {
+            custom token akari:game:behavior = "Wreck"
+            float3 xformOp:rotateXYZ = (0, -104.4, 0)
+            double3 xformOp:translate = (4.34, 2.232, 80.79)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Cylinder "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                uniform token axis = "Y"
+                double height = 0.58
+                double radius = 0.22
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.29, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Props/Urn.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "Crate6"
+        {
+            custom token akari:game:behavior = "Wreck"
+            float3 xformOp:rotateXYZ = (0, -30.8, 0)
+            double3 xformOp:translate = (15.02, 1.909, 75.56)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Cube "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                double size = 0.72
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.36, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Props/Crate.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "Crate7"
+        {
+            custom token akari:game:behavior = "Wreck"
+            float3 xformOp:rotateXYZ = (0, -22.3, 0)
+            double3 xformOp:translate = (15.70, 1.867, 75.91)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Cube "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                double size = 0.72
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.36, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Props/Crate.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "Crate8"
+        {
+            custom token akari:game:behavior = "Wreck"
+            float3 xformOp:rotateXYZ = (0, -23.4, 0)
+            double3 xformOp:translate = (16.37, 1.869, 76.26)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Cube "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                double size = 0.72
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.36, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Props/Crate.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "Crate9"
+        {
+            custom token akari:game:behavior = "Wreck"
+            float3 xformOp:rotateXYZ = (0, -23.7, 0)
+            double3 xformOp:translate = (17.05, 1.885, 76.61)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Cube "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                double size = 0.72
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.36, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Props/Crate.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "Crate10"
+        {
+            custom token akari:game:behavior = "Wreck"
+            float3 xformOp:rotateXYZ = (0, -23.8, 0)
+            double3 xformOp:translate = (17.72, 1.893, 76.96)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Cube "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                double size = 0.72
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.36, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Props/Crate.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "Crate11"
+        {
+            custom token akari:game:behavior = "Wreck"
+            float3 xformOp:rotateXYZ = (0, -31.1, 0)
+            double3 xformOp:translate = (14.70, 2.644, 75.40)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Cube "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                double size = 0.72
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.36, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Props/Crate.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "Crate12"
+        {
+            custom token akari:game:behavior = "Wreck"
+            float3 xformOp:rotateXYZ = (0, -29.7, 0)
+            double3 xformOp:translate = (15.38, 2.644, 75.75)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Cube "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                double size = 0.72
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.36, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Props/Crate.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "Crate13"
+        {
+            custom token akari:game:behavior = "Wreck"
+            float3 xformOp:rotateXYZ = (0, -25.9, 0)
+            double3 xformOp:translate = (16.07, 2.604, 76.11)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Cube "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                double size = 0.72
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.36, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Props/Crate.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "Crate14"
+        {
+            custom token akari:game:behavior = "Wreck"
+            float3 xformOp:rotateXYZ = (0, -24.6, 0)
+            double3 xformOp:translate = (16.75, 2.620, 76.46)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Cube "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                double size = 0.72
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.36, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Props/Crate.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "Barrel4"
+        {
+            custom token akari:game:behavior = "Wreck"
+            float3 xformOp:rotateXYZ = (0, -9.3, 0)
+            double3 xformOp:translate = (17.16, 1.914, 78.15)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Cylinder "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                uniform token axis = "Y"
+                double height = 0.92
+                double radius = 0.33
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.46, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Props/Barrel.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "Barrel5"
+        {
+            custom token akari:game:behavior = "Wreck"
+            float3 xformOp:rotateXYZ = (0, 92.6, 0)
+            double3 xformOp:translate = (8.97, 1.366, 57.28)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Cylinder "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                uniform token axis = "Y"
+                double height = 0.92
+                double radius = 0.33
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.46, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Props/Barrel.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "Barrel6"
+        {
+            custom token akari:game:behavior = "Wreck"
+            float3 xformOp:rotateXYZ = (0, 44.6, 0)
+            double3 xformOp:translate = (8.02, 1.331, 56.61)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Cylinder "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                uniform token axis = "Y"
+                double height = 0.92
+                double radius = 0.33
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.46, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Props/Barrel.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "Barrel7"
+        {
+            custom token akari:game:behavior = "Wreck"
+            float3 xformOp:rotateXYZ = (0, 76.6, 0)
+            double3 xformOp:translate = (8.18, 1.362, 57.62)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Cylinder "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                uniform token axis = "Y"
+                double height = 0.92
+                double radius = 0.33
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.46, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Props/Barrel.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "Crate15"
+        {
+            custom token akari:game:behavior = "Wreck"
+            float3 xformOp:rotateXYZ = (0, 108.4, 0)
+            double3 xformOp:translate = (0.81, 1.275, 63.61)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Cube "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                double size = 0.72
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.36, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Props/Crate.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "Crate16"
+        {
+            custom token akari:game:behavior = "Wreck"
+            float3 xformOp:rotateXYZ = (0, 100.5, 0)
+            double3 xformOp:translate = (-0.09, 1.259, 63.45)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Cube "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                double size = 0.72
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.36, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Props/Crate.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "Crate17"
+        {
+            custom token akari:game:behavior = "Wreck"
+            float3 xformOp:rotateXYZ = (0, 76.8, 0)
+            double3 xformOp:translate = (0.81, 2.010, 63.61)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Cube "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                double size = 0.72
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.36, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Props/Crate.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "Urn4"
+        {
+            custom token akari:game:behavior = "Wreck"
+            float3 xformOp:rotateXYZ = (0, 87.2, 0)
+            double3 xformOp:translate = (-6.73, 1.207, 59.43)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Cylinder "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                uniform token axis = "Y"
+                double height = 0.58
+                double radius = 0.22
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.29, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Props/Urn.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "Urn5"
+        {
+            custom token akari:game:behavior = "Wreck"
+            float3 xformOp:rotateXYZ = (0, 57.9, 0)
+            double3 xformOp:translate = (-7.20, 1.187, 59.25)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Cylinder "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                uniform token axis = "Y"
+                double height = 0.58
+                double radius = 0.22
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.29, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Props/Urn.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "Crate18"
+        {
+            custom token akari:game:behavior = "Wreck"
+            float3 xformOp:rotateXYZ = (0, 69.0, 0)
+            double3 xformOp:translate = (-14.16, 0.990, 54.07)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Cube "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                double size = 0.72
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.36, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Props/Crate.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "Crate19"
+        {
+            custom token akari:game:behavior = "Wreck"
+            float3 xformOp:rotateXYZ = (0, 72.6, 0)
+            double3 xformOp:translate = (-13.68, 1.021, 54.75)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Cube "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                double size = 0.72
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.36, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Props/Crate.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "Barrel8"
+        {
+            custom token akari:game:behavior = "Wreck"
+            float3 xformOp:rotateXYZ = (0, 30.5, 0)
+            double3 xformOp:translate = (-14.69, 0.952, 53.50)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Cylinder "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                uniform token axis = "Y"
+                double height = 0.92
+                double radius = 0.33
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.46, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Props/Barrel.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "Urn6"
+        {
+            custom token akari:game:behavior = "Wreck"
+            float3 xformOp:rotateXYZ = (0, -14.1, 0)
+            double3 xformOp:translate = (-22.26, 0.911, 50.68)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Cylinder "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                uniform token axis = "Y"
+                double height = 0.58
+                double radius = 0.22
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.29, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Props/Urn.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "Urn7"
+        {
+            custom token akari:game:behavior = "Wreck"
+            float3 xformOp:rotateXYZ = (0, 21.5, 0)
+            double3 xformOp:translate = (-22.42, 0.905, 49.95)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Cylinder "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                uniform token axis = "Y"
+                double height = 0.58
+                double radius = 0.22
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.29, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Props/Urn.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "Urn8"
+        {
+            custom token akari:game:behavior = "Wreck"
+            float3 xformOp:rotateXYZ = (0, 1.1, 0)
+            double3 xformOp:translate = (-21.94, 0.911, 50.22)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Cylinder "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                uniform token axis = "Y"
+                double height = 0.58
+                double radius = 0.22
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.29, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Props/Urn.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "Crate20"
+        {
+            custom token akari:game:behavior = "Wreck"
+            float3 xformOp:rotateXYZ = (0, -35.9, 0)
+            double3 xformOp:translate = (-9.57, 0.351, 39.62)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Cube "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                double size = 0.72
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.36, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Props/Crate.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "Crate21"
+        {
+            custom token akari:game:behavior = "Wreck"
+            float3 xformOp:rotateXYZ = (0, -36.6, 0)
+            double3 xformOp:translate = (-10.13, 0.374, 40.29)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Cube "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                double size = 0.72
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.36, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Props/Crate.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "Crate22"
+        {
+            custom token akari:game:behavior = "Wreck"
+            float3 xformOp:rotateXYZ = (0, -59.8, 0)
+            double3 xformOp:translate = (-9.56, 1.109, 39.64)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Cube "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                double size = 0.72
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.36, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Props/Crate.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "Barrel9"
+        {
+            custom token akari:game:behavior = "Wreck"
+            float3 xformOp:rotateXYZ = (0, -67.1, 0)
+            double3 xformOp:translate = (-6.98, 0.273, 41.61)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Cylinder "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                uniform token axis = "Y"
+                double height = 0.92
+                double radius = 0.33
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.46, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Props/Barrel.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "Barrel10"
+        {
+            custom token akari:game:behavior = "Wreck"
+            float3 xformOp:rotateXYZ = (0, -12.4, 0)
+            double3 xformOp:translate = (-2.42, 0.031, 32.09)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Cylinder "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                uniform token axis = "Y"
+                double height = 0.92
+                double radius = 0.33
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.46, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Props/Barrel.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "Urn9"
+        {
+            custom token akari:game:behavior = "Wreck"
+            float3 xformOp:rotateXYZ = (0, -25.3, 0)
+            double3 xformOp:translate = (-2.38, 0.010, 32.72)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Cylinder "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                uniform token axis = "Y"
+                double height = 0.58
+                double radius = 0.22
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.29, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Props/Urn.usdc@
+            )
+            {
+            }
+        }
+
+    }
+
+    # rough timber that holds the roof up where the way is narrow
+    def Scope "Frames"
+    {
+        def Xform "F0" (
+            prepend references = @AssetLibrary/Props/PitFrame.usdc@
+        )
+        {
+            float3 xformOp:rotateXYZ = (0, -16.7, 0)
+            double3 xformOp:translate = (-13.79, 2.68, 93.86)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+        }
+
+        def Xform "F1" (
+            prepend references = @AssetLibrary/Props/PitFrame.usdc@
+        )
+        {
+            float3 xformOp:rotateXYZ = (0, 139.5, 0)
+            double3 xformOp:translate = (13.83, 2.02, 79.29)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+        }
+
+        def Xform "F2" (
+            prepend references = @AssetLibrary/Props/PitFrame.usdc@
+        )
+        {
+            float3 xformOp:rotateXYZ = (0, 7.2, 0)
+            double3 xformOp:translate = (16.96, 1.75, 72.08)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+        }
+
+        def Xform "F3" (
+            prepend references = @AssetLibrary/Props/PitFrame.usdc@
+        )
+        {
+            float3 xformOp:rotateXYZ = (0, 259.3, 0)
+            double3 xformOp:translate = (-8.00, 1.20, 61.00)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+        }
+
+        def Xform "F4" (
+            prepend references = @AssetLibrary/Props/PitFrame.usdc@
+        )
+        {
+            float3 xformOp:rotateXYZ = (0, -57.2, 0)
+            double3 xformOp:translate = (-4.67, 0.18, 38.30)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+        }
+
+        def Xform "F5" (
+            prepend references = @AssetLibrary/Props/PitFrame.usdc@
+        )
+        {
+            float3 xformOp:rotateXYZ = (0, 160.3, 0)
+            double3 xformOp:translate = (-0.63, -0.00, 33.04)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+        }
+
+    }
+
+    # where she can rest, right outside the cave
+    def Xform "Rest"
+    {
+        custom token akari:game:behavior = "Rest"
+        double3 xformOp:translate = (1.8, -0.011, 22.4)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        # the charred branches in their ash that the fire stands on
+        def Xform "Hearth" (
+            prepend references = @AssetLibrary/Effects/Hearth.usdc@
+        )
+        {
+            double3 xformOp:scale = (1.3, 1.3, 1.3)
+            uniform token[] xformOpOrder = ["xformOp:scale"]
+        }
+
+        # the same fire that the torches burn with, grown to a bonfire
+        def Xform "Blaze"
+        {
+            custom token akari:game:behavior = "Flame"
+            double3 xformOp:translate = (0, 0.3, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            def Xform "Fire"
+            {
+                def SkelRoot "Rig" (
+                    prepend references = @AssetLibrary/Effects/TorchFire.usdc@
+                )
+                {
+                    double3 xformOp:scale = (2.6, 2.6, 2.6)
+                    uniform token[] xformOpOrder = ["xformOp:scale"]
+                }
+
+                def SphereLight "Light" (
+                    prepend apiSchemas = ["ShadowAPI"]
+                )
+                {
+                    bool inputs:shadow:enable = 1
+                    color3f inputs:color = (1, 0.5, 0.18)
+                    float inputs:intensity = 2600
+                    float inputs:radius = 0.08
+                    double3 xformOp:translate = (0, 0.35, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+                }
+            }
+        }
+    }
+
+    def Scope "Stalkers"
+    {
+        def Xform "S0"
+        {
+            custom bool akari:game:arrows = 0
+            custom token akari:game:behavior = "AkariPlayer"
+            custom float akari:game:jump = 0
+            custom bool akari:game:keyed = 0
+            custom float akari:game:speed = 5
+            custom float akari:game:turnRate = 7
+            float3 xformOp:rotateXYZ = (0, -70.0, 0)
+            double3 xformOp:translate = (-7.5, 2.5, 87.0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Capsule "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                uniform token axis = "Y"
+                double height = 1.1
+                double radius = 0.3
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.85, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Characters/CaveStalker.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "S1"
+        {
+            custom bool akari:game:arrows = 0
+            custom token akari:game:behavior = "AkariPlayer"
+            custom float akari:game:jump = 0
+            custom bool akari:game:keyed = 0
+            custom float akari:game:speed = 5
+            custom float akari:game:turnRate = 7
+            float3 xformOp:rotateXYZ = (0, 100.0, 0)
+            double3 xformOp:translate = (2.0, 2.4, 84.0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Capsule "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                uniform token axis = "Y"
+                double height = 1.1
+                double radius = 0.3
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.85, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Characters/CaveStalker.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "S2"
+        {
+            custom bool akari:game:arrows = 0
+            custom token akari:game:behavior = "AkariPlayer"
+            custom float akari:game:jump = 0
+            custom bool akari:game:keyed = 0
+            custom float akari:game:speed = 5
+            custom float akari:game:turnRate = 7
+            float3 xformOp:rotateXYZ = (0, 60.0, 0)
+            double3 xformOp:translate = (-1.0, 2.4, 87.4)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Capsule "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                uniform token axis = "Y"
+                double height = 1.1
+                double radius = 0.3
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.85, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Characters/CaveStalker.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "S3"
+        {
+            custom bool akari:game:arrows = 0
+            custom token akari:game:behavior = "AkariPlayer"
+            custom float akari:game:jump = 0
+            custom bool akari:game:keyed = 0
+            custom float akari:game:speed = 5
+            custom float akari:game:turnRate = 7
+            float3 xformOp:rotateXYZ = (0, 20.0, 0)
+            double3 xformOp:translate = (15.6, 1.8, 70.0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Capsule "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                uniform token axis = "Y"
+                double height = 1.1
+                double radius = 0.3
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.85, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Characters/CaveStalker.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "S4"
+        {
+            custom bool akari:game:arrows = 0
+            custom token akari:game:behavior = "AkariPlayer"
+            custom float akari:game:jump = 0
+            custom bool akari:game:keyed = 0
+            custom float akari:game:speed = 5
+            custom float akari:game:turnRate = 7
+            float3 xformOp:rotateXYZ = (0, 70.0, 0)
+            double3 xformOp:translate = (4.2, 1.4, 58.6)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Capsule "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                uniform token axis = "Y"
+                double height = 1.1
+                double radius = 0.3
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.85, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Characters/CaveStalker.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "S5"
+        {
+            custom bool akari:game:arrows = 0
+            custom token akari:game:behavior = "AkariPlayer"
+            custom float akari:game:jump = 0
+            custom bool akari:game:keyed = 0
+            custom float akari:game:speed = 5
+            custom float akari:game:turnRate = 7
+            float3 xformOp:rotateXYZ = (0, 95.0, 0)
+            double3 xformOp:translate = (2.0, 1.4, 62.4)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Capsule "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                uniform token axis = "Y"
+                double height = 1.1
+                double radius = 0.3
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.85, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Characters/CaveStalker.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "S6"
+        {
+            custom bool akari:game:arrows = 0
+            custom token akari:game:behavior = "AkariPlayer"
+            custom float akari:game:jump = 0
+            custom bool akari:game:keyed = 0
+            custom float akari:game:speed = 5
+            custom float akari:game:turnRate = 7
+            float3 xformOp:rotateXYZ = (0, 75.0, 0)
+            double3 xformOp:translate = (-9.5, 1.3, 61.0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Capsule "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                uniform token axis = "Y"
+                double height = 1.1
+                double radius = 0.3
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.85, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Characters/CaveStalker.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "S7"
+        {
+            custom bool akari:game:arrows = 0
+            custom token akari:game:behavior = "AkariPlayer"
+            custom float akari:game:jump = 0
+            custom bool akari:game:keyed = 0
+            custom float akari:game:speed = 5
+            custom float akari:game:turnRate = 7
+            float3 xformOp:rotateXYZ = (0, 10.0, 0)
+            double3 xformOp:translate = (-17.0, 1.0, 54.5)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Capsule "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                uniform token axis = "Y"
+                double height = 1.1
+                double radius = 0.3
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.85, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Characters/CaveStalker.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "S8"
+        {
+            custom bool akari:game:arrows = 0
+            custom token akari:game:behavior = "AkariPlayer"
+            custom float akari:game:jump = 0
+            custom bool akari:game:keyed = 0
+            custom float akari:game:speed = 5
+            custom float akari:game:turnRate = 7
+            float3 xformOp:rotateXYZ = (0, -10.0, 0)
+            double3 xformOp:translate = (-20.0, 1.0, 49.6)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Capsule "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                uniform token axis = "Y"
+                double height = 1.1
+                double radius = 0.3
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.85, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Characters/CaveStalker.usdc@
+            )
+            {
+            }
+        }
+
+        def Xform "S9"
+        {
+            custom bool akari:game:arrows = 0
+            custom token akari:game:behavior = "AkariPlayer"
+            custom float akari:game:jump = 0
+            custom bool akari:game:keyed = 0
+            custom float akari:game:speed = 5
+            custom float akari:game:turnRate = 7
+            float3 xformOp:rotateXYZ = (0, -57.0, 0)
+            double3 xformOp:translate = (-7.5, 0.4, 40.0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+            def Capsule "Body" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                uniform token axis = "Y"
+                double height = 1.1
+                double radius = 0.3
+                token visibility = "invisible"
+                double3 xformOp:translate = (0, 0.85, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def SkelRoot "Rig" (
+                prepend references = @AssetLibrary/Characters/CaveStalker.usdc@
+            )
+            {
+            }
+        }
+
+    }
+
+    # where play can start from, picked in the game bar or by game.play(from:)
+    def Scope "Starts"
+    {
+        def Xform "LastHusks"
+        {
+            custom string akari:game:start = "Last Husks"
+            float3 xformOp:rotateXYZ = (0, 263, 0)
+            double3 xformOp:translate = (-11.1, 1.72, 57.9)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+        }
+
+        def Xform "CaveMouth"
+        {
+            custom string akari:game:start = "Cave Mouth"
+            float3 xformOp:rotateXYZ = (0, 168, 0)
+            double3 xformOp:translate = (-2, 0.05, 29.4)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+        }
+
+        def Xform "Grace"
+        {
+            custom string akari:game:start = "Site of Grace"
+            float3 xformOp:rotateXYZ = (0, 180, 0)
+            double3 xformOp:translate = (0.6, 0.15, 22)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+        }
+
+        def Xform "FogGate"
+        {
+            custom string akari:game:start = "Fog Gate"
+            float3 xformOp:rotateXYZ = (0, 180, 0)
+            double3 xformOp:translate = (0, 8.5, -62)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+        }
+
+        def Xform "GreatHall"
+        {
+            custom string akari:game:start = "Great Hall"
+            float3 xformOp:rotateXYZ = (0, 180, 0)
+            double3 xformOp:translate = (0, 8.5, -79)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+        }
+    }
+
+    def Scope "Vapor"
+    {
+        def Xform "Entrance"
+        {
+            custom bool primvars:akari:fogDisturber = 1
+            custom float primvars:akari:fogDisturber:lift = -0.16
+            custom float primvars:akari:fogDisturber:radius = 6.0
+            double3 xformOp:translate = (0.0, 0.0, 28.0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Xform "Start"
+        {
+            custom bool primvars:akari:fogDisturber = 1
+            custom float primvars:akari:fogDisturber:lift = -0.13
+            custom float primvars:akari:fogDisturber:radius = 7.0
+            double3 xformOp:translate = (-10.0, 2.7, 101.0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Xform "HallC"
+        {
+            custom bool primvars:akari:fogDisturber = 1
+            custom float primvars:akari:fogDisturber:lift = -0.16
+            custom float primvars:akari:fogDisturber:radius = 8.5
+            double3 xformOp:translate = (1.0, 2.2, 85.0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Xform "HallB"
+        {
+            custom bool primvars:akari:fogDisturber = 1
+            custom float primvars:akari:fogDisturber:lift = -0.17
+            custom float primvars:akari:fogDisturber:radius = 9.0
+            double3 xformOp:translate = (4.0, 1.2, 60.5)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Xform "HallA"
+        {
+            custom bool primvars:akari:fogDisturber = 1
+            custom float primvars:akari:fogDisturber:lift = -0.17
+            custom float primvars:akari:fogDisturber:radius = 9.0
+            double3 xformOp:translate = (-18.0, 0.8, 51.0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+    }
+
+    def Camera "Camera"
+    {
+        custom float akari:bloom = 0.09
+        custom token akari:game:behavior = "AkariFollowCamera"
+        custom float akari:game:distance = 3.58
+        custom float akari:game:follow = 12
+        custom float akari:game:height = 1.5
+        custom rel akari:game:target = </World/Wayfarer>
+        float2 clippingRange = (0.05, 2000)
+        float focalLength = 25.7
+        float fStop = 1.8
+        float horizontalAperture = 36
+        float verticalAperture = 20.25
+        float3 xformOp:rotateXYZ = (-7.3, 20, 0)
+        double3 xformOp:translate = (-9, 5, 106)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+    }
+}
+
+def "Render"
+{
+    # a low moon through breaks in a storm, over the bridge and the castle
+    def RenderSettings "Settings"
+    {
+        custom float akari:bloom:strength = 0.45
+        custom float akari:bloom:threshold = 1.2
+        custom float akari:clouds:altitude = 0.944
+        custom float akari:clouds:coverage = 0.816
+        custom float akari:clouds:density = 3.63
+        custom float akari:clouds:detail = 1
+        custom float akari:clouds:drift = -95.635
+        custom bool akari:clouds:enable = 1
+        custom float akari:clouds:glow = 11
+        custom float akari:clouds:shadows = 1
+        custom float akari:clouds:size = 0.3942
+        custom float akari:clouds:softness = 1
+        custom float akari:clouds:tear = 0.504
+        custom string akari:dof:focusObject = "/World/Focus"
+        custom float akari:dof:maxSize = 24
+        custom float akari:exposure = 0
+        custom bool akari:feature:bloom = 1
+        custom bool akari:feature:dof = 1
+        custom bool akari:feature:motionBlur = 0
+        custom bool akari:lightning:enable = 1
+        custom float akari:lightning:rate = 7
+        custom float akari:lightning:strength = 4
+        custom token akari:look = "Punchy"
+        custom float akari:shadow:maxDistance = 400
+        custom bool akari:sky = 1
+        custom float3 akari:sky:color = (0.082, 0.143, 0.171)
+        custom float akari:sky:light = 1.35
+        custom float akari:sun:angle = 0.6
+        custom float akari:sun:azimuth = 24
+        custom float akari:sun:height = -1
+        custom float akari:sun:moonHeight = 33
+        custom float akari:sun:moonStrength = 32
+        custom float akari:sun:moonTemperature = 9500
+        custom bool akari:sun:override = 1
+        custom token akari:viewTransform = "agx"
+        custom float akari:volume:ambient = 0.52
+        custom float akari:volume:anisotropy = 0.2
+        custom float akari:volume:density = 0.004
+        custom float akari:volume:floorHeight = -47
+        custom float akari:volume:hazeDensity = 0.0018
+        custom float akari:volume:hazeStart = 50
+        custom float akari:volume:heightFalloff = 7
+        custom float akari:volume:maxDistance = 180
+        custom float akari:volume:noiseAmount = 1
+        custom float akari:volume:noiseScale = 12
+        custom bool akari:volume:shadows = 1
+        custom float akari:volume:sunScatter = 0.065
+        custom float akari:volume:swirl = 0.7
+        custom float3 akari:volume:wind = (0.3, 0, 0.2)
+        custom bool akari:volumetrics = 1
+    }
+
+    # the same night from inside the cave, with the eye open wide to the torches and their smoke
+    def RenderSettings "Cave"
+    {
+        custom float akari:bloom:strength = 0.05
+        custom float akari:bloom:threshold = 1.2
+        custom float akari:clouds:altitude = 0.944
+        custom float akari:clouds:coverage = 0.816
+        custom float akari:clouds:density = 3.63
+        custom float akari:clouds:detail = 1
+        custom float akari:clouds:drift = -95.635
+        custom bool akari:clouds:enable = 1
+        custom float akari:clouds:glow = 11
+        custom float akari:clouds:shadows = 1
+        custom float akari:clouds:size = 0.3942
+        custom float akari:clouds:softness = 1
+        custom float akari:clouds:tear = 0.504
+        custom string akari:dof:focusObject = "/World/Focus"
+        custom float akari:dof:maxSize = 24
+        custom float akari:exposure = 1.5
+        custom bool akari:feature:bloom = 1
+        custom bool akari:feature:dof = 1
+        custom bool akari:feature:motionBlur = 0
+        custom bool akari:lightning:enable = 0
+        custom float akari:lightning:rate = 7
+        custom float akari:lightning:strength = 0
+        custom token akari:look = "Punchy"
+        custom float akari:shadow:maxDistance = 400
+        custom bool akari:sky = 1
+        custom float3 akari:sky:color = (0.082, 0.143, 0.171)
+        custom float akari:sky:light = 1.35
+        custom float akari:sun:angle = 0.6
+        custom float akari:sun:azimuth = 24
+        custom float akari:sun:height = -1
+        custom float akari:sun:moonHeight = 33
+        custom float akari:sun:moonStrength = 32
+        custom float akari:sun:moonTemperature = 9500
+        custom bool akari:sun:override = 1
+        custom token akari:viewTransform = "agx"
+        custom float akari:volume:ambient = 0.55
+        custom float akari:volume:anisotropy = 0.74
+        custom float akari:volume:density = 0.018
+        custom float akari:volume:floorHeight = 0
+        custom float akari:volume:hazeDensity = 0.004
+        custom float akari:volume:hazeStart = 50
+        custom float akari:volume:heightFalloff = 5
+        custom float akari:volume:maxDistance = 120
+        custom float akari:volume:noiseAmount = 0.55
+        custom float akari:volume:noiseScale = 6
+        custom bool akari:volume:shadows = 1
+        custom float akari:volume:sunScatter = 0.3
+        custom float akari:volume:swirl = 0.3
+        custom float3 akari:volume:wind = (0.18, 0, 0.55)
+        custom bool akari:volumetrics = 1
+    }
+
+    # the great hall by candle, the moon through its side windows
+    def RenderSettings "Hall"
+    {
+        custom float akari:bloom:strength = 0.08
+        custom float akari:bloom:threshold = 1.2
+        custom float akari:clouds:coverage = 0.6
+        custom bool akari:clouds:enable = 1
+        custom string akari:dof:focusObject = "/World/Focus"
+        custom float akari:dof:maxSize = 24
+        custom float akari:exposure = 0.7
+        custom bool akari:feature:bloom = 1
+        custom bool akari:feature:dof = 1
+        custom bool akari:feature:ssr = 1
+        custom float akari:lightning:azimuth = -100
+        custom bool akari:lightning:enable = 1
+        custom float akari:lightning:rate = 7
+        custom float akari:lightning:spread = 50
+        custom float akari:lightning:strength = 4
+        custom token akari:look = "MediumHighContrast"
+        custom bool akari:sky = 1
+        custom float3 akari:sky:color = (0.082, 0.143, 0.171)
+        custom float akari:sky:light = 1.35
+        custom float akari:sun:angle = 0.6
+        custom float akari:sun:azimuth = 80
+        custom float akari:sun:height = -1
+        custom float akari:sun:moonHeight = 34
+        custom float akari:sun:moonStrength = 80
+        custom float akari:sun:moonTemperature = 9500
+        custom bool akari:sun:override = 1
+        custom token akari:viewTransform = "agx"
+        custom float akari:volume:ambient = 0.3
+        custom float akari:volume:anisotropy = 0.5
+        custom float akari:volume:density = 0.0026
+        custom float akari:volume:floorHeight = 8.46
+        custom float akari:volume:hazeDensity = 0.0014
+        custom float akari:volume:heightFalloff = 20
+        custom float akari:volume:maxDistance = 90
+        custom float akari:volume:noiseAmount = 0.6
+        custom float akari:volume:noiseScale = 6
+        custom bool akari:volume:shadows = 1
+        custom float akari:volume:sunScatter = 1.0
+        custom bool akari:volumetrics = 1
+    }
+}
+
