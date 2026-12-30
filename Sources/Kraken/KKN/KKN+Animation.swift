@@ -137,6 +137,26 @@ extension Kraken
       }
     }
 
+    /// Returns what to call a character. A rig inside a prim of its own goes by the name of that prim, and one that
+    /// shares its name with others has the prim above in front.
+    nonisolated static func title(of path: String,
+                                  besides others: [String] = []) -> String
+    {
+      func own(_ path: String) -> [String]
+      {
+        let names = path.split(separator: "/").map(String.init)
+        return names.count > 1 && names.last == "Rig" ? names.dropLast() : names
+      }
+
+      let names = own(path)
+      let rivals = others.filter { $0 != path }.map(own)
+      let count = (1 ... max(names.count, 1)).first
+      { count in
+        !rivals.contains { $0.suffix(count) == names.suffix(count) }
+      }
+      return names.suffix(count ?? names.count).joined(separator: "/")
+    }
+
     nonisolated static let animationSource = Tf.Token("skel:animationSource")
 
     /// Gives a skeleton the relationship to the motion it plays. Usd ignores it on a prim without the skel schema.
@@ -166,6 +186,23 @@ extension Kraken
       }
       look(stage.GetPseudoRoot())
       return found
+    }
+
+    /// Returns one of each different character among `roots`. Flames and sparks are rigged too, but their bones all
+    /// hang side by side, and a crowd made of one character counts once.
+    nonisolated static func cast(_ stage: UsdStage,
+                                 of roots: [String]) -> [String]
+    {
+      var seen = Set<[String]>()
+      return roots.filter
+      { root in
+        guard let skeleton = first(under: stage.GetPrimAtPath(Sdf.Path(root)),
+                                   typed: "Skeleton") else { return false }
+
+        let joints = Posing.strings(skeleton, "joints")
+        let isBody = joints.contains { $0.split(separator: "/").count > 3 }
+        return isBody && seen.insert(joints).inserted
+      }
     }
 
     /// Returns the character a prim belongs to, whether the prim is inside it or is a group holding one.

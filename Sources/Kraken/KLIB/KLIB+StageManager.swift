@@ -175,6 +175,21 @@ extension Kraken.Lib
       return held
     }
 
+    /// Registers the schemas of clocks and sequences. Usd reads every schema once, as its own plugins are set up, so
+    /// these have to be there before that. The renderer needs those plugins first and is registered after them.
+    static func registerSchemas()
+    {
+      guard let url = Bundle.hdAkari.url(forResource: "sequencesPlugInfo", withExtension: "json")
+      else
+      {
+        Console.warn("sequencesPlugInfo.json is missing from the bundle so sequences won't work",
+                     from: .akari)
+        return
+      }
+
+      Pixar.PlugRegistry.GetInstance().RegisterPlugins(std.string(url.path))
+    }
+
     static func registerAkariPlugin()
     {
       guard let url = Bundle.hdAkari.url(forResource: "plugInfo", withExtension: "json")

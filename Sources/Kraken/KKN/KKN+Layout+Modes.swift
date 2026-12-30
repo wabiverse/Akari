@@ -97,12 +97,34 @@ extension Kraken.Layout
     {
       inspector.open(.animation)
       findCharacters()
-      // The timeline shows its keys here. A hidden timeline stays hidden, and any other editor there stays too.
-      if animating, isShown(.bottom), areaKind(in: .bottom) == .timeline { keyframes.timeline?.reveal(.dopeSheet) }
+      if animating { showKeys() }
+    }
+    else
+    {
+      keyframes.timeline?.lend(nil)
     }
     // Onion skins show only in the animation tab, where their switch is.
     if posing.isActive { posing.refresh() }
     if arriving { refreshSculptScene(takesCamera: true) }
+  }
+
+  /// Shows the tracks of a scene that has a sequence, or else its keys, where the plain timeline is. A hidden timeline
+  /// stays hidden, and any other editor there stays too.
+  private func showKeys()
+  {
+    onStage
+    { [weak self] stage in
+      let hasTracks = Kraken.Sequencing.timelines(stage).contains
+      {
+        Kraken.Sequencing.timeline(stage, $0)?.tracks.isEmpty == false
+      }
+      DispatchQueue.main.async
+      {
+        guard let self, self.tab == .animation else { return }
+
+        self.keyframes.timeline?.lend(hasTracks ? .sequence : .dopeSheet)
+      }
+    }
   }
 
   /// Lists the scene's characters and selects the first one when none is selected, so that the tab opens with clips
@@ -112,17 +134,18 @@ extension Kraken.Layout
     onStage
     { [weak self] stage in
       let found = Kraken.Animation.roots(stage)
+      let cast = Kraken.Animation.cast(stage, of: found)
       DispatchQueue.main.async
       {
         guard let self, self.tab == .animation else { return }
 
-        self.characters = found
+        self.characters = cast
         // A deleted character takes its clips with it.
         if let root = self.inspector.character?.root, !found.contains(root) { self.inspector.character = nil }
         guard selecting else { return }
 
         let path = self.active ?? ""
-        if let first = found.first, !found.contains(where: { path == $0 || path.hasPrefix($0 + "/") })
+        if let first = cast.first, !found.contains(where: { path == $0 || path.hasPrefix($0 + "/") })
         {
           self.select([first])
         }

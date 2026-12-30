@@ -178,6 +178,7 @@ extension Kraken
       private weak var ruler: NSView?
       private weak var dopeSheet: NSView?
       private weak var splineEditor: NSView?
+      private weak var sequenceTracks: NSView?
       private weak var nodeCanvas: NSView?
       private weak var layoutView: Kraken.LayoutView?
 
@@ -404,6 +405,7 @@ extension Kraken
           ]
         }
         if (dopeSheet as? Kraken.DopeSheetView)?.transforming == true
+          || (sequenceTracks as? Kraken.SequenceTracksView)?.transforming == true
         {
           return [
             ([.click], "Confirm"),
@@ -465,6 +467,25 @@ extension Kraken
               .key("I"),
             ], "Clear Keyframes"),
             ([.key("RMB")], "Keyframe Menu"),
+          ]
+        }
+        if sequenceTracks == nil { sequenceTracks = Self.find(content) { $0 is Kraken.SequenceTracksView } }
+        if Self.contains(sequenceTracks, mouse)
+        {
+          return [
+            ([.drag], "Move or Stretch"),
+            ([
+              .key("⌥"),
+              .drag,
+            ], "Copy or Trim"),
+            ([
+              .key("⇧"),
+              .key("A"),
+            ], "Add Strip"),
+            ([.key("K")], "Split"),
+            ([.key("R")], "Reverse"),
+            ([.key("X")], "Delete"),
+            ([.scroll], "Zoom"),
           ]
         }
         if dopeSheet == nil { dopeSheet = Self.find(content) { $0 is Kraken.DopeSheetView } }

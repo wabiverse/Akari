@@ -143,6 +143,7 @@ extension Kraken
     @Published var shader = ""
     /// whether the surface is a pxr surface, which the material tab lays out by its lobes
     @Published var isPxrSurface = false
+    @Published var isHair = false
     @Published var inputs: [Field] = []
     @Published var route = ""
     @Published var materialRoute = ""
@@ -280,6 +281,7 @@ extension Kraken
         let material = info.material
         let shader = info.shader
         let isPxrSurface = info.isPxrSurface
+        let isHair = info.isHair
         let route = info.route
         let materialRoute = info.materialRoute
         // Read what each attribute and shader input does, for the tooltips over their fields.
@@ -368,6 +370,7 @@ extension Kraken
           self.preview?.show(material: material)
           self.shader = shader
           self.isPxrSurface = isPxrSurface
+          self.isHair = isHair
           self.inputs = inputs
           self.route = route
           self.materialRoute = materialRoute
@@ -1101,6 +1104,20 @@ extension Kraken
       hydra.performOnFrameQueue
       {
         SceneEdit.bindMaterial(hydra.stage, path, material)
+        DispatchQueue.main.async { [weak self = self] in self?.load(path) }
+      }
+    }
+
+    /// Makes the material shade as hair, or as a surface again.
+    func shadeAsHair(_ on: Bool)
+    {
+      guard let path, !shader.isEmpty, on != isHair else { return }
+      layout?.checkpoint(on ? "Shade as Hair" : "Shade as Surface")
+      let hydra = hydra
+      let shader = shader
+      hydra.performOnFrameQueue
+      {
+        SceneEdit.setHair(hydra.stage, shader, on)
         DispatchQueue.main.async { [weak self = self] in self?.load(path) }
       }
     }

@@ -192,6 +192,7 @@ extension Kraken.FootPlant
                                        times[frame])
       }
     }
+    Kraken.Sequencing.remix(stage, playing: path)
     return Akari.Math.length(made.stride)
   }
 

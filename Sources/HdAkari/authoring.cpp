@@ -796,6 +796,7 @@ HdAkariArrayNumbers(UsdAttribute const &attribute, double time)
   else if (v.IsHolding<VtVec3dArray>()) AppendVectors(v.UncheckedGet<VtVec3dArray>(), out);
   else if (v.IsHolding<VtVec3hArray>()) AppendVectors(v.UncheckedGet<VtVec3hArray>(), out);
   else if (v.IsHolding<VtVec2fArray>()) AppendVectors(v.UncheckedGet<VtVec2fArray>(), out);
+  else if (v.IsHolding<VtVec2dArray>()) AppendVectors(v.UncheckedGet<VtVec2dArray>(), out);
   else if (v.IsHolding<VtQuatfArray>()) AppendQuats(v.UncheckedGet<VtQuatfArray>(), out);
   else if (v.IsHolding<VtQuathArray>()) AppendQuats(v.UncheckedGet<VtQuathArray>(), out);
   else if (v.IsHolding<VtQuatdArray>()) AppendQuats(v.UncheckedGet<VtQuatdArray>(), out);
@@ -902,6 +903,77 @@ HdAkariWriteSkelPose(UsdPrim const &animation,
          .Set(translations, when) && ok;
   ok = animation.CreateAttribute(TfToken("rotations"), SdfValueTypeNames->QuatfArray, false).Set(rotations, when) && ok;
   ok = animation.CreateAttribute(TfToken("scales"), SdfValueTypeNames->Half3Array, false).Set(scales, when) && ok;
+  return ok;
+}
+
+/// Clears an attribute at the edit target and makes it again, so none of the samples it held are left between new ones.
+static UsdAttribute
+_Emptied(UsdPrim const &prim, char const *name, SdfValueTypeName const &type)
+{
+  UsdAttribute attribute = prim.CreateAttribute(TfToken(name), type, false);
+  if (attribute) attribute.Clear();
+  return attribute;
+}
+
+/// Writes names only when they differ, since imaging takes new names as a new order and maps every skinned mesh again.
+static bool
+_WriteNames(UsdPrim const &prim, char const *name, std::vector<std::string> const &names)
+{
+  VtTokenArray wanted(names.size());
+  for (size_t i = 0; i < names.size(); ++i) wanted[i] = TfToken(names[i]);
+
+  VtTokenArray held;
+  UsdAttribute const attribute = prim.GetAttribute(TfToken(name));
+  if (attribute && attribute.Get(&held, UsdTimeCode::Default()) && held == wanted) return true;
+
+  return prim.CreateAttribute(TfToken(name), SdfValueTypeNames->TokenArray, false).Set(wanted, UsdTimeCode::Default());
+}
+
+bool
+HdAkariWriteSkelPoses(UsdPrim const &animation,
+                      std::vector<std::string> const &joints,
+                      std::vector<double> const &poses,
+                      std::vector<std::string> const &shapes,
+                      std::vector<double> const &weights,
+                      std::vector<double> const &times)
+{
+  size_t const n = joints.size();
+  size_t const m = shapes.size();
+  if (!animation || poses.size() != n * 10 * times.size() || weights.size() != m * times.size()) return false;
+
+  // Send one round of change notices for the whole motion, so imaging updates the joints once.
+  SdfChangeBlock block;
+  bool ok = _WriteNames(animation, "joints", joints);
+  UsdAttribute const translate = _Emptied(animation, "translations", SdfValueTypeNames->Float3Array);
+  UsdAttribute const rotate = _Emptied(animation, "rotations", SdfValueTypeNames->QuatfArray);
+  UsdAttribute const scale = _Emptied(animation, "scales", SdfValueTypeNames->Half3Array);
+
+  for (size_t frame = 0; frame < times.size(); ++frame) {
+    VtVec3fArray translations(n);
+    VtQuatfArray rotations(n);
+    VtVec3hArray scales(n);
+    for (size_t i = 0; i < n; ++i) {
+      double const *p = poses.data() + (frame * n + i) * 10;
+      translations[i] = GfVec3f(float(p[0]), float(p[1]), float(p[2]));
+      rotations[i] = GfQuatf(float(p[6]), GfVec3f(float(p[3]), float(p[4]), float(p[5])));
+      scales[i] = GfVec3h(GfHalf(float(p[7])), GfHalf(float(p[8])), GfHalf(float(p[9])));
+    }
+    UsdTimeCode const when(times[frame]);
+    ok = translate.Set(translations, when) && ok;
+    ok = rotate.Set(rotations, when) && ok;
+    ok = scale.Set(scales, when) && ok;
+  }
+
+  // A motion with no blend shapes only touches them when an earlier one left some behind.
+  if (m == 0 && !animation.HasAttribute(TfToken("blendShapeWeights"))) return ok;
+
+  ok = _WriteNames(animation, "blendShapes", shapes) && ok;
+  UsdAttribute const shape = _Emptied(animation, "blendShapeWeights", SdfValueTypeNames->FloatArray);
+  for (size_t frame = 0; frame < times.size() && m > 0; ++frame) {
+    VtFloatArray values(m);
+    for (size_t i = 0; i < m; ++i) values[i] = float(weights[frame * m + i]);
+    ok = shape.Set(values, UsdTimeCode(times[frame])) && ok;
+  }
   return ok;
 }
 

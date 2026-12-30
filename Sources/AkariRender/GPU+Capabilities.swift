@@ -172,6 +172,13 @@ public extension Akari.GPU
                                float32Filtering: false,
                                memory: 4 << 30,
                                maxAmplificationViews: 2),
+      // The gpu of a virtual Mac, which is what continuous integration renders on.
+      "virtualmac": Capabilities(name: "Apple Paravirtual device (emulated)",
+                                 textureCompression: .bc7,
+                                 temporalUpscaling: false,
+                                 float32Filtering: true,
+                                 memory: 14 << 30,
+                                 maxAmplificationViews: 2),
     ]
 
     private static func detect() -> Capabilities
@@ -189,7 +196,8 @@ public extension Akari.GPU
 
           // The family goes in the name, so the log of a machine nobody can reach still tells what its gpu can do.
           let family = (1 ... 12).last { MTLGPUFamily(rawValue: 1000 + $0).map(device.supportsFamily) ?? false } ?? 0
-          return Capabilities(name: "\(device.name) (family \(family), \(views ?? 1) views)",
+          let textures = device.readWriteTextureSupport.rawValue
+          return Capabilities(name: "\(device.name) (family \(family), \(views ?? 1) views, tier \(textures) textures)",
                               textureCompression: device.supportsBCTextureCompression ? .bc7 : device.supportsFamily(.apple2) ? .astc : .none,
                               temporalUpscaling: upscaling,
                               float32Filtering: device.supports32BitFloatFiltering,

@@ -175,6 +175,7 @@ extension Kraken.SceneEdit
       && rman.GetShaderId(&id)
       && id == UsdShade.Shader.ShaderId.pxrSurface.getToken()
     if lookdev { return (rman, true) }
+    if isHair(rman) { return (rman, false) }
 
     var contexts = Pixar.TfTokenVector()
     contexts.push_back(.universalRenderContext)
@@ -249,6 +250,13 @@ extension Kraken.SceneEdit
       #endif
       a.texture = source(of: input, t)
       return a
+    }
+
+    out.isHair = isHair(shader)
+    if out.isHair
+    {
+      out.inputs = hairInputs(of: shader, described: described)
+      return out
     }
 
     // Every input the definition has is listed, at its default until authored, on the page the definition puts it on.

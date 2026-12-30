@@ -58,6 +58,9 @@ extension Kraken.GameRigs
       var joints: [Int]
       /// Which way it faces out from the body at rest.
       var out: SIMD3<Double>
+      /// How far each joint sits inside the reach of the limbs at rest. The shapes of the limbs are rounder than the body
+      /// is, so cloth that was made to fit close keeps that fit instead of being pushed out.
+      var fit: [Double] = []
     }
 
     /// A place in the skeleton and how it is turned there.
@@ -73,6 +76,53 @@ extension Kraken.GameRigs
       var from: SIMD3<Double>
       var to: SIMD3<Double>
       var radius: Double
+    }
+
+    /// A triangle of the cloth between two strands.
+    private struct Panel
+    {
+      let a: SIMD3<Double>
+      let ab: SIMD3<Double>
+      let ac: SIMD3<Double>
+      let normal: SIMD3<Double>
+
+      init?(_ a: SIMD3<Double>,
+            _ b: SIMD3<Double>,
+            _ c: SIMD3<Double>,
+            facing out: SIMD3<Double>)
+      {
+        let face = Akari.Math.cross(b - a, c - a)
+        let size = Akari.Math.length(face)
+        guard size > 1e-12 else { return nil }
+
+        self.a = a
+        ab = b - a
+        ac = c - a
+        normal = face * ((Akari.Math.dot(face, out) < 0 ? -1 : 1) / size)
+      }
+
+      /// Returns the point of the triangle nearest to a place.
+      func nearest(to place: SIMD3<Double>) -> SIMD3<Double>
+      {
+        let p = place - a
+        let (d00, d01, d11) = (Akari.Math.dot(ab, ab), Akari.Math.dot(ab, ac), Akari.Math.dot(ac, ac))
+        let (d20, d21) = (Akari.Math.dot(p, ab), Akari.Math.dot(p, ac))
+        let area = d00 * d11 - d01 * d01
+        let v = (d11 * d20 - d01 * d21) / area
+        let w = (d00 * d21 - d01 * d20) / area
+        if v >= 0, w >= 0, v + w <= 1 { return a + ab * v + ac * w }
+
+        let edges = [
+          (a, ab),
+          (a, ac),
+          (a + ab, ac - ab),
+        ]
+        let points = edges.map
+        { start, edge in
+          start + edge * min(max(Akari.Math.dot(place - start, edge) / Akari.Math.dot(edge, edge), 0), 1)
+        }
+        return points.min { Akari.Math.length(place - $0) < Akari.Math.length(place - $1) } ?? a
+      }
     }
 
     /// The joints of the limbs inside, which the solver leaves to this.
@@ -140,7 +190,6 @@ extension Kraken.GameRigs
       let unturned = Self.inverse(places[holder].rotation)
       self.holder = holder
       self.parents = parents
-      strands = around.map { Strand(joints: $0.joints, out: Stage.turned($0.out, by: unturned)) }
       down = Stage.turned(fall, by: unturned)
       let half = Double.pi / Double(around.count)
       spare = 1 / (cos(half) * cos(half))
@@ -154,6 +203,25 @@ extension Kraken.GameRigs
         ]
       }
       inside = Set(chains.spans.flatMap { [$0.first, $0.second] })
+
+      let resting = Self.posed(limbs, places, 0)
+      let spare = spare
+      strands = around.map
+      { strand in
+        let fit = strand.joints.map
+        { joint -> Double in
+          let place = places[joint].position - middle
+          let reach = Self.reach(of: resting,
+                                 along: strand.out,
+                                 around: middle,
+                                 fall,
+                                 deep: Akari.Math.dot(place, fall))
+          return reach > 0 ? max(reach * spare - Akari.Math.dot(place, strand.out), 0) : 0
+        }
+        return Strand(joints: strand.joints,
+                      out: Stage.turned(strand.out, by: unturned),
+                      fit: fit)
+      }
     }
 
     /// Moves the strands of a swung pose out of the limbs. `up` is the way up in the skeleton's space.
@@ -165,12 +233,7 @@ extension Kraken.GameRigs
       let hanging = Stage.turned(down, by: held.rotation)
       let sum = hanging - up
       let fall = Akari.Math.length(sum) > 0.2 ? Akari.Math.normalize(sum) : hanging
-      let limbs = limbs.map
-      {
-        Limb(from: swung[$0.from].position,
-             to: swung[$0.to].position,
-             radius: $0.radius + margin)
-      }
+      let limbs = Self.posed(limbs, swung, margin)
 
       // Each strand gets an axis out and one to the side, both level.
       let axes = strands.map
@@ -191,9 +254,11 @@ extension Kraken.GameRigs
 
           return swung[strand.joints[level]].position - swung[strand.joints[level - 1]].position
         }
+        let fits = strands.map { level < $0.fit.count ? $0.fit[level] : 0 }
         let goals = goals(from: positions,
                           steps,
                           axes,
+                          fits,
                           limbs,
                           around: held.position,
                           fall)
@@ -223,10 +288,101 @@ extension Kraken.GameRigs
       }
     }
 
+    /// Lays a chain that hangs from the same joint on the outside of the cloth, such as the end of a belt or a sword.
+    func lay(_ strap: [Int],
+             over clearance: Double,
+             _ locals: inout [Stage.Joint])
+    {
+      guard strap.count > 1, parents[strap[0]] == holder else { return }
+
+      let posed = Self.places(locals, parents)
+      let sheet = sheet(posed)
+      var position = posed[strap[0]].position
+      var turns: [SIMD4<Double>] = []
+      for (above, joint) in zip(strap, strap.dropFirst())
+      {
+        let step = posed[joint].position - posed[above].position
+        let length = Akari.Math.length(step)
+        // A long one, such as a sword in its hanger, is checked along its length and not only at its end.
+        let checks = 8
+        let way = (1 ... checks).reduce(step)
+        { way, k in
+          let share = Double(k) / Double(checks)
+          let place = position + way * share
+          return way + (Self.outside(place,
+                                     of: sheet,
+                                     by: clearance) - place) / share
+        }
+        guard length > 1e-9, Akari.Math.length(way) > 1e-9
+        else
+        {
+          turns.append(SIMD4(0, 0, 0, 1))
+          continue
+        }
+
+        let along = Akari.Math.normalize(way)
+        turns.append(Self.aim(step / length, along))
+        position += along * length
+      }
+      turn(strap,
+           by: turns,
+           posed,
+           &locals)
+    }
+
+    /// Returns the triangles between the strands, each with the way it faces out.
+    private func sheet(_ posed: [Place]) -> [Panel]
+    {
+      let held = posed[holder]
+      return strands.indices.flatMap
+      { i -> [Panel] in
+        let next = strands[(i + 1) % strands.count]
+        let strand = strands[i]
+        let out = Stage.turned(strand.out + next.out, by: held.rotation)
+        return (1 ..< min(strand.joints.count, next.joints.count)).flatMap
+        { level -> [Panel] in
+          let a = posed[strand.joints[level - 1]].position
+          let b = posed[next.joints[level - 1]].position
+          let c = posed[next.joints[level]].position
+          let d = posed[strand.joints[level]].position
+          return [
+            Panel(a,
+                  b,
+                  c,
+                  facing: out),
+            Panel(a,
+                  c,
+                  d,
+                  facing: out),
+          ].compactMap(\.self)
+        }
+      }
+    }
+
+    /// Returns a place moved out through the nearest panel until it is `clearance` in front of it.
+    private static func outside(_ place: SIMD3<Double>,
+                                of sheet: [Panel],
+                                by clearance: Double) -> SIMD3<Double>
+    {
+      var nearest: (distance: Double, point: SIMD3<Double>, panel: Panel)?
+      for panel in sheet
+      {
+        let point = panel.nearest(to: place)
+        let distance = Akari.Math.length(place - point)
+        if distance < nearest?.distance ?? .infinity { nearest = (distance, point, panel) }
+      }
+      // Past the hem there is no cloth to lie on.
+      guard let nearest, nearest.distance < clearance * 4 else { return place }
+
+      let front = Akari.Math.dot(place - nearest.point, nearest.panel.normal)
+      return front < clearance ? place + nearest.panel.normal * (clearance - front) : place
+    }
+
     /// Returns where each strand's next joint should go, given the joints it hangs from and the steps down it has swung to.
     private func goals(from positions: [SIMD3<Double>],
                        _ steps: [SIMD3<Double>],
                        _ axes: [(out: SIMD3<Double>, side: SIMD3<Double>)],
+                       _ fits: [Double],
                        _ limbs: [Limb],
                        around middle: SIMD3<Double>,
                        _ fall: SIMD3<Double>) -> [SIMD3<Double>]
@@ -245,7 +401,8 @@ extension Kraken.GameRigs
                                  around: middle,
                                  fall,
                                  deep: deep)
-          return SIMD3(max(Akari.Math.dot(p, axes[i].out), reach > 0 ? reach * spare : reach), Akari.Math.dot(p, axes[i].side), deep)
+          let least = reach > 0 ? reach * spare - fits[i] : reach
+          return SIMD3(max(Akari.Math.dot(p, axes[i].out), least), Akari.Math.dot(p, axes[i].side), deep)
         }
 
         for i in goals.indices
@@ -255,13 +412,75 @@ extension Kraken.GameRigs
           let room = lean * max(places[i].x, Akari.Math.length(steps[i]) / 2)
           let aside = min(max(places[i].y, beside - room), beside + room)
 
-          let goal = middle + axes[i].out * places[i].x + axes[i].side * aside + fall * places[i].z
+          let level = middle + axes[i].out * places[i].x + axes[i].side * aside + fall * places[i].z
+          let goal = limbs.reduce(level) { Self.lifted($0, over: $1, fall) }
           let way = goal - positions[i]
           let far = Akari.Math.length(way)
           if far > 1e-9 { goals[i] = positions[i] + way * (Akari.Math.length(steps[i]) / far) }
         }
       }
       return goals
+    }
+
+    /// Returns where cloth lies on a limb that is raised toward level, such as a thigh in a crouch. It goes over the top
+    /// and hangs down again past the side. One that hangs down is left alone, since the cloth goes around it.
+    private static func lifted(_ place: SIMD3<Double>,
+                               over limb: Limb,
+                               _ fall: SIMD3<Double>) -> SIMD3<Double>
+    {
+      let line = limb.to - limb.from
+      let length = Akari.Math.length(line)
+      guard length > 1e-9 else { return place }
+
+      let along = line / length
+      let rise = along * Akari.Math.dot(along, fall) - fall
+      let slope = Akari.Math.length(rise)
+      let raised = eased(slope,
+                         from: 0.5,
+                         to: 0.85)
+      guard raised > 0 else { return place }
+
+      let top = rise / slope
+      let p = place - limb.from
+      let depth = Akari.Math.dot(p, along)
+      let aside = abs(Akari.Math.dot(p, Akari.Math.cross(along, top))) / limb.radius
+      guard depth > 0, depth < length + limb.radius, aside < 2.2 else { return place }
+
+      // The top is held a little higher than the limb, so that the cloth between two strands clears it as well.
+      let height = limb.radius * (1.2 - 0.9 * eased(aside,
+                                                    from: 0.4,
+                                                    to: 1.7))
+      let lift = height - Akari.Math.dot(p, top)
+      guard lift > 0 else { return place }
+
+      let share = raised * eased(depth / limb.radius,
+                                 from: 0,
+                                 to: 0.5) * (1 - eased(aside,
+                                                       from: 1.4,
+                                                       to: 2.2))
+      return place + top * (lift * share)
+    }
+
+    /// Returns a smooth ramp from 0 to 1.
+    private static func eased(_ x: Double,
+                              from: Double,
+                              to: Double) -> Double
+    {
+      let t = min(max((x - from) / (to - from), 0), 1)
+      return t * t * (3 - 2 * t)
+    }
+
+    /// Returns the limbs in a pose, each grown by the margin.
+    private static func posed(_ limbs: [(from: Int, to: Int, radius: Double)],
+                              _ places: [Place],
+                              _ margin: Double) -> [Limb]
+    {
+      limbs.map
+      {
+        Limb(from: places[$0.from].position,
+             to: places[$0.to].position,
+             radius: $0.radius + margin)
+      }
     }
 
     /// Returns how far out the limbs reach at a depth, or far behind the middle where there are none.
@@ -313,8 +532,8 @@ extension Kraken.GameRigs
     // MARK: poses
 
     /// Returns a joint and the ones below it, following the first child each time.
-    private static func line(from root: Int,
-                             _ parents: [Int]) -> [Int]
+    static func line(from root: Int,
+                     _ parents: [Int]) -> [Int]
     {
       var joints = [root]
       while let child = parents.firstIndex(of: joints[joints.count - 1])

@@ -175,6 +175,16 @@ HDAKARI_API bool HdAkariWriteSkelPose(UsdPrim const &animation,
                                       std::vector<double> const &pose,
                                       double time);
 
+/// Writes a whole motion to a skel animation prim, in place of every sample it held at the edit target. `poses` has one
+/// pose after another, each with ten numbers for each joint like the function above, and `weights` has one number for
+/// each blend shape at each of the `times`.
+HDAKARI_API bool HdAkariWriteSkelPoses(UsdPrim const &animation,
+                                       std::vector<std::string> const &joints,
+                                       std::vector<double> const &poses,
+                                       std::vector<std::string> const &shapes,
+                                       std::vector<double> const &weights,
+                                       std::vector<double> const &times);
+
 /// Returns how many points a mesh holds. It is read once, so a caller can tell a heavy mesh from a light one without
 /// copying the points out.
 HDAKARI_API size_t HdAkariPointCount(UsdPrim const &mesh);

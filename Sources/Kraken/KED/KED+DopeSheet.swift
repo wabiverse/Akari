@@ -1348,7 +1348,7 @@ import SwiftCrossUI
       }
 
       /// The playhead line, with the frame number on the ruler.
-      private final class PlayheadView: NSView
+      final class PlayheadView: NSView
       {
         static let width: CGFloat = 64
 

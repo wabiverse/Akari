@@ -392,6 +392,56 @@ extension Kraken.SceneEdit
     return op
   }
 
+  /// Returns every time at which the prim's transform has a key, in order.
+  nonisolated static func transformTimes(_ prim: UsdPrim) -> [Double]
+  {
+    Set(ops(prim).ops.flatMap { op in prim.attribute(named: op.GetOpName()).map(keyTimes) ?? [] }).sorted()
+  }
+
+  /// Returns the prim's transform in its parent at `time`, or the one it has without any keys when `time` is nil.
+  nonisolated static func localTransform(_ prim: UsdPrim,
+                                         at time: Double?) -> SIMD16<Double>
+  {
+    var m = Pixar.GfMatrix4d(1.0)
+    var resets = false
+    _ = Pixar.UsdGeomXformable(prim).GetLocalTransformation(&m, &resets, time.map { Pixar.UsdTimeCode($0) } ?? .Default())
+    return m.simd
+  }
+
+  /// Returns whether an op has a value apart from its keys.
+  private nonisolated static func holdsDefault(_ prim: UsdPrim,
+                                               _ op: Pixar.UsdGeomXformOp) -> Bool
+  {
+    var value = Pixar.VtValue()
+    guard let attribute = prim.attribute(named: op.GetOpName()) else { return false }
+
+    return attribute.Get(&value, Pixar.UsdTimeCode.Default()) && !value.IsEmpty()
+  }
+
+  /// Writes a whole motion as the prim's transform, in place of the keys it had. Without keys the prim stands where it
+  /// did before, or where the motion starts when it had only keys.
+  nonisolated static func writeTransforms(_ stage: UsdStage,
+                                          _ path: String,
+                                          _ samples: [(time: Double, local: SIMD16<Double>)]) -> Bool
+  {
+    releaseTransform(stage, path)
+    return Kraken.Authoring.edit(stage, path)
+    { prim, _ in
+      guard prim.isA(.xformable), let first = samples.first else { return false }
+
+      let rests = ops(prim).ops.contains { holdsDefault(prim, $0) }
+      let rest = rests ? localTransform(prim, at: nil) : first.local
+      let op = matrixOp(prim)
+      _ = prim.attribute(named: op.GetOpName())?.clear()
+      _ = op.Set(Kraken.GameStage.gf(rest), Pixar.UsdTimeCode.Default())
+      for sample in samples
+      {
+        _ = op.Set(Kraken.GameStage.gf(sample.local), Pixar.UsdTimeCode(sample.time))
+      }
+      return true
+    }
+  }
+
   /// Holds a move of an animated prim in the session layer until it is keyed or the frame changes, and returns nil when
   /// the prim isn't animated.
   nonisolated static func overrideTransform(_ stage: UsdStage,

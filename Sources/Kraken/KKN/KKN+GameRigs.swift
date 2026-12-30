@@ -72,6 +72,8 @@ extension Kraken.GameStage
     var travels = false
     /// Whether its last key is its first one again, so that it plays around without a seam.
     var meets = false
+    /// The clip that moves the joints this one leaves out, or nothing when they rest.
+    var under: [Clip] = []
 
     var length: Double
     {
@@ -115,6 +117,8 @@ extension Kraken.GameStage
     /// The chains that only their own guards hold off the body, such as hair beside a neck, where a capsule as wide as
     /// the armor would push it away.
     var free: Set<Int> = []
+    /// The chains that lie on the outside of a cloth hung around the body, such as the loose end of a belt on a skirt.
+    var overlays: Set<Int> = []
 
     /// Two limbs side by side, each running from a joint to its first child.
     struct Span
@@ -220,6 +224,7 @@ extension Kraken.GameStage
     guard !meshes.isEmpty else { return nil }
 
     var clips: [String: Clip] = [:]
+    var unders: [String: String] = [:]
     var seconds = stage.GetTimeCodesPerSecond()
     if seconds <= 0 { seconds = 24 }
     func gather(_ prim: UsdPrim)
@@ -233,11 +238,17 @@ extension Kraken.GameStage
                             secondsPerCode: 1 / seconds)
         {
           clips[child.name.string] = found
+          unders[child.name.string] = under(child)?.name.string
         }
         gather(child)
       }
     }
     gather(root)
+    let alone = clips
+    for (name, under) in unders
+    {
+      clips[name]?.under = alone[under].map { [$0] } ?? []
+    }
 
     // A previewed clip plays as the clip that the preview copies.
     let bound = Kraken.Animation.bound(stage, skeleton: skeleton)
@@ -339,6 +350,15 @@ extension Kraken.GameStage
     }
 
     return meshes
+  }
+
+  /// Returns the clip that moves the joints a clip leaves out, which akari:under names beside it.
+  nonisolated static func under(_ clip: UsdPrim) -> UsdPrim?
+  {
+    guard let name = clip.akari.under, !name.isEmpty else { return nil }
+
+    let under = clip.GetParent().GetChild(Tf.Token(name))
+    return under.isValid && under.path != clip.path ? under : nil
   }
 
   /// Reads a skel animation's keys, or returns nil when it drives none of the skeleton's joints.
@@ -589,7 +609,8 @@ extension Kraken.GameStage
                   links: links,
                   guards: guards,
                   spans: spans,
-                  free: Set(numbers("akari:kawaii:freeChains").map { Int($0) }))
+                  free: Set(numbers("akari:kawaii:freeChains").map { Int($0) }),
+                  overlays: Set(numbers("akari:kawaii:overlays").map { Int($0) }))
   }
 
   /// Returns half the size of the piece that each joint carries, or nothing for a rig that doesn't break.

@@ -55,19 +55,19 @@ extension Akari.RenderGraph.ShaderLibrary
       return float2x3(float3(1.0 + side * N.x * N.x * a, side * b, -side * N.x), float3(b, side + N.y * N.y * a, -N.y));
     }
 
-    // A highlight looks the same both ways along its grain, so half a turn holds every direction.
+    // The code holds a whole turn, since a hair reflects differently towards its root and its tip.
     inline float grainCode(float3 N, float3 along)
     {
       if (dot(along, along) < 1e-30) return 0.0;
 
       float2x3 axes = grainAxes(N);
-      return fract(atan2(dot(along, axes[1]), dot(along, axes[0])) / 3.14159265 + 1.0) * 0.48;
+      return fract(atan2(dot(along, axes[1]), dot(along, axes[0])) / 6.2831853 + 1.0) * 0.48;
     }
 
     inline float3 grainDirection(float3 N, float prim)
     {
       float2x3 axes = grainAxes(N);
-      float angle = fract(prim) / 0.48 * 3.14159265;
+      float angle = fract(prim) / 0.48 * 6.2831853;
       return axes[0] * cos(angle) + axes[1] * sin(angle);
     }
     """

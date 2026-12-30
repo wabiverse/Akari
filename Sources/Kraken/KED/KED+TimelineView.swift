@@ -98,6 +98,11 @@ extension Kraken
         .onTapGesture { keyframes.autoKey.toggle() }
     }
 
+    private var showsSequence: Bool
+    {
+      (bodyHeight ?? 1) > 0 && (shown ?? timeline.editor) == .sequence
+    }
+
     /// The header row of buttons and fields. A narrow area keeps them side by side at the area's leading edge,
     /// cuts them at its trailing edge, and scrolls them sideways.
     private var header: some View
@@ -105,11 +110,17 @@ extension Kraken
       let row = Strip(spacing: 6, fill: 2, 4)
       {
         AreaKindButton(layout: layout, slot: slot)
-        TransportButton(preferences.values.sound.isMuted ? "speaker.slash.fill" : "headphones",
-                        name: "Play Sound",
-                        active: !preferences.values.sound.isMuted)
+        HStack(spacing: 6)
         {
-          preferences.binding(\.sound.isMuted).wrappedValue.toggle()
+          TransportButton(preferences.values.sound.isMuted ? "speaker.slash.fill" : "headphones",
+                          name: "Play Sound",
+                          active: !preferences.values.sound.isMuted)
+          {
+            preferences.binding(\.sound.isMuted).wrappedValue.toggle()
+          }
+          #if os(macOS)
+            if showsSequence { SequenceStripTools(layout: layout) }
+          #endif
         }
 
         Spacer()
@@ -134,11 +145,17 @@ extension Kraken
 
         Spacer()
 
-        NumberField(value: Binding(get: { timeline.frame }, set: { timeline.seek(to: $0) }),
-                    width: 64,
-                    live: true,
-                    fallback: job.frameStart)
-          .environment(\.propertyLabel, "Frame")
+        HStack(spacing: 6)
+        {
+          #if os(macOS)
+            if showsSequence { SequenceZoomTools() }
+          #endif
+          NumberField(value: Binding(get: { timeline.frame }, set: { timeline.seek(to: $0) }),
+                      width: 64,
+                      live: true,
+                      fallback: job.frameStart)
+            .environment(\.propertyLabel, "Frame")
+        }
         HStack(spacing: 1)
         {
           NumberField(value: job.$frameStart,
@@ -188,6 +205,16 @@ extension Kraken
                                timeline: timeline,
                                start: { job.frameStart },
                                end: { job.frameEnd })
+              .frame(height: bodyHeight)
+          #endif
+        }
+        else if (bodyHeight ?? 1) > 0, editor == .sequence
+        {
+          #if os(macOS)
+            NativeSequenceTracks(layout: layout,
+                                 timeline: timeline,
+                                 start: { job.frameStart },
+                                 end: { job.frameEnd })
               .frame(height: bodyHeight)
           #endif
         }

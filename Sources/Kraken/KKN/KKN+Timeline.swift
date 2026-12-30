@@ -56,6 +56,7 @@ extension Kraken
       case ruler
       case dopeSheet
       case splines
+      case sequence
       case console
       case script
 
@@ -70,6 +71,13 @@ extension Kraken
 
     /// Shows an editor under the viewport with room for it, the way its toggle does. The workspace sets it.
     var reveal: (Editor) -> Void = { _ in }
+
+    /// Shows an editor in place of the plain timeline while the animation tab is open, and nil gives the timeline back.
+    /// Nothing else that the area shows is touched. The workspace sets it.
+    var lend: (Editor?) -> Void = { _ in }
+
+    /// The editor that stands in for the timeline, with the area's height before it and with it.
+    var lent: (editor: Editor, before: Double, after: Double)?
 
     var showsDopeSheet: Bool
     {

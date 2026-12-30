@@ -219,6 +219,30 @@ extension Kraken.ScriptServer
         ] as [String: Any]
       }
 
+      // The sequence editor's frame zero and frame width along x, and each strip's left, top, width and height by its
+      // track and name.
+      if let editor = find(window.contentView, { $0 is Kraken.SequenceTracksView }) as? Kraken.SequenceTracksView, !editor.isHiddenOrHasHiddenAncestor
+      {
+        let geometry = editor.geometry
+        let zero = place(CGPoint(x: geometry.zero, y: 0), in: editor)
+        let one = place(CGPoint(x: geometry.zero + geometry.perFrame, y: 0), in: editor)
+        out["sequence"] = [
+          "zero": zero[0],
+          "perFrame": one[0] - zero[0],
+          "strips": Dictionary(uniqueKeysWithValues: geometry.strips.map
+          { strip in
+            let corner = place(CGPoint(x: strip.rect.minX, y: strip.rect.minY), in: editor)
+            let far = place(CGPoint(x: strip.rect.maxX, y: strip.rect.maxY), in: editor)
+            return (strip.name, [
+              min(corner[0], far[0]),
+              min(corner[1], far[1]),
+              abs(far[0] - corner[0]),
+              abs(far[1] - corner[1]),
+            ])
+          }),
+        ] as [String: Any]
+      }
+
       // The spline editor's graph as its left, top, width and height, and each curve in its channel list by its owner
       // and channel, with every knot's frame, value and place and where its two tangent handles stand.
       if let editor = find(window.contentView, { $0 is Kraken.SplineEditorView }) as? Kraken.SplineEditorView, !editor.isHiddenOrHasHiddenAncestor

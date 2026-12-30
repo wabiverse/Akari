@@ -410,6 +410,10 @@ extension Kraken
       "materials",
       "variants",
       "animation",
+      "sequence.timelines",
+      "sequence.tracks",
+      "sequence.track",
+      "sequence.clips",
       "stats",
       "game.state",
       "game.frame",
@@ -1666,6 +1670,12 @@ extension Kraken
           if !bound { throw Failure("couldn't bind \(material) to \(path)") }
           layout.inspector.reload()
           return true
+        case "material.hair":
+          let shader = try await needsPrim(args, "shader")
+          let on = args["on"] as? Bool ?? true
+          let done = await onStage { Kraken.SceneEdit.setHair($0, shader, on) }
+          await settle()
+          return done
         case "material.set":
           return try await setMaterialInput(args)
         case "materials":
@@ -1902,6 +1912,8 @@ extension Kraken
           return materialInfo()
         case let op where op.hasPrefix("cloth."):
           return try await cloth(String(op.dropFirst("cloth.".count)), args)
+        case let op where op.hasPrefix("sequence."):
+          return try await sequence(String(op.dropFirst("sequence.".count)), args)
         case let op where op.hasPrefix("nodes."):
           return try await nodes(String(op.dropFirst("nodes.".count)), args)
         case "sculpt.load":

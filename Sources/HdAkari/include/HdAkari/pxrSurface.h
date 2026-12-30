@@ -67,7 +67,7 @@ PXR_NAMESPACE_OPEN_SCOPE
 /// metallic and roughness can't.
 struct HdAkariLobes
 {
-  static constexpr int kRows = 11;
+  static constexpr int kRows = 15;
 
   enum Row
   {
@@ -91,6 +91,13 @@ struct HdAkariLobes
     /// The anisotropy of the specular, the rough specular and the coat, then which of the three have GGX's wide tails as
     /// the bits one, two and four.
     Grain,
+    /// What a hair reflects off its face and the cone of it in radians, which is zero on everything but hair.
+    HairFace,
+    /// What bounces once inside a hair, and what goes straight through it, each with its cone.
+    HairInside,
+    HairThrough,
+    /// The tilt of a hair's scales in radians, what it reflects facing the eye, and the gain and width of its glints.
+    HairShape,
   };
 
   std::array<GfVec4f, kRows> rows = {};
@@ -98,11 +105,13 @@ struct HdAkariLobes
   bool operator==(HdAkariLobes const &other) const { return rows == other.rows; }
   bool IsOn() const { return rows[Edge][3] > 0.0f; }
 
+  bool IsHair() const { return rows[HairFace][3] > 0.0f; }
+
   /// Whether any highlight is drawn out along the surface's uvs.
   bool IsBrushed() const
   {
     GfVec4f const &grain = rows[Grain];
-    return grain[0] != 0.0f || grain[1] != 0.0f || grain[2] != 0.0f;
+    return IsHair() || grain[0] != 0.0f || grain[1] != 0.0f || grain[2] != 0.0f;
   }
 };
 

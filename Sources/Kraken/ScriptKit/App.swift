@@ -60,6 +60,7 @@ public extension Kraken
     case ruler
     case dopeSheet
     case splines
+    case sequence
     case console
     case script
   }

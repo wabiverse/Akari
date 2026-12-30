@@ -101,6 +101,7 @@ struct Kraken: App
     Lib.StageManager.enterWorkingFolder()
 
     Lib.StageManager.searchLibrary()
+    Lib.StageManager.registerSchemas()
     Pixar.Bundler.shared.setup(.resources)
 
     Lib.StageManager.registerAkariPlugin()

@@ -68,6 +68,11 @@ extension Kraken
       self.width = width
     }
 
+    private func title(_ path: String) -> String
+    {
+      Kraken.Animation.title(of: path, besides: layout.characters)
+    }
+
     var body: some View
     {
       VStack(alignment: .leading, spacing: 0)
@@ -76,17 +81,27 @@ extension Kraken
         if layout.tab == .animation,
            layout.characters.count > 1 || inspector.character == nil && !layout.characters.isEmpty
         {
-          PropertiesPanel("Characters")
+          PropertiesPanel("Character")
           {
-            ForEach(layout.characters, id: \.self)
-            { path in
-              CharacterRow(path: path,
-                           selected: inspector.character?.root == path)
-              { layout.select([path]) }
+            Properties.row("Show")
+            {
+              Dropdown(options: layout.characters.map(title),
+                       selection: Binding(get: { inspector.character.map { title($0.root) } },
+                                          set: { shown in
+                                            guard let path = layout.characters.first(where: { title($0) == shown })
+                                            else { return }
+
+                                            layout.select([path])
+                                          }))
             }
           }
+          .propertyColumns(in: max(Int(width), Properties.narrowest))
           .padding([.horizontal, .top], AnimationProperties.inset)
         }
+
+        StripPanel(session: layout.sequencing)
+          .padding([.horizontal, .top], AnimationProperties.inset)
+          .propertyColumns(in: max(Int(width), Properties.narrowest))
 
         if inspector.character == nil
         {
@@ -110,34 +125,6 @@ extension Kraken
       }
       .frame(width: width, alignment: .leading)
       .background(Properties.region)
-    }
-  }
-
-  /// A character of the scene, shown by name and lit while it is the one selected.
-  @MainActor
-  struct CharacterRow: View
-  {
-    let path: String
-    let selected: Bool
-    let action: () -> Void
-
-    @State private var hovered = false
-
-    var body: some View
-    {
-      HStack(spacing: 8)
-      {
-        Text(String(path.split(separator: "/").last ?? ""))
-          .font(Properties.font)
-          .foregroundColor(Properties.text)
-        Spacer()
-      }
-      .padding(.horizontal, 6)
-      .frame(height: Double(Properties.rowHeight))
-      .background(RoundedRectangle(cornerRadius: 4)
-        .fill(selected ? Properties.accent : hovered ? Properties.fieldHover : Properties.field))
-      .onHover { hovered = $0 }
-      .onTapGesture { action() }
     }
   }
 

@@ -54,6 +54,7 @@ extension Kraken
     case timeline
     case dopeSheet
     case graph
+    case sequence
     case nodes
     case animation
     case script
@@ -70,6 +71,7 @@ extension Kraken
         .dopeSheet,
         .timeline,
         .graph,
+        .sequence,
         .animation,
       ]),
       ("Scripting", [
@@ -90,6 +92,7 @@ extension Kraken
         case .timeline: "Timeline"
         case .dopeSheet: "Dope Sheet"
         case .graph: "Graph Editor"
+        case .sequence: "Sequence Editor"
         case .nodes: "Node Editor"
         case .animation: "Animation"
         case .script: "Script Editor"
@@ -110,6 +113,7 @@ extension Kraken
         case .timeline: "clock"
         case .dopeSheet: "diamond"
         case .graph: "chart.xyaxis.line"
+        case .sequence: "film.stack"
         case .nodes: "point.3.connected.trianglepath.dotted"
         case .animation: "figure.walk"
         case .script: "doc.text"
@@ -147,6 +151,7 @@ extension Kraken
         case .timeline: .ruler
         case .dopeSheet: .dopeSheet
         case .graph: .splines
+        case .sequence: .sequence
         case .console: .console
         case .script: .script
         default: nil
@@ -160,6 +165,7 @@ extension Kraken
         case .ruler: self = .timeline
         case .dopeSheet: self = .dopeSheet
         case .splines: self = .graph
+        case .sequence: self = .sequence
         case .console: self = .console
         case .script: self = .script
       }
@@ -249,10 +255,11 @@ extension Kraken
 
 extension Kraken.Layout
 {
+  /// The bottom area shows the same editor in every tab, and every other area has its own in each.
   private static func key(_ slot: Kraken.AreaSlot,
                           _ tab: Tab) -> String
   {
-    tab.rawValue + "." + slot.rawValue
+    slot == .bottom ? slot.rawValue : tab.rawValue + "." + slot.rawValue
   }
 
   /// What an area shows in the open tab. The bottom area follows the timeline editor unless

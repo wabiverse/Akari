@@ -1441,6 +1441,7 @@ extension Kraken
           Animation.mark(clip, name, span)
         }
       }
+      Sequencing.remix(stage, playing: made.string)
       return made.string
     }
   }

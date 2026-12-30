@@ -528,7 +528,7 @@ extension Akari.RenderGraph
         case .front:
           """
           o_diffuse_texture = float4(albedo, emission.b);
-          o_position_texture = float4(var.posEye, var.primId + (film > 0.0 ? grainCode(normalEye, T) : 0.0));
+          o_position_texture = float4(var.posEye, var.primId + (film > 0.0 ? grainCode(normalEye, dot(cross(N, T), B) < 0.0 ? -T : T) : 0.0));
 
           // The alpha counts the film code from one, a cutout a quarter below it and a partly present surface a little
           // less again, so passes can tell thin strands and dithered pixels apart.

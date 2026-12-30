@@ -73,6 +73,7 @@
 #include "HdAkari/materialBinding.h"
 #include "HdAkari/mtlxSurface.h"
 #include "HdAkari/ptex.h"
+#include "HdAkari/marschnerHair.h"
 #include "HdAkari/pxrSurface.h"
 #include "HdAkari/scene.h"
 #include "HdAkari/textureAtlas.h"
@@ -381,6 +382,46 @@ void ParseMaterial(HdSceneDelegate *sceneDelegate, SdfPath const &materialId,
       opacityThreshold = std::max(opacityThreshold, kHdAkariPresence);
     }
     textures.emissivePath = ResolveTextureConnection(network, node, kGlowColor, textures);
+    textures.normalPath = ResolveTextureConnection(network, node, kBumpNormal, textures);
+    return;
+  }
+
+  static const TfToken kPxrMarschnerHair("PxrMarschnerHair"), kSpecularColorTT("specularColorTT"),
+    kSpecularColorTRT("specularColorTRT");
+  for (HdMaterialNode const &node : network.nodes) {
+    if (node.identifier != kPxrMarschnerHair) continue;
+    HdAkariMarschnerHair hair;
+    for (auto const &[name, value] : node.parameters) HdAkariSetMarschnerHairInput(hair, name, value);
+
+    // one map colors the hair all the way through, from whichever input it is wired into
+    color = ResolveColor(network, node, kDiffuseColor, hair.diffuseColor, textures);
+    for (TfToken const &name : {kSpecularColorTT, kSpecularColorTRT}) {
+      if (textures.colorPath.empty()) textures.colorPath = ResolveTextureConnection(network, node, name, textures);
+    }
+    const bool isMapped = !textures.colorPath.empty();
+    if (isMapped) {
+      if (!node.parameters.count(kSpecularColorTT)) hair.specularColorTT = GfVec3f(1.0f);
+      if (!node.parameters.count(kSpecularColorTRT)) hair.specularColorTRT = GfVec3f(1.0f);
+    }
+
+    metallic = 0.0f;
+    roughness = 1.0f;
+    opacity = 1.0f;
+    textures.specular = GfVec3f(0.0f);
+    textures.sources.lobes = HdAkariHairLobes(hair, isMapped);
+    textures.hasAny = true;
+    textures.emissiveColor = hair.glowColor * std::max(hair.glowGain, 0.0f);
+    if (hair.presence < 1.0f) {
+      opacity = std::max(hair.presence, 0.0f);
+      opacityThreshold = kHdAkariPresence;
+    }
+
+    textures.opacityPath = ResolveTextureConnection(network, node, kPresence, textures, &textures.sources.opacity);
+    if (!textures.opacityPath.empty()) {
+      auto cut = node.parameters.find(kOpacityThreshold);
+      opacityThreshold = cut != node.parameters.end() && cut->second.IsHolding<float>() ? cut->second.UncheckedGet<float>() : 0.5f;
+      opacityThreshold = std::max(opacityThreshold, kHdAkariPresence);
+    }
     textures.normalPath = ResolveTextureConnection(network, node, kBumpNormal, textures);
     return;
   }

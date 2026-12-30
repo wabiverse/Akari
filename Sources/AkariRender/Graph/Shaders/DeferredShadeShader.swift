@@ -721,6 +721,7 @@ extension Akari.RenderGraph
     static let fragmentBodyMSL = #"""
       \#(ShaderLibrary.cameraMSL)
       \#(ShaderLibrary.grainMSL)
+      \#(ShaderLibrary.hairMSL)
       \#(ShaderLibrary.lightShapingMSL)
       \#(ShaderLibrary.waterMSL)
       \#(ShaderLibrary.glassCausticMSL)
@@ -1145,6 +1146,7 @@ extension Akari.RenderGraph
         // the rough specular and the iridescence, which have no color when they are off
         Reflectance extra[2];
         bool hasExtra;
+        Hair hair;
       };
 
       float3 hueColor(float3 hsv)
@@ -1290,6 +1292,7 @@ extension Akari.RenderGraph
         lobes.coatDims = 1.0;
         lobes.diffuse = float2(0.0, 1.0);
         lobes.hasExtra = false;
+        lobes.hair = noHair();
         lobes.extra[0] = lobes.extra[1] = { float3(0.0), float3(0.0), 5.0, 1.0, float3(0.0), 0.0, 0.0 };
         if (!lobes.on) return lobes;
 
@@ -1297,6 +1300,7 @@ extension Akari.RenderGraph
         lobes.diffuse = diffuse.xy;
         lobes.dims = diffuse.z;
         lobes.coatDims = table.read(uint2(column, 8)).w;
+        lobes.hair = readHair(column, table, grain);
 
         float4 rough = table.read(uint2(column, 2));
         if (rough.w > 0.0) {
@@ -1355,6 +1359,7 @@ extension Akari.RenderGraph
         float hiddenMirror;
         // the color of its fuzz and how it spreads, which is zero without any
         float4 fuzz;
+        Hair hair;
       };
 
       // How much of the light around it a cloth's fuzz gives back to the eye, fitted to the two lobes below.
@@ -1430,6 +1435,7 @@ extension Akari.RenderGraph
         lobe.diffuseColor = diffuseColor;
         lobe.hiddenMirror = hiddenMirror;
         lobe.fuzz = float4(0.0);
+        lobe.hair = noHair();
 
         // Heitz's linearly transformed cosine turns this roughness and view's lobe into a clamped cosine, for area
         // light highlights.
@@ -1631,7 +1637,11 @@ extension Akari.RenderGraph
         } else {
           irradiance = sphereIrradiance(cosTheta, sinSigmaSqr);
         }
-        if (irradiance <= 0.0) return float4(0.0);
+
+        // A hair is lit from all around, and one light in front of it and one behind it take different paths.
+        float3 strand = float3(0.0);
+        if (lobe.hair.on) strand = hairLobe(lobe.hair, V, L, sinSigmaSqr) * (PI * sinSigmaSqr * facing * lobes.y);
+        if (irradiance <= 0.0) return float4(strand, lobe.hair.on ? 1.0 : 0.0);
 
         float3 centerToRay = dot(toLight, R) * R - toLight;
         float3 Ls = normalize(toLight + centerToRay
@@ -1660,7 +1670,7 @@ extension Akari.RenderGraph
           Fr = roundHighlight(lobe.reflects, N, V, normalize(toLight), Ls, NoV, radius / sqrt(distSq))
              * (PI * sinSigmaSqr * normalization * facing);
         }
-        return float4(Fd * lobes.x + Fr * lobes.y * mirrorKeep, 1.0);
+        return float4(Fd * lobes.x + Fr * lobes.y * mirrorKeep + strand, 1.0);
       }
 
       // Returns where this pixel's tile keeps its list of lights, or minus one while the tile lists aren't ready.
@@ -1695,9 +1705,10 @@ extension Akari.RenderGraph
                                    ltcMatrix, ltcMatrixSmp, ltcAmplitude, ltcAmplitudeSmp);
         LightLobe coat = base;
         base.fuzz = fuzz;
+        base.hair = surface.hair;
         base.dims = surface.dims;
         base.diffuse = surface.diffuse;
-        base.wantDiffuse = base.wantDiffuse || fuzz.w != 0.0;
+        base.wantDiffuse = base.wantDiffuse || fuzz.w != 0.0 || surface.hair.on;
         if (coated) {
           coat = lightLobe(coatN, V, coatNoV, coatReflects, float3(0.0), coatHiddenMirror,
                            ltcMatrix, ltcMatrixSmp, ltcAmplitude, ltcAmplitudeSmp);
@@ -1932,6 +1943,15 @@ extension Akari.RenderGraph
           int filmRow = int(normalSample.a - 0.5);
           float3 grain = invView * grainDirection(normalize(normalEye), u_position_texture.read(gbufferPixel).w);
           SurfaceLobes surface = surfaceLobes(filmRow, NoV, u_filmTable, grain);
+          if (surface.hair.on) {
+            // the hair grows along the v of its uvs, and its map tints every path that goes through it
+            surface.hair.along = normalize(cross(N, grain));
+            if (u_filmTable.read(uint2(filmRow, 1)).w > 5.5) {
+              surface.hair.inside *= baseColor;
+              surface.hair.through *= baseColor;
+            }
+            diffuseColor *= u_filmTable.read(uint2(filmRow, 9)).w;
+          }
           bool hasFilm = filmRow > 0 && !cloth && !surface.on;
           if (hasFilm) {
             float4 film = u_filmTable.read(uint2(filmRow, 0));
@@ -2020,7 +2040,7 @@ extension Akari.RenderGraph
             }
           }
           float3 coatSun = float3(0.0);
-          if (sunIrradiance > 0.0) {
+          if (sunIrradiance > 0.0 || surface.hair.on) {
             float NoL = max(cosTheta, 0.0);
             float tanSigma = tan(u_sunDirection.w);
             float3 Fr = sunHighlight(N, V, L, NoV, tanSigma, baseReflects);
@@ -2030,6 +2050,7 @@ extension Akari.RenderGraph
                                                                max(dot(L, normalize(V + L)), 0.0));
             float3 Fd = (kD * diffuseColor / PI) * sunIrradiance * diffuseShape(N, V, L, NoV, surface.diffuse);
             if (fuzz.w != 0.0) Fd += fuzz.rgb * (fuzzLobe(N, V, L, NoV, sinSigmaSqr, fuzz.w) * sunIrradiance);
+            if (surface.hair.on) Fd += hairLobe(surface.hair, V, L, sinSigmaSqr);
 
             float shadow = u_sunShadowSoft_texture.read(gbufferPixel).r;
 
@@ -2155,6 +2176,19 @@ extension Akari.RenderGraph
 
           color += Fd + Fr + diffuseColor * gi.rgb * (1.0 - surface.dims * E);
           color += fuzz.rgb * fuzzSeen * (irradiance * gi.a + gi.rgb);
+
+          // Light from everywhere comes back off a hair in a wide highlight, and through it where the hair is thin,
+          // which is at its outline.
+          if (surface.hair.on) {
+            Reflectance strand = dielectric(float3(0.04), 0.5);
+            float3 around = reflectedAround(worldPos, N, V, strand, noise, u_prefiltered_texture, u_prefiltered_texture_smp,
+                                            u_probe_sphere, u_probe_sphere_smp, u_probe_info, _u) * domeSeen;
+            color += hairAround(surface.hair) * (around * specularOcclusion + gi.rgb);
+
+            float rim = (1.0 - NoV) * (1.0 - NoV);
+            float3 behind = texture(u_irradiance_texture, toSkySpace(-V, u_zUp)).rgb * u_iblTint.rgb * u_iblEnabled;
+            color += surface.hair.through * behind * (rim * rim * gi.a);
+          }
 
           // The rough specular and the iridescence reflect the sky maps at their own roughness, and what the screen traced
           // wherever that comes close to the roughness it was traced at.

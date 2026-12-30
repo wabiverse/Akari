@@ -363,6 +363,8 @@ extension Kraken
     /// How the animation tab fits another character's clips to the selected one.
     let retargeting = RetargetSession()
     let footPlanting = FootPlantSession()
+    /// The tracks of clips that the sequence editor shows.
+    let sequencing = SequenceSession()
     /// The garment that drapes in the viewport.
     let cloth = Cloth.Session()
     /// The node graph being edited.
@@ -547,6 +549,7 @@ extension Kraken
       cloth.layout = self
       nodes.layout = self
       clipPreview.layout = self
+      sequencing.layout = self
 
       // Every action, undo and redo goes to the message bus, so that the info log reads like the history.
       history.onChange =

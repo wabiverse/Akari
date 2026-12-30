@@ -1853,6 +1853,7 @@ extension Kraken
       markSequence(prim,
                    start: times[0],
                    end: times[times.count - 1])
+      Sequencing.remix(stage, playing: path.string)
       return path.string
     }
 
@@ -1891,11 +1892,11 @@ extension Kraken
                                        doubles(order.flatMap { numbers(pose[$0]) }),
                                        time)
       }
+      Sequencing.remix(stage, playing: path)
       return times.count
     }
 
-    /// Marks a clip as a sequence with its range, as the proposed sequence schema defines it. It names no clock, so its
-    /// times are the stage's own time codes.
+    /// Marks a clip as a sequence with its range. It names no clock, so its times are the stage's own time codes.
     nonisolated static func markSequence(_ prim: UsdPrim,
                                          start: Double,
                                          end: Double)
@@ -1906,10 +1907,16 @@ extension Kraken
         ("sequence:endTime", end),
       ]
       {
-        _ = prim.createAttribute(name: Tf.Token(name),
-                                 typeName: Sdf.getValueType(for: .double),
-                                 custom: false,
-                                 variability: .varying)?.set(time)
+        // A clip from before the schema held these as plain numbers, which don't move with a layer offset.
+        if let held = prim.attribute(named: name), held.typeName.GetAsToken().string != "timecode"
+        {
+          var prim = prim
+          _ = prim.RemoveProperty(Tf.Token(name))
+        }
+        prim.createAttribute(name: name,
+                             typeName: .timeCode,
+                             custom: false,
+                             variability: .uniform)?.set(Gf.TimeCode(time), at: .Default())
       }
     }
 
@@ -1975,13 +1982,38 @@ extension Kraken
                                  rig: Rig,
                                  time: Double) -> [Matrix]
     {
+      var pose = rig.restJointToParent
+      if let under = Kraken.GameStage.under(clip)
+      {
+        // The clip under it goes around at its own pace, however long this one is.
+        let keys = Kraken.Animation.keyTimes(under)
+        let start = keys.first ?? 0
+        let length = (keys.last ?? 0) - start
+        let along = (time - start).truncatingRemainder(dividingBy: max(length, 1e-9))
+        lay(under,
+            rig: rig,
+            time: length > 0 ? start + (along < 0 ? along + length : along) : start,
+            on: &pose)
+      }
+      lay(clip,
+          rig: rig,
+          time: time,
+          on: &pose)
+      return pose
+    }
+
+    /// Puts the joints that a clip drives into a pose.
+    private nonisolated static func lay(_ clip: UsdPrim,
+                                        rig: Rig,
+                                        time: Double,
+                                        on jointToParent: inout [Matrix])
+    {
       var index: [String: Int] = [:]
       for (i, name) in rig.names.enumerated()
       {
         index[name] = i
       }
 
-      var jointToParent = rig.restJointToParent
       let t = clip.attribute(named: "translations").map { Array(Pixar.HdAkariArrayNumbers($0, time)) } ?? []
       let r = clip.attribute(named: "rotations").map { Array(Pixar.HdAkariArrayNumbers($0, time)) } ?? []
       let s = clip.attribute(named: "scales").map { Array(Pixar.HdAkariArrayNumbers($0, time)) } ?? []
@@ -2001,7 +2033,6 @@ extension Kraken
         if s.count >= (k + 1) * 3 { joint.scale = SIMD3(s[k * 3], s[k * 3 + 1], s[k * 3 + 2]) }
         jointToParent[i] = Pose.matrix(joint)
       }
-      return jointToParent
     }
 
     /// Returns a clip's pose at `time` with the character's chains swung by the motion that leads up to it, the way

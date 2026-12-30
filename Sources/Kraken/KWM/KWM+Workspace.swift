@@ -151,6 +151,12 @@ extension Kraken
           #else
             300
           #endif
+        case .sequence:
+          #if os(macOS)
+            Double(SequenceTracksView.height)
+          #else
+            Double(TimelineView.rulerHeight)
+          #endif
         case .console:
           230
         case .script:
@@ -181,6 +187,29 @@ extension Kraken
     private func reveal(_ editor: Timeline.Editor)
     {
       pick(Kraken.AreaKind(editor), in: .bottom)
+    }
+
+    /// Shows an editor in place of the timeline, or gives the timeline back when that editor still shows.
+    private func lend(_ editor: Timeline.Editor?)
+    {
+      let shown = layout.areaKind(in: .bottom)
+      guard let editor
+      else
+      {
+        guard let lent = timeline.lent else { return }
+
+        timeline.lent = nil
+        guard shown == Kraken.AreaKind(lent.editor) else { return }
+
+        layout.setAreaKind(.timeline, in: .bottom)
+        if areas.timelineBody == lent.after { areas.timelineBody = lent.before }
+        return
+      }
+      guard shown == .timeline, layout.isShown(.bottom) else { return }
+
+      let before = areas.timelineBody
+      reveal(editor)
+      timeline.lent = (editor, before, areas.timelineBody)
     }
 
     /// Shows an editor in an area. The bottom area opens with room for it.
@@ -251,7 +280,8 @@ extension Kraken
                        slot: slot)
         case .timeline,
              .dopeSheet,
-             .graph:
+             .graph,
+             .sequence:
           TimelineView(timeline: timeline,
                        job: renderJob,
                        layout: layout,
@@ -434,6 +464,7 @@ extension Kraken
           startSculptingIfAsked()
           layout.showPreferences = { openPreferences() }
           timeline.reveal = { editor in reveal(editor) }
+          timeline.lend = { editor in lend(editor) }
           layout.pickArea = { kind, slot in pick(kind, in: slot) }
           layout.openScript =
           { [script] file in

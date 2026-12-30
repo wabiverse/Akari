@@ -90,6 +90,10 @@ extension Kraken
           if !inspector.material.isEmpty
           {
             Properties.row("Surface") { Readout(inspector.shader.split(separator: "/").last.map(String.init) ?? "—") }
+            if inspector.isPxrSurface || inspector.isHair
+            {
+              Properties.row("Shades As") { Dropdown(options: Shading.allCases, selection: shading) }
+            }
             Properties.row("Edits To") { Readout(inspector.materialRoute) }
             Properties.row("") { PanelButton("Edit Nodes") { inspector.showMaterialNodes() } }
             PropertiesPanel("Preview")
@@ -140,6 +144,24 @@ extension Kraken
     {
       Binding(get: { inspector.material.isEmpty ? nil : Choice(path: inspector.material) },
               set: { if let choice = $0 { inspector.bind(material: choice.path) } })
+    }
+
+    /// What a material scatters light as.
+    enum Shading: String, CaseIterable, CustomStringConvertible
+    {
+      case surface = "Surface"
+      case hair = "Hair"
+
+      var description: String
+      {
+        rawValue
+      }
+    }
+
+    private var shading: Binding<Shading?>
+    {
+      Binding(get: { inspector.isHair ? .hair : .surface },
+              set: { if let picked = $0 { inspector.shadeAsHair(picked == .hair) } })
     }
 
     private func page(_ page: Inspector.Page,
@@ -258,7 +280,7 @@ extension Kraken
                    key: inspector.shader.isEmpty ? nil : KeyTarget(path: inspector.shader,
                                                                    name: field.name.string))
       }
-      else if field.components == 1, let range = PxrSurfaceLayout.range(of: field.name)
+      else if field.components == 1, let range = PxrSurfaceLayout.range(of: field.name) ?? HairShaderLayout.range(of: field.name)
       {
         SliderField(value: inspector.input(i),
                     range: range,

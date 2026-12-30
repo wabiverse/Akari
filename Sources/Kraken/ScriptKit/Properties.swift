@@ -452,22 +452,58 @@ public extension Material
   var pxrSurface: PxrSurface?
   {
     let shader = surfacePath
-    return !shader.isEmpty && isPxrSurface(shader) ? PxrSurface(path: shader, type: "Shader") : nil
+    return !shader.isEmpty
+      && identifier(of: shader) == "PxrSurface" ? PxrSurface(path: shader, type: "Shader") : nil
   }
 
   /// The material's preview surface, or nil when it has none.
   var previewSurface: PreviewSurface?
   {
     let shader = surfacePath
-    return shader.isEmpty || isPxrSurface(shader) ? nil : PreviewSurface(path: shader, type: "Shader")
+    let shaded = [
+      "PxrSurface",
+      "PxrMarschnerHair",
+    ]
+    return shader.isEmpty
+      || shaded.contains(identifier(of: shader)) ? nil : PreviewSurface(path: shader, type: "Shader")
   }
 
-  private func isPxrSurface(_ shader: String) -> Bool
+  /// The material's hair shader, or nil while it shades as a surface.
+  var hair: HairShader?
+  {
+    let shader = surfacePath
+    return !shader.isEmpty
+      && identifier(of: shader) == "PxrMarschnerHair" ? HairShader(path: shader, type: "Shader") : nil
+  }
+
+  /// Makes a pxr surface scatter light as hair does, and keeps its color map, its normal map and its presence.
+  @discardableResult
+  func shadeAsHair() -> HairShader?
+  {
+    if let hair { return hair }
+    guard let pxrSurface else { return nil }
+
+    Connection.shared.call("material.hair", ["shader": pxrSurface.path])
+    return hair
+  }
+
+  /// Makes hair shade as a pxr surface again.
+  func shadeAsSurface()
+  {
+    guard let hair else { return }
+
+    Connection.shared.call("material.hair", [
+      "shader": hair.path,
+      "on": false,
+    ])
+  }
+
+  private func identifier(of shader: String) -> String
   {
     Connection.shared.call("attr.text", [
       "path": shader,
       "name": "info:id",
-    ]) as? String == "PxrSurface"
+    ]) as? String ?? ""
   }
 }
 

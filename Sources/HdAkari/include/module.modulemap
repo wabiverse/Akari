@@ -13,6 +13,7 @@ module HdAkari {
   header "HdAkari/authoring.h"
   header "HdAkari/hierarchy.h"
   header "HdAkari/pxrSurface.h"
+  header "HdAkari/marschnerHair.h"
   header "HdAkari/domeImage.h"
   header "HdAkari/volumeGrid.h"
   header "HdAkari/ptex.h"

@@ -938,6 +938,14 @@ extension Kraken
       {
         guard !clip.keys.isEmpty else { return }
 
+        for under in clip.under
+        {
+          sample(under,
+                 at: under.length > 0 ? max(time, 0).truncatingRemainder(dividingBy: under.length) : 0,
+                 smooth: smooth,
+                 into: &pose)
+        }
+
         var upper = clip.times.firstIndex { $0 > time } ?? clip.times.count
         upper = min(max(upper, 1), clip.times.count - 1)
         let lower = max(upper - 1, 0)
@@ -1015,6 +1023,8 @@ extension Kraken.GameRigs
     private var hanging: [(joint: Int, share: Double, rest: SIMD4<Double>)] = []
     /// The cloths that hang around limbs, such as a robe around both legs.
     private let wraps: [ClothWrap]
+    /// The straps that lie on those cloths, with how far in front of the cloth each is held.
+    private let straps: [(joints: [Int], clearance: Double)]
 
     convenience init(_ chains: Stage.Chains,
                      rig: Stage.Rig,
@@ -1044,6 +1054,10 @@ extension Kraken.GameRigs
                   rest: rest)
       }
       wraps = wrapped.compactMap(\.self)
+      straps = chains.overlays.filter { chains.roots.indices.contains($0) }.sorted().map
+      {
+        (ClothWrap.line(from: chains.roots[$0], parents), chains.settings[$0].radius)
+      }
       let bones = names.indices.map
       { i in
         KawaiiRig.Bone(name: names[i],
@@ -1198,6 +1212,12 @@ extension Kraken.GameRigs
       for wrap in wraps
       {
         wrap.hold(&locals, up: above)
+        for strap in straps
+        {
+          wrap.lay(strap.joints,
+                   over: strap.clearance,
+                   &locals)
+        }
       }
     }
 

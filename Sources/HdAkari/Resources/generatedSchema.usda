@@ -1,0 +1,231 @@
+#usda 1.0
+(
+    "This file is what USD reads at run time. Change SequenceSchema.usda with it."
+)
+
+class Clock "Clock" (
+    customData = {
+        string userDocBrief = "Defines a coordinate system for time with a scale, an origin and an exact rate."
+    }
+)
+{
+    uniform token clock:scale = "stage" (
+        allowedTokens = ["stage", "session", "TAI", "UTC", "GPS", "TT", "TDB", "UT1", "GMST", "LAST", "media"]
+        customData = {
+            string userDocBrief = "The time scale that the ticks of the clock follow."
+        }
+    )
+    uniform string clock:epoch = "stageZero" (
+        customData = {
+            string userDocBrief = "Where the clock reads zero, such as stageZero, showStart, unix, j2000, gps, mjd or jd."
+        }
+    )
+    uniform double2 clock:epochOffset = (0, 0) (
+        customData = {
+            string userDocBrief = "The offset from the epoch as whole seconds and a fraction of a second, which keeps large dates exact."
+        }
+    )
+    uniform int2 clock:rate (
+        customData = {
+            string userDocBrief = "The ticks per second as an exact numerator and denominator, such as (24000, 1001). When nothing is authored it is the time codes per second of the stage."
+        }
+    )
+    uniform double clock:rateScale = 1 (
+        customData = {
+            string userDocBrief = "A factor on the rate for scales that no fraction relates exactly."
+        }
+    )
+    uniform asset clock:projectionTable = @@ (
+        customData = {
+            string userDocBrief = "A table for projections that no rate describes, such as leap seconds."
+        }
+    )
+    rel clock:referenceFrame (
+        customData = {
+            string userDocBrief = "The prim whose place or motion the clock depends on."
+        }
+    )
+    uniform token clock:domain = "endogenous" (
+        allowedTokens = ["endogenous", "exogenous", "bridging"]
+        customData = {
+            string userDocBrief = "Whether the clock runs inside the scene, is driven from outside or joins the two."
+        }
+    )
+    uniform token clock:continuity = "continuous" (
+        allowedTokens = ["continuous", "discrete", "abstract"]
+        customData = {
+            string userDocBrief = "Whether the clock can be read between its ticks. Only a clock of samples is discrete."
+        }
+    )
+    uniform token clock:periodicity = "periodic" (
+        allowedTokens = ["periodic", "aperiodic", "abstract"]
+        customData = {
+            string userDocBrief = "Whether the ticks come at a fixed period."
+        }
+    )
+    uniform string clock:display:timeZone = "" (
+        customData = {
+            string userDocBrief = "The time zone to show dates in. It never changes a time."
+        }
+    )
+}
+
+class "SequenceAPI" (
+    customData = {
+        string userDocBrief = "Gives a prim a span of time that children play in. The span includes its start and leaves out its end."
+    }
+)
+{
+    rel sequence:clock (
+        customData = {
+            string userDocBrief = "The clock that the times of this prim count in. Without one the clock of the closest ancestor applies, and then the clock of the stage."
+        }
+    )
+    uniform timecode sequence:startTime (
+        customData = {
+            string userDocBrief = "The first time of the sequence, which is included."
+        }
+    )
+    uniform timecode sequence:endTime (
+        customData = {
+            string userDocBrief = "The end of the sequence, which is left out."
+        }
+    )
+    uniform token sequence:gapMode = "hold" (
+        allowedTokens = ["hold", "rest"]
+        customData = {
+            string userDocBrief = "What shows where no child plays, which is the last pose or the rest pose."
+        }
+    )
+}
+
+class "SequenceChildAPI" (
+    customData = {
+        string userDocBrief = "Places one child in a sequence. Each applied instance maps the time of the sequence onto the time of its child, so children are found by name and not by their place in a list."
+    }
+)
+{
+    rel sequence:child:__INSTANCE_NAME__:source (
+        customData = {
+            string userDocBrief = "The prim that plays, which is an animation or another sequence."
+        }
+    )
+    uniform timecode sequence:child:__INSTANCE_NAME__:startTime (
+        customData = {
+            string userDocBrief = "The time in this sequence where the child starts, which is included."
+        }
+    )
+    uniform timecode sequence:child:__INSTANCE_NAME__:endTime (
+        customData = {
+            string userDocBrief = "The time in this sequence where the child ends, which is left out."
+        }
+    )
+    uniform timecode sequence:child:__INSTANCE_NAME__:childStartTime (
+        customData = {
+            string userDocBrief = "The time in the child where each loop starts."
+        }
+    )
+    uniform timecode sequence:child:__INSTANCE_NAME__:childEndTime (
+        customData = {
+            string userDocBrief = "The time in the child where each loop ends. An end before the start plays the child backward."
+        }
+    )
+    uniform double sequence:child:__INSTANCE_NAME__:loops = 1 (
+        customData = {
+            string userDocBrief = "How many times the child plays between its start and its end."
+        }
+    )
+    uniform double sequence:child:__INSTANCE_NAME__:loopOffset = 0 (
+        customData = {
+            string userDocBrief = "How far into its loops the child starts, so 0.5 starts halfway through the first one."
+        }
+    )
+    uniform bool sequence:child:__INSTANCE_NAME__:carriesMotion = 0 (
+        customData = {
+            string userDocBrief = "Whether the child goes on from where the one before it on its track ended, and each loop from where the last one ended, instead of starting over."
+        }
+    )
+    uniform double2[] sequence:child:__INSTANCE_NAME__:warp (
+        customData = {
+            string userDocBrief = "The knots of a retime. Each one puts a fraction of the span on a fraction of the loops, so the retime moves and stretches with the child."
+        }
+    )
+    uniform token sequence:child:__INSTANCE_NAME__:warpInterpolation = "smooth" (
+        allowedTokens = ["smooth", "linear"]
+        customData = {
+            string userDocBrief = "How time runs from one knot of the warp to the next."
+        }
+    )
+    uniform int sequence:child:__INSTANCE_NAME__:track = 0 (
+        customData = {
+            string userDocBrief = "The track that the child is on. Higher tracks lie over lower ones."
+        }
+    )
+    uniform token sequence:child:__INSTANCE_NAME__:blendMode = "over" (
+        allowedTokens = ["over", "add"]
+        customData = {
+            string userDocBrief = "Whether the child covers what is below it or adds its change since its first pose."
+        }
+    )
+    double sequence:child:__INSTANCE_NAME__:weight = 1 (
+        customData = {
+            string userDocBrief = "How much of the child shows, which can change over time."
+        }
+    )
+    uniform timecode sequence:child:__INSTANCE_NAME__:fadeInEndTime (
+        customData = {
+            string userDocBrief = "The time in this sequence where the child has faded in. Without one a child that overlaps the one before it on its track crossfades from it."
+        }
+    )
+    uniform timecode sequence:child:__INSTANCE_NAME__:fadeOutStartTime (
+        customData = {
+            string userDocBrief = "The time in this sequence where the child starts to fade out."
+        }
+    )
+}
+
+class "SequenceMediaAPI" (
+    customData = {
+        string userDocBrief = "Describes the span of time that a clip was sampled over."
+    }
+)
+{
+    rel media:clock (
+        customData = {
+            string userDocBrief = "The clock that the media was sampled with."
+        }
+    )
+    uniform timecode media:startTime (
+        customData = {
+            string userDocBrief = "The first time of the media, which is included."
+        }
+    )
+    uniform timecode media:endTime (
+        customData = {
+            string userDocBrief = "The end of the media, which is left out."
+        }
+    )
+}
+
+class "SequenceBindingAPI" (
+    customData = {
+        string userDocBrief = "Says which attributes of which prims a sequence drives."
+    }
+)
+{
+    rel sequence:binding:__INSTANCE_NAME__:sourcePrims (
+        customData = {
+            string userDocBrief = "The prims that supply the data."
+        }
+    )
+    rel sequence:binding:__INSTANCE_NAME__:targetPrims (
+        customData = {
+            string userDocBrief = "The prims that receive the driven attributes."
+        }
+    )
+    rel sequence:binding:__INSTANCE_NAME__:attributeManifests (
+        customData = {
+            string userDocBrief = "The prims that list which attributes to drive and how."
+        }
+    )
+}

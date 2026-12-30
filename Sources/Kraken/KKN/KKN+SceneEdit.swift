@@ -165,6 +165,7 @@ extension Kraken
       var shader = ""
       /// whether the surface is a pxr surface, which the material tab lays out by its lobes
       var isPxrSurface = false
+      var isHair = false
       var inputs: [Attribute] = []
       var route = ""
       var materialRoute = ""

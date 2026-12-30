@@ -57,6 +57,9 @@ public extension Akari
     public let hero = Usd.Property<Bool?>()
     /// A skel animation whose root joint carries the character through the world.
     public let rootMotion = Usd.Property<Bool?>()
+    /// The clip beside this one that moves the joints this one leaves out, such as the fingers of an empty hand. It
+    /// loops on its own.
+    public let under = Usd.Property<String?>()
     /// Whether a skeleton's feet stay where they stand while a game plays, which they do unless this turns it off.
     public let plantsFeet = Usd.Property<Bool?>()
     public let sun = Sun()
