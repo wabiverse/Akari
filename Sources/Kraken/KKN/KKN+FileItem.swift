@@ -138,6 +138,16 @@ extension Kraken
       "usdc",
     ])
     static let scripts = FileFilter(title: "Swift Scripts", extensions: ["swift"])
+    static let sounds = FileFilter(title: "Sounds", extensions: [
+      "wav",
+      "mp3",
+      "m4a",
+      "aac",
+      "aif",
+      "aiff",
+      "caf",
+      "flac",
+    ])
     static let pictures = FileFilter(title: "Pictures", extensions: [
       "png",
       "jpg",

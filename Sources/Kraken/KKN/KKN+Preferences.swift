@@ -156,7 +156,8 @@ extension Kraken
       cache.persists = values.keepsShadowPages
       SculptCache.limits = values.sculptCache
       GameSound.levels = values.sound
-      Akari.Playback.volume = values.sound.master
+      Akari.Playback.volume = Kraken.isQuiet ? 0 : values.sound.master
+      Akari.Playback.listening = values.sound.listening
       if Recovery.interval != values.recoveryInterval
       {
         Recovery.interval = values.recoveryInterval
@@ -301,6 +302,7 @@ extension Kraken
       values.sound.effects = number(prim, "sound:effects") ?? values.sound.effects
       values.sound.music = number(prim, "sound:music") ?? values.sound.music
       values.sound.vibrates = boolean(prim, "sound:vibrates") ?? values.sound.vibrates
+      values.sound.listening = text(prim, "sound:listening").flatMap(Akari.Listening.init) ?? values.sound.listening
       values.autoSave = boolean(prim, "autoSave") ?? values.autoSave
       return values
     }
@@ -327,6 +329,7 @@ extension Kraken
       set(prim, "sound:effects", values.sound.effects)
       set(prim, "sound:music", values.sound.music)
       set(prim, "sound:vibrates", values.sound.vibrates)
+      set(prim, "sound:listening", values.sound.listening.rawValue)
       set(prim, "autoSave", values.autoSave)
 
       let folder = url.deletingLastPathComponent()
@@ -356,6 +359,26 @@ extension Kraken
       else { return nil }
 
       return value
+    }
+
+    private nonisolated static func text(_ prim: UsdPrim,
+                                         _ name: String) -> String?
+    {
+      var value = Tf.Token()
+      guard let attribute = prim.attribute(named: Tf.Token(name)), attribute.Get(&value, Pixar.UsdTimeCode.Default())
+      else { return nil }
+
+      return value.string
+    }
+
+    private nonisolated static func set(_ prim: UsdPrim,
+                                        _ name: String,
+                                        _ value: String)
+    {
+      _ = prim.createAttribute(name: Tf.Token(name),
+                               typeName: Sdf.getValueType(for: .token),
+                               custom: true,
+                               variability: .uniform)?.Set(Tf.Token(value), Pixar.UsdTimeCode.Default())
     }
 
     private nonisolated static func number(_ prim: UsdPrim,

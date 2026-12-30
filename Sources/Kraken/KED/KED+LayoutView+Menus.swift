@@ -163,6 +163,7 @@ extension Kraken.LayoutView
           let lights: [Entry] = Kraken.AddKind.lights.map { kind in adding(kind) { l.add(kind) } }
           items.append(group("Light", .pointLight, lights))
           items.append(adding(.camera) { l.add(.camera) })
+          items.append(adding(.sound) { l.add(.sound) })
           items.append(Entry.submenu("Title", Akari.Title.Kind.allCases.map { kind in Entry(kind.rawValue) { l.addTitle(kind) } }))
           items.append(group("Empty", .empty, [adding(.empty, "Plain Axes") { l.add(.empty) }]))
         }

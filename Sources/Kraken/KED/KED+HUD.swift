@@ -123,6 +123,7 @@ extension Kraken
           case .data: inspector.path != nil && (inspector.isCamera
               || inspector.isLight
               || inspector.title != nil
+              || inspector.sound != nil
               || inspector.isMesh)
           // In the animation workspace it is there with nothing selected too, to pick or add a character.
           case .animation: inspector.layout?.tab == .animation || inspector.path != nil
@@ -257,6 +258,7 @@ extension Kraken
       if inspector.isMesh { return "Mesh" }
       if inspector.isCamera { return "Camera" }
       if inspector.title != nil { return "Title" }
+      if inspector.sound != nil { return "Sound" }
       return "Light"
     }
 
@@ -282,6 +284,10 @@ extension Kraken
                              background: selected ? Properties.tabActiveWhite : Properties.tabButtonWhite)
         case .cloth: TabIcon(kind: .cloth,
                              background: selected ? Properties.tabActiveWhite : Properties.tabButtonWhite)
+        case .data where inspector.sound != nil:
+          PrimIcon.sound.shape
+            .stroke(IconColor.data, style: StrokeStyle(width: 1.1, cap: .round, join: .round))
+            .frame(width: 14, height: 14)
         case .data: TabIcon(kind: inspector.isLight ? .light : inspector.isMesh ? .mesh : .camera,
                             background: selected ? Properties.tabActiveWhite : Properties.tabButtonWhite)
         case .animation: TabIcon(kind: .animation,

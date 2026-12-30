@@ -46,13 +46,26 @@ import SwiftCrossUI
 
   extension Kraken
   {
-    /// A property's control with a button at its end that puts a picture in its place, out of the file browser.
+    /// A property's control with a button at its end that puts a picture or a sound in its place, out of the file
+    /// browser.
     @MainActor
     struct TextureRow<Control: View>: View
     {
-      /// The picture it has now, or empty for none.
+      enum Media: String
+      {
+        case texture
+        case sound
+
+        var symbol: String
+        {
+          self == .sound ? "music.note" : "photo"
+        }
+      }
+
+      /// The file it has now, or empty for none.
       let file: String
       let name: String
+      let media: Media
       let pick: @MainActor (URL?) -> Void
       let control: Control
       @Environment(\.controlWidth) private var ownControlWidth
@@ -64,11 +77,13 @@ import SwiftCrossUI
 
       init(file: String,
            name: String,
+           holds media: Media = .texture,
            pick: @escaping @MainActor (URL?) -> Void,
            @ViewBuilder control: () -> Control)
       {
         self.file = file
         self.name = name
+        self.media = media
         self.pick = pick
         self.control = control()
       }
@@ -79,7 +94,10 @@ import SwiftCrossUI
         {
           control
             .environment(\.controlWidth, (ownControlWidth ?? Properties.controlWidth) - Self.button - 4)
-          NativeView(make: { BoxButton(symbol: "photo", name: "\(name) Texture") { _ in } },
+          NativeView(make: {
+                       BoxButton(symbol: media.symbol,
+                                 name: media == .sound ? "Sound File" : "\(name) Texture") { _ in }
+                     },
                      update:
                      { button in
                        button.isOn = !file.isEmpty
@@ -89,14 +107,14 @@ import SwiftCrossUI
         }
       }
 
-      /// Opens the browser for the first picture, and a menu once there is one.
+      /// Opens the browser for the first file, and a menu once there is one.
       private func press(_ button: BoxButton)
       {
         guard !file.isEmpty else { return choose() }
 
         MenuPanel.show(MenuEntry.menu([
-          MenuEntry(title: "Change Texture…") { choose() },
-          MenuEntry(title: "Remove Texture") { pick(nil) },
+          MenuEntry(title: "Change \(media.rawValue.capitalized)…") { choose() },
+          MenuEntry(title: "Remove \(media.rawValue.capitalized)") { pick(nil) },
         ]),
         at: CGPoint(x: 0, y: button.bounds.maxY),
         in: button)
@@ -104,7 +122,11 @@ import SwiftCrossUI
 
       private func choose()
       {
-        Lib.Dialogs.openImage { pick($0) }
+        switch media
+        {
+          case .texture: Lib.Dialogs.openImage { pick($0) }
+          case .sound: Lib.Dialogs.openSound { pick($0) }
+        }
       }
     }
   }

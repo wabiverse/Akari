@@ -111,6 +111,8 @@ extension Kraken
     @Published var isLight = false
     /// The title the prim lays over the camera's frame, or nil when it is none.
     @Published var title: Akari.Title?
+    /// The sound the prim plays, or nil when it plays none.
+    @Published var sound: Akari.StageSound?
     @Published var cameraVisible = true
     @Published var refractionVisible = true
     @Published var lightProbes = true
@@ -173,6 +175,7 @@ extension Kraken
     nonisolated static let doubleNames: Set<Tf.Token> = [
       UsdGeom.Camera.names.shutter.open,
       UsdGeom.Camera.names.shutter.close,
+      UsdMedia.SpatialAudio.names.gain,
     ]
 
     nonisolated static let lightNames: [Tf.Token] = [
@@ -249,7 +252,7 @@ extension Kraken
       }
 
       let time = hydra.currentTimeCode
-      let names = Self.cameraNames + Self.lightNames + Self.titleNames
+      let names = Self.cameraNames + Self.lightNames + Self.titleNames + Self.soundNames
       hydra.performOnFrameQueue
       { [self] in
         let stage = hydra.stage
@@ -306,6 +309,7 @@ extension Kraken
         let gameRole = GameRole(prim)
         let (lightTexture, lightTextureColorSpace) = Self.lightTexture(prim, time)
         let title = Akari.Title(prim, at: time)
+        let sound = Akari.StageSound(prim)
 
         DispatchQueue.main.async
         { [weak self] in
@@ -327,6 +331,7 @@ extension Kraken
           self.isCamera = camera
           self.isLight = light
           self.title = title
+          self.sound = sound
           self.cameraVisible = toggles.camera
           self.refractionVisible = toggles.glass
           self.lightProbes = toggles.probes
@@ -383,7 +388,7 @@ extension Kraken
       // Any selection rereads, because a material it shows may be keyed on another prim.
       guard let path else { return }
       let time = hydra.currentTimeCode
-      let names = Self.cameraNames + Self.lightNames + Self.titleNames
+      let names = Self.cameraNames + Self.lightNames + Self.titleNames + Self.soundNames
       hydra.performOnFrameQueue
       { [self] in
         let stage = hydra.stage

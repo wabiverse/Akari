@@ -322,6 +322,10 @@ extension Kraken
           {
             TitleProperties(inspector: inspector)
           }
+          else if inspector.sound != nil
+          {
+            SoundProperties(inspector: inspector)
+          }
           else
           {
             light

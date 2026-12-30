@@ -38,6 +38,8 @@
  *  . x x x . o o o . x x x . : : : .    o  x  o    . : : : .
  * ----------------------------------------------------------------- */
 
+import AkariCore
+import AkariRender
 import CxxStdlib
 import Foundation
 import HdAkari
@@ -113,10 +115,16 @@ extension Kraken.SceneEdit
     return range.next() != nil
   }
 
+  nonisolated static func isSound(_ prim: UsdPrim) -> Bool
+  {
+    prim.typeName == UsdMedia.SpatialAudio.schemaType
+  }
+
   nonisolated static func isWidget(_ prim: UsdPrim) -> Bool
   {
     prim.isA(.camera)
       || prim.hasAPI(.lightAPI)
+      || isSound(prim)
       || (prim.typeName == .xform
         && !prim.isInstance
         && !hasAnyChild(prim))
@@ -159,7 +167,9 @@ extension Kraken.SceneEdit
     {
       for child in children(prim)
       {
-        if child.isA(.camera) || child.hasAPI(.lightAPI)
+        if child.isA(.camera)
+          || child.hasAPI(.lightAPI)
+          || isSound(child)
         {
           paths.append(child.GetPath().string)
           continue
@@ -194,6 +204,16 @@ extension Kraken.SceneEdit
         var projection = Tf.Token.perspective
         _ = camera.GetProjectionAttr().Get(&projection, t)
         o.orthographic = projection == .orthographic
+      }
+      else if isSound(prim)
+      {
+        o.kind = .sound
+
+        // the reach is in meters, and one that is heard the same everywhere has none to show
+        if let sound = Akari.StageSound(prim), sound.isSpatial
+        {
+          o.size = Double(prim.at(time).akari.audio.reach ?? Float(Akari.SoundFalloff.reach)) / UsdGeom.getMetersPerUnit(for: stage)
+        }
       }
       else if prim.isA(.distantLight)
       {

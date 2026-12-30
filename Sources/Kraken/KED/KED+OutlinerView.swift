@@ -1085,6 +1085,7 @@ extension Kraken
              "DiskLight",
              "PortalLight": .areaLight
         case "CylinderLight": .tubeLight
+        case "SpatialAudio": .sound
         case "DomeLight",
              "DomeLight_1": .domeLight
         case "Material": .material

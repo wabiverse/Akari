@@ -59,6 +59,7 @@ extension Kraken
       case diskLight
       case domeLight
       case cylinderLight
+      case sound
       case other
 
       /// Whether the viewport shows aim and size handles for this light.
@@ -83,7 +84,8 @@ extension Kraken
           case .camera,
                .distantLight,
                .sphereLight,
-               .spotLight: true
+               .spotLight,
+               .sound: true
           default: false
         }
       }

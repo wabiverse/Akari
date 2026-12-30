@@ -62,6 +62,7 @@ extension Kraken
     case tube
     case dome
     case camera
+    case sound
     case empty
     /// A skeleton under a skel root, ready to pose: either one bone, or a person standing in a t pose.
     case armature

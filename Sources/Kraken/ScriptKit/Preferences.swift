@@ -158,6 +158,13 @@ public final class Preferences
     set { change(["vibrates": newValue]) }
   }
 
+  /// What sounds in the scene are placed for: automatic, headphones or speakers.
+  public var listening: String
+  {
+    get { change()["listening"] as? String ?? "automatic" }
+    set { change(["listening": newValue]) }
+  }
+
   /// How loud games and soundtracks play, from 0 to 1.
   public var volume: Double
   {

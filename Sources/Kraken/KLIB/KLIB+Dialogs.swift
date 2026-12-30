@@ -239,6 +239,20 @@ extension Kraken.Lib
       #endif
     }
 
+    /// Picks a sound for the scene to play.
+    static func openSound(then open: @escaping @MainActor (URL) -> Void)
+    {
+      #if os(macOS)
+        let request = Kraken.FileRequest("Open Sound",
+                                         action: "Open",
+                                         filter: .sounds)
+        Kraken.FileBrowser.askOne(request, then: open)
+      #else
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.audio], asCopy: true)
+        Picker.shared.run(picker) { url in open(url) }
+      #endif
+    }
+
     /// Picks where to save a new scene. On ios new scenes are kept in the app's documents.
     static func saveScene(named name: String,
                           near folder: URL?,

@@ -79,6 +79,8 @@ extension Kraken
       "akari:title:y": "Where its middle sits, from 0 at the bottom of the frame to 1 at the top",
       "akari:title:color": "The color it is drawn in",
       "akari:title:opacity": "How solid it is. Key it to fade the title in and out",
+      "gain": "How loud it is, where 1 is as it was recorded. Key it to fade the sound in and out",
+      "akari:audio:reach": "How close the camera hears it at its full loudness. Past that it gets half as loud each time the distance doubles",
       "akari:exposure": "How bright the image is, in stops. Each stop doubles the light",
       "akari:autoExposure:strength": "How much of the way it goes toward an evenly exposed frame. Lower it to keep a night darker than a day",
       "akari:autoExposure:speed": "How fast the exposure follows a change in the light",
@@ -200,6 +202,13 @@ extension Kraken
       "Painted Backdrop": "Paints brush strokes behind the sculpt instead of a plain color",
       "Brushwork": "How much the strokes in the backdrop show",
       "Stroke Scale": "How large the strokes in the backdrop are",
+
+      // Sounds.
+      "In the Scene": "Hears it from where it stands, louder up close and from its own side. Turn it off for music and narration",
+      "Plays": "Whether it plays once or goes round, and what makes it stop",
+      "Start Frame": "The frame it starts on",
+      "End Frame": "The frame it is cut off at",
+      "Skip": "How much of the start of the file is left out. A sound that goes round only skips it the first time",
 
       // Posing.
       "IK": "Moves the limb by its end, and bends the bones above it to follow",

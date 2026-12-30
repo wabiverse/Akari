@@ -518,6 +518,11 @@ extension Kraken
         if let on = args[name] as? Bool { preferences.binding(keyPath).wrappedValue = on }
       }
 
+      if let listening = (args["listening"] as? String).flatMap({ Akari.Listening(rawValue: $0.capitalized) })
+      {
+        preferences.binding(\.sound.listening).wrappedValue = listening
+      }
+
       let numbers: [(String, Binding<Double>)] = [
         ("shadowCacheSize", preferences.gigabytes(\.shadowCache)),
         ("shadowCacheScenes", preferences.count(\.shadowCache)),
@@ -549,6 +554,7 @@ extension Kraken
         "autoSave": values.autoSave,
         "isMuted": values.sound.isMuted,
         "vibrates": values.sound.vibrates,
+        "listening": values.sound.listening.rawValue.lowercased(),
         "unsaved": preferences.hasUnsavedChanges,
       ]
       for (name, binding) in numbers

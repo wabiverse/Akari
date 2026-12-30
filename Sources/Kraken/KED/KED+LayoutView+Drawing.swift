@@ -364,6 +364,35 @@ extension Kraken.LayoutView
           SIMD3(0, h * 1.1 + w * 0.6, -depth),
           SIMD3(-w * 0.7, h * 1.1, -depth),
         ]
+      case .sound:
+        let box = 0.08 * u
+        let cone = 0.2 * u
+        let back = -0.14 * u
+        let mouth = 0.1 * u
+        for (x, y) in [
+          (-1.0, -1.0),
+          (1, -1),
+          (1, 1),
+          (-1, 1),
+        ]
+        {
+          let next = (-y, x)
+          lines += [
+            SIMD3(x * box, y * box, back),
+            SIMD3(next.0 * box, next.1 * box, back),
+            SIMD3(x * box, y * box, back),
+            SIMD3(x * cone, y * cone, mouth),
+            SIMD3(x * cone, y * cone, mouth),
+            SIMD3(next.0 * cone, next.1 * cone, mouth),
+          ]
+        }
+
+        // it is heard at its full loudness inside this sphere
+        if widget.size > 0
+        {
+          circle(widget.size, count: 48)
+          lines += lines.suffix(96).map { SIMD3($0.x, $0.z, $0.y) } + lines.suffix(96).map { SIMD3($0.z, $0.x, $0.y) }
+        }
       case .distantLight:
         for k in 0 ..< 8
         {

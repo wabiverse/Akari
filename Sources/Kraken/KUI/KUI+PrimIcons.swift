@@ -67,6 +67,7 @@ extension Kraken
     case tubeLight
     case domeLight
     case camera
+    case sound
     case empty
     case armature
     case scope
@@ -106,6 +107,7 @@ extension Kraken
         case .tube: .tubeLight
         case .dome: .domeLight
         case .camera: .camera
+        case .sound: .sound
         case .empty: .empty
         case .armature: .armature
         case .human: .character
@@ -157,6 +159,9 @@ extension Kraken
           self = .tubeLight
         case "camera":
           self = .camera
+        case "SpatialAudio",
+             "sound":
+          self = .sound
         case "Xform",
              "empty":
           self = .empty
@@ -208,6 +213,8 @@ extension Kraken
           Synthwave.gold
         case .camera:
           Synthwave.green
+        case .sound:
+          Synthwave.cyan
         case .empty:
           Synthwave.sage
         case .scope:
@@ -530,6 +537,26 @@ extension Kraken
                 (0.94, 0.3),
                 (0.94, 0.72),
               ], closed: true))
+          case .sound:
+            // a loudspeaker with two waves in front of it
+            return lines([
+              (0.06, 0.38),
+              (0.24, 0.38),
+              (0.46, 0.18),
+              (0.46, 0.82),
+              (0.24, 0.62),
+              (0.06, 0.62),
+            ], closed: true)
+              .addSubpath(lines([
+                (0.6, 0.36),
+                (0.67, 0.5),
+                (0.6, 0.64),
+              ]))
+              .addSubpath(lines([
+                (0.76, 0.22),
+                (0.9, 0.5),
+                (0.76, 0.78),
+              ]))
           case .empty:
             // An xform is drawn as three axes from one origin: one up, one to the right and one coming toward the
             // viewer.

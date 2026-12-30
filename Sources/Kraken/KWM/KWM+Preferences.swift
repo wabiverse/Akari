@@ -399,6 +399,16 @@ extension Kraken
                                       summary: "Shake the controller along with the game",
                                       swift: "preferences.vibrates"),
                    fallback: Self.factory.sound.vibrates)
+        Self.row("Listening On")
+        {
+          Dropdown(options: Akari.Listening.allCases,
+                   selection: listening,
+                   help: PropertyHelp(name: "Listening On",
+                                      summary: "Headphones also tell apart what is above, below and behind you. Automatic asks the system what is plugged in",
+                                      swift: "preferences.listening"),
+                   fallback: Self.factory.sound.listening)
+            .environment(\.controlWidth, Self.controlWidth)
+        }
         volume("Volume",
                \.sound.volume,
                help: PropertyHelp(name: "Volume",
@@ -415,6 +425,12 @@ extension Kraken
                                   summary: "How loud a game's music is",
                                   swift: "preferences.musicVolume"))
       }
+    }
+
+    private var listening: Binding<Akari.Listening?>
+    {
+      let chosen = preferences.binding(\.sound.listening)
+      return Binding(get: { chosen.wrappedValue }, set: { chosen.wrappedValue = $0 ?? .automatic })
     }
 
     private func volume(_ label: String,

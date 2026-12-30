@@ -348,6 +348,8 @@ extension Kraken.SceneEdit
           _ = camera.CreateClippingRangeAttr(any, false).Set(Pixar.GfVec2f(0.1 * unit, 1000 * unit), Pixar.UsdTimeCode.Default())
           prim = camera.GetPrim()
           oriented = true
+        case .sound:
+          prim = UsdMedia.SpatialAudio.define(stage, path: path).GetPrim()
         case .empty:
           prim = UsdGeom.Xform.define(stage, path: path).GetPrim()
         case .armature,
