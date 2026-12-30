@@ -251,6 +251,17 @@ extension Akari.LabFXEngine
     return ranked.filter { chosen[$0] > 0 }.map { (meshes[$0], chosen[$0]) }
   }
 
+  /// Whether every mesh draws whole, which it does when that fits and is at most a quarter more than the view asks for.
+  /// A scene this close to whole gains little from simplified meshes, and each level that changes later on builds all of
+  /// it again.
+  static func drawsWhole(_ meshes: [Akari.Geom.Recorder.RawMesh],
+                         wanted: Int,
+                         budget: Int) -> Bool
+  {
+    let whole = meshes.reduce(0) { $0 + $1.tris.size() }
+    return whole <= budget && whole <= wanted + wanted / 4
+  }
+
   /// Whether meshes only ever get finer for now. While a game runs or the timeline plays the camera never rests, and a
   /// single mesh that gives up a level would build the whole still scene again.
   var keepsLevels: Bool

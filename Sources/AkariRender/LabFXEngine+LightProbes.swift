@@ -285,39 +285,35 @@ public extension Akari.LabFXEngine
     return (hold.placement, hold.lamps)
   }
 
-  /// The box the sky maps cover. While a game runs it has some room to spare and stays as it is for as long as it holds
-  /// the scene, since a character at the edge of the scene moves the scene's own box on every frame.
+  /// The box around the still scene, which is all that the sky maps draw. Moving meshes leave it alone, so they never have
+  /// the maps drawn again, and a point outside of it finds nothing between it and the sky.
   private func skyBounds() -> (min: SIMD3<Float>, max: SIMD3<Float>)?
   {
-    guard let sceneBounds, storm.game.isRunning
-    else
-    {
-      lightProbes.heldSkyBounds = nil
-      return sceneBounds
-    }
+    guard let still = geometry.staticBatch.bounds else { return geometry.instancedBatch.bounds }
+    guard let instanced = geometry.instancedBatch.bounds else { return still }
 
-    if let held = lightProbes.heldSkyBounds,
-       held.statics == geometry.record.statics,
-       all(held.box.min .<= sceneBounds.min),
-       all(held.box.max .>= sceneBounds.max)
-    {
-      return held.box
-    }
-
-    let room = (sceneBounds.max - sceneBounds.min) * 0.05
-    let box = (min: sceneBounds.min - room, max: sceneBounds.max + room)
-    lightProbes.heldSkyBounds = (geometry.record.statics, box)
-    return box
+    return (pointwiseMin(still.min, instanced.min), pointwiseMax(still.max, instanced.max))
   }
 
   /// Draws the scene from across the sky once per change to it, so the resolve can shut the dome out of gaps the screen
   /// never shows.
   func updateSkyMaps(settings: RenderSettings)
   {
-    guard
-      settings.features.tracesGI,
-      let sceneBounds = skyBounds()
-    else { return }
+    guard settings.features.tracesGI else { return }
+
+    let still = [
+      geometry.staticBatch.isEmpty ? nil : geometry.staticShadow,
+      geometry.instancedBatch.isEmpty ? nil : geometry.staticInstancedCapture,
+    ].compactMap(\.self)
+
+    // With nothing still in the scene, the sky maps are off and the resolve lets the dome through.
+    guard !still.isEmpty, let sceneBounds = skyBounds()
+    else
+    {
+      lightProbes.skyMapKey = nil
+      setVector(.skyMaps, .zero)
+      return
+    }
 
     var key: UInt64 = stageIsZUp ? 1 : 2
     func mix(_ bits: UInt64)
@@ -327,26 +323,19 @@ public extension Akari.LabFXEngine
 
     // Only the still scene goes into the sky maps, like the probes, since drawing a deforming character into all
     // sixteen views whenever it moved cost hundreds of milliseconds per frame. The maps change when the static captures
-    // are rebuilt or when what they draw with changes.
+    // are rebuilt or when what their materials cover changes, and an animated color is not part of them.
     mix(UInt64(geometry.record.statics))
     mix(geometry.record.staticKey)
     mix(geometry.record.instancedKey)
-    mix(materialAtlas.uploads)
-    [sceneBounds.min, sceneBounds.max].flatMap { [$0.x, $0.y, $0.z] }.forEach { mix(UInt64($0.bitPattern)) }
+    mix(materialAtlas.coverageEdits)
 
-    let still = [
-      geometry.staticBatch.isEmpty ? nil : geometry.staticShadow,
-      geometry.instancedBatch.isEmpty ? nil : geometry.staticInstancedCapture,
-    ].compactMap(\.self)
-
-    // With nothing still in the scene, the sky maps are off and the resolve lets the dome through.
-    guard !still.isEmpty
-    else
+    // A glow that lights the scene is left out of the maps, which only shows where a still mesh has that glow.
+    for row in materialAtlas.uploadedDirectRows.intersection(geometry.record.materialRows).sorted()
     {
-      lightProbes.skyMapKey = nil
-      setVector(.skyMaps, .zero)
-      return
+      mix(UInt64(row))
     }
+
+    [sceneBounds.min, sceneBounds.max].flatMap { [$0.x, $0.y, $0.z] }.forEach { mix(UInt64($0.bitPattern)) }
 
     let up: SIMD3<Float> = stageIsZUp ? SIMD3(0, 0, 1) : SIMD3(0, 1, 0)
     guard lightProbes.updateSkyMaps(still: still,

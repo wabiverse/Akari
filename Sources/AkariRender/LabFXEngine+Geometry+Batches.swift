@@ -77,6 +77,8 @@ extension Akari.LabFXEngine
     var recordedTriangles: Int
     /// Whether meshes were simplified past what the view asks for, since there was no room for them.
     var isShort: Bool
+    /// Whether every mesh draws whole, so no other view would choose anything else.
+    var isWhole: Bool
     var staticKey: UInt64
     var instancedKey: UInt64
     var resetsFaces: Bool
@@ -113,17 +115,22 @@ extension Akari.LabFXEngine
     inputs.budget = shared(inputs.budget, prototypes: instancedPrototypes.reduce(0) { $0 + $1.tris.size() })
     let budget = inputs.budget
     let screen = unique.map { screenPixels($0, camera: inputs.camera) }
-    let regular = holdLevels(budgetGeometry(unique,
-                                            budget: budget.regular,
-                                            area: screen),
-                             of: unique,
-                             area: screen,
-                             inputs: inputs)
 
     // What the view would draw if there were room for all of it.
     let wanted = budgetGeometry(unique,
                                 budget: Int.max / 4,
                                 area: screen).reduce(0) { $0 + $1.triangles }
+    let isWhole = drawsWhole(unique,
+                             wanted: wanted,
+                             budget: budget.regular)
+    let regular = isWhole
+      ? unique.map { (mesh: $0, triangles: $0.tris.size()) }.filter { $0.triangles > 0 }
+      : holdLevels(budgetGeometry(unique,
+                                  budget: budget.regular,
+                                  area: screen),
+                   of: unique,
+                   area: screen,
+                   inputs: inputs)
     let isShort = regular.reduce(0) { $0 + $1.triangles } < wanted
 
     // A game or a playing shot moves through the world, so it keeps their simplified meshes for when they come back.
@@ -172,6 +179,7 @@ extension Akari.LabFXEngine
                   recordBudget: budget.regular + budget.prototypes,
                   recordedTriangles: recordedTriangles,
                   isShort: isShort,
+                  isWhole: isWhole && instancedPrototypes.isEmpty,
                   staticKey: staticKey,
                   instancedKey: instancedKey,
                   resetsFaces: recordsStatic && recordsInstanced,
@@ -213,11 +221,13 @@ extension Akari.LabFXEngine
       print("[akari/triangles] short of memory and disk space, so meshes are simplified until some is free")
     }
     geometry.record.isShort = chosen.isShort
+    geometry.record.isWhole = chosen.isWhole
     if chosen.resetsFaces { ptex.faces.reset() }
 
     if let regular = chosen.regular
     {
       geometry.record.staticKey = chosen.staticKey
+      geometry.record.materialRows = stillRows()
       geometry.staticShadowShared = chosen.staticShadowShared
       if geometry.staticShadowShared, let shadow = geometry.staticShadowCapture { labgl.captureClear(shadow) }
 

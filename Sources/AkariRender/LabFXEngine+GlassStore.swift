@@ -711,6 +711,17 @@ extension Akari.LabFXEngine
     }
   }
 
+  /// Returns a key for how the glass's own materials look, which other materials never change.
+  private var glassLook: Int
+  {
+    let rows = materialAtlas.look(ofRows: geometry.deformer.glassRows)
+    let texels = geometry.deformer.hasTexturedGlass ? materialAtlas.texelUploads : 0
+    return Int(truncatingIfNeeded: Akari.ShadowAtlas.stableKey([
+      rows,
+      texels,
+    ]))
+  }
+
   /// Streams the glass maps off the disk whenever their files are ready instead of drawing them, and keeps the maps the
   /// atlases hold while what they are drawn from stays the same. `redraws` draws them again even when the atlases or a
   /// file hold them.
@@ -740,7 +751,7 @@ extension Akari.LabFXEngine
 
     let keys = glassStoreKeys(frames, scene: scene)
     let tiles = Array(zip(keys, frames.map(\.tile)))
-    let uploads = Int(truncatingIfNeeded: materialAtlas.uploads)
+    let uploads = glassLook
 
     // The atlases already hold these maps, so a change elsewhere in the scene draws nothing.
     if transparency.glassMapsDrawn,

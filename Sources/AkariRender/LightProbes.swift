@@ -342,8 +342,6 @@ public extension Akari
     var skyViewTable: GLuint = 0
     var skyTexelWorld: Float = 0
     var skyDepthPerWorld: Float = 0
-    /// The box a running game draws the sky maps for, and the record of the still scene it was made for.
-    var heldSkyBounds: (statics: Int, box: (min: SIMD3<Float>, max: SIMD3<Float>))?
     /// The scene the sky maps were drawn from. It is nil until they are drawn.
     var skyMapKey: UInt64?
     /// The still scene `skyStill` was drawn from. It is nil until it is drawn.

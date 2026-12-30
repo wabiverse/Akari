@@ -71,6 +71,9 @@ public extension Akari
     public private(set) var uploads: UInt64 = 0
     /// Counts only the uploads of new texels, which textured materials read.
     private(set) var texelUploads: UInt64 = 0
+    /// Counts the changes to what a material covers, from new texels or a constant row that starts or stops cutting its
+    /// surface away. A color that animates leaves it alone.
+    private(set) var coverageEdits: UInt64 = 0
     /// The constant rows as they were last uploaded.
     private var constants: [Float] = []
     private var constantsRows = 0
@@ -79,7 +82,8 @@ public extension Akari
 
     /// The constant rows whose glow already lights the scene as a mesh light, so light gathering leaves it out.
     public var directRows: Set<Int> = []
-    private var uploadedDirectRows: Set<Int> = []
+    /// The direct rows as the constants on the gpu mark them.
+    private(set) var uploadedDirectRows: Set<Int> = []
 
     /// Packs material rows across a texture line to stay far under metal's texture height limit, however many materials
     /// there are.
@@ -134,6 +138,7 @@ public extension Akari
           atlas.ReleaseUploaded()
           uploads &+= 1
           texelUploads &+= 1
+          coverageEdits &+= 1
         }
       }
 
@@ -311,6 +316,13 @@ public extension Akari
       if constants.count < count * texels * 4
       {
         constants += [Float](repeating: 0, count: count * texels * 4 - constants.count)
+        coverageEdits &+= 1
+      }
+      else if cutsChanged(in: start ..< end,
+                          to: rows,
+                          rowFloats: texels * 4)
+      {
+        coverageEdits &+= 1
       }
       constants.replaceSubrange(start ..< end, with: rows.prefix(end - start))
 
@@ -332,6 +344,28 @@ public extension Akari
                        type: GL_FLOAT,
                        pixels: rows)
       return constantsTexture
+    }
+
+    /// Whether any of the constant rows in a range starts or stops being cut away by its opacity.
+    private func cutsChanged(in range: Range<Int>,
+                             to rows: [Float],
+                             rowFloats: Int) -> Bool
+    {
+      stride(from: 0,
+             to: range.count,
+             by: rowFloats).contains
+      {
+        Self.isCut(constants, at: range.lowerBound + $0) != Self.isCut(rows, at: $0)
+      }
+    }
+
+    /// Whether a constant row's opacity is under its threshold, the same way the shadow and probe shaders test it.
+    private static func isCut(_ rows: [Float],
+                              at start: Int) -> Bool
+    {
+      let opacity = rows[start + 3]
+      let threshold = rows[start + 6]
+      return opacity < (threshold > 0.01 ? threshold : 0.5)
     }
 
     /// Gives `texture` empty storage for the whole atlas, in the best block format this device samples.

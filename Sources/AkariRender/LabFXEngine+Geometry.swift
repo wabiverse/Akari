@@ -76,10 +76,14 @@ extension Akari.LabFXEngine
     var budget = 0
     /// Whether the last record simplified meshes past what the view asks for, since there was no room for them.
     var isShort = false
+    /// Whether every still mesh draws whole, so a camera that moves has nothing to choose again.
+    var isWhole = false
     /// The records that drew the static or instanced captures anew.
     var statics = 0
     /// The triangles each static mesh was last drawn with, which a running game never takes away again.
     var levels: [UInt64: Int] = [:]
+    /// The constants rows that the still meshes read.
+    var materialRows: Set<Int> = []
     /// What the static and instanced captures last recorded.
     var staticKey: UInt64 = 0
     var instancedKey: UInt64 = 0

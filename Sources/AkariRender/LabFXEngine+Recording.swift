@@ -92,6 +92,7 @@ extension Akari.LabFXEngine
     geometry.record.restyled = syncStyles(scene) || geometry.record.restyled
     geometry.deformer.eye = eye
     geometry.deformer.zUp = stageIsZUp
+    geometry.deformer.metersPerUnit = stageMetersPerUnit
     updateReframe(view: view,
                   projection: unjitteredProjection,
                   eye: eye)
@@ -676,9 +677,9 @@ extension Akari.LabFXEngine
     // it.
     let settled = Date().timeIntervalSince(geometry.view.eyeMoved) > 0.5
     let keepsUp = geometry.view.reframing == nil && Date().timeIntervalSince(geometry.view.reframedAt) > 0.5
-    let isStale = isStaleView(from: eye,
-                              toward: forward,
-                              pixelSize: pixelSize)
+    let isStale = !geometry.record.isWhole && isStaleView(from: eye,
+                                                          toward: forward,
+                                                          pixelSize: pixelSize)
     storm.game.drew(isWhole: !isStale && geometry.view.reframing == nil)
     if loadsInBackground,
        isStale,

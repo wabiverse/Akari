@@ -123,15 +123,27 @@ extension Akari.LabFXEngine
                    twoSided: closed || !mesh.singleSided)
     }
 
-    // An untextured material's uv is minus one past its constants row.
-    let u = mesh.uvs.size() > 0 ? mesh.uvs[0][0] : 0
     pointLights.meshLights[mesh.key] = MeshLight(topologyRevision: mesh.topologyRevision,
                                                  loop: loop,
                                                  closed: closed,
-                                                 row: u < 0 ? Int(-u + 0.5) - 1 : nil,
+                                                 row: Self.constantsRow(mesh),
                                                  light: light,
                                                  lower: lower,
                                                  upper: upper)
+  }
+
+  /// Returns the constants row an untextured mesh reads, whose uv is minus one past it, or nil for a textured mesh.
+  private static func constantsRow(_ mesh: Akari.Geom.Recorder.RawMesh) -> Int?
+  {
+    let u = mesh.uvs.size() > 0 ? mesh.uvs[0][0] : 0
+    return u < 0 ? Int(-u + 0.5) - 1 : nil
+  }
+
+  /// Returns the constants rows that the still meshes read.
+  func stillRows() -> Set<Int>
+  {
+    let still = geometry.meshes.values.filter { !geometry.animated.contains($0.key) }
+    return Set(still.compactMap(Self.constantsRow))
   }
 
   /// The smallest area that lights anything, in square meters.
