@@ -266,7 +266,8 @@ xcode: install
 	$(UPDATE)
 	$(OPEN_FILES) $(SOURCE_ENV) swift-bundler generate-xcode-support
 	@swift Tools/xcode-support.swift $(APP_NAME)
-	$(OPEN_FILES) $(SOURCE_ENV) $(XCODE_RESOLVE)
+	@# a new version of a package can fail on the first download of its submodule, and gets it on the second
+	$(OPEN_FILES) $(SOURCE_ENV) $(XCODE_RESOLVE) || $(SOURCE_ENV) $(XCODE_RESOLVE)
 	@open Package.swift -a /Applications/Xcode.app
 
 # swiftformat plus one item per line, make format FILES="Sources/Kraken/KUI/KUI+PrimIcons.swift Sources/Kraken/KED"
