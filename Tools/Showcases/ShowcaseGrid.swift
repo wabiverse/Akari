@@ -75,6 +75,7 @@ let folder = URL(fileURLWithPath: Kraken.scriptPath).deletingLastPathComponent()
 let library = Kraken.assetLibrary + "/Showcases/"
 let frames = folder.appendingPathComponent("Renders/Frames")
 let reference = folder.appendingPathComponent("Renders/Reference")
+let logs = folder.appendingPathComponent("Renders/Logs")
 let gridFile = folder.appendingPathComponent("Renders/AkariShowcases.png")
 let comparisonFile = folder.appendingPathComponent("Renders/Comparison.png")
 
@@ -135,18 +136,39 @@ func accept(_ showcase: Showcase) throws
   try FileManager.default.copyItem(at: from, to: to)
 }
 
+/// Prints what a render said, once for each line, without the usual lines about where plugins are.
+func printLog(of showcase: Showcase)
+{
+  var said: Set<Substring> = []
+  let text = (try? String(contentsOf: log(of: showcase), encoding: .utf8)) ?? ""
+  let lines = text.split(separator: "\n")
+    .filter { !$0.contains("Adding usd resource") && !$0.contains("[akari] registered") }
+    .filter { said.insert($0).inserted }
+  for line in lines.prefix(60)
+  {
+    print("  \(line.prefix(400))")
+  }
+}
+
+func log(of showcase: Showcase) -> URL
+{
+  logs.appendingPathComponent(showcase.name + ".txt")
+}
+
 /// Renders a showcase and compares it with its reference.
 func check(_ showcase: Showcase) throws -> Outcome
 {
   let start = Date()
   let render = Render(showcase.scene,
                       camera: showcase.camera,
-                      frame: showcase.frame)
+                      frame: showcase.frame,
+                      log: log(of: showcase).path)
   let picture = try render.save(to: file(showcase, in: frames).path)
   let time = "\(Int(Date().timeIntervalSince(start))) s"
   guard picture.peak > 8
   else
   {
+    printLog(of: showcase)
     return Outcome(showcase: showcase,
                    isRight: false,
                    note: "rendered black, \(time)")

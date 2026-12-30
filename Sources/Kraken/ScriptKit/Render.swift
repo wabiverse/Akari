@@ -53,13 +53,16 @@ public struct Render: Sendable
   public var height: Int
   /// The samples per pixel.
   public var samples: Int
+  /// Where to keep what the render prints. Without one it is thrown away once the frame is written.
+  public var log: String?
 
   public init(_ scene: String,
               camera: String? = nil,
               frame: Int = 1,
               width: Int = 1920,
               height: Int = 1080,
-              samples: Int = 64)
+              samples: Int = 64,
+              log: String? = nil)
   {
     self.scene = scene
     self.camera = camera
@@ -67,6 +70,7 @@ public struct Render: Sendable
     self.width = width
     self.height = height
     self.samples = samples
+    self.log = log
   }
 
   /// Renders the frame, waits for it, and writes it to a PNG or EXR file, whichever the path ends in.
@@ -86,7 +90,8 @@ public struct Render: Sendable
     try files.createDirectory(at: folder, withIntermediateDirectories: true)
     defer { try? files.removeItem(at: folder) }
 
-    let log = folder.appendingPathComponent("log.txt")
+    let log = log.map { URL(fileURLWithPath: $0) } ?? folder.appendingPathComponent("log.txt")
+    try files.createDirectory(at: log.deletingLastPathComponent(), withIntermediateDirectories: true)
     files.createFile(atPath: log.path, contents: nil)
     let output = try FileHandle(forWritingTo: log)
     let process = Process()
