@@ -42,13 +42,10 @@ import AkariCore
 import Foundation
 import HdAkari
 import HydraKit
-#if canImport(AVFoundation)
-  import AVFoundation
-#endif
 
 public extension Akari
 {
-  /// The timeline plays at the scene's frame rate between its start and end, with the stage's soundtrack in time.
+  /// The timeline plays at the scene's frame rate between its start and end, with the stage's sounds in time.
   final class Playback: @unchecked Sendable
   {
     public weak var hydra: Hydra.RenderEngine?
@@ -69,7 +66,9 @@ public extension Akari
 
     private var anchor: (timeCode: Double, uptime: Double, epoch: Int)?
     private var audible = false
-    private var soundtrack: Soundtrack?
+    private let sounds = SoundPlayer()
+    /// The stage's sounds are read again when play starts and after one is edited.
+    private var soundsAreStale = true
 
     public init(hydra: Hydra.RenderEngine,
                 akari: Akari.RenderEngine)
@@ -81,12 +80,7 @@ public extension Akari
       _range = Self.range(info, authored: hydra.stage.HasAuthoredTimeCodeRange())
       _frameRate = info.framesPerSecond > 0 ? info.framesPerSecond : timeCodesPerSecond
       _timeCodesPerSecond = timeCodesPerSecond
-      let path = String(info.soundtrack)
-      soundtrack = path.isEmpty ? nil : Soundtrack(url: URL(fileURLWithPath: path),
-                                                   startTimeCode: info.soundtrackStartTimeCode,
-                                                   mediaOffset: info.soundtrackMediaOffset,
-                                                   gain: info.soundtrackGain,
-                                                   timeCodesPerSecond: timeCodesPerSecond)
+      sounds.adopt(StageSound.read(hydra.stage))
     }
 
     /// Takes the range, rate and soundtrack of the stage the viewport shows now, on the frame queue.
@@ -97,12 +91,7 @@ public extension Akari
       let timeCodesPerSecond = info.timeCodesPerSecond > 0 ? info.timeCodesPerSecond : 24
       silence()
       anchor = nil
-      let path = String(info.soundtrack)
-      soundtrack = path.isEmpty ? nil : Soundtrack(url: URL(fileURLWithPath: path),
-                                                   startTimeCode: info.soundtrackStartTimeCode,
-                                                   mediaOffset: info.soundtrackMediaOffset,
-                                                   gain: info.soundtrackGain,
-                                                   timeCodesPerSecond: timeCodesPerSecond)
+      sounds.adopt(StageSound.read(hydra.stage))
       lock.withLock
       {
         direction = 0
@@ -142,11 +131,6 @@ public extension Akari
       lock.withLock { direction < 0 }
     }
 
-    public var hasSoundtrack: Bool
-    {
-      soundtrack != nil
-    }
-
     /// The frames played, with the start and end inclusive.
     public var range: ClosedRange<Double>
     {
@@ -168,8 +152,7 @@ public extension Akari
       }
     }
 
-    /// How fast the animation plays against the stage's own rate, such as 0.5 for half speed. The soundtrack follows
-    /// it.
+    /// How fast the animation plays against the stage's own rate, such as 0.5 for half speed. The sounds follow it.
     public var speed: Double
     {
       get { lock.withLock { _speed } }
@@ -197,15 +180,22 @@ public extension Akari
       }
     }
 
-    /// How loud every soundtrack plays, from 0 to 1.
+    /// How loud every stage's sounds play, from 0 to 1.
     public static var volume: Double
     {
-      get { levelLock.withLock { level } }
-      set { levelLock.withLock { level = min(max(newValue, 0), 1) } }
+      get { levelLock.withLock { levels.volume } }
+      set { levelLock.withLock { levels.volume = min(max(newValue, 0), 1) } }
+    }
+
+    /// What sounds that stand in the scene are placed for.
+    public static var listening: Listening
+    {
+      get { levelLock.withLock { levels.listening } }
+      set { levelLock.withLock { levels.listening = newValue } }
     }
 
     private static let levelLock = NSLock()
-    private nonisolated(unsafe) static var level = 1.0
+    private nonisolated(unsafe) static var levels = SoundPlayer.Levels()
 
     /// The current frame, including a seek that has not been applied yet.
     public var frame: Double
@@ -230,6 +220,17 @@ public extension Akari
       lock.withLock
       {
         direction = reverse ? -1 : 1
+        soundsAreStale = true
+        epoch += 1
+      }
+    }
+
+    /// Picks up a sound that was added, removed or edited, going on from the same place when the timeline is playing.
+    public func soundsChanged()
+    {
+      lock.withLock
+      {
+        soundsAreStale = true
         epoch += 1
       }
     }
@@ -245,6 +246,7 @@ public extension Akari
       lock.withLock
       {
         direction = direction == (reverse ? -1 : 1) ? 0 : reverse ? -1 : 1
+        soundsAreStale = true
         epoch += 1
       }
     }
@@ -374,7 +376,7 @@ public extension Akari
         }
       }
 
-      soundtrack?.setVolume(Self.volume)
+      sounds.set(Self.levelLock.withLock { Self.levels })
       let (direction, range, frameRate, rate, seek, epoch) = lock.withLock
       {
         defer { pendingSeek = nil }
@@ -417,6 +419,8 @@ public extension Akari
 
       guard let anchor else { return }
 
+      defer { moveSounds(at: hydra.currentTimeCode) }
+
       var t = anchor.timeCode + direction * (now - anchor.uptime) * rate
       if t >= end
       {
@@ -449,235 +453,53 @@ public extension Akari
                          rate: Double)
     {
       anchor = (timeCode, now, epoch)
-      if forward, let soundtrack
-      {
-        soundtrack.play(at: timeCode, frameRate: rate)
-        audible = true
-      }
+      readSounds()
+      guard forward, !sounds.sounds.isEmpty
       else
       {
         silence()
+        return
       }
+
+      moveSounds(at: timeCode)
+      sounds.play(at: timeCode,
+                  rate: rate,
+                  timeCodesPerSecond: timeCodesPerSecond,
+                  range: range)
+      audible = true
+    }
+
+    private func readSounds()
+    {
+      let isStale = lock.withLock
+      {
+        defer { soundsAreStale = false }
+        return soundsAreStale
+      }
+      guard isStale, let hydra else { return }
+
+      sounds.adopt(StageSound.read(hydra.stage))
+    }
+
+    /// Hears the stage's sounds from the camera the viewport looks through, where they are at a time.
+    private func moveSounds(at time: Double)
+    {
+      guard !sounds.sounds.isEmpty, let hydra, let camera = akari?.viewportCamera else { return }
+
+      let meters = UsdGeom.getMetersPerUnit(for: hydra.stage)
+      sounds.move(StageSound.voices(sounds.sounds,
+                                    on: hydra.stage,
+                                    at: time,
+                                    in: range),
+                  ears: StageSound.Ears(view: Matrix4(camera.view),
+                                        metersPerUnit: meters))
     }
 
     private func silence()
     {
       guard audible else { return }
       audible = false
-      soundtrack?.stop()
+      sounds.stop()
     }
   }
 }
-
-#if canImport(AVFoundation)
-
-  /// The stage's soundtrack, decoded whole up front so a seek lands on the exact sample.
-  private final class Soundtrack: @unchecked Sendable
-  {
-    private let queue = DispatchQueue(label: "akari.soundtrack")
-    private let url: URL
-    private let startTimeCode: Double
-    private let mediaOffset: Double
-    private let gain: Float
-    private let timeCodesPerSecond: Double
-
-    private var pcm: AVAudioPCMBuffer?
-    private var engine: AVAudioEngine?
-    private var player = AVAudioPlayerNode()
-    private var varispeed = AVAudioUnitVarispeed()
-    /// Where it was started and when, so that it can go on from there on another output.
-    private var started: (timeCode: Double, frameRate: Double, at: Date)?
-    private var watcher: (any NSObjectProtocol)?
-    #if os(macOS)
-      private var outputWatch: Akari.SoundOutput.Watch?
-    #endif
-    /// The volume as it was last set, on the frame queue, and as it plays, on the soundtrack's own.
-    private var asked = 1.0
-    private var volume: Float = 1
-
-    init?(url: URL,
-          startTimeCode: Double,
-          mediaOffset: Double,
-          gain: Double,
-          timeCodesPerSecond: Double)
-    {
-      guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-      self.url = url
-      self.startTimeCode = startTimeCode
-      self.mediaOffset = mediaOffset
-      self.gain = Float(gain)
-      self.timeCodesPerSecond = timeCodesPerSecond
-      queue.async { self.decode() }
-      #if os(macOS)
-        outputWatch = Akari.SoundOutput.Watch(on: queue)
-        { [weak self] in
-          self?.followOutput()
-        }
-      #endif
-    }
-
-    deinit
-    {
-      if let watcher { NotificationCenter.default.removeObserver(watcher) }
-    }
-
-    /// Moves the sound to the output the system uses now, going on from where it was. The old engine keeps the last
-    /// output's channels, so a new one is made for this one.
-    private func followOutput()
-    {
-      #if os(macOS)
-        if let engine, engine.isRunning, engine.outputNode.auAudioUnit.deviceID == Akari.SoundOutput.current { return }
-      #endif
-
-      let playing = started
-      if let watcher { NotificationCenter.default.removeObserver(watcher) }
-      watcher = nil
-      engine?.stop()
-      engine = nil
-      player = AVAudioPlayerNode()
-      varispeed = AVAudioUnitVarispeed()
-
-      guard let playing else { return }
-
-      let passed = Date().timeIntervalSince(playing.at) * playing.frameRate
-      play(at: playing.timeCode + passed, frameRate: playing.frameRate)
-    }
-
-    private func decode()
-    {
-      guard
-        let file = try? AVAudioFile(forReading: url),
-        let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat,
-                                      frameCapacity: AVAudioFrameCount(file.length)),
-        (try? file.read(into: buffer)) != nil
-      else { return }
-      pcm = buffer
-    }
-
-    func play(at timeCode: Double,
-              frameRate: Double)
-    {
-      queue.async
-      { [self] in
-        started = (timeCode, frameRate, Date())
-        guard let pcm, start(pcm.format) else { return }
-
-        player.stop()
-        let speed = frameRate / timeCodesPerSecond
-        varispeed.rate = Float(speed)
-        player.volume = gain * volume
-
-        let position = (timeCode - startTimeCode) / timeCodesPerSecond + mediaOffset
-        let first = AVAudioFramePosition(max(position, 0) * pcm.format.sampleRate)
-        guard first < AVAudioFramePosition(pcm.frameLength),
-              let rest = Self.tail(of: pcm,
-                                   from: first) else { return }
-        player.scheduleBuffer(rest)
-        if position < 0
-        {
-          let delay = AVAudioTime.hostTime(forSeconds: -position / speed)
-          player.play(at: AVAudioTime(hostTime: mach_absolute_time() + delay))
-        }
-        else
-        {
-          player.play()
-        }
-      }
-    }
-
-    func stop()
-    {
-      queue.async
-      { [self] in
-        started = nil
-        player.stop()
-      }
-    }
-
-    /// Changes how loud it plays without starting it again.
-    func setVolume(_ level: Double)
-    {
-      guard level != asked else { return }
-
-      asked = level
-      queue.async
-      { [self] in
-        volume = Float(level)
-        player.volume = gain * volume
-      }
-    }
-
-    private func start(_ format: AVAudioFormat) -> Bool
-    {
-      if let engine, engine.isRunning { return true }
-      let engine = engine ?? AVAudioEngine()
-      if self.engine == nil
-      {
-        #if os(macOS)
-          Akari.SoundOutput.use(engine)
-        #endif
-        engine.attach(player)
-        engine.attach(varispeed)
-        engine.connect(player,
-                       to: varispeed,
-                       format: format)
-        engine.connect(varispeed,
-                       to: engine.mainMixerNode,
-                       format: format)
-        self.engine = engine
-        watcher = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange,
-                                                         object: engine,
-                                                         queue: nil)
-        { [weak self] _ in
-          guard let self else { return }
-
-          queue.async { self.followOutput() }
-        }
-      }
-
-      return (try? engine.start()) != nil
-    }
-
-    private static func tail(of pcm: AVAudioPCMBuffer,
-                             from first: AVAudioFramePosition) -> AVAudioPCMBuffer?
-    {
-      let count = AVAudioFrameCount(AVAudioFramePosition(pcm.frameLength) - first)
-      guard
-        let tail = AVAudioPCMBuffer(pcmFormat: pcm.format, frameCapacity: count),
-        let source = pcm.floatChannelData,
-        let target = tail.floatChannelData
-      else { return nil }
-      tail.frameLength = count
-      let stride = pcm.stride
-      for channel in 0 ..< Int(pcm.format.channelCount)
-      {
-        let offset = pcm.format.isInterleaved ? Int(first) * stride : Int(first)
-        let length = pcm.format.isInterleaved ? Int(count) * stride : Int(count)
-        target[channel].update(from: source[channel] + offset, count: length)
-        if pcm.format.isInterleaved { break }
-      }
-
-      return tail
-    }
-  }
-
-#else
-
-  private final class Soundtrack: @unchecked Sendable
-  {
-    init?(url _: URL,
-          startTimeCode _: Double,
-          mediaOffset _: Double,
-          gain _: Double,
-          timeCodesPerSecond _: Double)
-    {
-      nil
-    }
-
-    func play(at _: Double,
-              frameRate _: Double) {}
-    func stop() {}
-    func setVolume(_: Double) {}
-  }
-
-#endif

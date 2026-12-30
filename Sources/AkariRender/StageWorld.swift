@@ -66,6 +66,7 @@ public extension Akari
     public let game = Game()
     public let cloth = Cloth()
     public let title = Title()
+    public let audio = Audio()
 
     public init()
     {}
@@ -116,6 +117,16 @@ public extension Akari
       public let y = Usd.Property<Float?>()
       public let color = Usd.Property<Pixar.GfVec3f?>()
       public let opacity = Usd.Property<Float?>()
+
+      public init()
+      {}
+    }
+
+    /// How a sound on the stage is heard.
+    public struct Audio: Usd.Namespace
+    {
+      /// How close the camera hears it at its full loudness, in meters. It gets quieter from there on.
+      public let reach = Usd.Property<Float?>()
 
       public init()
       {}

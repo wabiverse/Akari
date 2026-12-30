@@ -283,7 +283,6 @@ extension Kraken
     let renderer: Akari.FinalRender
     let cameraView: Akari.CameraView
     let playback: Akari.Playback
-    var soundtrack: String?
     var savesSingleFrameOnCompletion: Bool
 
     var pendingJob: Akari.FinalRender.Job?
@@ -312,8 +311,6 @@ extension Kraken
       let info = renderer.stageInfo
       let stageCameras = info.cameras.map { CameraChoice(path: String($0)) }
       cameras = [.viewport] + stageCameras
-      let track = String(info.soundtrack)
-      soundtrack = track.isEmpty ? nil : track
 
       let defaults = OutputSettings()
       let animated = renderer.hasAuthoredTimeCodeRange
@@ -399,8 +396,6 @@ extension Kraken
       let info = renderer.stageInfo
       let stageCameras = info.cameras.map { CameraChoice(path: String($0)) }
       cameras = [.viewport] + stageCameras
-      let track = String(info.soundtrack)
-      soundtrack = track.isEmpty ? nil : track
 
       let defaults = OutputSettings()
       resolutionFollowsCamera = info.renderWidth <= 0 || info.renderHeight <= 0

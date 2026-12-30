@@ -40,11 +40,8 @@
 #if __has_include(<pxr/pxrns.h>)
 # include <pxr/pxrns.h>
 # include <Tf/staticTokens.h>
-# include <Sdf/assetPath.h>
 # include <Sdf/layer.h>
 # include <Sdf/schema.h>
-# include <Sdf/timeCode.h>
-# include <Tf/pathUtils.h>
 # include <Usd/primRange.h>
 # include <UsdGeom/camera.h>
 # include <UsdGeom/pointBased.h>
@@ -52,17 +49,13 @@
 # include <UsdGeom/xformCache.h>
 # include <UsdGeom/bboxCache.h>
 # include <UsdGeom/tokens.h>
-# include <UsdMedia/spatialAudio.h>
 # include <UsdRender/settings.h>
 # include <Vt/dictionary.h>
 #else
 # include <pxr/pxr.h>
 # include <pxr/base/tf/staticTokens.h>
-# include <pxr/base/tf/pathUtils.h>
-# include <pxr/usd/sdf/assetPath.h>
 # include <pxr/usd/sdf/layer.h>
 # include <pxr/usd/sdf/schema.h>
-# include <pxr/usd/sdf/timeCode.h>
 # include <pxr/usd/usd/primRange.h>
 # include <pxr/usd/usdGeom/camera.h>
 # include <pxr/usd/usdGeom/pointBased.h>
@@ -70,7 +63,6 @@
 # include <pxr/usd/usdGeom/xformCache.h>
 # include <pxr/usd/usdGeom/bboxCache.h>
 # include <pxr/usd/usdGeom/tokens.h>
-# include <pxr/usd/usdMedia/spatialAudio.h>
 # include <pxr/usd/usdRender/settings.h>
 # include <pxr/base/vt/dictionary.h>
 #endif
@@ -171,33 +163,7 @@ HdAkariInspectStage(UsdStage *stage)
   }
 
   for (UsdPrim const &prim : stage->Traverse()) {
-    if (prim.IsA<UsdGeomCamera>()) {
-      info.cameras.push_back(prim.GetPath().GetString());
-      continue;
-    }
-
-    if (!info.soundtrack.empty() || !prim.IsA<UsdMediaSpatialAudio>()) continue;
-
-    UsdMediaSpatialAudio audio(prim);
-    SdfAssetPath file;
-    if (!audio.GetFilePathAttr().Get(&file) || file.GetAssetPath().empty()) continue;
-
-    // An unresolved relative path is anchored to the layer that authored it.
-    std::string path = file.GetResolvedPath();
-    if (path.empty()) {
-      const SdfLayerHandle layer = stage->GetRootLayer();
-      path = TfIsRelativePath(file.GetAssetPath()) && layer
-          ? TfNormPath(TfGetPathName(layer->GetRealPath()) + "/" + file.GetAssetPath())
-          : file.GetAssetPath();
-    }
-
-    info.soundtrack = path;
-
-    SdfTimeCode start;
-    if (audio.GetStartTimeAttr().Get(&start)) info.soundtrackStartTimeCode = start.GetValue();
-
-    audio.GetMediaOffsetAttr().Get(&info.soundtrackMediaOffset);
-    audio.GetGainAttr().Get(&info.soundtrackGain);
+    if (prim.IsA<UsdGeomCamera>()) info.cameras.push_back(prim.GetPath().GetString());
   }
 
   return info;

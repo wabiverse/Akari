@@ -78,16 +78,6 @@ struct HdAkariStageInfo
   /// The rate that the stage asks to be played back at. It is the time code rate when the stage doesn't author one.
   double framesPerSecond = 24;
 
-  /// The first spatial audio prim's resolved file, or empty when there is none.
-  std::string soundtrack;
-
-  /// The time code that the soundtrack starts playing at.
-  double soundtrackStartTimeCode = 0;
-
-  /// How many seconds into the file playback begins.
-  double soundtrackMediaOffset = 0;
-  double soundtrackGain = 1;
-
   /// The color management that the layer was authored with.
   bool hasColorManagement = false;
   std::string viewTransform;

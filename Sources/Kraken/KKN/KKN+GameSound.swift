@@ -39,9 +39,9 @@
  * ----------------------------------------------------------------- */
 
 import AkariCore
+import AkariRender
 import Foundation
 #if canImport(AVFAudio)
-  import AudioToolbox
   import AVFAudio
 #endif
 
@@ -90,6 +90,8 @@ extension Kraken
       var music = 1.0
       /// Whether a controller shakes along with the game.
       var vibrates = true
+      /// What sounds in the world are placed for.
+      var listening = Akari.Listening.automatic
 
       /// The gain for a slider's place. Squaring it makes the middle of the slider sound half as loud.
       static func gain(_ level: Double) -> Double
@@ -188,7 +190,7 @@ extension Kraken
         player.rate = Float(rate)
         if let place = clip.place
         {
-          player.renderingAlgorithm = .equalPowerPanning
+          player.renderingAlgorithm = .auto
           player.position = AVAudio3DPoint(x: Float(place.x),
                                            y: Float(place.y),
                                            z: Float(place.z))
@@ -409,13 +411,7 @@ extension Kraken
       /// whatever is past it.
       private func limit()
       {
-        let limiter = AVAudioUnitEffect(audioComponentDescription: AudioComponentDescription(
-          componentType: kAudioUnitType_Effect,
-          componentSubType: kAudioUnitSubType_PeakLimiter,
-          componentManufacturer: kAudioUnitManufacturer_Apple,
-          componentFlags: 0,
-          componentFlagsMask: 0
-        ))
+        let limiter = Akari.SoundTools.limiter()
         engine.attach(limiter)
         engine.connect(mix,
                        to: limiter,
@@ -423,19 +419,6 @@ extension Kraken
         engine.connect(limiter,
                        to: engine.mainMixerNode,
                        format: Self.flatFormat)
-
-        for (parameter, seconds) in [
-          (kLimiterParam_AttackTime, Float(0.004)),
-          (kLimiterParam_DecayTime, Float(0.05)),
-        ]
-        {
-          AudioUnitSetParameter(limiter.audioUnit,
-                                parameter,
-                                kAudioUnitScope_Global,
-                                0,
-                                seconds,
-                                0)
-        }
 
         // room for a few sounds at once before the limiter has to turn anything down
         mix.outputVolume = 0.7
@@ -450,6 +433,7 @@ extension Kraken
 
         shown = levels
         engine.mainMixerNode.outputVolume = Kraken.isQuiet ? 0 : Float(0.95 * levels.master)
+        space.outputType = levels.listening.outputType
         space.outputVolume = Float(Levels.gain(levels.effects))
         score.outputVolume = Float(Levels.gain(levels.music))
       }
@@ -606,30 +590,14 @@ extension Kraken
         if let known = buffers[file] { return known }
         guard
           let url = find(file),
-          let format = Self.format,
-          let source = try? AVAudioFile(forReading: url),
-          let read = AVAudioPCMBuffer(pcmFormat: source.processingFormat,
-                                      frameCapacity: AVAudioFrameCount(source.length)),
-          (try? source.read(into: read)) != nil,
-          let converter = AVAudioConverter(from: source.processingFormat, to: format)
+          let read = Akari.SoundTools.read(url),
+          let made = Akari.SoundTools.mono(read)
         else
         {
           report(file)
           return nil
         }
 
-        let ratio = format.sampleRate / source.processingFormat.sampleRate
-        let capacity = AVAudioFrameCount(Double(read.frameLength) * ratio) + 1024
-        guard let made = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else { return nil }
-
-        nonisolated(unsafe) var isRead = false
-        nonisolated(unsafe) let input = read
-        converter.convert(to: made, error: nil)
-        { _, status in
-          status.pointee = isRead ? .endOfStream : .haveData
-          defer { isRead = true }
-          return isRead ? nil : input
-        }
         buffers[file] = made
         return made
       }

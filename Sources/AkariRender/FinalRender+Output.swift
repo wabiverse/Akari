@@ -432,19 +432,9 @@ public extension Akari.FinalRender
       }
     }
 
-    /// Writes an H.264 movie with the stage soundtrack interleaved as AAC.
+    /// Writes an H.264 movie with the stage's sounds interleaved as AAC.
     final class MovieWriter
     {
-      struct Soundtrack
-      {
-        let url: URL
-        /// How many seconds after the first frame the sound starts. It is negative when the sound started before the
-        /// first frame.
-        let delay: TimeInterval
-        /// How many seconds into the file playback begins.
-        let mediaOffset: TimeInterval
-      }
-
       private let writer: AVAssetWriter
       private let video: AVAssetWriterInput
       private let adaptor: AVAssetWriterInputPixelBufferAdaptor
@@ -454,8 +444,8 @@ public extension Akari.FinalRender
       private var audio: AVAssetWriterInput?
       private var reader: AVAssetReader?
       private var readerOutput: AVAssetReaderTrackOutput?
-      private var audioShift = CMTime.zero
-      private var audioStart = CMTime.zero
+      /// The mixed sound, which is thrown away with the writer.
+      private let sound: URL?
       private var pendingAudio: CMSampleBuffer?
       private var frames = 0
 
@@ -465,7 +455,7 @@ public extension Akari.FinalRender
            width: Int,
            height: Int,
            frameRate: Double,
-           soundtrack: Soundtrack?) throws
+           sound: URL?) throws
       {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
                                                 withIntermediateDirectories: true)
@@ -475,6 +465,7 @@ public extension Akari.FinalRender
         self.width = max(width & ~1, 2)
         self.height = max(height & ~1, 2)
         self.frameRate = frameRate
+        self.sound = sound
         writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
 
         video = AVAssetWriterInput(mediaType: .video, outputSettings: [
@@ -501,7 +492,7 @@ public extension Akari.FinalRender
         ])
         writer.add(video)
 
-        if let soundtrack { try addAudio(soundtrack) }
+        if let sound { try addAudio(sound) }
 
         guard writer.startWriting()
         else
@@ -513,14 +504,19 @@ public extension Akari.FinalRender
         reader?.startReading()
       }
 
+      deinit
+      {
+        if let sound { try? FileManager.default.removeItem(at: sound) }
+      }
+
       private final class TrackBox: @unchecked Sendable
       {
         var track: AVAssetTrack?
       }
 
-      private func addAudio(_ soundtrack: Soundtrack) throws
+      private func addAudio(_ sound: URL) throws
       {
-        let asset = AVURLAsset(url: soundtrack.url)
+        let asset = AVURLAsset(url: sound)
         let box = TrackBox()
         let loaded = DispatchSemaphore(value: 0)
         asset.loadTracks(withMediaType: .audio)
@@ -534,9 +530,6 @@ public extension Akari.FinalRender
 
         let reader = try AVAssetReader(asset: asset)
 
-        // Decode from the top and skip up to here, since an MP3 seek only lands near it.
-        let readStart = CMTime(seconds: soundtrack.mediaOffset + max(0, -soundtrack.delay),
-                               preferredTimescale: Self.timescale)
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
           AVFormatIDKey: kAudioFormatLinearPCM,
           AVSampleRateKey: 48000,
@@ -564,8 +557,6 @@ public extension Akari.FinalRender
         self.audio = audio
         self.reader = reader
         readerOutput = output
-        audioStart = readStart
-        audioShift = CMTime(seconds: max(0, soundtrack.delay), preferredTimescale: Self.timescale) - readStart
       }
 
       private func time(of frame: Int) -> CMTime
@@ -636,19 +627,13 @@ public extension Akari.FinalRender
           }
 
           pendingAudio = nil
-          guard let buffer = Self.trimmed(next, from: audioStart) else { continue }
-
-          let start = CMSampleBufferGetPresentationTimeStamp(buffer) + audioShift
-          if start > limit
+          if CMSampleBufferGetPresentationTimeStamp(next) > limit
           {
-            pendingAudio = buffer
+            pendingAudio = next
             return
           }
 
-          if let shifted = Self.retimed(buffer, by: audioShift)
-          {
-            audio.append(shifted)
-          }
+          audio.append(next)
         }
       }
 
@@ -659,55 +644,6 @@ public extension Akari.FinalRender
         audio = nil
         readerOutput = nil
         pendingAudio = nil
-      }
-
-      private static func trimmed(_ buffer: CMSampleBuffer,
-                                  from start: CMTime) -> CMSampleBuffer?
-      {
-        let pts = CMSampleBufferGetPresentationTimeStamp(buffer)
-        guard pts < start else { return buffer }
-
-        let count = CMSampleBufferGetNumSamples(buffer)
-        let rate = CMSampleBufferGetFormatDescription(buffer)
-          .flatMap { CMAudioFormatDescriptionGetStreamBasicDescription($0)?.pointee.mSampleRate } ?? 48000
-        let drop = Int(((start - pts).seconds * rate).rounded())
-        guard drop < count else { return nil }
-
-        var out: CMSampleBuffer?
-        CMSampleBufferCopySampleBufferForRange(allocator: nil,
-                                               sampleBuffer: buffer,
-                                               sampleRange: CFRange(location: drop, length: count - drop),
-                                               sampleBufferOut: &out)
-        return out
-      }
-
-      private static func retimed(_ buffer: CMSampleBuffer,
-                                  by shift: CMTime) -> CMSampleBuffer?
-      {
-        var count: CMItemCount = 0
-        CMSampleBufferGetSampleTimingInfoArray(buffer,
-                                               entryCount: 0,
-                                               arrayToFill: nil,
-                                               entriesNeededOut: &count)
-        var timing = [CMSampleTimingInfo](repeating: CMSampleTimingInfo(), count: count)
-        CMSampleBufferGetSampleTimingInfoArray(buffer,
-                                               entryCount: count,
-                                               arrayToFill: &timing,
-                                               entriesNeededOut: &count)
-
-        for i in timing.indices
-        {
-          timing[i].presentationTimeStamp = timing[i].presentationTimeStamp + shift
-          timing[i].decodeTimeStamp = .invalid
-        }
-
-        var out: CMSampleBuffer?
-        CMSampleBufferCreateCopyWithNewTiming(allocator: nil,
-                                              sampleBuffer: buffer,
-                                              sampleTimingEntryCount: count,
-                                              sampleTimingArray: &timing,
-                                              sampleBufferOut: &out)
-        return out
       }
 
       /// Closes the movie at the last frame, with the sound trimmed to it.

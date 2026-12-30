@@ -314,7 +314,9 @@ public extension Akari
         let movie: MovieWriter?
         do
         {
-          movie = try makeMovie(job, output: output)
+          movie = try makeMovie(job,
+                                output: output,
+                                hydra: hydra)
         }
         catch
         {
@@ -486,17 +488,26 @@ public extension Akari
     #if canImport(Metal)
 
       private func makeMovie(_ job: Job,
-                             output: OutputSettings) throws -> MovieWriter?
+                             output: OutputSettings,
+                             hydra: Hydra.RenderEngine) throws -> MovieWriter?
       {
         guard job == .animation, output.format == .mpeg4 else { return nil }
 
         let size = output.pixelSize
-        return try MovieWriter(url: output.movieURL,
-                               width: size.width,
-                               height: size.height,
-                               frameRate: output.frameRate,
-                               soundtrack: output.audio ? soundtrack(frameStart: output.frameStart,
-                                                                     frameRate: output.frameRate) : nil)
+        let sound = try mixSounds(output, hydra: hydra)
+        do
+        {
+          return try MovieWriter(url: output.movieURL,
+                                 width: size.width,
+                                 height: size.height,
+                                 frameRate: output.frameRate,
+                                 sound: sound)
+        }
+        catch
+        {
+          if let sound { try? FileManager.default.removeItem(at: sound) }
+          throw error
+        }
       }
 
       /// Applies the camera, volume and fog that the stage gives the frame at `timeCode`.
@@ -572,18 +583,42 @@ public extension Akari
         return url
       }
 
-      /// Returns the stage soundtrack and where it starts relative to the first frame.
-      private func soundtrack(frameStart: Int,
-                              frameRate: Double) -> MovieWriter.Soundtrack?
+      /// Mixes the stage's sounds as the movie's camera hears them, into a file beside the other temporary ones. It is
+      /// nil for a stage without any.
+      private func mixSounds(_ output: OutputSettings,
+                             hydra: Hydra.RenderEngine) throws -> URL?
       {
-        let info = stageInfo
-        let path = String(info.soundtrack)
-        guard !path.isEmpty, FileManager.default.fileExists(atPath: path) else { return nil }
+        let stage = hydra.stage
+        let sounds = StageSound.read(stage)
+        guard output.audio, !sounds.isEmpty else { return nil }
 
-        let timeCodesPerSecond = info.timeCodesPerSecond > 0 ? info.timeCodesPerSecond : frameRate
-        return MovieWriter.Soundtrack(url: URL(fileURLWithPath: path),
-                                      delay: (info.soundtrackStartTimeCode - Double(frameStart)) / timeCodesPerSecond,
-                                      mediaOffset: info.soundtrackMediaOffset)
+        let meters = UsdGeom.getMetersPerUnit(for: stage)
+        let camera = output.cameraPath.map { UsdGeom.Camera(stage.getPrim(at: $0)) }
+        let view = akari?.viewportCamera.map
+        {
+          StageSound.Ears(view: Matrix4($0.view),
+                          metersPerUnit: meters)
+        }
+        let range = Double(output.frameStart) ... Double(max(output.frameEnd, output.frameStart))
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("akari-sound-\(UUID().uuidString).caf")
+
+        try SoundMix.write(sounds,
+                           to: file,
+                           times: output.frames.map(output.timeCode),
+                           frameRate: output.frameRate,
+                           timeCodesPerSecond: output.timeCodesPerSecond,
+                           range: range,
+                           listening: Playback.listening)
+        { time in
+          SoundMix.Moment(voices: StageSound.voices(sounds,
+                                                    on: stage,
+                                                    at: time,
+                                                    in: range),
+                          ears: camera.map
+                          { StageSound.Ears($0.GetCamera(Usd.TimeCode(time)), metersPerUnit: meters) }
+                          ?? view ?? StageSound.Ears())
+        }
+        return file
       }
 
       /// Renders `samples` jittered passes at `timeCode` from a clean history once the light probes have baked, and
