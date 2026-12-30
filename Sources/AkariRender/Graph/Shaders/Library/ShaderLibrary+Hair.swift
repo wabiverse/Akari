@@ -84,10 +84,13 @@ extension Akari.RenderGraph.ShaderLibrary
       return exp(-0.5 * at * at) / (width * 2.5066283);
     }
 
-    // The light that a hair turns to the eye for every bit that reaches it, whichever way it faces. A wide light
-    // blurs each path a little.
-    inline float3 hairLobe(Hair hair, float3 V, float3 L, float lightSize)
+    // The light that a hair turns to the eye for every bit that reaches it. A wide light blurs each path a little. A
+    // light behind the head has all of the hair in its way, so it only gets through around the outline.
+    inline float3 hairLobe(Hair hair, float3 N, float3 V, float3 L, float lightSize)
     {
+      float reach = smoothstep(-0.4, 0.2, dot(N, L));
+      if (reach <= 0.0) return float3(0.0);
+
       float sinL = clamp(dot(hair.along, L), -0.9999, 0.9999), sinV = clamp(dot(hair.along, V), -0.9999, 0.9999);
       float thetaL = asin(sinL), thetaV = asin(sinV);
       float middle = 0.5 * (thetaL + thetaV);
@@ -115,7 +118,7 @@ extension Akari.RenderGraph.ShaderLibrary
 
       float off = (turn - 0.141) / (1.128 * hair.glintWidth);
       float glint = 0.0363 * hair.glints * hairBell(middle + 2.31 * hair.tilt, widths.w) * exp(-0.5 * off * off) * cosL;
-      return hair.face * face + hair.inside * (inside + glint) + hair.through * through;
+      return (hair.face * face + hair.inside * (inside + glint) + hair.through * through) * reach;
     }
 
     // The same under light from everywhere, for the paths that turn the light back.

@@ -1640,7 +1640,7 @@ extension Akari.RenderGraph
 
         // A hair is lit from all around, and one light in front of it and one behind it take different paths.
         float3 strand = float3(0.0);
-        if (lobe.hair.on) strand = hairLobe(lobe.hair, V, L, sinSigmaSqr) * (PI * sinSigmaSqr * facing * lobes.y);
+        if (lobe.hair.on) strand = hairLobe(lobe.hair, N, V, L, sinSigmaSqr) * (PI * sinSigmaSqr * facing * lobes.y);
         if (irradiance <= 0.0) return float4(strand, lobe.hair.on ? 1.0 : 0.0);
 
         float3 centerToRay = dot(toLight, R) * R - toLight;
@@ -2050,7 +2050,7 @@ extension Akari.RenderGraph
                                                                max(dot(L, normalize(V + L)), 0.0));
             float3 Fd = (kD * diffuseColor / PI) * sunIrradiance * diffuseShape(N, V, L, NoV, surface.diffuse);
             if (fuzz.w != 0.0) Fd += fuzz.rgb * (fuzzLobe(N, V, L, NoV, sinSigmaSqr, fuzz.w) * sunIrradiance);
-            if (surface.hair.on) Fd += hairLobe(surface.hair, V, L, sinSigmaSqr);
+            if (surface.hair.on) Fd += hairLobe(surface.hair, N, V, L, sinSigmaSqr);
 
             float shadow = u_sunShadowSoft_texture.read(gbufferPixel).r;
 
@@ -2183,11 +2183,13 @@ extension Akari.RenderGraph
             Reflectance strand = dielectric(float3(0.04), 0.5);
             float3 around = reflectedAround(worldPos, N, V, strand, noise, u_prefiltered_texture, u_prefiltered_texture_smp,
                                             u_probe_sphere, u_probe_sphere_smp, u_probe_info, _u) * domeSeen;
-            color += hairAround(surface.hair) * (around * specularOcclusion + gi.rgb);
+
+            // The sky maps know nothing of a cave or a room, so only as much of them shows as the probes let in here.
+            float letIn = saturate(dot(irradiance, float3(1.0)) / max(dot(skyIrradiance, float3(1.0)), 1e-5));
+            color += hairAround(surface.hair) * (around * specularOcclusion * letIn + gi.rgb);
 
             float rim = (1.0 - NoV) * (1.0 - NoV);
-            float3 behind = texture(u_irradiance_texture, toSkySpace(-V, u_zUp)).rgb * u_iblTint.rgb * u_iblEnabled;
-            color += surface.hair.through * behind * (rim * rim * gi.a);
+            color += surface.hair.through * irradiance * (rim * rim * gi.a);
           }
 
           // The rough specular and the iridescence reflect the sky maps at their own roughness, and what the screen traced
