@@ -641,6 +641,9 @@ public extension Akari
       graph = parsed
 
       stageRenderSize(width: width, height: height)
+      // The Tony McMapface table is looked up in here the first time that view is used.
+      runtime.setAssetRoot(Bundle.akari.resourcePath ?? Bundle.akari.bundlePath)
+
       guard runtime.build(parsed,
                           rootWidth: Int32(width),
                           rootHeight: Int32(height))

@@ -124,6 +124,9 @@ public extension Akari.Color
     /// Schlick's rational approximation.
     case schlick
 
+    /// Tony McMapface, a neutral transform that lets bright colors fade to white without shifting their hue.
+    case tonyMcMapface
+
     /// Tumblin and Rushmeier's operator.
     case tumblinRushmeier
 
@@ -171,6 +174,7 @@ public extension Akari.Color.ViewTransform
       case .reinhardDevlin: GL_TONEMAP_REINHARD_DEVLIN
       case .reinhardExtended: GL_TONEMAP_REINHARD_EXTENDED
       case .schlick: GL_TONEMAP_SCHLICK
+      case .tonyMcMapface: GLenum(GL_TONEMAP_TONY_MC_MAPFACE)
       case .tumblinRushmeier: GL_TONEMAP_TUMBLIN_RUSHMEIER
       case .uchimura: GL_TONEMAP_UCHIMURA
       case .ward: GL_TONEMAP_WARD
@@ -213,6 +217,7 @@ extension Akari.Color.ViewTransform: CustomStringConvertible
       case .reinhardDevlin: "Reinhard Devlin"
       case .reinhardExtended: "Reinhard Extended"
       case .schlick: "Schlick"
+      case .tonyMcMapface: "Tony McMapface"
       case .tumblinRushmeier: "Tumblin–Rushmeier"
       case .uchimura: "Uchimura"
       case .ward: "Ward"
@@ -235,6 +240,7 @@ public extension Akari.Color.ViewTransform
            "ACES 1.0 SDR-video",
            "ACES 1.0 - SDR Cinema": self = .aces
       case "Khronos PBR Neutral": self = .khronosPBRNeutral
+      case "Tony McMapface": self = .tonyMcMapface
       case "sRGB",
            "Standard (sRGB)": self = .sRGB
       default: return nil

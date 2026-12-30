@@ -125,6 +125,10 @@ ACES: https://github.com/aces-aswf/aces-core
 License: Apache 2.0
 Credit is required if the code is distributed.
 
+**Tony McMapface** — neutral display transform and its lookup table, by Tomasz Stachowiak
+https://github.com/h3r2tic/tony-mc-mapface
+License: dual MIT / Apache 2.0. Both texts ship beside the table.
+
 **Guy ACES, Hill ACES, Narkowicz ACES** — additional ACES curve fits, by Tizian Zeltner
 https://github.com/tizian/tonemapper
 License: MIT
