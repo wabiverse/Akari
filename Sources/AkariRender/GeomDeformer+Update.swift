@@ -107,6 +107,7 @@ extension Akari.Geom.Deformer
       deformKeys = [UInt64](repeating: 0, count: laidOutCount)
       unchanged = [Int](repeating: 0, count: laidOutCount)
     }
+    if collapsed.count != laidOutCount { collapsed = [Bool](repeating: false, count: laidOutCount) }
 
     let isFresh = deformKeys.allSatisfy { $0 == 0 }
     var deforms = [Bool](repeating: true, count: laidOutCount)
@@ -154,10 +155,12 @@ extension Akari.Geom.Deformer
     {
       let drawn = !undrawn.contains(laidOut.key)
 
-      // A mesh that was laid out but not given this frame collapses to a point, so it draws nothing.
-      guard let i = indexOf[laidOut.key]
+      // A mesh that was laid out but not given this frame collapses to a point, so it draws nothing. One that is scaled
+      // down to almost nothing goes the same way, since that is how an animation hides a mesh.
+      guard let i = indexOf[laidOut.key], !isVanished(meshes[i])
       else
       {
+        collapsed[index] = true
         if drawn
         {
           glassPtr?[draw] = 0
@@ -249,7 +252,9 @@ extension Akari.Geom.Deformer
       xf[34] = eye.z
       xf[35] = Float(laidOut.cornerBase / 3)
       xf[36] = Float(laidOut.cornerCount / 3)
-      xf[37] = 0
+      // Half way to hidden, the mesh draws but has no previous positions to move from.
+      xf[37] = collapsed[index] ? 0.5 : 0
+      collapsed[index] = false
       xf[38] = Self.shading(meshes[i])
 
       // A mesh that keeps a vertex per corner counts each triangle's corners from here.
@@ -610,6 +615,37 @@ extension Akari.Geom.Deformer
     gl.bindBuffer(target: GL_ELEMENT_ARRAY_BUFFER, buffer: 0)
     labgl.captureStop()
     return vertices
+  }
+
+  /// The largest scale of a mesh that can count as hidden, and the largest size in meters it can have on stage.
+  private static let vanishedScale: Float = 5e-4
+  private static let vanishedSize: Float = 0.002
+
+  /// Whether a mesh is scaled down so far that nothing of it can be seen, which animations do to hide it.
+  private func isVanished(_ mesh: Akari.Geom.Recorder.RawMesh) -> Bool
+  {
+    let scale = Akari.LabFXEngine.maxScale(mesh.worldMatrix, 0)
+    guard scale <= Self.vanishedScale else { return false }
+
+    return unscaledSize(mesh) * scale * metersPerUnit <= Self.vanishedSize
+  }
+
+  /// The diagonal of a mesh in its own space. Reading it goes over every point, so it is kept until the points change.
+  private func unscaledSize(_ mesh: Akari.Geom.Recorder.RawMesh) -> Float
+  {
+    if mesh.skinBounds.count == 6 { return Self.diagonal(mesh.skinBounds) }
+    if let known = unscaledSizes[mesh.key], known.revision == mesh.dataRevision { return known.size }
+
+    var bounds = [Float](repeating: 0, count: 6)
+    bounds.withUnsafeMutableBufferPointer { Pixar.HdAkariPointsBounds(mesh.points, $0.baseAddress!) }
+    let size = Self.diagonal(bounds)
+    unscaledSizes[mesh.key] = (mesh.dataRevision, size)
+    return size
+  }
+
+  private static func diagonal(_ bounds: [Float]) -> Float
+  {
+    Akari.Math.length(SIMD3(bounds[3] - bounds[0], bounds[4] - bounds[1], bounds[5] - bounds[2]))
   }
 
   /// Returns the first of any meshes that share an id.

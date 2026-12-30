@@ -235,6 +235,7 @@ public extension Akari.Geom
     /// Where the camera is, since the collapsed triangle faces it.
     public var eye = SIMD3<Float>(repeating: 0)
     public var zUp = false
+    public var metersPerUnit: Float = 1
     /// The vertices hold last frame's positions, which become this frame's previous ones.
     var hasHistory = false
     /// The previous positions already match the current ones.
@@ -287,6 +288,10 @@ public extension Akari.Geom
     /// out the same.
     var deformKeys: [UInt64] = []
     var unchanged: [Int] = []
+    /// Whether each laid out mesh was drawn as nothing in the last update, so its vertices hold no previous positions.
+    var collapsed: [Bool] = []
+    /// The size of each mesh that is scaled down to almost nothing, before that scale, with the points it was read from.
+    var unscaledSizes: [UInt64: (revision: UInt64, size: Float)] = [:]
     /// This frame's glass draw mask. See `Buffers.glassDraws`.
     public internal(set) var glassDraws: GLuint = 0
     /// The world bounds of each recorded draw, with hidden ones placed far outside every view so shadow culling lines

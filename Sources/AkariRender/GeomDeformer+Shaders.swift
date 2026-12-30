@@ -297,8 +297,8 @@ extension Akari.Geom.Deformer
       }
 
       // The points of hidden meshes are never written, so the mesh collapses to the origin.
-      if (xf[base + 37] > 0.5) { wp = VEC3(0.0); nw = VEC3(0.0, 0.0, 1.0); }
-      VEC3 prev = PARAMS.y != 0 && xf[base + 37] < 0.5 ? VEC3(out_verts[o + 0], out_verts[o + 1], out_verts[o + 2]) : wp;
+      if (xf[base + 37] > 0.75) { wp = VEC3(0.0); nw = VEC3(0.0, 0.0, 1.0); }
+      VEC3 prev = PARAMS.y != 0 && xf[base + 37] < 0.25 ? VEC3(out_verts[o + 0], out_verts[o + 1], out_verts[o + 2]) : wp;
       out_verts[o + 0] = wp.x;
       out_verts[o + 1] = wp.y;
       out_verts[o + 2] = wp.z;
@@ -329,7 +329,7 @@ extension Akari.Geom.Deformer
       out_verts[o + 0] = xf[base + 0] * lp.x + xf[base + 4] * lp.y + xf[base + 8] * lp.z + xf[base + 12];
       out_verts[o + 1] = xf[base + 1] * lp.x + xf[base + 5] * lp.y + xf[base + 9] * lp.z + xf[base + 13];
       out_verts[o + 2] = xf[base + 2] * lp.x + xf[base + 6] * lp.y + xf[base + 10] * lp.z + xf[base + 14];
-      if (xf[base + 37] > 0.5) { out_verts[o + 0] = 0.0; out_verts[o + 1] = 0.0; out_verts[o + 2] = 0.0; }
+      if (xf[base + 37] > 0.75) { out_verts[o + 0] = 0.0; out_verts[o + 1] = 0.0; out_verts[o + 2] = 0.0; }
       out_verts[o + 3] = 1.0;
       out_verts[o + 4] = xf[base + 25];
       for (int k = 5; k < 18; ++k) out_verts[o + k] = 0.0;
