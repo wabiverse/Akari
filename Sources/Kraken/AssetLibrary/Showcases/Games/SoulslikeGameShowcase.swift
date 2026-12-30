@@ -193,7 +193,7 @@ enum Tuning
 
 // MARK: - what she holds
 
-/// Something a hand can hold, with the joint it hangs from and the place on her back it goes to.
+/// Something a hand can hold, with the joint it hangs from and the place it goes when she puts it away.
 struct Weapon: Equatable
 {
   var name: String
@@ -202,7 +202,7 @@ struct Weapon: Equatable
 
   static let sword = Weapon(name: "Ashen Katana",
                             joint: "Weapon",
-                            stow: "SwordStow")
+                            stow: "SwordHip")
   static let shield = Weapon(name: "Silver Grooved Shield",
                              joint: "Shield",
                              stow: "Away")
@@ -2109,7 +2109,7 @@ final class Fighter
     arm.job = job.age >= job.length ? nil : job
   }
 
-  /// Puts what a hand holds on her back and takes the next thing in its place.
+  /// Puts what a hand holds away and takes the next thing in its place.
   private func turnOver(_ arm: inout Arm)
   {
     if arm.isDrawn, let weapon = arm.weapon
