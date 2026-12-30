@@ -185,13 +185,16 @@ public extension Akari.GPU
             upscaling = MTLFXTemporalScalerDescriptor.supportsDevice(device)
               && MTLFXSpatialScalerDescriptor.supportsDevice(device)
           #endif
-          let views = [8, 4, 2].first { device.supportsVertexAmplificationCount($0) } ?? 2
-          return Capabilities(name: device.name,
+          let views = [8, 4, 2].first { device.supportsVertexAmplificationCount($0) }
+
+          // The family goes in the name, so the log of a machine nobody can reach still tells what its gpu can do.
+          let family = (1 ... 12).last { MTLGPUFamily(rawValue: 1000 + $0).map(device.supportsFamily) ?? false } ?? 0
+          return Capabilities(name: "\(device.name) (family \(family), \(views ?? 1) views)",
                               textureCompression: device.supportsBCTextureCompression ? .bc7 : device.supportsFamily(.apple2) ? .astc : .none,
                               temporalUpscaling: upscaling,
                               float32Filtering: device.supports32BitFloatFiltering,
                               memory: memory,
-                              maxAmplificationViews: views)
+                              maxAmplificationViews: views ?? 2)
         }
       #endif
       return Capabilities(name: "OpenGL",
