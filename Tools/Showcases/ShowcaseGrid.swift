@@ -124,6 +124,11 @@ func file(_ showcase: Showcase,
   folder.appendingPathComponent(showcase.name + ".png")
 }
 
+func hasReference(_ showcase: Showcase) -> Bool
+{
+  FileManager.default.fileExists(atPath: file(showcase, in: reference).path)
+}
+
 /// Copies a rendered frame over its reference.
 func accept(_ showcase: Showcase) throws
 {
@@ -171,11 +176,12 @@ func check(_ showcase: Showcase) throws -> Outcome
     printLog(of: showcase)
     return Outcome(showcase: showcase,
                    isRight: false,
-                   note: "rendered black, \(time)")
+                   note: "rendered black, \(time)",
+                   hasBefore: hasReference(showcase))
   }
 
   let last = file(showcase, in: reference)
-  guard FileManager.default.fileExists(atPath: last.path)
+  guard hasReference(showcase)
   else
   {
     try accept(showcase)
@@ -272,11 +278,11 @@ func layOutComparison(_ outcomes: [Outcome]) throws
 
     let after = try? Picture(file(outcome.showcase, in: frames).path)
     if let after { place(after, 1) }
-    guard outcome.hasBefore, let after else { continue }
+    guard outcome.hasBefore else { continue }
 
     let before = try Picture(file(outcome.showcase, in: reference).path)
     place(before, 0)
-    try place(after.changes(from: before), 2)
+    if let after { try place(after.changes(from: before), 2) }
   }
   try sheet.save(to: comparisonFile.path)
 }
@@ -307,7 +313,8 @@ for (place, showcase) in chosen.enumerated()
     print("\(showcase.name): \(error)")
     outcomes.append(Outcome(showcase: showcase,
                             isRight: false,
-                            note: "didn't render"))
+                            note: "didn't render",
+                            hasBefore: hasReference(showcase)))
   }
   print("\(showcase.name): \(outcomes[place].note)")
 }

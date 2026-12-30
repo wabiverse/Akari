@@ -88,13 +88,10 @@ jobs:
             Tests/KrakenUI/pictures
             ~/Library/Logs/DiagnosticReports/Kraken*
 
-  # every runner of one kind draws the same way, so the frames of the push before are what these are compared with
+  # compares with the frames in Tools/Showcases/Renders/Reference, which change only when new ones are committed
   test-showcases:
     name: Showcase Frames on ${{ matrix.os }}
     needs: build
-    permissions:
-      actions: read
-      contents: read
     strategy:
       matrix:
         os: [xcode-27]
@@ -110,22 +107,6 @@ jobs:
         run: |
           mkdir -p .build/bundler/apps/Kraken
           tar -xzf Kraken.tar.gz -C .build/bundler/apps/Kraken
-      # the frames in git come from the mac they were accepted on, whose graphics card draws other pixels than this one
-      - name: 🕰️ Download Last Frames
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          rm -rf Tools/Showcases/Renders/Reference
-          last=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=kraken-showcase-frames&per_page=100" --jq "
-            [.artifacts[] | select(.expired == false
-              and .workflow_run.head_branch == \"$GITHUB_REF_NAME\"
-              and .workflow_run.id != $GITHUB_RUN_ID)]
-            | sort_by(.created_at) | last | .id // empty")
-          if [ -z "$last" ]; then echo "no earlier frames, so these become the first"; exit 0; fi
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$last/zip" > last.zip
-          mkdir -p Tools/Showcases/Renders/Reference
-          unzip -q last.zip -d Tools/Showcases/Renders/Reference
-          ls Tools/Showcases/Renders/Reference
       - name: 🖼️ Render Showcases
         shell: bash
         run: make test-showcases 2>&1 | tee showcases.txt
