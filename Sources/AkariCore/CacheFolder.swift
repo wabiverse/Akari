@@ -210,7 +210,7 @@ public extension Akari
     #if os(macOS)
       /// Metal unpacks a pipeline archive into a new folder of its own each time the app saves one, and never removes
       /// it. This removes the ones that no running app can still be writing.
-      public static func pruneMetalScratch(olderThan age: TimeInterval = 60 * 60)
+      public static func pruneMetalScratch(olderThan age: TimeInterval = 10 * 60)
       {
         guard let folder = metalScratch,
               let urls = try? FileManager.default.contentsOfDirectory(at: folder,
@@ -227,17 +227,21 @@ public extension Akari
         }
       }
 
-      /// Where Metal keeps those folders, in the cache folder that macOS gives each app.
+      /// Where Metal keeps those folders, in the cache folder that macOS gives each app. A tool with no bundle, such as
+      /// a test run, gets no folder of its own and leaves them at the top.
       private static var metalScratch: URL?
       {
         var path = [CChar](repeating: 0, count: Int(PATH_MAX))
         guard confstr(_CS_DARWIN_USER_CACHE_DIR, &path, path.count) > 0 else { return nil }
 
         let bytes = path.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
-        let app = Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName
-        return URL(fileURLWithPath: String(decoding: bytes, as: UTF8.self), isDirectory: true)
-          .appendingPathComponent(app, isDirectory: true)
-          .appendingPathComponent("com.apple.gpuarchiver", isDirectory: true)
+        var folder = URL(fileURLWithPath: String(decoding: bytes, as: UTF8.self), isDirectory: true)
+        if let app = Bundle.main.bundleIdentifier
+        {
+          folder.appendPathComponent(app, isDirectory: true)
+        }
+
+        return folder.appendingPathComponent("com.apple.gpuarchiver", isDirectory: true)
       }
     #endif
 
