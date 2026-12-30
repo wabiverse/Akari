@@ -814,6 +814,23 @@ extension Akari.ShadowAtlas
     }
     """
 
+  /// Whether a draw's box covers any page its view draws this frame. `corner_min` and `corner_max` bound the box in the
+  /// view's clip space, and a box that covers many pages counts as covering one that is drawn.
+  static let coversDrawnPageBody = """
+        int px0 = max(int(floor((corner_min.x * 0.5 + 0.5) * size - 0.02)), int(rect & 31u));
+        int py0 = max(int(floor((corner_min.y * 0.5 + 0.5) * size - 0.02)), int((rect >> 5u) & 31u));
+        int px1 = min(int(floor((corner_max.x * 0.5 + 0.5) * size + 0.02)), int((rect >> 10u) & 31u));
+        int py1 = min(int(floor((corner_max.y * 0.5 + 0.5) * size + 0.02)), int((rect >> 15u) & 31u));
+        bool covers = (px1 - px0 + 1) * (py1 - py0 + 1) > 256;
+        for (int y = py0; y <= py1 && !covers; ++y)
+        {
+          for (int x = px0; x <= px1 && !covers; ++x)
+          {
+            covers = render_map[view * \(tilemapRes * tilemapRes) + y * \(tilemapRes) + x] != 0xFFFFFFFFu;
+          }
+        }
+    """
+
   static let cullPunctualBody = """
       int drawCount = PARAMS.x;
       int draw = int(gid);
@@ -832,6 +849,8 @@ extension Akari.ShadowAtlas
         VEC2 rmin = VEC2(float(rect & 31u), float((rect >> 5u) & 31u)) / size * 2.0 - 1.0;
         VEC2 rmax = (VEC2(float((rect >> 10u) & 31u), float((rect >> 15u) & 31u)) + 1.0) / size * 2.0 - 1.0;
         int out0 = 0, out1 = 0, out2 = 0, out3 = 0, out4 = 0, out5 = 0;
+        VEC2 corner_min = VEC2(1e30), corner_max = VEC2(-1e30);
+        bool ahead = true;
         for (int c = 0; c < 8; ++c)
         {
           VEC4 p = XF(view)
@@ -842,12 +861,20 @@ extension Akari.ShadowAtlas
           out3 += p.y > rmax.y * p.w ? 1 : 0;
           out4 += p.z < -p.w ? 1 : 0;
           out5 += p.z > p.w ? 1 : 0;
+          ahead = ahead && p.w > 1e-4;
+          corner_min = min(corner_min, p.xy / p.w);
+          corner_max = max(corner_max, p.xy / p.w);
         }
-        if (out0 < 8 && out1 < 8 && out2 < 8 && out3 < 8 && out4 < 8 && out5 < 8)
+        if (out0 == 8 || out1 == 8 || out2 == 8 || out3 == 8 || out4 == 8 || out5 == 8) continue;
+
+        // A box that reaches behind the light has no bounds on the face, so it goes by the rect alone.
+        if (ahead)
         {
-          instance_view[draw * \(maxViews) + PARAMS.w + int(n)] = uint(view);
-          n += 1u;
+          \(coversDrawnPageBody)
+          if (!covers) continue;
         }
+        instance_view[draw * \(maxViews) + PARAMS.w + int(n)] = uint(view);
+        n += 1u;
       }
 
       // Solid draws go to a list of their own, this many lists further on, when they draw with their own shader.
@@ -867,6 +894,7 @@ extension Akari.ShadowAtlas
     layout(std430, binding = 4) buffer Visibility { uint visibility[]; };
     layout(std430, binding = 5) buffer InstanceView { uint instance_view[]; };
     layout(std430, binding = 6) buffer Solid { uint solid[]; };
+    layout(std430, binding = 7) buffer RenderMap { uint render_map[]; };
     uniform ivec4 u_params;
     #define PARAMS u_params
     #define VEC2 vec2
@@ -897,6 +925,7 @@ extension Akari.ShadowAtlas
                              device uint* visibility [[buffer(5)]],
                              device uint* instance_view [[buffer(6)]],
                              device const uint* solid [[buffer(7)]],
+                             device const uint* render_map [[buffer(8)]],
                              uint3 gid3 [[thread_position_in_grid]])
     {
       uint gid = gid3.x;
