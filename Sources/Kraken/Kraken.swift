@@ -90,6 +90,10 @@ struct Kraken: App
       signal(SIGPIPE, SIG_IGN)
     #endif
 
+    #if os(macOS)
+      WindowChrome.useThinScrollBars()
+    #endif
+
     // The engine compiles its shaders before there is a window, so the bus listens first.
     MessageBus.shared.listenToEngine()
 

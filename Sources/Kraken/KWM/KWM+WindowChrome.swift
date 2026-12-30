@@ -55,6 +55,17 @@
       private static var observers: [NSObjectProtocol] = []
       private static var doubleClicks: Any?
 
+      /// Gives every panel the thin scroll bar that floats over its content, for Kraken alone. With a mouse plugged in
+      /// macOS picks a wide white one, which covers the buttons at the edge of a panel. This has to run before the first
+      /// window is laid out.
+      static func useThinScrollBars()
+      {
+        let defaults = UserDefaults.standard
+        var arguments = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+        arguments["AppleShowScrollBars"] = "WhenScrolling"
+        defaults.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
+      }
+
       /// Styles open windows, and new ones as they come forward.
       static func install()
       {
