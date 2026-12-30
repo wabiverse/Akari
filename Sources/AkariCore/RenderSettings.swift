@@ -110,6 +110,8 @@ public struct RenderSettings: Sendable
   public var features: RenderFeatures = RenderSettings.features(for: .medium)
   /// The scene exposure and the display view transform, which is AgX by default.
   public var color: Akari.Color.Pipeline = .init()
+  /// How the exposure follows the light in the frame.
+  public var autoExposure: AutoExposureSettings = .init()
   /// The scene's light settings.
   public var light: LightSettings = .init()
   /// The scene's volume settings.

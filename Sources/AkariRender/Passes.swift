@@ -279,8 +279,11 @@ public extension Akari
     {
       ctx.labfx.setVignette(ctx.settings.vignette)
 
+      // The exposure in the settings is laid over the one that follows the light.
+      let metered = ctx.labfx.autoExposure(ctx.settings.autoExposure, view: ctx.unjitteredCamera.view)
+
       // The tonemap stage: exposure, view transform, gamma and dither seed.
-      ctx.labfx.setTonemap(exposure: ctx.settings.color.exposure,
+      ctx.labfx.setTonemap(exposure: ctx.settings.color.exposure + metered,
                            gamma: ctx.settings.color.gamma,
                            viewTransform: ctx.settings.color.viewTransform,
                            look: ctx.settings.color.look,

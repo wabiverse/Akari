@@ -413,6 +413,13 @@ public extension Akari
       labfx.isWireframe = settings.shading == .wireframe
       settings.features.formIntersection(settings.shading.features)
 
+      // The plain shading modes light everything the same, so there is nothing to follow.
+      if settings.shading == .wireframe
+        || settings.shading == .solid
+      {
+        settings.autoExposure.enabled = false
+      }
+
       if gpu?.wraps(hgi) != true
       {
         gpu = Akari.GPU.HydraContext(hgi: hgi, backend: settings.backend)
@@ -592,6 +599,7 @@ public extension Akari
           && !labfx.isSettling
           && !labfx.shadowTilesPending
           && !labfx.causticsPending
+          && !labfx.exposure.isSettling
       }
     }
 

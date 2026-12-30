@@ -385,6 +385,9 @@ public extension Akari
                               akari: akari,
                               isZUp: isZUp)
 
+          // An animation's exposure follows the light from frame to frame, and a still is exposed for its own.
+          akari.labfx.beginExposure(after: index == 0 ? nil : Double(frame - frames[index - 1]) / max(output.frameRate, 1))
+
           guard let texture = accumulate(at: timeCode,
                                          size: size,
                                          samples: samples,
@@ -613,6 +616,12 @@ public extension Akari
         {
           _ = autoreleasepool { Self.render(hydra, at: timeCode, size: viewSize) }
           streamed += 1
+        }
+
+        // Each sample is exposed for the light of the one before it, so a single sample needs one ahead of it.
+        if samples == 1, akari.authoredSettings.autoExposure.enabled
+        {
+          _ = autoreleasepool { Self.render(hydra, at: timeCode, size: viewSize) }
         }
 
         akari.labfx.resetHistory()

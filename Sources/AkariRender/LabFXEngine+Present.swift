@@ -117,6 +117,7 @@ public extension Akari.LabFXEngine
     if environment.iblNeedsBake || environment.skyNeedsUpdate { setIBLPasses(active: true) }
     runtime.render()
     gbufferView = frameView
+    meterLight()
     if shadows.sunPassesActive { shadows.sunBuffersFresh = false }
     finishAtmosphereFrame()
 

@@ -633,6 +633,54 @@ extension Kraken
             {
               String(format: "%.2f", $0)
             }
+
+            PropertiesPanel("Auto Exposure",
+                            expanded: false,
+                            toggle: state.binding(\.autoExposure.enabled),
+                            fallback: state.fallback(\.autoExposure.enabled),
+                            nested: true)
+            {
+              Properties.slider("Strength",
+                                state.binding(\.autoExposure.strength),
+                                in: 0 ... 1,
+                                step: 0.01,
+                                keyed: "akari:autoExposure:strength",
+                                world: state.world,
+                                fallback: state.fallback(\.autoExposure.strength))
+              {
+                String(format: "%.2f",
+                       $0)
+              }
+              Properties.slider("Speed",
+                                state.binding(\.autoExposure.speed),
+                                in: 0.1 ... 10,
+                                step: 0.1,
+                                keyed: "akari:autoExposure:speed",
+                                world: state.world,
+                                fallback: state.fallback(\.autoExposure.speed)) { String(format: "%.1f", $0) }
+              Properties.slider("Minimum",
+                                state.binding(\.autoExposure.minimum),
+                                in: -10 ... 0,
+                                step: 0.1,
+                                keyed: "akari:autoExposure:minimum",
+                                world: state.world,
+                                fallback: state.fallback(\.autoExposure.minimum))
+              {
+                String(format: "%+.1f EV",
+                       $0)
+              }
+              Properties.slider("Maximum",
+                                state.binding(\.autoExposure.maximum),
+                                in: 0 ... 10,
+                                step: 0.1,
+                                keyed: "akari:autoExposure:maximum",
+                                world: state.world,
+                                fallback: state.fallback(\.autoExposure.maximum))
+              {
+                String(format: "%+.1f EV",
+                       $0)
+              }
+            }
           }
 
           Text("\(state.activePassCount) frame graph passes, edits rebuild live")

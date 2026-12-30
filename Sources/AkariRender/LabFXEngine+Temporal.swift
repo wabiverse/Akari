@@ -121,8 +121,8 @@ public extension Akari.LabFXEngine
 
   /// Returns whether the camera jumped between two frames rather than moved, meaning a tenth of the scene or 15 degrees
   /// in one frame.
-  private func cameraCut(from before: Akari.Matrix4,
-                         to now: Akari.Matrix4) -> Bool
+  func cameraCut(from before: Akari.Matrix4,
+                 to now: Akari.Matrix4) -> Bool
   {
     let a = before.inverse()
     let b = now.inverse()

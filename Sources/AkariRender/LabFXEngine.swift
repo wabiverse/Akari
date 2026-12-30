@@ -226,6 +226,7 @@ public extension Akari
     var atmosphere = Atmosphere()
     var motionBlur = MotionBlur()
     var post = Post()
+    var exposure = AutoExposure()
     var volumes = Volumes()
     var styles = Styles()
     var primBoxes = PrimBoxes()
@@ -707,6 +708,7 @@ public extension Akari
       transparency.glassPassesActive = [:]
       if ownsScene { lightProbes.release() }
       releaseOutline()
+      releaseAutoExposure()
       #if canImport(MetalFX)
         frameGenerator.release()
       #endif
