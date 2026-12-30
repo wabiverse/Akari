@@ -59,6 +59,7 @@ public enum Kind: String, CaseIterable, Sendable
   case cylinderLight = "tube"
   case domeLight = "dome"
   case camera, empty
+  case sound
   /// A single bone, and a person in a t pose that is rigged and ready to pose.
   case armature
   case human
@@ -685,6 +686,7 @@ public class Prim: Hashable, CustomStringConvertible
       case "Mesh": Mesh(path: path, type: type)
       case "Material": Material(path: path, type: type)
       case "Camera": Camera(path: path, type: type)
+      case "SpatialAudio": Sound(path: path, type: type)
       case _ where type.hasSuffix("Light"): Light(path: path, type: type)
       default: Prim(path: path, type: type)
     }

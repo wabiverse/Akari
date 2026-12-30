@@ -38,6 +38,8 @@
  *  . x x x . o o o . x x x . : : : .    o  x  o    . : : : .
  * ----------------------------------------------------------------- */
 
+import AkariCore
+import AkariRender
 import CxxStdlib
 import Foundation
 import HdAkari
@@ -56,6 +58,7 @@ extension Kraken.ScriptServer
       let toggles = Kraken.Inspector.lightToggles(prim, time)
       let texture = Kraken.Inspector.lightTexture(prim, time)
       let role = Kraken.GameRole(prim)
+      let sound = Akari.StageSound(prim)
       return [
         "visible": info.visible ? "1" : "0",
         "active": info.active ? "1" : "0",
@@ -73,6 +76,9 @@ extension Kraken.ScriptServer
         "gameStart": role.start,
         "textureFile": texture.file,
         "textureColorSpace": texture.colorSpace,
+        "soundFile": sound?.file ?? "",
+        "soundSpatial": sound?.isSpatial ?? true ? "1" : "0",
+        "soundPlays": (sound?.timing.mode ?? .onceFromStart).rawValue,
       ]
     }
 
@@ -88,6 +94,7 @@ extension Kraken.ScriptServer
         "lightProbes",
         "heroShadows",
         "gameSolid",
+        "soundSpatial",
       ].contains(key)
       out[key] = flag ? value == "1" : value
     }
@@ -131,11 +138,55 @@ extension Kraken.ScriptServer
         else { throw Failure("projection is perspective or orthographic") }
 
         inspector.token(.projection, Tf.Token(token), on: path)
+      case ("soundFile", _),
+           ("soundSpatial", _),
+           ("soundPlays", _),
+           ("soundStart", _),
+           ("soundEnd", _),
+           ("soundSkip", _):
+        try await setSoundValue(path, name, value)
       default:
         throw Failure("\(name) isn't a setting the object tabs show, or the value has the wrong type")
     }
     await settle()
     inspector.reload()
+  }
+
+  /// Sets a part of a sound that can't be keyed, the way the Sound panel does.
+  private func setSoundValue(_ path: String,
+                             _ name: String,
+                             _ value: Any) async throws
+  {
+    guard await onStage({ Akari.StageSound($0.GetPrimAtPath(Sdf.Path(path))) != nil })
+    else { throw Failure("\(path) isn't a sound") }
+
+    let inspector = layout.inspector
+    let number = (value as? Double) ?? (value as? Int).map(Double.init)
+    switch (name, value)
+    {
+      case let ("soundFile", link as String):
+        try inspector.setSoundFile(link.isEmpty ? nil : file(["file": link], "file"), on: path)
+      case let ("soundSpatial", on as Bool):
+        inspector.setSound("In the Scene", on: path) { $0.auralMode = on ? .spatial : .nonSpatial }
+      case let ("soundPlays", word as String):
+        guard let mode = Akari.SoundTiming.Mode(rawValue: word)
+        else { throw Failure("a sound plays \(Akari.SoundTiming.Mode.allCases.map(\.rawValue).joined(separator: ", "))") }
+
+        inspector.setSound("Playback Mode", on: path)
+        { $0.playbackMode = UsdMedia.SpatialAudio.PlaybackMode(Tf.Token(mode.rawValue)) }
+      default:
+        guard let number else { throw Failure("\(name) has the wrong type of value") }
+
+        inspector.setSound(name, on: path)
+        {
+          switch name
+          {
+            case "soundStart": $0.startTime = Gf.TimeCode(number)
+            case "soundEnd": $0.endTime = Gf.TimeCode(number)
+            default: $0.mediaOffset = number
+          }
+        }
+    }
   }
 
   /// The text of any attribute's value, such as a token, a string or an asset path.

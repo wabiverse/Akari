@@ -63,21 +63,30 @@ extension Kraken.Inspector
             set:
             { value in
               self.sound?[keyPath: part] = value
-              self.editSound("Set \(name)")
-              { stage, path in
-                Kraken.Authoring.edit(stage, path)
-                { prim, _ in
-                  write(UsdMedia.SpatialAudio(prim), value)
-                  return true
-                }
-              }
+              self.setSound(name) { write($0, value) }
             })
   }
 
-  func setSoundFile(_ file: URL?)
+  /// Changes a sound as one undo step, which is the shown one unless another prim is named.
+  func setSound(_ name: String,
+                on target: String? = nil,
+                _ write: @escaping @Sendable (UsdMedia.SpatialAudio) -> Void)
   {
-    sound?.file = file?.path ?? ""
-    editSound(file == nil ? "Remove Sound" : "Set Sound")
+    editSound("Set \(name)", on: target)
+    { stage, path in
+      Kraken.Authoring.edit(stage, path)
+      { prim, _ in
+        write(UsdMedia.SpatialAudio(prim))
+        return true
+      }
+    }
+  }
+
+  func setSoundFile(_ file: URL?,
+                    on target: String? = nil)
+  {
+    if target == nil || target == path { sound?.file = file?.path ?? "" }
+    editSound(file == nil ? "Remove Sound" : "Set Sound", on: target)
     { stage, path in
       Kraken.Authoring.edit(stage, path)
       { prim, _ in
@@ -92,9 +101,10 @@ extension Kraken.Inspector
   }
 
   private func editSound(_ name: String,
+                         on target: String?,
                          _ edit: @escaping @Sendable (UsdStage, String) -> Void)
   {
-    guard let path else { return }
+    guard let path = target ?? path else { return }
 
     checkpoint(name)
     let hydra = hydra

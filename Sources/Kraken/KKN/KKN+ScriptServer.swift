@@ -486,8 +486,8 @@ extension Kraken
 
     /// The file a request names. A relative path starts from the open scene's folder, or from the Documents folder while
     /// the scene is untitled, and never from the folder Kraken happened to start in.
-    private func file(_ args: [String: Any],
-                      _ key: String) throws -> URL
+    func file(_ args: [String: Any],
+              _ key: String) throws -> URL
     {
       let path = try (string(args, key) as NSString).expandingTildeInPath
       if path.hasPrefix("/") { return URL(fileURLWithPath: path).standardizedFileURL }
@@ -1231,6 +1231,17 @@ extension Kraken
           {
             playback?.seek(to: frame)
 
+            // without a window no frame is drawn to land the seek on, so the stage moves to its time here
+            if playback == nil
+            {
+              let hydra = layout.hydra
+              await onStage
+              { stage in
+                hydra.currentTimeCode = frame.rounded()
+                Kraken.Modifiers.follow(stage, hydra.currentTimeCode)
+              }
+            }
+
             // The seek lands on a later frame of the renderer, and a key set right after it belongs on the new frame.
             for _ in 0 ..< 60 where abs(layout.hydra.currentTimeCode - frame.rounded()) > 1e-6
             {
@@ -1245,7 +1256,7 @@ extension Kraken
             "end": job.frameEnd,
             "fps": job.output.frameRate,
             "speed": job.playbackSpeed,
-            "frame": playback?.frame ?? 0,
+            "frame": playback?.frame ?? layout.hydra.currentTimeCode,
             "playing": layout.keyframes.timeline?.isPlaying ?? false,
           ]
         case "sun":
