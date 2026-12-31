@@ -99,7 +99,14 @@ extension Akari.LabFXEngine
         lock.withLock { wholeFrames < Self.steadyFrames }
       }
 
+      /// Whether the game has just started and its first places are not whole yet.
+      var isOpening: Bool
+      {
+        lock.withLock { opens }
+      }
+
       private static let steadyFrames = 6
+      private var opens = false
       private var streams = false
       private var wholeFrames = 0
 
@@ -116,19 +123,28 @@ extension Akari.LabFXEngine
       /// Counts a drawn frame, which is whole when its geometry was chosen for the view it shows.
       func drew(isWhole: Bool)
       {
-        lock.withLock { wholeFrames = isWhole && !streams ? wholeFrames + 1 : 0 }
+        lock.withLock
+        {
+          wholeFrames = isWhole && !streams ? wholeFrames + 1 : 0
+          if wholeFrames >= Self.steadyFrames { opens = false }
+        }
       }
 
       func run(to seconds: Double?)
       {
         lock.withLock
         {
-          if clock == nil { wholeFrames = 0 }
+          if clock == nil
+          {
+            wholeFrames = 0
+            opens = true
+          }
           clock = seconds
           guard seconds == nil else { return }
 
           called = nil
           streams = false
+          opens = false
         }
       }
 

@@ -69,10 +69,19 @@ public extension Akari.LabFXEngine
 
     /// When the bake the sky maps stood in for landed. It is nil while it is still baking.
     var landedAt: TimeInterval?
+
+    /// The still meshes in the scene, and the record of the static captures they were listed for.
+    var standing: (keys: Set<UInt64>, record: Int) = ([], -1)
+
+    /// How many frames were drawn since a game last ran.
+    var framesSincePlay = 0
   }
 
   /// The seconds the sky maps take to hand the shading over to freshly baked probes.
   private static let standInFade: TimeInterval = 0.5
+
+  /// The frames the places of a game are kept after it ends.
+  private static let placesOutlivePlay = 60
 
   /// Whether the sky maps are still fading out after a bake landed. The view keeps drawing until they're gone.
   var isHandingOverToProbes: Bool
@@ -149,6 +158,12 @@ public extension Akari.LabFXEngine
       return
     }
 
+    if probes.standing.record != geometry.record.statics
+    {
+      let keys = geometry.meshes.keys.filter { !geometry.animated.contains($0) }
+      probes.standing = (Set(keys), geometry.record.statics)
+    }
+
     let revision = scene.ProbeRevision()
     if revision != probes.overrideRevision
     {
@@ -202,7 +217,7 @@ public extension Akari.LabFXEngine
     let hasRoom = gpuTime > 0
       && gpuTime < frameBudget * 0.6
       && renderScaleAtCeiling
-    if loadsInBackground
+    if loadsInBackground, !(playsGame && storm.game.isStreaming)
     {
       let limit = max(isPlaying ? probeSettings.captureViewsPerFrame / 4 : probeSettings.captureViewsPerFrame, 4)
       probeSettings.captureViewsPerFrame = adaptCaptureViews(overBudget: gpuTime > frameBudget * 0.9,
@@ -240,7 +255,13 @@ public extension Akari.LabFXEngine
                                    materials: probes.materials,
                                    environment: runtime.texture(.envCube, named: .envCube),
                                    lighting: lighting,
-                                   settings: probeSettings)
+                                   settings: probeSettings,
+                                   standing: probes.standing.keys,
+                                   keepsPlaces: playsGame)
+
+    // Once a game ends the stage comes back over a few frames, and the probes go back to what lit it before.
+    probes.framesSincePlay = playsGame ? 0 : probes.framesSincePlay + 1
+    if probes.framesSincePlay == Self.placesOutlivePlay { lightProbes.forgetPlaces() }
 
     if !isPlaying || isFinalRender
     {
@@ -260,6 +281,12 @@ public extension Akari.LabFXEngine
 
     bindLightProbes()
     setProbeStandIn(baking: false)
+  }
+
+  /// Whether a game is running in this view.
+  private var playsGame: Bool
+  {
+    storm.game.isRunning && !isFinalRender
   }
 
   /// Returns what the probes bake from. In the viewport that is what the last bake was made from until the scene is
@@ -440,20 +467,10 @@ public extension Akari.LabFXEngine
       let lo = sceneBounds.min - pad
       let hi = sceneBounds.max + pad
 
-      // The baked box stays while it still holds the scene and has not become far too big for it.
-      if let held = probes.automaticBox,
-         all(held.min .<= lo),
-         all(held.max .>= hi),
-         all((hi - lo) .>= (held.max - held.min) * 0.75)
-      {
-        return Akari.LightProbes.Override(min: held.min,
-                                          max: held.max,
-                                          isSphere: false)
-      }
-
-      probes.automaticBox = (lo, hi)
-      return Akari.LightProbes.Override(min: lo,
-                                        max: hi,
+      let box = probeBox(around: (lo, hi), eye: camera.view.inverse().transform(.zero))
+      probes.automaticBox = box
+      return Akari.LightProbes.Override(min: box.min,
+                                        max: box.max,
                                         isSphere: false)
     }
 
@@ -486,6 +503,38 @@ public extension Akari.LabFXEngine
                                       max: hi,
                                       isSphere: false,
                                       resolution: resolution)
+  }
+
+  /// Picks the box the probes fill, given the one that just fits the still scene. A baked box stays while it still holds
+  /// the scene and has not become far too big for it.
+  ///
+  /// A running game shows and hides whole areas, so it goes back to the box it had in a place, and only a place that it
+  /// has nothing for gets a box of its own. The game is told to wait for that one before it shows the place.
+  private func probeBox(around scene: (min: SIMD3<Float>, max: SIMD3<Float>),
+                        eye: SIMD3<Float>) -> (min: SIMD3<Float>, max: SIMD3<Float>)
+  {
+    let held = probes.automaticBox
+
+    // The areas asked for are still being built, so what stands now is only on its way to what will.
+    let isBuilding = geometry.view.reframing != nil || geometry.view.reframesAgain
+    if playsGame, isBuilding, let held { return held }
+
+    let kept = lightProbes.places.map(\.box)
+    for box in [held].compactMap(\.self) + kept
+      where all(box.min .<= scene.min)
+      && all(box.max .>= scene.max)
+      && all((scene.max - scene.min) .>= (box.max - box.min) * 0.75)
+    {
+      return box
+    }
+
+    guard playsGame else { return scene }
+
+    guard !storm.game.isOpening else { return scene }
+
+    return ([lightProbes.current].compactMap(\.self) + lightProbes.places)
+      .first { $0.holds(eye) && $0.matches(probes.standing.keys) }?
+      .box ?? scene
   }
 
   /// Returns the bounds of the static and instanced geometry, which is the part of the scene that holds still.

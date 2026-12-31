@@ -357,6 +357,12 @@ public extension Akari
     private var failed = false
     /// The cube faces captured so far, out of `captureTotal`.
     public private(set) var captured = 0
+    /// The still meshes in the scene as of the last cube face captured.
+    var standing: Set<UInt64> = []
+    /// The other places a running game has been to, oldest first.
+    var places: [Place] = []
+    /// Captures that no place uses now.
+    var spare: [(target: GLuint, textures: [GLuint])] = []
     /// The relight dispatches left before the current bake settles.
     public private(set) var relightFrames = 0
     private var sunKey: SIMD3<Float>?
@@ -405,7 +411,9 @@ public extension Akari
                 materials: (material: GLuint, color: GLuint, emissive: GLuint, constants: GLuint),
                 environment: GLuint,
                 lighting: Lighting,
-                settings: LightProbeSettings) -> Bool
+                settings: LightProbeSettings,
+                standing now: Set<UInt64> = [],
+                keepsPlaces: Bool = false) -> Bool
     {
       guard
         materials.material != 0,
@@ -418,8 +426,13 @@ public extension Akari
       let key = LayoutKey(overrideRevision: overrideRevision,
                           resolution: settings.volumeResolution,
                           upAxis: upAxis)
-      if key != layoutKey
+      if key != layoutKey, returnToPlace(key)
       {
+        layoutKey = key
+      }
+      else if key != layoutKey
+      {
+        if keepsPlaces { keepPlace() }
         layoutKey = key
         let next = Self.place(overrides: overrides,
                               resolution: settings.volumeResolution,
@@ -478,6 +491,7 @@ public extension Akari
                     views: captured ..< captured + count,
                     materials: materials)
         captured += count
+        standing = now
         guard captured == total else { return isReady }
       }
 
@@ -487,6 +501,23 @@ public extension Akari
                           environment: environment,
                           lighting: lighting,
                           bounces: settings.bounces)
+    }
+
+    /// Takes up a layout whose probes were all captured before.
+    func settle(on next: Layout)
+    {
+      layout = next
+      captured = next.probeCount * 6
+      uploadSphereInfo()
+      sunKey = nil
+      resetLayers()
+    }
+
+    /// Starts over with nothing captured.
+    func abandonCapture()
+    {
+      layout = Layout()
+      captured = 0
     }
 
     /// Returns where a capture view lands in the capture atlas.
@@ -633,10 +664,12 @@ public extension Akari
       hold = nil
       pickedLamps = nil
       resetLayers()
+      forgetPlaces()
     }
 
     public func release()
     {
+      forgetPlaces()
       for target in [
         captureTarget,
         sunTarget,
@@ -756,13 +789,6 @@ public extension Akari
         amplification.viewports != 0
       else { return fail("amplification handle allocation failed") }
 
-      captureTextures = (0 ..< 3).map
-      { _ in
-        makeTexture(width: Self.atlasWidth,
-                    height: Self.atlasHeight,
-                    internalFormat: GLint(GL_RGBA16F))
-      }
-
       // Both passes draw the whole scene into many views, so their depth stays in memory for the gpu to spill tiles.
       captureDepth = makeTexture(width: Self.atlasWidth,
                                  height: Self.atlasHeight,
@@ -798,7 +824,6 @@ public extension Akari
                                height: 2,
                                internalFormat: GL_RGBA32F)
       guard
-        !captureTextures.contains(0),
         !sh.contains(0),
         !bounceScratch.contains(0),
         skyLayer != 0,
@@ -816,22 +841,11 @@ public extension Akari
         localSpheres != 0
       else { return fail("probe texture allocation failed") }
 
+      guard let capture = makeCapture() else { return fail("probe capture allocation failed") }
+      captureTarget = capture.target
+      captureTextures = capture.textures
+
       var rt: GLuint = 0
-      gl.genRenderTarget(hasDepth: GLboolean(1), target: &rt)
-      guard rt != 0 else { return fail("glGenRenderTarget failed") }
-      for (slot, tex) in captureTextures.enumerated()
-      {
-        gl.renderTargetTexture(target: rt,
-                               attachment: GLenum(GL_COLOR_ATTACHMENT0) + GLenum(slot),
-                               texture: tex)
-      }
-
-      gl.renderTargetTexture(target: rt,
-                             attachment: GLenum(GL_DEPTH_ATTACHMENT),
-                             texture: captureDepth)
-      captureTarget = rt
-
-      rt = 0
       gl.genRenderTarget(hasDepth: GLboolean(1), target: &rt)
       guard rt != 0 else { return fail("glGenRenderTarget failed") }
       gl.renderTargetTexture(target: rt,
@@ -856,6 +870,42 @@ public extension Akari
       precompileCaptureVariants()
       resourcesReady = true
       return true
+    }
+
+    /// Makes an atlas to capture probes in. They all share one depth, since only one is ever drawn at a time.
+    func makeCapture() -> (target: GLuint, textures: [GLuint])?
+    {
+      let textures = (0 ..< 3).map
+      { _ in
+        makeTexture(width: Self.atlasWidth,
+                    height: Self.atlasHeight,
+                    internalFormat: GLint(GL_RGBA16F))
+      }
+
+      var target: GLuint = 0
+      gl.genRenderTarget(hasDepth: GLboolean(1), target: &target)
+      guard target != 0, !textures.contains(0)
+      else
+      {
+        if target != 0 { gl.deleteRenderTarget(target) }
+        for var texture in textures where texture != 0
+        {
+          gl.deleteTextures(count: 1, textures: &texture)
+        }
+        return nil
+      }
+
+      for (slot, texture) in textures.enumerated()
+      {
+        gl.renderTargetTexture(target: target,
+                               attachment: GLenum(GL_COLOR_ATTACHMENT0) + GLenum(slot),
+                               texture: texture)
+      }
+
+      gl.renderTargetTexture(target: target,
+                             attachment: GLenum(GL_DEPTH_ATTACHMENT),
+                             texture: captureDepth)
+      return (target, textures)
     }
 
     /// Makes the lamp shadow map the first time a light needs it. Returns false when there is no memory for it.

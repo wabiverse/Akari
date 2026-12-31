@@ -680,7 +680,9 @@ extension Akari.LabFXEngine
     let isStale = !geometry.record.isWhole && isStaleView(from: eye,
                                                           toward: forward,
                                                           pixelSize: pixelSize)
-    storm.game.drew(isWhole: !isStale && geometry.view.reframing == nil)
+    storm.game.drew(isWhole: !isStale
+      && geometry.view.reframing == nil
+      && !lightProbes.isCapturing)
     if loadsInBackground,
        isStale,
        settled || keepsUp
