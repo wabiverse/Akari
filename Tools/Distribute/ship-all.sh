@@ -21,6 +21,12 @@ release_version="${raw_version#v}"
 tag="v${release_version}"
 repo="wabiverse/Akari"
 
+# every upload needs the release to exist, so look for it before the tag moves and the long builds start.
+if ! gh release view "$tag" --repo "$repo" --json tagName >/dev/null; then
+  echo "error: can't find the ${tag} release on ${repo}, create it first (a draft works too), then run this again" >&2
+  exit 1
+fi
+
 echo "🚀 Shipping version v${release_version} to ${repo}..."
 
 echo "🏷️  Force updating annotated tag ${tag} to current commit ($(git rev-parse --short HEAD))..."
@@ -36,9 +42,8 @@ make plugin
 Tools/Distribute/notarize-app.sh ".build/plugin/Akari" ".build/dist/Akari-HydraPlugin-macOS-arm64.zip"
 GODEBUG=http2client=0 gh release upload "v${release_version}" ".build/dist/Akari-HydraPlugin-macOS-arm64.zip" --repo "$repo" --clobber
 
-# 3. build, notarize, and upload usdview.
+# 3. build, notarize, and upload usdview, NOTARIZE=1 also makes the zip.
 make usdview NOTARIZE=1
-Tools/Distribute/notarize-app.sh ".build/bundler/apps/usdview/usdview.app" ".build/dist/usdview-macOS-arm64.zip"
 GODEBUG=http2client=0 gh release upload "v${release_version}" ".build/dist/usdview-macOS-arm64.zip" --repo "$repo" --clobber
 
 # 4. build, provision, and upload iOS app to testflight.
