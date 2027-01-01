@@ -86,6 +86,15 @@ struct MenuTests
     // the timeline's editor menu opens upward, across the bottom edge of the viewport
     let timeline = try app.area("Timeline")
     let viewport = try app.area("viewport")
+
+    // a little of the viewport shows through the menu, so its first image has to be there in both pictures
+    let onAxis = try app.pictured(CGPoint(x: viewport.minX + viewport.width * 0.25,
+                                          y: viewport.minY + viewport.height * 0.47))
+    #expect(try app.until(10)
+    {
+      try app.picture().contrast(around: onAxis,
+                                 radius: 20) > 0.1
+    }, "the viewport draws its grid")
     try app.click(CGPoint(x: timeline.minX + 20, y: timeline.minY + 15))
 
     // the pointer leaves the menu to the side, so the row it lights up stays the same in both pictures
