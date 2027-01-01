@@ -177,6 +177,15 @@ final class KrakenApp
     stage = home.appendingPathComponent(source.lastPathComponent)
     try FileManager.default.copyItem(at: source, to: stage)
 
+    // the files that the scene refers to go along with it
+    let text = try String(contentsOf: source, encoding: .utf8)
+    for file in try FileManager.default.contentsOfDirectory(at: source.deletingLastPathComponent(),
+                                                            includingPropertiesForKeys: nil)
+      where text.contains("@\(file.lastPathComponent)@")
+    {
+      try FileManager.default.copyItem(at: file, to: home.appendingPathComponent(file.lastPathComponent))
+    }
+
     // a script with the scene's name beside it is the scene's game
     if let script = Bundle.module.url(forResource: scene,
                                       withExtension: "swift",

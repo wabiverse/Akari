@@ -121,13 +121,9 @@ struct SequenceTests
   {
     let found = try app.wait
     { () -> CGRect? in
-      let editor = try app.places().all["sequence"] as? [String: Any]
-      guard let numbers = (editor?["strips"] as? [String: [Double]])?[strip] else { return nil }
-
-      return CGRect(x: numbers[0],
-                    y: numbers[1],
-                    width: numbers[2],
-                    height: numbers[3])
+      let places = try app.places()
+      let editor = places.all["sequence"] as? [String: Any]
+      return places.frame((editor?["strips"] as? [String: Any])?[strip])
     }
     guard let found else { throw Failure("no strip \(strip) is showing") }
 
