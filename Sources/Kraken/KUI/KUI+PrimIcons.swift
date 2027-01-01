@@ -38,6 +38,8 @@
  *  . x x x . o o o . x x x . : : : .    o  x  o    . : : : .
  * ----------------------------------------------------------------- */
 
+import AkariCore
+import AkariRender
 import Foundation
 import SwiftCrossUI
 #if os(macOS)
@@ -85,6 +87,10 @@ extension Kraken
     case subset
     case instance
     case prim
+    case text
+    case title
+    case picture
+    case color
 
     /// Picks the icon for an entry of the add menu.
     init(_ kind: AddKind)
@@ -111,6 +117,17 @@ extension Kraken
         case .empty: .empty
         case .armature: .armature
         case .human: .character
+      }
+    }
+
+    /// Picks the icon for a kind of title.
+    init(_ kind: Akari.Title.Kind)
+    {
+      self = switch kind
+      {
+        case .text: .text
+        case .image: .picture
+        case .color: .color
       }
     }
 
@@ -217,6 +234,11 @@ extension Kraken
           Synthwave.cyan
         case .empty:
           Synthwave.sage
+        case .text,
+             .title,
+             .picture,
+             .color:
+          Synthwave.pink
         case .scope:
           Synthwave.lavender
         case .material,
@@ -569,6 +591,67 @@ extension Kraken
               (0.38, 0.62),
               (0.08, 0.92),
             ]))
+          case .text:
+            // a capital letter with serifs
+            return lines([
+              (0.12, 0.28),
+              (0.12, 0.12),
+              (0.88, 0.12),
+              (0.88, 0.28),
+            ])
+            .addSubpath(lines([
+              (0.5, 0.12),
+              (0.5, 0.88),
+            ]))
+            .addSubpath(lines([
+              (0.34, 0.88),
+              (0.66, 0.88),
+            ]))
+          case .title:
+            // a frame of film with two lines of words low in it
+            return lines([
+              (0.06, 0.16),
+              (0.94, 0.16),
+              (0.94, 0.84),
+              (0.06, 0.84),
+            ], closed: true)
+              .addSubpath(lines([
+                (0.22, 0.52),
+                (0.78, 0.52),
+              ]))
+              .addSubpath(lines([
+                (0.34, 0.68),
+                (0.66, 0.68),
+              ]))
+          case .picture:
+            // a sun over two hills in a frame
+            return lines([
+              (0.06, 0.14),
+              (0.94, 0.14),
+              (0.94, 0.86),
+              (0.06, 0.86),
+            ], closed: true)
+              .addSubpath(ring(0.3, 0.36, 0.09))
+              .addSubpath(lines([
+                (0.06, 0.78),
+                (0.36, 0.54),
+                (0.52, 0.68),
+                (0.72, 0.42),
+                (0.94, 0.66),
+              ]))
+          case .color:
+            // a drop of paint
+            return lines([
+              (0.24, 0.51),
+              (0.5, 0.06),
+              (0.76, 0.51),
+            ])
+            .addSubpath(ellipse(0.5,
+                                0.64,
+                                0.29,
+                                0.29,
+                                from: -0.46,
+                                to: .pi + 0.46))
           case .scope:
             return lines([
               (0.08, 0.2),

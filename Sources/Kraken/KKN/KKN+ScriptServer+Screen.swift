@@ -340,6 +340,15 @@ extension Kraken.ScriptServer
         ]))
       }
 
+      // Every entry of the open menu, the ones in its closed submenus too.
+      out["menu"] = Kraken.MenuPanel.entries.map
+      { entry -> [String: Any] in
+        [
+          "titles": entry.titles,
+          "icon": entry.hasIcon,
+        ]
+      }
+
       // The buttons that are only a picture, by the names their tooltips give them.
       var tips: [[String: Any]] = []
       var views = [window.contentView].compactMap(\.self)

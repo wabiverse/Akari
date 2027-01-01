@@ -46,6 +46,38 @@ import Testing
 struct MenuTests
 {
   @Test
+  func everythingInTheAddMenuHasAnIcon() throws
+  {
+    let app = try KrakenApp(scene: "Boxes")
+    defer { app.quit() }
+
+    let viewport = try app.area("viewport")
+    try app.move(to: CGPoint(x: viewport.midX, y: viewport.midY))
+    try app.key("A", 0, holding: ["shift"])
+
+    let found = try app.wait
+    {
+      let entries = try app.places().all["menu"] as? [[String: Any]] ?? []
+      return entries.isEmpty ? nil : entries
+    }
+    let entries = try #require(found, "shift a opens the menu")
+    let titles = entries.compactMap { ($0["titles"] as? [String])?.joined(separator: " > ") }
+    for title in [
+      "Mesh > Cube",
+      "Text",
+      "Title > Image",
+      "Light > Sun",
+      "Empty > Plain Axes",
+    ]
+    {
+      #expect(titles.contains(title), "the menu has \(title)")
+    }
+
+    let bare = zip(titles, entries).filter { $1["icon"] as? Bool != true }.map(\.0)
+    #expect(bare.isEmpty, "every entry has an icon, not \(bare)")
+  }
+
+  @Test
   func anAreaOutlineStaysUnderAnOpenMenu() throws
   {
     let app = try KrakenApp(scene: "Boxes")

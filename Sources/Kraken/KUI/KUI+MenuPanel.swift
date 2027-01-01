@@ -84,6 +84,23 @@ import Foundation
         }
       }
 
+      /// Every entry of the open menu and of the menus under it, each with the titles above it and whether it has an icon.
+      static var entries: [(titles: [String], hasIcon: Bool)]
+      {
+        func gather(_ items: [NSMenuItem],
+                    under titles: [String]) -> [(titles: [String], hasIcon: Bool)]
+        {
+          items.flatMap
+          { item -> [(titles: [String], hasIcon: Bool)] in
+            guard !item.isSeparatorItem, open.first?.isHeader(item) != true else { return [] }
+
+            let own = titles + [item.title]
+            return [(own, item.image != nil)] + gather(item.submenu?.items ?? [], under: own)
+          }
+        }
+        return gather(open.first?.items ?? [], under: [])
+      }
+
       static let background = NSColor(white: 0.094, alpha: 0.97)
       static let outline = NSColor(white: 0.24, alpha: 1)
       static let text = NSColor(white: 0.9, alpha: 1)

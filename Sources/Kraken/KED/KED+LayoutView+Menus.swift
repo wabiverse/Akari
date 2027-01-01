@@ -146,13 +146,22 @@ extension Kraken.LayoutView
         items.append(Entry.header(edit ? "Add Mesh" : "Add"))
 
         /// Each entry shows the icon of what it adds, the same icon the swift console draws.
+        func drawn(_ title: String,
+                   _ icon: Kraken.PrimIcon,
+                   _ action: @escaping () -> Void) -> Entry
+        {
+          var entry = Entry(title, action: action)
+          entry.icon = icon
+          return entry
+        }
+
         func adding(_ kind: Kraken.AddKind,
                     _ title: String? = nil,
                     _ action: @escaping () -> Void) -> Entry
         {
-          var entry = Entry(title ?? kind.label, action: action)
-          entry.icon = Kraken.PrimIcon(kind)
-          return entry
+          drawn(title ?? kind.label,
+                Kraken.PrimIcon(kind),
+                action)
         }
 
         func group(_ title: String,
@@ -172,14 +181,15 @@ extension Kraken.LayoutView
         else
         {
           items.append(group("Mesh", .mesh, meshes))
-          items.append(Entry("Text") { l.addText() })
+          items.append(drawn("Text", .text) { l.addText() })
           let armatures: [Entry] = Kraken.AddKind.armatures.map { kind in adding(kind) { l.add(kind) } }
           items.append(group("Armature", .armature, armatures))
           let lights: [Entry] = Kraken.AddKind.lights.map { kind in adding(kind) { l.add(kind) } }
           items.append(group("Light", .pointLight, lights))
           items.append(adding(.camera) { l.add(.camera) })
           items.append(adding(.sound) { l.add(.sound) })
-          items.append(Entry.submenu("Title", Akari.Title.Kind.allCases.map { kind in Entry(kind.rawValue) { l.addTitle(kind) } }))
+          let titles: [Entry] = Akari.Title.Kind.allCases.map { kind in drawn(kind.rawValue, Kraken.PrimIcon(kind)) { l.addTitle(kind) } }
+          items.append(group("Title", .title, titles))
           items.append(group("Empty", .empty, [adding(.empty, "Plain Axes") { l.add(.empty) }]))
         }
       case .delete:
