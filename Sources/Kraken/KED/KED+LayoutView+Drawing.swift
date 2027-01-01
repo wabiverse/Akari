@@ -150,6 +150,7 @@ extension Kraken.LayoutView
     if layout.overlays { drawLightHandles(camera) }
     drawPosing(camera)
     drawCloth(camera)
+    drawGroom(camera)
     drawAssetDrop(camera)
     for (handle, segments, color) in handles()
     {

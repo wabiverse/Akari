@@ -69,6 +69,7 @@ extension Kraken
       case modifiers
       case nodes
       case cloth
+      case groom
       case data
       case animation
       case material
@@ -85,6 +86,7 @@ extension Kraken
           case .modifiers: "Modifiers"
           case .nodes: "Nodes"
           case .cloth: "Cloth"
+          case .groom: "Hair"
           case .data: "Object Data"
           case .animation: "Animation"
           case .material: "Material"
@@ -120,6 +122,8 @@ extension Kraken
           case .cloth: inspector.layout?.cloth.running == true
           || inspector.path != nil && !inspector.isMaterial && (inspector.isMesh
             || inspector.character != nil)
+          case .groom: inspector.layout?.groom.running == true
+          || inspector.path != nil && inspector.growsHair
           case .data: inspector.path != nil && (inspector.isCamera
               || inspector.isLight
               || inspector.title != nil
@@ -224,6 +228,12 @@ extension Kraken
                             cloth: cloth,
                             width: Double(panelWidth))
           }
+          else if shown == .groom, let groom = inspector.layout?.groom
+          {
+            GroomProperties(inspector: inspector,
+                            groom: groom,
+                            width: Double(panelWidth))
+          }
           else if shown == .data
           {
             DataProperties(inspector: inspector)
@@ -283,6 +293,8 @@ extension Kraken
         case .nodes: TabIcon(kind: .nodes,
                              background: selected ? Properties.tabActiveWhite : Properties.tabButtonWhite)
         case .cloth: TabIcon(kind: .cloth,
+                             background: selected ? Properties.tabActiveWhite : Properties.tabButtonWhite)
+        case .groom: TabIcon(kind: .groom,
                              background: selected ? Properties.tabActiveWhite : Properties.tabButtonWhite)
         case .data where inspector.sound != nil:
           PrimIcon.sound.shape

@@ -91,6 +91,7 @@ extension Kraken
       case nodeWires
       case nodeBoxes
       case shirt
+      case hairs
       case meshEdges
       case meshVerts
       case figureHead
@@ -319,6 +320,14 @@ extension Kraken
             .addLine(to: p(0.16, 0.5))
             .addLine(to: p(0.04, 0.32))
             .addLine(to: p(0.34, 0.1))
+        case .hairs:
+          // Three hairs that bend over to the same side.
+          return [0.0, 0.26, 0.52].reduce(Path())
+          { path, x in
+            path
+              .move(to: p(0.1 + x, 0.9))
+              .addQuadCurve(control: p(0.06 + x, 0.3), to: p(0.42 + x, 0.12))
+          }
         case .meshEdges:
           // A triangle with a line from its top to the middle of its base.
           return Path()
@@ -444,6 +453,7 @@ extension Kraken
       case modifiers
       case nodes
       case cloth
+      case groom
       case camera
       case light
       case mesh
@@ -501,6 +511,10 @@ extension Kraken
             IconPart(kind: .nodeBoxes).fill(IconColor.modifier)
           case .cloth:
             IconPart(kind: .shirt).fill(IconColor.modifier)
+          case .groom:
+            IconPart(kind: .hairs).stroke(IconColor.modifier, style: StrokeStyle(width: 1.4 * size / 14,
+                                                                                 cap: .round,
+                                                                                 join: .round))
           case .camera:
             IconPart(kind: .videoBody).fill(IconColor.data)
             IconPart(kind: .videoLens).fill(IconColor.data)

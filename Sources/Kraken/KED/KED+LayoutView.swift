@@ -457,6 +457,7 @@ extension Kraken
       h.combine(modal != nil)
       h.combine(layout.posing.version)
       h.combine(layout.cloth.version)
+      h.combine(layout.groom.version)
       h.combine(layout.posing.bone)
       h.combine(box?.width)
       h.combine(box?.height)

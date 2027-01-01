@@ -369,6 +369,8 @@ extension Kraken
     let sequencing = SequenceSession()
     /// The garment that drapes in the viewport.
     let cloth = Cloth.Session()
+    /// The hair that is groomed in the viewport.
+    let groom = Groom.Session()
     /// The node graph being edited.
     let nodes = Nodes.Session()
 
@@ -549,6 +551,7 @@ extension Kraken
       inspector.layout = self
       posing.layout = self
       cloth.layout = self
+      groom.layout = self
       nodes.layout = self
       clipPreview.layout = self
       sequencing.layout = self
@@ -758,6 +761,7 @@ extension Kraken
           self.inspector.reload()
           self.keyframes.changed(reload: false)
           self.posing.reload()
+          self.groom.reload()
         }
       }
     }

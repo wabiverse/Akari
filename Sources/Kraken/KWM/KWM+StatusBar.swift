@@ -622,6 +622,23 @@ extension Kraken
           {
             return [([.click], "Pick Collider")]
           }
+          if layout.groom.running
+          {
+            let tool = layout.groom.tool
+            let opposite: [Hint] = tool.hasOpposite ? [
+              ([
+                .key("⇧"),
+                .drag,
+              ], "The Opposite"),
+            ] : []
+            return [([.drag], "\(tool.rawValue) Hair")] + opposite + [
+              ([
+                .key("["),
+                .key("]"),
+              ], "Brush Size"),
+              ([.key("esc")], "Done"),
+            ]
+          }
           if layout.cloth.running
           {
             return [

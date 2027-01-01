@@ -289,9 +289,9 @@ extension Kraken.ScriptServer
     return SIMD3(values[0], values[1], values[2])
   }
 
-  private func choice<Choice: RawRepresentable & CaseIterable>(_: Choice.Type,
-                                                               _ name: String,
-                                                               _ text: String) throws -> Choice
+  func choice<Choice: RawRepresentable & CaseIterable>(_: Choice.Type,
+                                                       _ name: String,
+                                                       _ text: String) throws -> Choice
     where Choice.RawValue == String
   {
     guard let found = Choice(rawValue: text.capitalized)

@@ -132,6 +132,7 @@ extension Kraken.Layout
       // Posing belongs to the scene going away, so its onion skins and shown bones go with it.
       self.posing.stop()
       self.sculpt.close()
+      self.groom.close()
       self.game.stop()
       nonisolated(unsafe) let engine = self.engine
       let hydra = self.hydra

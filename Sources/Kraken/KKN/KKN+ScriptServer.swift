@@ -1939,6 +1939,8 @@ extension Kraken
           return materialInfo()
         case let op where op.hasPrefix("cloth."):
           return try await cloth(String(op.dropFirst("cloth.".count)), args)
+        case let op where op.hasPrefix("groom."):
+          return try await groom(String(op.dropFirst("groom.".count)), args)
         case let op where op.hasPrefix("sequence."):
           return try await sequence(String(op.dropFirst("sequence.".count)), args)
         case let op where op.hasPrefix("nodes."):

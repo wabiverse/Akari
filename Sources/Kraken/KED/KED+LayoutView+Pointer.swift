@@ -51,10 +51,11 @@ extension Kraken.LayoutView
 
     if modal == nil,
        !loopCutArmed,
-       clothPress(at: p,
-                  shift: extend) ?? rigPress(at: p,
-                                             shift: extend) ?? posePress(at: p,
-                                                                         shift: extend)
+       groomPress(at: p,
+                  shift: extend) ?? clothPress(at: p,
+                                               shift: extend) ?? rigPress(at: p,
+                                                                          shift: extend) ?? posePress(at: p,
+                                                                                                      shift: extend)
     {
       return true
     }
@@ -106,6 +107,7 @@ extension Kraken.LayoutView
       return true
     }
 
+    if layout.groom.isPressed { return groomMoved(to: p) }
     if layout.cloth.pulling { return clothMoved(to: p) }
     if rigPressed { return rigMoved(to: p) }
     if layout.posing.viewDrag != nil { return poseMoved(to: p) }
@@ -141,6 +143,12 @@ extension Kraken.LayoutView
     if navigationDrag != nil
     {
       navigationPressEnded()
+      return true
+    }
+
+    if layout.groom.isPressed
+    {
+      layout.groom.release()
       return true
     }
 

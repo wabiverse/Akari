@@ -140,6 +140,8 @@ extension Kraken
     @Published var appliedModifiers: [String] = []
     /// The usd skel character the prim belongs to, with its clips, or nil when it is not part of one.
     @Published var character: Animation.Character?
+    /// Whether the active prim holds groomed hair, or is the hair itself.
+    @Published var isGroom = false
     @Published var shader = ""
     /// whether the surface is a pxr surface, which the material tab lays out by its lobes
     @Published var isPxrSurface = false
@@ -305,6 +307,7 @@ extension Kraken
                                               at: time)
         let appliedModifiers = Modifiers.applied(stage, path)
         let character = Animation.character(stage, at: path)
+        let isGroom = Groom.Opened.hair(stage, at: path) != nil
 
         let prim = stage.GetPrimAtPath(Sdf.Path(path))
         let toggles = Self.lightToggles(prim, time)
@@ -353,6 +356,7 @@ extension Kraken
           self.modifiers = modifiers
           self.modifierGraphs = modifierGraphs
           self.appliedModifiers = appliedModifiers
+          self.isGroom = isGroom
           if self.character != character
           {
             // Playing a clip only changes which clip is bound, so its pictures stay as they are.

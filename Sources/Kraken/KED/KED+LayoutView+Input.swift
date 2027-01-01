@@ -293,10 +293,12 @@ import SwiftCrossUI
         lightHover = lightHandle(at: p)
         hover = lightHover == nil ? handle(at: p) : nil
         poseHover(at: p)
+        groomHover(at: p)
       }
       else
       {
         layout.posing.rigging.pointer = nil
+        layout.groom.hover(nil)
       }
 
       if loopCutArmed { updateLoopCut() }
@@ -530,10 +532,13 @@ import SwiftCrossUI
 
       if flags.contains(.command) { return poseClipboardKey(char) }
       if !ctrl,
-         poseKey(code,
-                 char,
-                 alt: alt,
-                 shift: shift)
+         groomKey(code,
+                  char,
+                  alt: alt,
+                  shift: shift) || poseKey(code,
+                                           char,
+                                           alt: alt,
+                                           shift: shift)
       {
         return true
       }

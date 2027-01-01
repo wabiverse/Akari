@@ -55,6 +55,36 @@ extension Kraken.SceneEdit
     var primvar = Pixar.UsdGeomPrimvarsAPI(prim).GetPrimvar(.primaryUVSet)
     guard primvar.HasValue(), primvar.GetInterpolation() == .faceVarying else { return [] }
 
+    return places(&primvar)
+  }
+
+  /// Returns a place for every point of a mesh, or none when it has no uvs. A point whose faces disagree takes the place
+  /// that the first of them gives it.
+  nonisolated static func pointUVs(_ stage: UsdStage,
+                                   _ path: String,
+                                   corners: [Int32],
+                                   count: Int) -> [SIMD2<Float>]
+  {
+    guard let prim = prim(stage, path) else { return [] }
+
+    var primvar = Pixar.UsdGeomPrimvarsAPI(prim).GetPrimvar(.primaryUVSet)
+    guard primvar.HasValue() else { return [] }
+
+    let found = vectors(places(&primvar), as: SIMD2<Float>.self)
+    guard primvar.GetInterpolation() == .faceVarying else { return found.count == count ? found : [] }
+    guard found.count == corners.count else { return [] }
+
+    var points = [SIMD2<Float>](repeating: .zero, count: count)
+    for (corner, place) in zip(corners, found).reversed()
+    {
+      points[Int(corner)] = place
+    }
+    return points
+  }
+
+  /// Two numbers for everything that the primvar has a value for.
+  private nonisolated static func places(_ primvar: inout Pixar.UsdGeomPrimvar) -> [Float]
+  {
     #if compiler(>=6.4) && canImport(Usd)
       let values = primvar.GetAttrConsuming()
     #else

@@ -487,9 +487,9 @@ extension Kraken.LayoutView
   }
 
   /// How many points across the screen a length covers at a place.
-  private func reach(_ place: SIMD3<Double>,
-                     _ radius: Double,
-                     _ camera: Kraken.ViewCamera) -> CGFloat
+  func reach(_ place: SIMD3<Double>,
+             _ radius: Double,
+             _ camera: Kraken.ViewCamera) -> CGFloat
   {
     guard let middle = camera.project(place) else { return 0 }
 
@@ -501,10 +501,10 @@ extension Kraken.LayoutView
     ].compactMap { camera.project(place + $0) }.map { hypot($0.x - middle.x, $0.y - middle.y) }.max() ?? 0
   }
 
-  private func ring(_ p: CGPoint,
-                    _ radius: CGFloat,
-                    _ color: PlatformColor,
-                    _ width: CGFloat)
+  func ring(_ p: CGPoint,
+            _ radius: CGFloat,
+            _ color: PlatformColor,
+            _ width: CGFloat)
   {
     let path = PlatformBezierPath(ovalIn: CGRect(x: p.x - radius,
                                                  y: p.y - radius,

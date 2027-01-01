@@ -226,7 +226,7 @@ extension Kraken.SculptUSD
   }
 
   /// Points sorted into the cells of a grid, to find the ones closest to a place.
-  struct PointGrid
+  nonisolated struct PointGrid
   {
     private let points: [SIMD3<Float>]
     private let low: SIMD3<Float>

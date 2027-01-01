@@ -186,6 +186,21 @@ extension Kraken.Cloth
 
     // MARK: characters
 
+    /// What takes the points of a mesh to where they stand in the world, one matrix for each joint that can move them,
+    /// or a single one for a mesh that follows no skeleton.
+    nonisolated mutating func joints(moving prim: UsdPrim) -> (matrices: [Matrix], rig: Kraken.Posing.Rig?)
+    {
+      guard Kraken.Rigging.isBound(prim), let rigged = rigged(prim.path.string)
+      else
+      {
+        return ([scaled(xforms.GetLocalToWorldTransform(prim).simd, by: meters)], nil)
+      }
+
+      let bind = Kraken.Posing.matrices(prim, Kraken.Rigging.bindName).first ?? Pose.identity
+      let toWorld = scaled(rigged.rig.skeletonToWorld, by: meters)
+      return (rigged.moves.map { Pose.multiply(Pose.multiply(bind, $0), toWorld) }, rigged.rig)
+    }
+
     private nonisolated mutating func rigged(_ path: String) -> Rigged?
     {
       guard let character = Kraken.Animation.character(stage, at: path) else { return nil }

@@ -527,7 +527,7 @@ extension Kraken.Cloth
       }
     }
 
-    private func stance() -> Stance?
+    func stance() -> Stance?
     {
       guard let posing = layout?.posing,
             posing.isActive,

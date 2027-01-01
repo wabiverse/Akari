@@ -68,6 +68,7 @@ public extension Akari
     public let light = Light()
     public let game = Game()
     public let cloth = Cloth()
+    public let groom = Groom()
     public let title = Title()
     public let audio = Audio()
 
