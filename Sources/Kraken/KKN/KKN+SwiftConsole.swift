@@ -113,12 +113,18 @@ extension Kraken
     /// Runs the typed input. The view that holds the input sets it, so the run button in the header can reach it.
     var runInput: () -> Void = {}
 
+    /// What was printed since the last cell that came from outside, and whether one of its cells failed.
+    private(set) var answer = ""
+    private(set) var answerFailed = false
+
     let language = SwiftLanguageServer()
     /// The cells that were typed, oldest first, which are kept between launches.
     private(set) var history: [String] = []
     /// The cells that ran without an error. The language server sees them as the code before the input.
     private(set) var accepted: [String] = []
     private var waiting: [String] = []
+    /// How many of the waiting cells came before the session was up, and show once they run.
+    private var early = 0
     private var current: (id: Int, failed: Bool, source: String)?
     private var cells = 0
     private var partial = ""
@@ -168,6 +174,7 @@ extension Kraken
       guard phase == .idle || phase.failure != nil else { return }
 
       self.layout = layout
+      layout.console = self
       session += 1
       let token = session
       phase = .building
@@ -221,6 +228,7 @@ extension Kraken
       #endif
       language.stop()
       waiting.removeAll()
+      early = 0
       current = nil
       phase = .idle
     }
@@ -247,22 +255,50 @@ extension Kraken
         scheduleSave()
       }
 
-      let lines = source.components(separatedBy: "\n")
-      for (k, line) in lines.enumerated()
+      guard isRunning
+      else
       {
-        add(Entry(text: line + "\n",
-                  ink: .input,
-                  icon: k == 0 ? SwiftHighlight.prims(source).first : nil))
-      }
-
-      if phase == .idle || phase.failure != nil
-      {
+        echo(source)
         show("the swift session isn't running, Restart starts a new one", .error)
         return
       }
 
       waiting.append(source)
+
+      // A cell that comes before the session is up shows once it runs, under the banner instead of over it.
+      if phase == .running || phase == .ready { echo(source) } else { early += 1 }
       if phase == .ready { runNext() }
+    }
+
+    /// Shows a cell as it was typed.
+    private func echo(_ source: String)
+    {
+      for (k, line) in source.components(separatedBy: "\n").enumerated()
+      {
+        add(Entry(text: line + "\n",
+                  ink: .input,
+                  icon: k == 0 ? SwiftHighlight.prims(source).first : nil))
+      }
+    }
+
+    /// Whether the session is up or on its way.
+    var isRunning: Bool
+    {
+      phase != .idle && phase.failure == nil
+    }
+
+    /// Whether a cell runs or waits for its turn.
+    var isBusy: Bool
+    {
+      isRunning && (phase != .ready || !waiting.isEmpty)
+    }
+
+    /// Runs a cell that comes from outside, and gathers what is printed from here on as its answer.
+    func ask(_ cell: String)
+    {
+      submit(cell)
+      answer = ""
+      answerFailed = false
     }
 
     /// Stops the running cell the way ctrl c does. The session and its names stay.
@@ -455,6 +491,11 @@ extension Kraken
       guard current == nil, !waiting.isEmpty else { return }
 
       let source = waiting.removeFirst()
+      if early > 0
+      {
+        early -= 1
+        echo(source)
+      }
       cells += 1
       current = (cells, false, source)
       phase = .running
@@ -504,7 +545,7 @@ extension Kraken
         return
       }
 
-      let line = Self.unquoted(line)
+      let line = Self.plain(Self.unquoted(line))
       for (text, ink) in Self.colored(line)
       {
         show(text, ink == .output && Self.isResult(line) ? .result : ink)
@@ -523,6 +564,22 @@ extension Kraken
         .replacingOccurrences(of: "\\\"", with: "\"")
         .replacingOccurrences(of: "\\\\", with: "\\")
       return body[..<equals.lowerBound] + " = " + inner + "\n"
+    }
+
+    /// Writes places and directions the way a script does, as a Vec3 without the digits that only come from rounding.
+    private static func plain(_ line: String) -> String
+    {
+      let number = #/-?\d+\.\d{4,}(?:e-?\d+)?/#
+      return line
+        .replacing(#/SIMD3<Double>\(([^()]*)\)/#)
+        { place in
+          let numbers = place.output.1.replacing(number)
+          {
+            Double($0.output).map { String(($0 * 10000).rounded() / 10000) } ?? String($0.output)
+          }
+          return "Vec3(\(numbers))"
+        }
+        .replacing("SIMD3<Double>", with: "Vec3")
     }
 
     /// Reads the messages that lldb prints itself, like compile errors and the notes around a trap.
@@ -574,6 +631,7 @@ extension Kraken
         guard let self, let cell = current, cell.id == id else { return }
 
         if !cell.failed, !cell.source.hasPrefix(":") { accepted.append(cell.source) }
+        answerFailed = answerFailed || cell.failed
         current = nil
         phase = .ready
         runNext()
@@ -595,6 +653,7 @@ extension Kraken
     private func add(_ entry: Entry)
     {
       entries.append(entry)
+      if entry.ink != .input, answer.utf16.count < Self.historyBytes { answer += entry.text }
       length += entry.text.utf16.count
 
       // A runaway loop of prints drops the oldest third instead of growing without end.

@@ -318,6 +318,8 @@ extension Kraken
     @Published var extendsSelection = false
 
     weak var viewport: LayoutView?
+    /// The swift console, once it was opened.
+    weak var console: SwiftConsole?
     var cursor = SIMD3<Double>.zero
     var widgets: [Widget] = []
     var placements: [String: Placement] = [:]

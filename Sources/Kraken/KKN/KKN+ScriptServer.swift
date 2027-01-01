@@ -1150,6 +1150,13 @@ extension Kraken
             "executable": Bundle.main.executablePath ?? "",
             "library": Lib.StageManager.libraryHome?.appendingPathComponent("AssetLibrary").path ?? "",
           ]
+        case "console.run":
+          return try await runInConsole(args)
+        case "console.read":
+          return try readConsole()
+        case "console.stop":
+          layout.console?.interrupt()
+          return true
         case "status":
           layout.status = args["text"] as? String ?? ""
           return true

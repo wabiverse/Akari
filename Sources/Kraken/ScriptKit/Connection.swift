@@ -239,6 +239,16 @@ final class Connection
     }
   }
 
+  /// Reads or writes again when a signal cut in, as one does when a program that the script started ends.
+  private static func whole(_ work: () -> Int) -> Int
+  {
+    while true
+    {
+      let count = work()
+      guard count < 0, errno == EINTR else { return count }
+    }
+  }
+
   func request(_ operation: String,
                _ arguments: [String: Any]) throws -> Any
   {
@@ -262,7 +272,7 @@ final class Connection
       var offset = 0
       while offset < raw.count
       {
-        let n = write(socket, raw.baseAddress! + offset, raw.count - offset)
+        let n = Self.whole { write(socket, raw.baseAddress! + offset, raw.count - offset) }
         if n <= 0 { throw KrakenError(operation: operation, message: "Kraken hung up") }
         offset += n
       }
@@ -283,6 +293,13 @@ final class Connection
           throw KrakenError(operation: operation, message: "unreadable reply")
         }
 
+        // a cell that was stopped while it waited leaves its reply behind, and that one answers nothing anymore
+        if let id = reply["id"] as? Int, id < next
+        {
+          searched = 0
+          continue
+        }
+
         if reply["ok"] as? Bool == true
         {
           if pace > 0, !Self.reads.contains(operation) { usleep(useconds_t(pace * 1_000_000)) }
@@ -291,7 +308,7 @@ final class Connection
         throw KrakenError(operation: operation, message: reply["error"] as? String ?? "failed")
       }
 
-      let count = read(socket, &chunk, chunk.count)
+      let count = Self.whole { read(socket, &chunk, chunk.count) }
       if count <= 0 { throw KrakenError(operation: operation, message: "Kraken hung up") }
       searched = pending.count
       pending.append(chunk, count: count)
