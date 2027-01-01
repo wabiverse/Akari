@@ -147,6 +147,8 @@ extension Kraken.GameStage
   struct Rig
   {
     var skeleton: String
+    /// The skel root it belongs to, which is the character as others name it.
+    var character: String
     /// The entity that carries the rig around, or nil for a rig that stays where the stage has it.
     var mover: String?
     /// The skeleton's world matrix inside its mover's matrix, or in the world when nothing carries it.
@@ -273,6 +275,7 @@ extension Kraken.GameStage
     }
 
     return Rig(skeleton: path,
+               character: root.path.string,
                mover: mover,
                offset: offset,
                world: world,

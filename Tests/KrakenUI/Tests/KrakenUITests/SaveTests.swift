@@ -386,7 +386,8 @@ struct SaveTests
       // how far the hips lean is what the clip moves
       let hips = saved.components(separatedBy: "translations = [(").dropFirst().first?.prefix { $0 != "," }
       let lean = hips.flatMap { Double($0) } ?? 1
-      #expect(abs(lean) < 0.031, "the hips lean by \(lean) and the clip leans them by 0.03 at most")
+      #expect(lean != 0
+        && abs(lean) < 0.031, "the hips lean by \(lean) and the clip leans them by 0.03 at most")
     }
   }
 

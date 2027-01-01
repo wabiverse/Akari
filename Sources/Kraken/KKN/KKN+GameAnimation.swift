@@ -225,6 +225,7 @@ extension Kraken
                             space: space)
         players.append(player)
         byPath[rig.skeleton] = player
+        if byPath[rig.character] == nil { byPath[rig.character] = player }
         if let mover = rig.mover { byPath[mover] = player }
       }
     }
