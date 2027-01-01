@@ -501,6 +501,15 @@ import Foundation
         if opensChild, let i, items[i].submenu != nil { openChild(i, highlightFirst: false) }
       }
 
+      /// Whether a movement goes more sideways to the open submenu than up or down the rows.
+      fileprivate func isTowardChild(_ movement: SIMD2<Double>) -> Bool
+      {
+        guard let own = MenuPanel.open.firstIndex(where: { $0 === self }), own + 1 < MenuPanel.open.count else { return false }
+
+        let isRight = MenuPanel.open[own + 1].frame.midX > frame.midX
+        return (isRight ? movement.x : -movement.x) > abs(movement.y)
+      }
+
       private func openChild(_ i: Int,
                              highlightFirst: Bool)
       {
@@ -538,6 +547,10 @@ import Foundation
     {
       weak var panel: MenuPanel?
       private var tracking: NSTrackingArea?
+      private var pointer: CGPoint?
+      /// Which way the pointer has been going lately, with older moves counting less.
+      private var drift = SIMD2<Double>.zero
+      private var pause: Task<Void, Never>?
 
       override var isFlipped: Bool
       {
@@ -564,7 +577,31 @@ import Foundation
       {
         guard let panel else { return }
         let p = convert(event.locationInWindow, from: nil)
-        if let i = panel.row(at: p) { panel.hover(i) }
+        if let last = pointer { drift = drift * 0.8 + SIMD2(p.x - last.x, p.y - last.y) }
+        pointer = p
+        pause?.cancel()
+        guard let i = panel.row(at: p) else { return }
+
+        // The way to an open submenu can cross other rows, which wait until the pointer rests on them.
+        guard i != panel.hovered, panel.isTowardChild(drift)
+        else
+        {
+          panel.hover(i)
+          return
+        }
+
+        pause = Task
+        { [weak panel] in
+          try? await Task.sleep(for: .milliseconds(250))
+          if !Task.isCancelled { panel?.hover(i) }
+        }
+      }
+
+      override func mouseExited(with _: NSEvent)
+      {
+        pause?.cancel()
+        pointer = nil
+        drift = .zero
       }
 
       override func mouseDown(with event: NSEvent)
