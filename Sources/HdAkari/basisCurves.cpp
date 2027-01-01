@@ -71,6 +71,8 @@
 #include "HdAkari/materialBinding.h"
 #include "HdAkari/renderParam.h"
 #include "HdAkari/scene.h"
+#include "HdAkari/skinning.h"
+#include "HdAkari/strands.h"
 #include "HdAkari/style.h"
 #include "HdAkari/textureAtlas.h"
 
@@ -420,6 +422,10 @@ HdAkariBasisCurves::Sync(HdSceneDelegate *sceneDelegate,
   }
 
   HdAkariSyncStyle(sceneDelegate, id, GetPrimId(), scene);
+  if (_SyncHair(sceneDelegate, renderParam, *dirtyBits)) {
+    *dirtyBits = HdChangeTracker::Clean;
+    return;
+  }
 
   HdAkariMeshData data;
   data.id = id;
@@ -581,6 +587,95 @@ HdAkariBasisCurves::Sync(HdSceneDelegate *sceneDelegate,
   }
 
   *dirtyBits = HdChangeTracker::Clean;
+}
+
+bool
+HdAkariBasisCurves::_PoseHair(HdSceneDelegate *sceneDelegate, HdAkariScene *scene, HdDirtyBits bits)
+{
+  const HdDirtyBits rebuilds = HdChangeTracker::DirtyTopology | HdChangeTracker::DirtyPrimvar |
+                               HdChangeTracker::DirtyNormals | HdChangeTracker::DirtyWidths |
+                               HdChangeTracker::DirtyMaterialId | HdChangeTracker::DirtyInstancer;
+  if (_skinComputation.IsEmpty() || (bits & rebuilds)) return false;
+  if (!HdAkariSkinRestPoints(sceneDelegate, _skinComputation).IsIdentical(_skinRestPoints)) return false;
+
+  SdfPath const &id = GetId();
+  VtMatrix4fArray xforms;
+  GfVec3f lo, hi;
+  if (!HdAkariReadSkinXforms(sceneDelegate, id, _skinComputation, _skinJointBounds, xforms, lo, hi)) return false;
+  return scene->UpdateMeshSkin(id, xforms, lo, hi, sceneDelegate->GetTransform(id), sceneDelegate->GetVisible(id),
+                               ++_dataGeneration);
+}
+
+bool
+HdAkariBasisCurves::_SyncHair(HdSceneDelegate *sceneDelegate, HdRenderParam *renderParam, HdDirtyBits bits)
+{
+  SdfPath const &id = GetId();
+  auto *param = static_cast<HdAkariRenderParam *>(renderParam);
+  HdAkariScene *scene = param->GetScene();
+  if (_PoseHair(sceneDelegate, scene, bits)) return true;
+
+  _skinComputation = SdfPath();
+  if (!GetInstancerId().IsEmpty() || !HdAkariIsHair(sceneDelegate, id)) return false;
+
+  HdAkariMeshData data;
+  data.id = id;
+  data.primId = GetPrimId();
+  data.transform = sceneDelegate->GetTransform(id);
+  data.visible = sceneDelegate->GetVisible(id);
+
+  HdAkariHairCurves hair;
+  hair.counts = GetBasisCurvesTopology(sceneDelegate).GetCurveVertexCounts();
+  hair.points = sceneDelegate->Get(id, HdTokens->points).GetWithDefault<VtVec3fArray>();
+  hair.normals = sceneDelegate->Get(id, HdTokens->normals).GetWithDefault<VtVec3fArray>();
+  hair.widths = sceneDelegate->Get(id, HdTokens->widths).GetWithDefault<VtFloatArray>();
+  hair.colors = sceneDelegate->Get(id, HdTokens->displayColor).GetWithDefault<VtVec3fArray>();
+
+  const SdfPath skin = HdAkariSkinComputation(sceneDelegate, id);
+  const size_t joints = skin.IsEmpty() ? 0 : HdAkariSkinJointCount(sceneDelegate, skin);
+  if (joints > 0 && HdAkariReadSkinRest(sceneDelegate, skin, joints, data, _skinJointBounds) &&
+      HdAkariReadSkinXforms(sceneDelegate, id, skin, _skinJointBounds, data.skinXforms, data.skinMin, data.skinMax)) {
+    _skinComputation = skin;
+    _skinRestPoints = HdAkariSkinRestPoints(sceneDelegate, skin);
+    hair.points = data.points;
+    data.skinRevision = ++_skinRevision;
+
+    const GfMatrix4f bind = HdAkariSkinBind(sceneDelegate, skin);
+    for (GfVec3f &normal : hair.normals) normal = bind.TransformDir(normal);
+  }
+
+  // While hair is combed its strands only move, and everything laid out for them before still fits.
+  const HdDirtyBits moves = HdChangeTracker::DirtyPoints | HdChangeTracker::DirtyNormals | HdChangeTracker::DirtyTransform |
+                            HdChangeTracker::DirtyExtent | HdChangeTracker::DirtyVisibility;
+  const HdDirtyBits changes = bits & HdChangeTracker::AllSceneDirtyBits;
+  const bool keepsCounts = _hairLayout != 0 && (changes & HdChangeTracker::DirtyTopology) == 0;
+  const bool onlyMoved = keepsCounts && (changes & ~moves) == 0;
+  if (keepsCounts) hair.laidOutTriangles = _topologyTriangles;
+  if (keepsCounts && data.skinInfluences == _hairInfluences) hair.laidOutInfluences = _laidOutInfluences;
+  else _hairInfluences = data.skinInfluences;
+
+  HdAkariLayOutStrands(hair, data);
+  _topologyTriangles = data.triangleIndices;
+  _laidOutInfluences = data.skinInfluences;
+  if (data.triangleIndices.empty()) {
+    scene->RemoveMesh(id);
+    return true;
+  }
+
+  HdMeshTopology topology(PxOsdOpenSubdivTokens->none, HdTokens->rightHanded, VtIntArray(), VtIntArray());
+  HdMeshUtil meshUtil(&topology, id);
+  HdAkariTextureAtlas *atlas = param->GetTextureAtlas();
+  if (atlas) atlas->EnsureGridSized(sceneDelegate);
+  HdAkariSyncMaterial(sceneDelegate, id, atlas, meshUtil, data);
+  if (onlyMoved) data.uvs = _topologyUvs;
+  else HdAkariColorStrands(hair, data);
+
+  // A primvar that changed may only have been the skin's weights, which leaves the colors as they were.
+  data.dataRevision = ++_dataGeneration;
+  if (!keepsCounts || data.uvs != _topologyUvs) _hairLayout = data.dataRevision;
+  _topologyUvs = data.uvs;
+  data.topologyRevision = _hairLayout;
+  scene->UpdateMesh(std::move(data));
+  return true;
 }
 
 void

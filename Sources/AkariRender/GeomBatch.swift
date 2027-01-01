@@ -169,7 +169,7 @@ public extension Akari.Geom
 
     /// A large mesh's triangles, regrouped into pieces that each cover one small part of it, so the culls can skip the
     /// parts out of view.
-    struct Pieces
+    public struct Pieces
     {
       var indices: [Int32]
       var faces: [UInt32] = []
@@ -223,8 +223,8 @@ public extension Akari.Geom
       }
 
       /// Returns the triangles in an order that keeps neighbors together, by the morton code of each one's center.
-      static func nearbyFirst(_ triangles: Int,
-                              corner: (Int) -> SIMD3<Float>) -> [Int32]
+      public static func nearbyFirst(_ triangles: Int,
+                                     corner: (Int) -> SIMD3<Float>) -> [Int32]
       {
         var lo = SIMD3<Float>(repeating: .greatestFiniteMagnitude)
         var hi = -lo

@@ -119,7 +119,9 @@ extension Akari.Geom.Deformer
   }
 
   /// The threads that share one piece's points.
-  private static let boundsLanes = 32
+  private static let boundsLanes = 512
+  /// The fewest threads that any GPU runs side by side as one SIMD group.
+  private static let narrowestGroup = 4
 
   /// Adds the shadow triangles of `block`, whose points start at `pointBase`, piece by piece.
   func appendShadow(_ block: Block,
@@ -303,10 +305,12 @@ extension Akari.Geom.Deformer
                              const device uint* glass [[buffer(4)]],
                              device float* bounds [[buffer(5)]],
                              uint piece [[threadgroup_position_in_grid]],
-                             uint lane [[thread_index_in_threadgroup]])
+                             uint lane [[thread_index_in_threadgroup]],
+                             uint group [[simdgroup_index_in_threadgroup]],
+                             uint groups [[simdgroups_per_threadgroup]])
     {
-      threadgroup float3 lows[\(boundsLanes)];
-      threadgroup float3 highs[\(boundsLanes)];
+      threadgroup float3 lows[\(boundsLanes / narrowestGroup)];
+      threadgroup float3 highs[\(boundsLanes / narrowestGroup)];
       uint4 info = pieces[piece];
       float3 lo = float3(1e30), hi = float3(-1e30);
       for (uint k = lane; k < info.y; k += \(boundsLanes)u)
@@ -316,12 +320,17 @@ extension Akari.Geom.Deformer
         lo = min(lo, p);
         hi = max(hi, p);
       }
-      lows[lane] = lo;
-      highs[lane] = hi;
+      lo = simd_min(lo);
+      hi = simd_max(hi);
+      if (simd_is_first())
+      {
+        lows[group] = lo;
+        highs[group] = hi;
+      }
       threadgroup_barrier(mem_flags::mem_threadgroup);
       if (lane != 0u) return;
 
-      for (uint k = 1u; k < \(boundsLanes)u; ++k)
+      for (uint k = 0u; k < groups; ++k)
       {
         lo = min(lo, lows[k]);
         hi = max(hi, highs[k]);

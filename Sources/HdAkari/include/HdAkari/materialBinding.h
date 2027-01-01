@@ -97,6 +97,9 @@ constexpr float kHdAkariPresence = 1.0f / 255.0f;
 HdAkariSurface HdAkariClassifySurface(HdAkariMaterialTextures const &textures, GfVec3f const &color, float opacity,
                                       float opacityThreshold);
 
+/// Whether the prim's bound material shades it as hair.
+bool HdAkariIsHair(HdSceneDelegate *sceneDelegate, SdfPath const &id);
+
 /// Reads the preview surface color, opacity, roughness and metallic from the prim's bound material.
 void HdAkariApplyMaterial(HdSceneDelegate *sceneDelegate, SdfPath const &id,
                           GfVec3f &color, float &opacity,

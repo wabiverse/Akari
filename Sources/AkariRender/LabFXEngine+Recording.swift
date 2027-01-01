@@ -93,6 +93,8 @@ extension Akari.LabFXEngine
     geometry.deformer.eye = eye
     geometry.deformer.zUp = stageIsZUp
     geometry.deformer.metersPerUnit = stageMetersPerUnit
+    geometry.deformer.pixelSize = Akari.Camera(view: view, projection: unjitteredProjection)
+      .pixelSize(at: 1, viewportHeight: sizes.render.height)
     updateReframe(view: view,
                   projection: unjitteredProjection,
                   eye: eye)
@@ -136,9 +138,11 @@ extension Akari.LabFXEngine
                                           frustum: !loadsInBackground,
                                           around: storm.game.isRunning))
     }
-    else
+    else if let dynamicCapture = geometry.dynamicCapture
     {
-      geometry.deformer.settle()
+      // Hair faces the camera, so it turns when only the camera moves.
+      deformDynamic(dynamics: geometry.deformer.hasTurned,
+                    into: dynamicCapture)
     }
 
     // The shadow maps cache static pages, so new mesh flags have to be uploaded before they are drawn.
@@ -576,7 +580,8 @@ extension Akari.LabFXEngine
     raw.emission = SIMD3(mesh.emission[0], mesh.emission[1], mesh.emission[2])
     raw.lightLobes = SIMD2(mesh.lightDiffuse, mesh.lightSpecular)
     raw.singleSided = !mesh.doubleSided
-    raw.closed = isClosed(raw)
+    // Strands are as thin as a line until they are drawn, so they never enclose anything.
+    raw.closed = mesh.strandPoints == 0 && isClosed(raw)
     raw.shadowCutout = mesh.shadowCutout
     raw.opacity = mesh.opacity
     raw.smooth = mesh.smooth
@@ -599,6 +604,9 @@ extension Akari.LabFXEngine
     raw.stencilOffsets = mesh.stencils.offsets
     raw.stencilIndices = mesh.stencils.indices
     raw.stencilWeights = mesh.stencils.weights
+
+    raw.strandPoints = Int(mesh.strandPoints)
+    raw.strandWidth = mesh.strandWidth
 
     let instanceCount = Int(mesh.instances.size())
     if instanceCount > 0

@@ -97,6 +97,11 @@ public extension Akari.Geom
       public var skinPalette: [Float] = []
       public var skinBounds: [Float] = []
       public var skinRevision: UInt64 = 0
+      /// How many points each strand of hair has along it, or zero when this isn't hair. Each one is a pair in
+      /// `points`, its place and a second point half its width away on the side that faces out of the hair.
+      public var strandPoints = 0
+      /// The average width of the strands, in object space.
+      public var strandWidth: Float = 0
       /// Drawn by the transparency pass instead of the gbuffer.
       public var transparent = false
       /// No material is bound, so it shows only its display color.

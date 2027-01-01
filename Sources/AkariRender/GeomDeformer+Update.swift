@@ -133,6 +133,9 @@ extension Akari.Geom.Deformer
     glassDrawIndices.removeAll(keepingCapacity: true)
     drawPrims.removeAll(keepingCapacity: true)
     var local = [Float](repeating: 0, count: 6)
+    let shares = Dictionary(meshes.lazy.filter { $0.strandPoints > 1 }.map { ($0.key, self.strandShare($0)) },
+                            uniquingKeysWith: { a, _ in a })
+    turnedTo = (eye, pixelSize)
 
     // Copies a mesh's points into this ring slot only when the slot holds an older revision of them.
     let upload =
@@ -156,8 +159,11 @@ extension Akari.Geom.Deformer
       let drawn = !undrawn.contains(laidOut.key)
 
       // A mesh that was laid out but not given this frame collapses to a point, so it draws nothing. One that is scaled
-      // down to almost nothing goes the same way, since that is how an animation hides a mesh.
-      guard let i = indexOf[laidOut.key], !isVanished(meshes[i])
+      // down to almost nothing goes the same way, since that is how an animation hides a mesh, and so do the strands
+      // that hair does without from afar.
+      let share = shares[laidOut.key] ?? .all
+      let isThinnedOut = laidOut.strands.map { !share.reaches($0.firstRank) } ?? false
+      guard let i = indexOf[laidOut.key], !isThinnedOut, !isVanished(meshes[i])
       else
       {
         collapsed[index] = true
@@ -202,6 +208,10 @@ extension Akari.Geom.Deformer
         upload(index, meshes[i].dataRevision)
         { Pixar.HdAkariCopyPoints(meshes[i].cagePoints, cagePtr + laidOut.cageBase * 3, $0) }
       }
+      else if let strands = laidOut.strands, strands.strands.lowerBound > 0
+      {
+        // The first part of some hair uploads the points of all of it, and its bounds are still in `local`.
+      }
       else
       {
         // Its palette changed size since the layout, so relay out rather than skin with the old one.
@@ -224,20 +234,7 @@ extension Akari.Geom.Deformer
 
       xf[25] = Float(meshes[i].primId)
 
-      var wlo = SIMD3<Float>(repeating: .greatestFiniteMagnitude)
-      var whi = -wlo
-      for corner in 0 ..< 8
-      {
-        let p = SIMD3(corner & 1 != 0 ? local[3] : local[0],
-                      corner & 2 != 0 ? local[4] : local[1],
-                      corner & 4 != 0 ? local[5] : local[2])
-        let w = SIMD3(m[0] * p.x + m[4] * p.y + m[8] * p.z + m[12],
-                      m[1] * p.x + m[5] * p.y + m[9] * p.z + m[13],
-                      m[2] * p.x + m[6] * p.y + m[10] * p.z + m[14])
-        wlo = pointwiseMin(wlo, w)
-        whi = pointwiseMax(whi, w)
-      }
-
+      let (wlo, whi) = Self.placed(local, by: m)
       let assemble = assembly[meshes[i].primId] ?? SIMD4(1, 0, 0, 0)
       let size = assemblySize[meshes[i].primId] ?? -0.4
       let center = size < 0 ? (wlo + whi) * 0.5 : SIMD3(assemble.y, assemble.z, assemble.w)
@@ -259,6 +256,13 @@ extension Akari.Geom.Deformer
 
       // A mesh that keeps a vertex per corner counts each triangle's corners from here.
       xf[39] = Float(laidOut.vertexBase % 3)
+      if let strands = laidOut.strands
+      {
+        writeStrands(strands,
+                     of: laidOut,
+                     share: share,
+                     into: xf)
+      }
 
       var seed = meshes[i].dataRevision &+ 2
       if laidOut.jointCount > 0
@@ -331,14 +335,14 @@ extension Akari.Geom.Deformer
     return (lo.x <= hi.x ? (lo, hi) : nil, casterBounds, casterKeys)
   }
 
-  /// Hashes the transform row that a mesh deforms with on top of `seed`. The eye is included only while the mesh
-  /// assembles, since only then does it turn toward the eye.
+  /// Hashes the transform row that a mesh deforms with on top of `seed`. The eye is included only for hair and while
+  /// the mesh assembles, since only then does it turn toward the eye.
   static func vertexKey(_ xf: UnsafeMutablePointer<Float>,
                         seed: UInt64) -> UInt64
   {
     var key = (14_695_981_039_346_656_037 ^ seed) &* 1_099_511_628_211
-    let assembles = xf[26] < 0.9999
-    for k in 0 ..< xfStride where assembles
+    let turns = xf[26] < 0.9999 || xf[38] > 4.5
+    for k in 0 ..< xfStride where turns
       || k < 32
       || k > 34
     {
@@ -348,13 +352,19 @@ extension Akari.Geom.Deformer
     return key
   }
 
-  /// Groups the laid out meshes that deform into runs of neighbors, since each run is one range in every buffer.
+  /// Groups the laid out meshes that deform into runs of neighbors, since each run is one range in every buffer. Hair
+  /// gets runs of its own, since it has no faces to work normals out from.
   func runs(of deforms: [Bool]) -> [Range<Int>]
   {
     var runs: [Range<Int>] = []
     var start: Int?
     for (index, deforms) in deforms.enumerated()
     {
+      if let first = start, (meshes[first].strands == nil) != (meshes[index].strands == nil)
+      {
+        runs.append(first ..< index)
+        start = nil
+      }
       if deforms, start == nil { start = index }
       if !deforms, let first = start
       {
@@ -439,9 +449,11 @@ extension Akari.Geom.Deformer
 
     let spans = runs.map
     { run in
+      let isHair = meshes[run.lowerBound].strands != nil
       let first = meshes[run.lowerBound]
       let last = meshes[run.upperBound - 1]
-      return (points: first.pointBase ..< last.pointBase + last.pointCount,
+      return (isHair: isHair,
+              points: first.pointBase ..< last.pointBase + last.pointCount,
               faces: first.cornerBase / 3 ..< (last.cornerBase + last.cornerCount) / 3,
               vertices: first.vertexBase ..< last.vertexBase + last.vertexCount,
               stencils: first.stencilBase ..< last.stencilBase + last.stencilRows)
@@ -475,7 +487,7 @@ extension Akari.Geom.Deformer
     }
 
     kernels[.face].bind(buffers.faces, buffers.points[cursor], buffers.faceNormals)
-    for span in spans
+    for span in spans where !span.isHair
     {
       run(kernels[.face], over: span.faces)
     }
@@ -486,7 +498,7 @@ extension Akari.Geom.Deformer
                          buffers.pointNormals,
                          buffers.pointMesh,
                          buffers.transforms[cursor])
-    for span in spans
+    for span in spans where !span.isHair
     {
       run(kernels[.point], over: span.points)
     }

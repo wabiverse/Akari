@@ -118,13 +118,13 @@ bool HdAkariMarschnerHairShades(TfToken const &name)
   return name == kBumpNormal || HdAkariSetMarschnerHairInput(probe, name, VtValue(0.0f));
 }
 
-HdAkariLobes HdAkariHairLobes(Hair const &hair, bool isMapped)
+HdAkariLobes HdAkariHairLobes(Hair const &hair, HdAkariLobes::HairTint tint)
 {
   HdAkariLobes lobes;
 
-  // Nothing is left for the lobes of a plain surface, and the exponent only says that the lobes are on. Above five it
-  // also tells that the color map tints the hair.
-  lobes.rows[HdAkariLobes::Edge] = GfVec4f(0.0f, 0.0f, 0.0f, isMapped ? 6.0f : 5.0f);
+  // Nothing is left for the lobes of a plain surface, and the exponent only says that the lobes are on and what tints
+  // the hair.
+  lobes.rows[HdAkariLobes::Edge] = GfVec4f(0.0f, 0.0f, 0.0f, float(tint));
   lobes.rows[HdAkariLobes::Diffuse] = GfVec4f(0.0f, 1.0f, 0.0f, std::max(hair.diffuseGain, 0.0f));
 
   const float ior = std::clamp(hair.specularIor, 1.0f, 3.0f);

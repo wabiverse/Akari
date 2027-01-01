@@ -105,13 +105,22 @@ struct HdAkariLobes
   bool operator==(HdAkariLobes const &other) const { return rows == other.rows; }
   bool IsOn() const { return rows[Edge][3] > 0.0f; }
 
+  /// What tints the light inside of a hair, as the exponent of its `Edge`. A plain surface never goes above five.
+  enum HairTint
+  {
+    OwnColor = 5,
+    ColorMap = 6,
+    DisplayColor = 7,
+  };
+
   bool IsHair() const { return rows[HairFace][3] > 0.0f; }
 
-  /// Whether any highlight is drawn out along the surface's uvs.
+  /// Whether any highlight is drawn out along the surface's uvs. Hair that takes its color from the prim needs no uvs,
+  /// since its strands know which way they grow.
   bool IsBrushed() const
   {
     GfVec4f const &grain = rows[Grain];
-    return IsHair() || grain[0] != 0.0f || grain[1] != 0.0f || grain[2] != 0.0f;
+    return (IsHair() && rows[Edge][3] < DisplayColor) || grain[0] != 0.0f || grain[1] != 0.0f || grain[2] != 0.0f;
   }
 };
 

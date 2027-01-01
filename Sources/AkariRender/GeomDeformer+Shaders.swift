@@ -183,12 +183,13 @@ extension Akari.Geom.Deformer
       int p = c.x;
       int face = c.y & 0x0FFFFFFF;
       int base = point_mesh[p] * 40;
+      \(strandBody)
       VEC3 lp = VEC3(points[p * 3], points[p * 3 + 1], points[p * 3 + 2]);
       VEC4 pn = point_normals[p];
       VEC4 fn = face_normals[face];
 
       // Slot 38 is how the mesh shades: 1 is smooth, 2 is flat per face, 3 uses its own normals, 4 is creased where its
-      // rest pose is, and 0 is smooth up to 30 degrees.
+      // rest pose is, 5 is hair, and 0 is smooth up to 30 degrees.
       float shading = xf[base + 38];
       int o = int(gid) * 18;
       VEC3 wp = VEC3(xf[base + 0] * lp.x + xf[base + 4] * lp.y + xf[base + 8] * lp.z + xf[base + 12],
@@ -324,6 +325,7 @@ extension Akari.Geom.Deformer
       if (int(gid) >= PARAMS.x) return;
       int p = int(gid);
       int base = point_mesh[p] * 40;
+      \(strandShadowBody)
       VEC3 lp = VEC3(points[p * 3], points[p * 3 + 1], points[p * 3 + 2]);
       int o = p * 18;
       out_verts[o + 0] = xf[base + 0] * lp.x + xf[base + 4] * lp.y + xf[base + 8] * lp.z + xf[base + 12];

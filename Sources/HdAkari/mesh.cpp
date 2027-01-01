@@ -84,6 +84,7 @@
 #include "HdAkari/materialBinding.h"
 #include "HdAkari/renderParam.h"
 #include "HdAkari/scene.h"
+#include "HdAkari/skinning.h"
 #include "HdAkari/textureAtlas.h"
 #include "HdAkari/subdivision.h"
 #include "HdAkari/stageInfo.h"
@@ -99,19 +100,6 @@
 #include <vector>
 
 PXR_NAMESPACE_OPEN_SCOPE
-
-TF_DEFINE_PRIVATE_TOKENS(_skinTokens,
-  (restPoints)
-  (geomBindXform)
-  (influences)
-  (numInfluencesPerComponent)
-  (hasConstantInfluences)
-  (blendShapeOffsets)
-  (skinningXforms)
-  (skinningDualQuats)
-  (skelLocalToWorld)
-  (primWorldToLocal)
-);
 
 // Defined in arrayBins.cpp, this is the triangulation shared by every mesh with the same Hydra topology hash.
 void HdAkariTriangulate(HdMeshTopology const &topology, HdMeshUtil &meshUtil, VtVec3iArray *triangles,
@@ -132,136 +120,6 @@ VtValue GetPoints(HdSceneDelegate *sceneDelegate, SdfPath const &id)
   }
 
   return sceneDelegate->Get(id, HdTokens->points);
-}
-
-// Returns the linear skinning computation behind the points. It is recognized by the joint matrices it takes rather
-// than by USD's GLSL kernel, which Akari never runs and which goes missing when its shader resource isn't found or CPU
-// skinning is forced. Without it, every frame would skin all the points on the CPU and send them over again.
-SdfPath GpuSkinComputation(HdSceneDelegate *sceneDelegate, SdfPath const &id)
-{
-  for (HdExtComputationPrimvarDescriptor const &pv : sceneDelegate->GetExtComputationPrimvarDescriptors(id, HdInterpolationVertex)) {
-    if (pv.name != HdTokens->points) continue;
-
-    auto const *comp = static_cast<HdExtComputation const *>(
-      sceneDelegate->GetRenderIndex().GetSprim(HdPrimTypeTokens->extComputation, pv.sourceComputationId));
-    if (!comp) return SdfPath();
-
-    // Dual quaternion skins take their quaternions as an input, and Akari's kernel only blends matrices.
-    TfTokenVector const &inputs = comp->GetSceneInputNames();
-    const bool joints = std::find(inputs.begin(), inputs.end(), _skinTokens->skinningXforms) != inputs.end();
-    const bool dualQuats = std::find(inputs.begin(), inputs.end(), _skinTokens->skinningDualQuats) != inputs.end();
-    if (!joints || dualQuats) return SdfPath();
-    return pv.sourceComputationId;
-  }
-
-  return SdfPath();
-}
-
-// Returns a skinning input, resolved through the aggregator computation that holds the rest data.
-VtValue SkinInput(HdSceneDelegate *sceneDelegate, SdfPath const &comp, TfToken const &name)
-{
-  for (HdExtComputationInputDescriptor const &in : sceneDelegate->GetExtComputationInputDescriptors(comp)) {
-    if (in.name == name) return sceneDelegate->GetExtComputationInput(in.sourceComputationId, in.sourceComputationOutputName);
-  }
-
-  return sceneDelegate->GetExtComputationInput(comp, name);
-}
-
-GfMatrix4f SkinMatrix(VtValue const &value)
-{
-  if (value.IsHolding<GfMatrix4f>()) return value.UncheckedGet<GfMatrix4f>();
-  if (value.IsHolding<GfMatrix4d>()) return GfMatrix4f(value.UncheckedGet<GfMatrix4d>());
-  return GfMatrix4f(1.0f);
-}
-
-// Reads the bind space rest points, the per point influences and each joint's rest bounds.
-bool ReadSkinRest(HdSceneDelegate *sceneDelegate, SdfPath const &comp, size_t jointCount,
-                  HdAkariMeshData &data, std::vector<float> &jointBounds)
-{
-  const VtValue offsets = SkinInput(sceneDelegate, comp, _skinTokens->blendShapeOffsets);
-  if (offsets.IsHolding<VtVec4fArray>() && !offsets.UncheckedGet<VtVec4fArray>().empty()) return false;
-
-  const VtValue restVal = SkinInput(sceneDelegate, comp, _skinTokens->restPoints);
-  const VtValue inflVal = SkinInput(sceneDelegate, comp, _skinTokens->influences);
-  const VtValue countVal = SkinInput(sceneDelegate, comp, _skinTokens->numInfluencesPerComponent);
-  const VtValue constVal = SkinInput(sceneDelegate, comp, _skinTokens->hasConstantInfluences);
-  if (!restVal.IsHolding<VtVec3fArray>() || !inflVal.IsHolding<VtVec2fArray>() || !countVal.IsHolding<int>()) return false;
-
-  const VtVec3fArray &rest = restVal.UncheckedGet<VtVec3fArray>();
-  const VtVec2fArray &infl = inflVal.UncheckedGet<VtVec2fArray>();
-  const int k = countVal.UncheckedGet<int>();
-  const bool constant = constVal.IsHolding<bool>() && constVal.UncheckedGet<bool>();
-  const size_t n = rest.size();
-  if (k <= 0 || n == 0 || infl.size() != (constant ? size_t(k) : n * k)) return false;
-
-  const GfMatrix4f bind = SkinMatrix(SkinInput(sceneDelegate, comp, _skinTokens->geomBindXform));
-  VtVec3fArray points(n);
-  VtVec2fArray perPoint(n * k);
-  jointBounds.assign(jointCount * 6, 0.0f);
-  for (size_t j = 0; j < jointCount; ++j) {
-    for (int a = 0; a < 3; ++a) { jointBounds[j * 6 + a] = 3.4e38f; jointBounds[j * 6 + 3 + a] = -3.4e38f; }
-  }
-
-  for (size_t i = 0; i < n; ++i) {
-    const GfVec3f p = bind.Transform(rest[i]);
-    points[i] = p;
-    for (int c = 0; c < k; ++c) {
-      const GfVec2f w = infl[constant ? c : i * k + c];
-      perPoint[i * k + c] = w;
-      const int j = int(w[0]);
-      if (w[1] <= 1e-5f || j < 0 || size_t(j) >= jointCount) continue;
-      for (int a = 0; a < 3; ++a) {
-        jointBounds[j * 6 + a] = std::min(jointBounds[j * 6 + a], p[a]);
-        jointBounds[j * 6 + 3 + a] = std::max(jointBounds[j * 6 + 3 + a], p[a]);
-      }
-    }
-  }
-
-  data.points = std::move(points);
-  data.skinInfluences = std::move(perPoint);
-  data.skinInfluencesPerPoint = k;
-  return true;
-}
-
-// Reads this frame's per joint matrices from bind space to prim local space, or the ones a running game poses the mesh
-// with when it does.
-bool ReadSkinXforms(HdSceneDelegate *sceneDelegate, SdfPath const &id, SdfPath const &comp,
-                    std::vector<float> const &jointBounds, VtMatrix4fArray &out, GfVec3f &lo, GfVec3f &hi)
-{
-  VtMatrix4fArray skin;
-  std::vector<float> live;
-  if (HdAkariLiveSkin(id, &live) && live.size() * 6 == jointBounds.size() * 16) {
-    skin.resize(live.size() / 16);
-    for (size_t j = 0; j < skin.size(); ++j) {
-      std::copy(live.begin() + j * 16, live.begin() + (j + 1) * 16, skin[j].data());
-    }
-  } else {
-    const VtValue xfVal = SkinInput(sceneDelegate, comp, _skinTokens->skinningXforms);
-    if (!xfVal.IsHolding<VtMatrix4fArray>()) return false;
-    skin = xfVal.UncheckedGet<VtMatrix4fArray>();
-  }
-  if (skin.size() * 6 != jointBounds.size()) return false;
-
-  const VtValue skelVal = SkinInput(sceneDelegate, comp, _skinTokens->skelLocalToWorld);
-  const VtValue primVal = SkinInput(sceneDelegate, comp, _skinTokens->primWorldToLocal);
-  const GfMatrix4d skel = skelVal.IsHolding<GfMatrix4d>() ? skelVal.UncheckedGet<GfMatrix4d>() : GfMatrix4d(1.0);
-  const GfMatrix4d prim = primVal.IsHolding<GfMatrix4d>() ? primVal.UncheckedGet<GfMatrix4d>() : GfMatrix4d(1.0);
-  const GfMatrix4f toLocal(skel * prim);
-
-  out.resize(skin.size());
-  lo = GfVec3f(3.4e38f); hi = GfVec3f(-3.4e38f);
-  for (size_t j = 0; j < skin.size(); ++j) {
-    out[j] = skin[j] * toLocal;
-    const float *b = &jointBounds[j * 6];
-    if (b[0] > b[3]) continue;
-    for (int corner = 0; corner < 8; ++corner) {
-      const GfVec3f p = out[j].Transform(GfVec3f(corner & 1 ? b[3] : b[0], corner & 2 ? b[4] : b[1], corner & 4 ? b[5] : b[2]));
-      for (int a = 0; a < 3; ++a) { lo[a] = std::min(lo[a], p[a]); hi[a] = std::max(hi[a], p[a]); }
-    }
-  }
-
-  if (lo[0] > hi[0]) lo = hi = GfVec3f(0.0f);
-  return true;
 }
 
 // Packs a varying display color, 8 bits a channel, into the y of each untextured corner's UV for the shaders to unpack.
@@ -614,7 +472,7 @@ HdAkariMesh::Sync(HdSceneDelegate *sceneDelegate,
   if ((pointsOnly || (stillInstances && sameSurface)) && !_skinComputation.IsEmpty()) {
     VtMatrix4fArray xforms;
     GfVec3f lo, hi;
-    if (ReadSkinXforms(sceneDelegate, id, _skinComputation, _skinJointBounds, xforms, lo, hi) &&
+    if (HdAkariReadSkinXforms(sceneDelegate, id, _skinComputation, _skinJointBounds, xforms, lo, hi) &&
         scene->UpdateMeshSkin(id, xforms, lo, hi, sceneDelegate->GetTransform(id), sceneDelegate->GetVisible(id),
                               _dataGeneration + 1)) {
       ++_dataGeneration;
@@ -658,13 +516,12 @@ HdAkariMesh::Sync(HdSceneDelegate *sceneDelegate,
   _materialId = sceneDelegate->GetMaterialId(id);
 
   // Object space points, or the rest points that GPU skinning deforms.
-  _skinComputation = GpuSkinComputation(sceneDelegate, id);
+  _skinComputation = HdAkariSkinComputation(sceneDelegate, id);
   if (!_skinComputation.IsEmpty()) {
-    const VtValue xfVal = SkinInput(sceneDelegate, _skinComputation, _skinTokens->skinningXforms);
-    const size_t joints = xfVal.IsHolding<VtMatrix4fArray>() ? xfVal.UncheckedGet<VtMatrix4fArray>().size() : 0;
+    const size_t joints = HdAkariSkinJointCount(sceneDelegate, _skinComputation);
     if (joints > 0 &&
-        ReadSkinRest(sceneDelegate, _skinComputation, joints, data, _skinJointBounds) &&
-        ReadSkinXforms(sceneDelegate, id, _skinComputation, _skinJointBounds, data.skinXforms, data.skinMin,
+        HdAkariReadSkinRest(sceneDelegate, _skinComputation, joints, data, _skinJointBounds) &&
+        HdAkariReadSkinXforms(sceneDelegate, id, _skinComputation, _skinJointBounds, data.skinXforms, data.skinMin,
                        data.skinMax)) {
       // An instanced skin syncs in full every frame, and only new rest points or weights lay it out again.
       if (_skinRevision == 0 || data.points != _skinRestPoints || data.skinInfluences != _skinInfluences) {

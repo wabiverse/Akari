@@ -658,8 +658,12 @@ extension Akari.RenderGraph
             }
             float size = max(sqrt(length(halfU) * length(halfV)), 1e-6);
 
+            float3 lightEye = normalize((u_view * float4(toLight, 0.0)).xyz);
+            float through = min(throughHair(n.a, NoL, noise, max(u_viewGrid.y, 1e-6)), 0.25 * d);
+
             float texelWorld;
-            float visible = punctualShadow(i, worldPos, N, posIntensity.xyz, halfU, halfV, max(NoL, 0.0),
+            float visible = punctualShadow(i, worldPos + toward * through, N, posIntensity.xyz, halfU, halfV,
+                                           isStrand(n.a) ? 1.0 : max(NoL, 0.0),
                                            noise, tier.z, tier.w > 0.5 ? 16 : 12,
                                            u_shadow_atlas, u_shadow_atlas_smp,
                                            u_shadow_data, u_shadow_pagetable, _u,
@@ -670,8 +674,7 @@ extension Akari.RenderGraph
               // The map holds everything but what its own texels blur over, so the short ray on screen stops there. A longer one
               // would run into loose hair and speckle the skin behind it.
               float spread = size / sqrt(max(d * d - size * size, 1e-8));
-              float3 lightEye = normalize((u_view * float4(toLight, 0.0)).xyz);
-              visible *= contactShadow(posEye, normalize(n.xyz), lightEye, min(min(0.25 * max(u_viewGrid.y, 1e-6), 0.5 * d), 12.0 * texelWorld), 8,
+              visible *= contactShadow(posEye + lightEye * through, normalize(n.xyz), lightEye, min(min(0.25 * max(u_viewGrid.y, 1e-6), 0.5 * d), 12.0 * texelWorld), 8,
                                        spread, noise, u_position_texture, u_normal_texture, _u);
             }
 

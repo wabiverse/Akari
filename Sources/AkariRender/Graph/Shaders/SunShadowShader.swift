@@ -138,13 +138,15 @@ extension Akari.RenderGraph
             float2 noisePixel = gl_FragCoord.xy + 5.588238 * float(frameIndex % 64);
             float noise = fract(52.9829189 * fract(dot(noisePixel, float2(0.06711056, 0.00583715))));
             float noiseB = fract(52.9829189 * fract(dot(noisePixel.yx, float2(0.06711056, 0.00583715))));
+            float3 lightEye = normalize((u_view * float4(normalize(u_sunDirection.xyz), 0.0)).xyz);
+            float3 from = posEye + lightEye * throughHair(normalSample.a, cosTheta, noise, max(u_viewGrid.y, 1e-6));
             float blocker;
-            float visibility = directionalShadow(posEye, normalEye, max(cosTheta, 0.0), float2(noise, noiseB),
+            float visibility = directionalShadow(from, normalEye, isStrand(normalSample.a) ? 1.0 : max(cosTheta, 0.0),
+                                                 float2(noise, noiseB),
                                                  u_shadow_atlas, u_shadow_atlas_smp,
                                                  u_shadow_data, u_shadow_pagetable, _u, blocker);
             if (visibility > 0.0) {
-              float3 lightEye = normalize((u_view * float4(normalize(u_sunDirection.xyz), 0.0)).xyz);
-              visibility *= contactShadow(posEye, normalEye, lightEye, 0.25 * max(u_viewGrid.y, 1e-6), 12, tan(u_sunDirection.w),
+              visibility *= contactShadow(from, normalEye, lightEye, 0.25 * max(u_viewGrid.y, 1e-6), 12, tan(u_sunDirection.w),
                                           noise, u_position_texture, u_normal_texture, _u);
             }
 

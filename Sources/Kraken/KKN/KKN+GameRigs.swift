@@ -319,7 +319,7 @@ extension Kraken.GameStage
     {
       let target = prim.GetRelationship(binding).targets.first?.string ?? bound
       if prim.typeName.string == "Skeleton", prim.path.string != skeleton { others = true }
-      if prim.typeName.string == "Mesh",
+      if prim.typeName.string == "Mesh" || prim.isA(.basisCurves),
          prim.hasAttribute(named: indices),
          target == skeleton
          || target == nil

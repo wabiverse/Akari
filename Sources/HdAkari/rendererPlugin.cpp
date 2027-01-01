@@ -424,8 +424,8 @@ HdAkariSendLiveSkins()
     skins.changed.clear();
   }
 
-  // To Hydra, a new pose is only moved points, so the mesh keeps its triangles and material.
-  markDirty(paths, HdDataSourceLocatorSet{HdPrimvarsSchema::GetPointsLocator()}, true);
+  // To Hydra, a new pose is only moved points, so a mesh keeps its triangles and material. Hair is posed this way too.
+  markDirty(paths, HdDataSourceLocatorSet{HdPrimvarsSchema::GetPointsLocator()}, false);
 }
 
 bool

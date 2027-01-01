@@ -178,6 +178,11 @@ struct HdAkariMeshData
   GfVec3f skinMin = GfVec3f(0.0f), skinMax = GfVec3f(0.0f); // this frame's local bounds
   uint64_t skinRevision = 0;          // only moves with the influences and rest points
 
+  // Hair, where every strand has this many points along it and zero means the prim is not hair. Each of them is a pair
+  // in `points`, its place and then a second point half its width away on the side that faces out of the hair.
+  int32_t strandPoints = 0;
+  float strandWidth = 0.0f; // the average width, in object space
+
   size_t TriangleCount() const { return triangleIndices.size(); }
 };
 

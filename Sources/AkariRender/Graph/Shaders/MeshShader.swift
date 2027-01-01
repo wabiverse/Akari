@@ -83,6 +83,7 @@ extension Akari.RenderGraph
       Varying<Float>("assembled")
       Varying<SIMD4<Float>>("vcolor")
       Varying<Float>("tri")
+      Varying<SIMD3<Float>>("grows")
       Varying<Float>("hidden")
       Varying<Int32>("ptexBase")
     }
@@ -116,6 +117,7 @@ extension Akari.RenderGraph
         var.prevClip = u_prevViewProj * vec4(a_color.yzw, 1.0);
         var.posWorld = a_position.xyz;
         var.tri = a_tangent.x;
+        var.grows = u_normalMatrix * a_tangent.yzw;
 
         float hidden = floor(a_position.w / 8.0);
         float cornerCode = a_position.w - hidden * 8.0;
@@ -147,6 +149,7 @@ extension Akari.RenderGraph
         var.prevClip = u_prevViewProj * (u_instance * float4(a_color.yzw, 1.0));
         var.posWorld = worldPos.xyz;
         var.tri = a_tangent.x;
+        var.grows = u_normalMatrix * a_tangent.yzw;
 
         float hidden = floor(a_position.w / 8.0);
         float cornerCode = a_position.w - hidden * 8.0;
@@ -447,6 +450,15 @@ extension Akari.RenderGraph
         // Normalize each axis separately, because the atlas can stretch u and v by different amounts.
         float tt = dot(T, T), bb = dot(B, B);
         float3 normalEye = min(tt, bb) > 1e-30 ? normalize(T * (tn.x * rsqrt(tt)) + B * (tn.y * rsqrt(bb)) + N * tn.z) : N;
+
+        // A strand of hair says itself which way it grows, and lies an eighth below the film code so that the shadows know
+        // it.
+        if (dot(var.grows, var.grows) > 0.25)
+        {
+          B = normalize(var.grows - N * dot(N, var.grows));
+          T = cross(B, N);
+          if (film > 0.0) film -= 0.125;
+        }
 
         float4 emissive = u_emissive_atlas.sample(u_emissive_atlas_smp, auv, atlasGrad);
         float3 emission = row >= 0 ? c2.rgb : emissive.rgb / max(emissive.a, 1.0 / 255.0);

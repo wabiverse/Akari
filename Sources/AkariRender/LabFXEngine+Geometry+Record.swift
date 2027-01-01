@@ -387,6 +387,7 @@ extension Akari.LabFXEngine
         dirty.dynamics = true
       }
       else if mesh.skinInfluencesPerPoint > 0
+        || mesh.strandPoints > 0
         || geometry.flags.styled.contains(mesh.primId)
         || mesh.transparent
         || (isNew
@@ -481,8 +482,8 @@ extension Akari.LabFXEngine
                         ptexFaces: ptex.faces)
   }
 
-  private func deformDynamic(dynamics: Bool,
-                             into dynamicCapture: LabGLCaptureBuffer)
+  func deformDynamic(dynamics: Bool,
+                     into dynamicCapture: LabGLCaptureBuffer)
   {
     if !dynamics
     {
@@ -497,6 +498,7 @@ extension Akari.LabFXEngine
         geometry.deformer.rebuild(dynamicMeshes, into: dynamicCapture)
         geometry.record.rebuilds += 1
       }
+      else { geometry.deformer.followComb(dynamicMeshes) }
 
       let deformed = geometry.deformer.update(shownMeshes)
       geometry.dynamicBatch = BatchSummary(bounds: deformed.bounds,

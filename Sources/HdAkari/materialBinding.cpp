@@ -217,6 +217,38 @@ ResolveColor(HdMaterialNetwork const &network, HdMaterialNode const &node, TfTok
   return color;
 }
 
+/// Finds the surface network of the material bound to a prim. Returns false when it has none.
+bool SurfaceNetwork(HdSceneDelegate *sceneDelegate, SdfPath const &id, HdMaterialNetwork *network)
+{
+  const SdfPath materialId = sceneDelegate->GetMaterialId(id);
+  if (materialId.IsEmpty()) return false;
+
+  const VtValue resource = sceneDelegate->GetMaterialResource(materialId);
+  if (!resource.IsHolding<HdMaterialNetworkMap>()) return false;
+
+  HdMaterialNetworkMap const &networks = resource.UncheckedGet<HdMaterialNetworkMap>();
+  const auto found = networks.map.find(HdMaterialTerminalTokens->surface);
+  if (found == networks.map.end()) return false;
+
+  *network = found->second;
+  return true;
+}
+
+/// Whether anything in a network reads the prim's display color.
+bool ReadsDisplayColor(HdMaterialNetwork const &network)
+{
+  static const TfToken kVarname("varname");
+  for (HdMaterialNode const &node : network.nodes) {
+    if (!IsPrimvarReader(node)) continue;
+    auto it = node.parameters.find(kVarname);
+    if (it == node.parameters.end()) continue;
+    if (it->second.IsHolding<std::string>() && it->second.UncheckedGet<std::string>() == HdTokens->displayColor.GetString()) return true;
+    if (it->second.IsHolding<TfToken>() && it->second.UncheckedGet<TfToken>() == HdTokens->displayColor) return true;
+  }
+
+  return false;
+}
+
 }  // namespace
 
 /// Reads the preview surface's color, opacity, roughness and metallic from the prim's bound material.
@@ -398,8 +430,10 @@ void ParseMaterial(HdSceneDelegate *sceneDelegate, SdfPath const &materialId,
     for (TfToken const &name : {kSpecularColorTT, kSpecularColorTRT}) {
       if (textures.colorPath.empty()) textures.colorPath = ResolveTextureConnection(network, node, name, textures);
     }
-    const bool isMapped = !textures.colorPath.empty();
-    if (isMapped) {
+    const HdAkariLobes::HairTint tint = !textures.colorPath.empty() ? HdAkariLobes::ColorMap
+                                      : ReadsDisplayColor(network)  ? HdAkariLobes::DisplayColor
+                                                                    : HdAkariLobes::OwnColor;
+    if (tint != HdAkariLobes::OwnColor) {
       if (!node.parameters.count(kSpecularColorTT)) hair.specularColorTT = GfVec3f(1.0f);
       if (!node.parameters.count(kSpecularColorTRT)) hair.specularColorTRT = GfVec3f(1.0f);
     }
@@ -408,8 +442,8 @@ void ParseMaterial(HdSceneDelegate *sceneDelegate, SdfPath const &materialId,
     roughness = 1.0f;
     opacity = 1.0f;
     textures.specular = GfVec3f(0.0f);
-    textures.sources.lobes = HdAkariHairLobes(hair, isMapped);
-    textures.hasAny = true;
+    textures.sources.lobes = HdAkariHairLobes(hair, tint);
+    textures.hasAny = textures.sources.lobes.IsBrushed();
     textures.emissiveColor = hair.glowColor * std::max(hair.glowGain, 0.0f);
     if (hair.presence < 1.0f) {
       opacity = std::max(hair.presence, 0.0f);
@@ -939,26 +973,18 @@ HdAkariSurface HdAkariClassifySurface(HdAkariMaterialTextures const &textures, G
 
 bool HdAkariShowsDisplayColor(HdSceneDelegate *sceneDelegate, SdfPath const &id)
 {
-  const SdfPath materialId = sceneDelegate->GetMaterialId(id);
-  if (materialId.IsEmpty()) return false;
+  HdMaterialNetwork network;
+  return SurfaceNetwork(sceneDelegate, id, &network) && ReadsDisplayColor(network);
+}
 
-  const VtValue resource = sceneDelegate->GetMaterialResource(materialId);
-  if (!resource.IsHolding<HdMaterialNetworkMap>()) return false;
+bool HdAkariIsHair(HdSceneDelegate *sceneDelegate, SdfPath const &id)
+{
+  HdMaterialNetwork network;
+  if (!SurfaceNetwork(sceneDelegate, id, &network)) return false;
 
-  HdMaterialNetworkMap const &networks = resource.UncheckedGet<HdMaterialNetworkMap>();
-  auto found = networks.map.find(HdMaterialTerminalTokens->surface);
-  if (found == networks.map.end()) return false;
-
-  static const TfToken kVarname("varname");
-  for (HdMaterialNode const &node : found->second.nodes) {
-    if (!IsPrimvarReader(node)) continue;
-    auto it = node.parameters.find(kVarname);
-    if (it == node.parameters.end()) continue;
-    if (it->second.IsHolding<std::string>() && it->second.UncheckedGet<std::string>() == HdTokens->displayColor.GetString()) return true;
-    if (it->second.IsHolding<TfToken>() && it->second.UncheckedGet<TfToken>() == HdTokens->displayColor) return true;
-  }
-
-  return false;
+  static const TfToken kHair("PxrMarschnerHair");
+  return std::any_of(network.nodes.begin(), network.nodes.end(),
+                     [](HdMaterialNode const &node) { return node.identifier == kHair; });
 }
 
 void HdAkariSyncMaterial(HdSceneDelegate *sceneDelegate, SdfPath const &id,

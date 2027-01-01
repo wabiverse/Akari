@@ -73,6 +73,8 @@ public extension Akari.Geom
       var vertexCount = 0
       var stencilBase = 0
       var stencilRows = 0
+      /// The strands it holds when it is a part of some hair.
+      var strands: StrandBatch?
     }
 
     /// The world matrix, normal matrix and prim id of each mesh, padded.
@@ -81,7 +83,7 @@ public extension Akari.Geom
 
     var meshes: [Mesh] = []
     /// Every mesh the layout was built from, including empty ones, keyed by what a rebuild keys on.
-    private var inputs: [UInt64: Input] = [:]
+    var inputs: [UInt64: Input] = [:]
 
     struct Input
     {
@@ -91,6 +93,7 @@ public extension Akari.Geom
       var tris: Pixar.VtVec3iArray
       var uvs: Pixar.VtVec2fArray
       var skinRevision: UInt64
+      var skinInfluences: Pixar.VtVec2fArray
       var skinInfluencesPerPoint: Int
       var jointCount: Int
       var cagePointCount: Int
@@ -152,7 +155,7 @@ public extension Akari.Geom
       }
     }
 
-    private var blocks: [UInt64: Block] = [:]
+    var blocks: [UInt64: Block] = [:]
 
     /// The layout's contents, kept so more can be appended.
     struct Arrays
@@ -236,6 +239,12 @@ public extension Akari.Geom
     public var eye = SIMD3<Float>(repeating: 0)
     public var zUp = false
     public var metersPerUnit: Float = 1
+    /// How wide a drawn pixel is one unit away from the camera.
+    public var pixelSize: Float = 0
+    /// Where the camera was when the hair was last turned to it.
+    var turnedTo = (eye: SIMD3<Float>(repeating: .nan), pixelSize: Float.nan)
+    /// The box around each prim's hair, with the points it was read from.
+    var strandBoxes: [UInt64: (revision: UInt64, box: [Float])] = [:]
     /// The vertices hold last frame's positions, which become this frame's previous ones.
     var hasHistory = false
     /// The previous positions already match the current ones.
@@ -378,7 +387,7 @@ public extension Akari.Geom
           let old = inputs[key],
           old.flipWinding == meshes[i].flipWinding,
           old.pointCount == meshes[i].points.size(),
-          old.skinRevision == meshes[i].skinRevision,
+          old.skinRevision == meshes[i].skinRevision || isCombed(meshes[i]),
           old.skinInfluencesPerPoint == meshes[i].skinInfluencesPerPoint,
           old.jointCount == meshes[i].skinPalette.count / 12,
           old.cagePointCount == Self.cagePointCount(meshes[i]),
@@ -460,9 +469,8 @@ public extension Akari.Geom
         }
         else
         {
-          block = layOut(mesh,
-                         spacing: spacing,
-                         shares: shares)
+          let layOut = mesh.strandPoints > 1 ? layOutStrands : layOut
+          block = layOut(mesh, spacing, shares)
           blocks[mesh.key] = block
         }
 
@@ -579,6 +587,7 @@ public extension Akari.Geom
       // A relaid out ring holds no mesh's points yet.
       written = []
       deformKeys = []
+      turnedTo.pixelSize = .nan
       for i in 0 ..< Self.ring
       {
         reserve(&buffers.glassDraws[i],
@@ -610,38 +619,26 @@ public extension Akari.Geom
       let faceBase = Int32(faceCount)
       let cornerBase = cornerCount
       let meshIndex = Int32(meshes.count)
-      arrays.faces.reserveCapacity(arrays.faces.count + block.faces.count)
-      appendShadow(block, pointBase: pointBase)
-      for f in stride(from: 0,
-                      to: block.faces.count,
-                      by: 4)
+      let batches = mesh.strandPoints > 1
+        ? StrandBatch.split(count / 2 / mesh.strandPoints, along: mesh.strandPoints)
+        : []
+      if batches.isEmpty { appendShadow(block, pointBase: pointBase) }
+      else
       {
-        let valid = block.faces[f] >= 0
-        for k in 0 ..< 3
-        {
-          arrays.faces.append(valid ? block.faces[f + k] + pointBase : -1)
-        }
-
-        arrays.faces.append(meshIndex)
+        appendStrandShadows(block,
+                            batches: batches,
+                            pointBase: pointBase)
       }
-
-      arrays.corners.reserveCapacity(arrays.corners.count + block.corners.count)
-      for c in stride(from: 0,
-                      to: block.corners.count,
-                      by: 2)
-      {
-        arrays.corners.append(block.corners[c] + pointBase)
-        arrays.corners.append(block.corners[c + 1] + faceBase)
-      }
-
+      arrays.faces.append(faces: block.faces,
+                          raisedBy: pointBase,
+                          of: meshIndex)
+      arrays.corners.append(corners: block.corners,
+                            raisedBy: pointBase,
+                            faceBase)
       arrays.uvs.append(contentsOf: block.uvs)
 
       let vertexBase = vertexCount
-      arrays.indices.reserveCapacity(arrays.indices.count + block.indices.count)
-      for vertex in block.indices
-      {
-        arrays.indices.append(vertex + Int32(vertexBase))
-      }
+      arrays.indices.append(block.indices, raisedBy: Int32(vertexBase))
 
       if block.cornerNormals.count == block.vertexCount * 4, block.restNormals.count == count * 4
       {
@@ -655,36 +652,25 @@ public extension Akari.Geom
       }
 
       let listBase = Int32(arrays.list.count)
-      arrays.list.reserveCapacity(arrays.list.count + block.list.count)
-      for f in block.list
-      {
-        arrays.list.append(f + faceBase)
-      }
+      arrays.list.append(block.list, raisedBy: faceBase)
+      arrays.starts.append(block.starts[1 ... count], raisedBy: listBase)
 
-      for p in 1 ... count
+      if batches.isEmpty { arrays.meshOfPoint.append(contentsOf: repeatElement(meshIndex, count: count)) }
+      for (place, batch) in batches.enumerated()
       {
-        arrays.starts.append(block.starts[p] + listBase)
+        arrays.meshOfPoint.append(contentsOf: repeatElement(meshIndex + Int32(place),
+                                                            count: batch.strands.count * batch.along * 2))
       }
-
-      arrays.meshOfPoint.append(contentsOf: repeatElement(meshIndex, count: count))
 
       let joints = mesh.skinPalette.count / 12
       let k = skinned ? mesh.skinInfluencesPerPoint : 0
       if skinned
       {
         arrays.rest += Akari.Geom.flatten(points: mesh.points)
-        arrays.weights.reserveCapacity(arrays.weights.count + count * k * 2)
-        for p in 0 ..< count
-        {
-          arrays.ranges.append(Int32(arrays.weights.count / 2))
-          arrays.ranges.append(Int32(k))
-          for c in 0 ..< k
-          {
-            let w = mesh.skinInfluences[p * k + c]
-            arrays.weights.append(Float(jointCount + Int(w[0])))
-            arrays.weights.append(w[1])
-          }
-        }
+        arrays.ranges.appendPairs(from: SIMD2(Int32(arrays.weights.count / 2), Int32(k)),
+                                  by: SIMD2(Int32(k), 0),
+                                  count: count)
+        arrays.weights.append(influences: mesh.skinInfluences, raisedBy: jointCount)
       }
       else
       {
@@ -696,7 +682,7 @@ public extension Akari.Geom
       let stencilBase = arrays.stencilTargets.count
       let cageCount = mesh.refinesOnGPU ? appendStencils(mesh, pointBase: pointBase) : 0
 
-      meshes.append(Mesh(key: mesh.key,
+      let laidOut = Mesh(key: mesh.key,
                          topologyRevision: mesh.topologyRevision,
                          flipWinding: mesh.flipWinding,
                          pointCount: count,
@@ -710,7 +696,8 @@ public extension Akari.Geom
                          cageCount: cageCount,
                          vertexCount: block.vertexCount,
                          stencilBase: stencilBase,
-                         stencilRows: arrays.stencilTargets.count - stencilBase))
+                         stencilRows: arrays.stencilTargets.count - stencilBase)
+      meshes += batches.isEmpty ? [laidOut] : batches.map { Self.part(of: laidOut, holding: $0) }
       if k > 0 { jointCount += joints }
       pointCount += count
       faceCount += block.triCount
@@ -759,6 +746,7 @@ public extension Akari.Geom
         1,
         3,
         4,
+        5,
       ].contains(Self.shading(mesh))
         && assembly[mesh.primId] == nil
         && !keepsEdges
@@ -788,6 +776,7 @@ public extension Akari.Geom
             tris: mesh.tris,
             uvs: mesh.uvs,
             skinRevision: mesh.skinRevision,
+            skinInfluences: mesh.skinInfluences,
             skinInfluencesPerPoint: mesh.skinInfluencesPerPoint,
             jointCount: mesh.skinPalette.count / 12,
             cagePointCount: Self.cagePointCount(mesh),
@@ -807,6 +796,7 @@ public extension Akari.Geom
     /// How the emit kernel shades a mesh, which is kept in its transform slot 38.
     static func shading(_ mesh: Recorder.RawMesh) -> Float
     {
+      if mesh.strandPoints > 1 { return 5 }
       if mesh.smooth { return 1 }
       if authoredNormals(mesh) { return 3 }
       if mesh.faceted { return 2 }
@@ -816,10 +806,10 @@ public extension Akari.Geom
     }
 
     /// Writes `values` into `buffer` from `start` on. The buffer grows by half again once they no longer fit.
-    private func store<T>(_ buffer: inout GLuint,
-                          _ values: [T],
-                          from start: Int,
-                          usage: GLuint)
+    func store<T>(_ buffer: inout GLuint,
+                  _ values: [T],
+                  from start: Int,
+                  usage: GLuint)
     {
       let size = MemoryLayout<T>.stride
       var from = start

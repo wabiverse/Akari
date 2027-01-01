@@ -76,8 +76,8 @@ HDAKARI_API bool HdAkariSetMarschnerHairInput(HdAkariMarschnerHair &hair, TfToke
 /// Whether the shading reads the input named `name`.
 HDAKARI_API bool HdAkariMarschnerHairShades(TfToken const &name);
 
-/// Returns the lobes the shading draws for `hair`. A color map tints the light inside of a hair when `isMapped` is on.
-HDAKARI_API HdAkariLobes HdAkariHairLobes(HdAkariMarschnerHair const &hair, bool isMapped);
+/// Returns the lobes the shading draws for `hair`, with `tint` coloring the light inside of it.
+HDAKARI_API HdAkariLobes HdAkariHairLobes(HdAkariMarschnerHair const &hair, HdAkariLobes::HairTint tint);
 
 PXR_NAMESPACE_CLOSE_SCOPE
 

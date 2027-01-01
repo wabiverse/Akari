@@ -139,6 +139,9 @@ std::unordered_map<uint64_t, Triangulation> triangulations;
 
 void HdAkariInternMeshArrays(HdAkariMeshData &mesh)
 {
+  // No two heads of hair are alike, and the one being combed comes by many times a second.
+  if (mesh.strandPoints > 1) return;
+
   Bins &bins = TheBins();
   mesh.points = bins.Intern(mesh.points);
   mesh.triangleIndices = bins.Intern(mesh.triangleIndices);

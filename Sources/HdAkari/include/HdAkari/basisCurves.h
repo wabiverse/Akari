@@ -49,10 +49,16 @@
 #endif
 
 #include "HdAkari/api.h"
+#include "HdAkari/sceneData.h"
+
+#include <vector>
 
 PXR_NAMESPACE_OPEN_SCOPE
 
-/// A `UsdGeomBasisCurves` drawn as tubes of its `widths` along the evaluated curves.
+class HdAkariScene;
+
+/// A `UsdGeomBasisCurves` drawn as tubes of its `widths` along the evaluated curves, or as strands that face the camera
+/// when its material is hair.
 class HdAkariBasisCurves final : public HdBasisCurves
 {
 public:
@@ -81,7 +87,20 @@ protected:
   HdDirtyBits _PropagateDirtyBits(HdDirtyBits bits) const override;
 
 private:
+  /// Syncs the curves as hair. Returns false when they aren't.
+  bool _SyncHair(HdSceneDelegate *sceneDelegate, HdRenderParam *renderParam, HdDirtyBits bits);
+
+  /// Moves hair whose joints are all that changed. Returns false when it has to be laid out again.
+  bool _PoseHair(HdSceneDelegate *sceneDelegate, HdAkariScene *scene, HdDirtyBits bits);
+
   uint64_t _dataGeneration = 0;
+
+  /// The generation that the strands were last laid out in, or zero when they never were.
+  uint64_t _hairLayout = 0;
+
+  /// The influences that the curves came with then, and what they were laid out as.
+  VtVec2fArray _hairInfluences;
+  VtVec2fArray _laidOutInfluences;
 
   /// The tessellated tubes, which are reused while only a display property changes.
   bool _geometryBuilt = false;
@@ -92,6 +111,12 @@ private:
   VtVec3iArray _topologyTriangles;
   VtVec2fArray _topologyUvs;
   uint64_t _topologyRevision = 0;
+
+  /// The skin that bends the hair, with the points and joint bounds it was laid out from.
+  SdfPath _skinComputation;
+  VtVec3fArray _skinRestPoints;
+  std::vector<float> _skinJointBounds;
+  uint64_t _skinRevision = 0;
 };
 
 PXR_NAMESPACE_CLOSE_SCOPE

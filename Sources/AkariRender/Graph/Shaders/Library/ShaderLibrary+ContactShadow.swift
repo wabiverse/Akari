@@ -45,6 +45,21 @@ extension Akari.RenderGraph.ShaderLibrary
   /// A short shadow ray through the depth on screen, for the last touch where a surface meets another that the shadow
   /// maps are too coarse to hold. Needs the camera helpers.
   static let contactShadowMSL = #"""
+    // Whether what the normal buffer says of a pixel is a strand of hair.
+    bool isStrand(float code)
+    {
+      return abs(fract(code) - 0.875) < 0.06;
+    }
+
+    // How far a light got into hair before a strand stopped it, or 0 for anything else. Every strand lets some light on
+    // to the next, so the light fades over a few millimeters instead of ending at the first one. Light from behind would
+    // have to come through what the hair lies on, so none of it gets in.
+    float throughHair(float code, float facing, float noise, float unitsPerMeter)
+    {
+      float depth = isStrand(code) ? -0.004 * log(max(1.0 - noise, 0.02)) * unitsPerMeter : 0.0;
+      return depth * smoothstep(0.0, 0.4, facing);
+    }
+
     // Returns how far away a depth looks through an ordinary lens, since a long lens brings it closer.
     float apparentDistance(float depth, float4x4 proj)
     {
