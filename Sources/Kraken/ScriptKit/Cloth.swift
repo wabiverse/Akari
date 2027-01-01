@@ -95,6 +95,21 @@ public extension Scene
     ])
     return Drape()
   }
+
+  /// Hangs a garment on the character it is bound to, so that it swings while a game runs. Bones are laid out over what
+  /// isn't pinned, and it swings freely once it is `ease` meters from its pins. Hanging it again lays them out anew.
+  func hang(_ garment: Prim,
+            columns: Int = 9,
+            rows: Int = 12,
+            ease: Double = 0.1)
+  {
+    Connection.shared.call("cloth.hang", [
+      "path": garment.path,
+      "columns": columns,
+      "rows": rows,
+      "ease": ease,
+    ])
+  }
 }
 
 /// The garment that drapes in the viewport. Lengths are in meters.

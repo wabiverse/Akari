@@ -145,6 +145,12 @@ public extension Akari.Properties
     public let colliders = Usd.RelationshipKey()
     /// What its pins go along with, such as the pole of a flag.
     public let carrier = Usd.RelationshipKey()
+    /// On a skeleton, the bones a garment hangs on, a row at a time from where it is held.
+    public let bones = Usd.Property<Vt.TokenArray?>()
+    /// On a skeleton, how many of those bones lie side by side in a row.
+    public let columns = Usd.Property<Int32?>()
+    /// On a skeleton, the garment that hangs on those bones.
+    public let garment = Usd.RelationshipKey()
 
     public init()
     {}

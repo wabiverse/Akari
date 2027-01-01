@@ -96,6 +96,18 @@ extension Kraken
       }
     }
 
+    private var columns: Binding<Double>
+    {
+      Binding(get: { Double(cloth.hanging.columns) },
+              set: { cloth.hanging.columns = Int($0) })
+    }
+
+    private var rows: Binding<Double>
+    {
+      Binding(get: { Double(cloth.hanging.rows) },
+              set: { cloth.hanging.rows = Int($0) })
+    }
+
     /// A garment that can't be cut says why in the status bar.
     private func cutGarment()
     {
@@ -140,6 +152,29 @@ extension Kraken
           {
             PanelButton("Drape This Mesh") { Task { try? await cloth.start(path) } }
           }
+        }
+        PropertiesPanel("On a Character")
+        {
+          Properties.slider("Bone Columns",
+                            columns,
+                            in: 2 ... 24,
+                            step: 1,
+                            fallback: Double(Cloth.Hanging().columns)) { String(format: "%.0f", $0) }
+          Properties.slider("Bone Rows",
+                            rows,
+                            in: 2 ... 32,
+                            step: 1,
+                            fallback: Double(Cloth.Hanging().rows)) { String(format: "%.0f", $0) }
+          Properties.slider("Ease In",
+                            $cloth.hanging.ease,
+                            in: 0.01 ... 0.5,
+                            step: 0.01,
+                            fallback: Cloth.Hanging().ease) { String(format: "%.0f cm", $0 * 100) }
+          Properties.row("")
+          {
+            PanelButton("Hang on Character") { Task { try? await cloth.hang(path) } }
+          }
+          Properties.note("it swings while the game runs")
         }
       }
     }

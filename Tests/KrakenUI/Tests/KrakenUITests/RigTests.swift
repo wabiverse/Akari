@@ -313,6 +313,65 @@ struct RigTests
   }
 
   @Test
+  func aGarmentHangsOnTheBones() throws
+  {
+    let app = try KrakenApp(scene: "Cloth")
+    defer { app.quit() }
+
+    // a sheet cut over the ball and held at its top
+    try app.call("view", ["view": "camera"])
+    try app.click(app.place(of: ball))
+    try app.open(tab: "Cloth")
+    try app.press("Robe")
+    try app.press("Sheet")
+    try app.press("Cut and Drape")
+    #expect(try app.until { try app.info("cloth.info")["running"] as? Bool == true }, "the new sheet drapes")
+    let sheet = try #require(try app.info("cloth.info")["path"] as? String)
+    app.pause(1)
+    try app.press("Pin Top Edge")
+    try app.press("Keep Cloth")
+    #expect(try app.until { try app.info("cloth.info")["running"] as? Bool == false })
+
+    try app.call("select", ["paths": [ball]])
+    try app.press("Animation")
+    try app.press("Add Bone")
+    #expect(try app.until { try joints(app).count == 2 }, "the ball gets its bone")
+    try hangs(sheet, app)
+  }
+
+  private func hangs(_ sheet: String,
+                     _ app: KrakenApp) throws
+  {
+    // a loose garment says what it needs
+    #expect(throws: Failure.self) { try app.call("cloth.hang", ["path": sheet]) }
+
+    try app.call("rig", [
+      "do": "bind",
+      "paths": [sheet],
+    ])
+    let hung = "/World/Armature/" + (sheet.split(separator: "/").last ?? "")
+    #expect(try app.until(10) { try isPrim(hung, app) }, "the sheet joins the bones")
+
+    let before = try joints(app).count
+    try app.call("select", ["paths": [hung]])
+    try app.open(tab: "Cloth")
+    try app.press("Hang on Character")
+    #expect(try app.until(10) { try joints(app).count == before + 9 * 12 }, "it hangs on bones of its own")
+
+    #expect(try saves(app) { $0.contains("akari:cloth:columns = 9") }, "how it hangs is saved")
+    let saved = try String(contentsOf: app.stage, encoding: .utf8)
+    #expect(saved.contains("rel akari:cloth:garment = <\(hung)>"), "with the garment it belongs to")
+
+    // hanging it again lays the bones out anew
+    try app.call("cloth.hang", [
+      "path": hung,
+      "columns": 4,
+      "rows": 5,
+    ])
+    #expect(try app.until(10) { try joints(app).count == before + 4 * 5 }, "the old bones make way")
+  }
+
+  @Test
   func aClothFollowsTheBodyItLiesOn() throws
   {
     try work

@@ -81,18 +81,17 @@ extension Kraken.GameStage
     }
   }
 
-  /// A sheet of joints the game moves as cloth, with the top row riding the joints above it.
+  /// A garment of the cloth panel that swings on a character's bones, with the first row riding the joints above it.
   struct Cloth
   {
     var columns: Int
     var rows: Int
-    /// The skeleton joint at each point of the sheet, a row at a time from the top.
+    /// The skeleton joint at each point of the garment, a row at a time from where it is held.
     var joints: [Int]
-    /// The joints the cloth slides off, each one a capsule from the joint to its first child.
+    /// The joints it rests on, each one a capsule from the joint to its first child.
     var colliders: [(joint: Int, end: Int?, radius: Double)]
-    /// The wind the cloth hangs in, in meters per second along the stage's axes, or nil for the breeze every cloth
-    /// feels.
-    var wind: SIMD3<Double>?
+    /// The fabric it is made of, and what pulls it down and blows it about.
+    var settings: Kraken.Cloth.Settings
   }
 
   /// Chains of joints that swing on their own behind the clip, like tails, robes and braids. Each one hangs from its
@@ -291,6 +290,7 @@ extension Kraken.GameStage
                pieces: pieces(skeleton,
                               count: names.count),
                cloth: cloth(skeleton,
+                            stage: stage,
                             names: names,
                             parents: parents),
                chains: chains(skeleton,
@@ -446,59 +446,47 @@ extension Kraken.GameStage
     return clip
   }
 
-  /// Reads the cloth sheet a skeleton names in akari:cloth:joints, laid out in akari:cloth:grid.
+  /// Reads the garment that hangs on a skeleton's bones, as the cloth panel put it there.
   private nonisolated static func cloth(_ skeleton: UsdPrim,
+                                        stage: UsdStage,
                                         names: [String],
                                         parents: [Int]) -> Cloth?
   {
-    let sheet = strings(skeleton, "akari:cloth:joints")
-    var grid = [Double](repeating: .nan,
-                        count: 3)
-    var value = Pixar.VtValue()
-    guard !sheet.isEmpty,
-          let attribute = skeleton.attribute(named: "akari:cloth:grid"),
-          attribute.Get(&value, Pixar.UsdTimeCode.Default()),
-          Pixar.HdAkariValueNumbers(value, &grid) >= 2
+    let kept = skeleton.akari.cloth
+    guard let bones: Vt.TokenArray = kept.bones,
+          let columns = (kept.columns as Int32?).map(Int.init),
+          let garment = kept.garment.first
     else { return nil }
 
-    let columns = Int(grid[0])
-    let rows = Int(grid[1])
-    guard columns >= 2, rows >= 2, sheet.count == columns * rows else { return nil }
+    let joints = bones.compactMap { bone in names.firstIndex { $0.hasSuffix("/" + bone.string) } }
+    let rows = joints.count / max(columns, 1)
+    guard columns >= 2, rows >= 2, joints.count == bones.count, joints.count == columns * rows else { return nil }
 
-    func find(_ name: String) -> Int?
-    {
-      names.firstIndex { $0 == name || $0.hasSuffix("/" + name) }
-    }
-
-    let joints = sheet.compactMap(find)
-    guard joints.count == sheet.count else { return nil }
-
-    let radii = skeleton.attribute(named: "akari:cloth:radii")
-      .map { Array(Pixar.HdAkariArrayNumbers($0, .nan)) } ?? []
-    var colliders: [(joint: Int, end: Int?, radius: Double)] = []
-    for (i, name) in strings(skeleton, "akari:cloth:colliders").enumerated()
-    {
-      guard let joint = find(name), i < radii.count else { continue }
-
-      colliders.append((joint, parents.firstIndex(of: joint), radii[i]))
-    }
-
-    var blown = Pixar.VtValue()
-    var wind: SIMD3<Double>?
-    if let attribute = skeleton.attribute(named: "akari:cloth:wind"),
-       attribute.Get(&blown, Pixar.UsdTimeCode.Default()),
-       Pixar.HdAkariValueNumbers(blown, &grid) >= 3
-    {
-      wind = SIMD3(grid[0],
-                   grid[1],
-                   grid[2])
-    }
+    let prim = stage.GetPrimAtPath(garment)
+    guard prim.isValid else { return nil }
 
     return Cloth(columns: columns,
                  rows: rows,
                  joints: joints,
-                 colliders: colliders,
-                 wind: wind)
+                 colliders: colliders(skeleton,
+                                      names: names,
+                                      parents: parents),
+                 settings: Kraken.Cloth.Settings(of: prim))
+  }
+
+  /// Reads the parts of the body that cloth and chains slide off, from akari:kawaii:colliders and akari:kawaii:radii.
+  private nonisolated static func colliders(_ skeleton: UsdPrim,
+                                            names: [String],
+                                            parents: [Int]) -> [(joint: Int, end: Int?, radius: Double)]
+  {
+    let radii = skeleton.attribute(named: "akari:kawaii:radii")
+      .map { Array(Pixar.HdAkariArrayNumbers($0, .nan)) } ?? []
+    return zip(strings(skeleton, "akari:kawaii:colliders"), radii).compactMap
+    { name, radius in
+      guard let joint = names.firstIndex(where: { $0 == name || $0.hasSuffix("/" + name) }) else { return nil }
+
+      return (joint, parents.firstIndex(of: joint), radius)
+    }
   }
 
   /// Reads the swinging chains a skeleton names in akari:kawaii:roots, with six numbers of akari:kawaii:settings each,
@@ -537,14 +525,9 @@ extension Kraken.GameStage
                              hang: hang)
     }
 
-    let radii = numbers("akari:kawaii:radii")
-    var colliders: [(joint: Int, end: Int?, radius: Double)] = []
-    for (i, name) in strings(skeleton, "akari:kawaii:colliders").enumerated()
-    {
-      guard let joint = find(name), i < radii.count else { continue }
-
-      colliders.append((joint, parents.firstIndex(of: joint), radii[i]))
-    }
+    let colliders = colliders(skeleton,
+                              names: names,
+                              parents: parents)
 
     // Both limbs of a pair are as thick as their two capsules on average.
     let spanned = strings(skeleton, "akari:kawaii:spans").map(find)
@@ -586,20 +569,21 @@ extension Kraken.GameStage
 
     // Each guard is a place in its joint's space and a radius.
     let guardChains = numbers("akari:kawaii:guardChains")
-    let spheres = numbers("akari:kawaii:guardSpheres")
+    let spheres = Kraken.SceneEdit.vectors(numbers("akari:kawaii:guardSpheres"),
+                                           as: SIMD4<Double>.self)
     var guards: [(chain: Int, joint: Int, offset: SIMD3<Double>, radius: Double)] = []
     for (i, name) in strings(skeleton, "akari:kawaii:guards").enumerated()
     {
       guard let joint = find(name),
             i < guardChains.count,
-            spheres.count >= (i + 1) * 4
+            i < spheres.count
       else { continue }
 
-      let s = i * 4
+      let sphere = spheres[i]
       guards.append((Int(guardChains[i]),
                      joint,
-                     SIMD3(spheres[s], spheres[s + 1], spheres[s + 2]),
-                     spheres[s + 3]))
+                     SIMD3(sphere.x, sphere.y, sphere.z),
+                     sphere.w))
     }
 
     return Chains(roots: roots,

@@ -55,6 +55,7 @@ extension Kraken.ScriptServer
       case "make": return try await makeGarment(args)
       case "start": try await startCloth(args)
       case "stop": await stopCloth()
+      case "hang": return try await hangCloth(args)
       case "info": break
       default:
         guard layout.cloth.running else { throw Failure("no cloth is draping") }
@@ -142,6 +143,29 @@ extension Kraken.ScriptServer
     await layout.cloth.record(over: Int(frames[0]) ... Int(frames[1]))
     await settle()
     return path
+  }
+
+  /// Hangs a garment on the bones of the character it is bound to, and returns how it was laid out.
+  private func hangCloth(_ args: [String: Any]) async throws -> [String: Any]
+  {
+    let cloth = layout.cloth
+    if let columns = number(args, "columns") { cloth.hanging.columns = min(max(Int(columns), 2), 64) }
+    if let rows = number(args, "rows") { cloth.hanging.rows = min(max(Int(rows), 2), 64) }
+    if let ease = number(args, "ease") { cloth.hanging.ease = ease }
+
+    do
+    {
+      try await cloth.hang(string(args, "path"))
+    }
+    catch let refusal as Cloth.HangRefusal
+    {
+      throw Failure(refusal.why)
+    }
+    await settle()
+    return [
+      "columns": cloth.hanging.columns,
+      "rows": cloth.hanging.rows,
+    ]
   }
 
   private func stopCloth() async

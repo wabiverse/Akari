@@ -92,6 +92,8 @@ extension Kraken.Cloth
     @Published var hand = Session.defaultHand
     /// Whether what is pulled stays pinned where it is let go.
     @Published var pinsDropped = false
+    /// How the next garment that is hung on a character swings.
+    @Published var hanging = Hanging()
 
     private(set) var surface = Surface()
     /// Counts each new shape. The viewport redraws when it changes.
