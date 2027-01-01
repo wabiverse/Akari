@@ -43,6 +43,7 @@ import CxxStdlib
 import Foundation
 import HdAkari
 import HydraKit
+import LatticeUSD
 
 extension Kraken
 {
@@ -2246,16 +2247,10 @@ extension Kraken
       let pose = stage.DefinePrim(path, .scope)
 
       // The joints are kept as they stand, including ik, so the pose reads the same wherever it is used.
-      for i in joints.isEmpty ? Array(rig.names.indices) : joints
-      {
-        let values = channels(rig,
-                              joint: i,
-                              jointToParent: solved.jointToParent[i])
-        for (k, channel) in jointChannels.enumerated() where abs(values[k] - rest(channel)) > 1e-5
-        {
-          _ = Pixar.HdAkariAvar(pose, std.string(rig.avar(i, channel))).Set(values[k], Pixar.UsdTimeCode.Default())
-        }
-      }
+      write(rig,
+            joints: joints.isEmpty ? Array(rig.names.indices) : joints,
+            jointToParent: solved.jointToParent,
+            to: pose)
       return identifier(name)
     }
 
@@ -2280,17 +2275,32 @@ extension Kraken
       let pose = stage.DefinePrim(path, .scope)
 
       // The top joint carries the clip's travel, which isn't part of the pose.
-      for i in rig.names.indices where rig.parents[i] >= 0
+      write(rig,
+            joints: rig.names.indices.filter { rig.parents[$0] >= 0 },
+            jointToParent: jointToParent,
+            to: pose)
+      return identifier(name)
+    }
+
+    /// Writes how these joints stand to a pose of the library, leaving out every channel that is at rest.
+    private nonisolated static func write(_ rig: Rig,
+                                          joints: [Int],
+                                          jointToParent: [Matrix],
+                                          to pose: UsdPrim)
+    {
+      USDChanges.batched
       {
-        let values = channels(rig,
-                              joint: i,
-                              jointToParent: jointToParent[i])
-        for (k, channel) in jointChannels.enumerated() where abs(values[k] - rest(channel)) > 1e-5
+        for i in joints
         {
-          _ = Pixar.HdAkariAvar(pose, std.string(rig.avar(i, channel))).Set(values[k], Pixar.UsdTimeCode.Default())
+          let values = channels(rig,
+                                joint: i,
+                                jointToParent: jointToParent[i])
+          for (k, channel) in jointChannels.enumerated() where abs(values[k] - rest(channel)) > 1e-5
+          {
+            _ = Pixar.HdAkariAvar(pose, std.string(rig.avar(i, channel))).Set(values[k], Pixar.UsdTimeCode.Default())
+          }
         }
       }
-      return identifier(name)
     }
 
     nonisolated static func pose(_ stage: UsdStage,

@@ -258,10 +258,8 @@ extension Kraken.Layout
     let paths = selection
     hidden += paths
     onStage
-    { stage in for path in paths
-      {
-        Kraken.SceneEdit.setHidden(stage, path, true)
-      }
+    { stage in
+      Kraken.Authoring.batched(stage, paths) { paths.forEach { Kraken.SceneEdit.setHidden(stage, $0, true) } }
     }
 
     select([])
@@ -276,10 +274,8 @@ extension Kraken.Layout
     let paths = hidden
     hidden = []
     onStage
-    { stage in for path in paths
-      {
-        Kraken.SceneEdit.setHidden(stage, path, false)
-      }
+    { stage in
+      Kraken.Authoring.batched(stage, paths) { paths.forEach { Kraken.SceneEdit.setHidden(stage, $0, false) } }
     }
 
     select(paths)
@@ -297,9 +293,13 @@ extension Kraken.Layout
     let arrays = locals.mapValues(Self.array)
     transformWriter.submit(hydra)
     { stage in
-      for (path, local) in arrays
+      // hydra hears once about everything a drag moved
+      Kraken.Authoring.batched(stage, Array(arrays.keys))
       {
-        Kraken.SceneEdit.setTransform(stage, path, local)
+        for (path, local) in arrays
+        {
+          Kraken.SceneEdit.setTransform(stage, path, local)
+        }
       }
     }
   }

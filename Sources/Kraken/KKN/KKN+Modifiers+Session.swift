@@ -42,6 +42,7 @@ import CxxStdlib
 import Foundation
 import HdAkari
 import HydraKit
+import LatticeUSD
 
 extension Kraken.Modifiers
 {
@@ -68,18 +69,21 @@ extension Kraken.Modifiers
   {
     Kraken.Authoring.inSession(stage)
     {
-      // The whole spec goes, so that nothing is left declaring the attribute or the interpolation it was given.
-      var owner = prim
-      for name in overridden
+      USDChanges.batched
       {
-        _ = owner.RemoveProperty(name)
-      }
+        // The whole spec goes, so that nothing is left declaring the attribute or the interpolation it was given.
+        var owner = prim
+        for name in overridden
+        {
+          _ = owner.RemoveProperty(name)
+        }
 
-      for primvar in Pixar.UsdGeomPrimvarsAPI(prim).GetPrimvars()
-      {
-        _ = owner.RemoveProperty(primvar.GetIndicesAttr().name)
+        for primvar in Pixar.UsdGeomPrimvarsAPI(prim).GetPrimvars()
+        {
+          _ = owner.RemoveProperty(primvar.GetIndicesAttr().name)
+        }
+        clearValues(prim)
       }
-      clearValues(prim)
     }
   }
 
@@ -187,34 +191,37 @@ extension Kraken.Modifiers
     let time = Pixar.UsdTimeCode.Default()
     let points = Kraken.SceneEdit.vec3fArray(out.points)
 
-    _ = mesh.GetPointsAttr().Set(points, time)
-    _ = mesh.GetFaceVertexCountsAttr().Set(Kraken.SceneEdit.intArray(out.counts), time)
-    _ = mesh.GetFaceVertexIndicesAttr().Set(Kraken.SceneEdit.intArray(out.indices), time)
-
-    var extent = Pixar.VtVec3fArray()
-    if Pixar.UsdGeomPointBased.ComputeExtent(points, &extent) { _ = mesh.GetExtentAttr().Set(extent, time) }
-
-    if !out.creaseSharpness.isEmpty || mesh.GetCreaseIndicesAttr().HasAuthoredValue()
+    USDChanges.batched(on: prim)
     {
-      _ = mesh.GetCreaseIndicesAttr().Set(Kraken.SceneEdit.intArray(out.creases), time)
-      _ = mesh.GetCreaseLengthsAttr()
-        .Set(Kraken.SceneEdit.intArray([Int32](repeating: 2, count: out.creaseSharpness.count)), time)
-      _ = mesh.GetCreaseSharpnessesAttr().Set(Kraken.SceneEdit.floatArray(out.creaseSharpness), time)
+      _ = mesh.GetPointsAttr().Set(points, time)
+      _ = mesh.GetFaceVertexCountsAttr().Set(Kraken.SceneEdit.intArray(out.counts), time)
+      _ = mesh.GetFaceVertexIndicesAttr().Set(Kraken.SceneEdit.intArray(out.indices), time)
+
+      var extent = Pixar.VtVec3fArray()
+      if Pixar.UsdGeomPointBased.ComputeExtent(points, &extent) { _ = mesh.GetExtentAttr().Set(extent, time) }
+
+      if !out.creaseSharpness.isEmpty || mesh.GetCreaseIndicesAttr().HasAuthoredValue()
+      {
+        _ = mesh.GetCreaseIndicesAttr().Set(Kraken.SceneEdit.intArray(out.creases), time)
+        _ = mesh.GetCreaseLengthsAttr()
+          .Set(Kraken.SceneEdit.intArray([Int32](repeating: 2, count: out.creaseSharpness.count)), time)
+        _ = mesh.GetCreaseSharpnessesAttr().Set(Kraken.SceneEdit.floatArray(out.creaseSharpness), time)
+      }
+
+      if !out.sharp.isEmpty,
+         let edges = prim.attribute(named: Kraken.SceneEdit.sharpEdgesName)
+         ?? prim.createAttribute(name: Kraken.SceneEdit.sharpEdgesName,
+                                 typeName: Sdf.getValueType(for: .intArray),
+                                 custom: true)
+      {
+        _ = edges.Set(Kraken.SceneEdit.intArray(out.sharp), time)
+      }
+
+      // A mesh that shades off its own normals keeps doing so, smoothed over the faces the stack made.
+      if mesh.GetNormalsAttr().HasAuthoredValue() { authorNormals(mesh, out) }
+
+      carry(prim, out, cage)
     }
-
-    if !out.sharp.isEmpty,
-       let edges = prim.attribute(named: Kraken.SceneEdit.sharpEdgesName)
-       ?? prim.createAttribute(name: Kraken.SceneEdit.sharpEdgesName,
-                               typeName: Sdf.getValueType(for: .intArray),
-                               custom: true)
-    {
-      _ = edges.Set(Kraken.SceneEdit.intArray(out.sharp), time)
-    }
-
-    // A mesh that shades off its own normals keeps doing so, smoothed over the faces the stack made.
-    if mesh.GetNormalsAttr().HasAuthoredValue() { authorNormals(mesh, out) }
-
-    carry(prim, out, cage)
   }
 
   nonisolated static func authorNormals(_ mesh: Pixar.UsdGeomMesh,

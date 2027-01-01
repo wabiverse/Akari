@@ -42,6 +42,7 @@ import CxxStdlib
 import Foundation
 import HdAkari
 import HydraKit
+import LatticeUSD
 
 extension Kraken.SceneEdit
 {
@@ -432,11 +433,14 @@ extension Kraken.SceneEdit
       let rests = ops(prim).ops.contains { holdsDefault(prim, $0) }
       let rest = rests ? localTransform(prim, at: nil) : first.local
       let op = matrixOp(prim)
-      _ = prim.attribute(named: op.GetOpName())?.clear()
-      _ = op.Set(Kraken.GameStage.gf(rest), Pixar.UsdTimeCode.Default())
-      for sample in samples
+      USDChanges.batched
       {
-        _ = op.Set(Kraken.GameStage.gf(sample.local), Pixar.UsdTimeCode(sample.time))
+        _ = prim.attribute(named: op.GetOpName())?.clear()
+        _ = op.Set(Kraken.GameStage.gf(rest), Pixar.UsdTimeCode.Default())
+        for sample in samples
+        {
+          _ = op.Set(Kraken.GameStage.gf(sample.local), Pixar.UsdTimeCode(sample.time))
+        }
       }
       return true
     }
@@ -475,9 +479,12 @@ extension Kraken.SceneEdit
       }
 
       let op = matrixOp(prim)
-      for (t, m) in baked
+      USDChanges.batched
       {
-        _ = op.Set(m, Pixar.UsdTimeCode(t))
+        for (t, m) in baked
+        {
+          _ = op.Set(m, Pixar.UsdTimeCode(t))
+        }
       }
       if let attribute = prim.attribute(named: op.GetOpName()) { localize(attribute, stage) }
       return op.Set(matrix(now), Pixar.UsdTimeCode(time))

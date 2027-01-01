@@ -43,6 +43,7 @@ import AkariRender
 import CxxStdlib
 import Foundation
 import HydraKit
+import LatticeUSD
 import VoxSplat
 
 extension Kraken
@@ -495,38 +496,41 @@ extension Kraken
       }
 
       let points = SceneEdit.vec3fArray(payload.points)
-      _ = mesh.GetPointsAttr().Set(points, time)
-      _ = mesh.GetFaceVertexCountsAttr().Set(SceneEdit.intArray([Int32](repeating: 3,
-                                                                        count: payload.indices.count / 3)), time)
-      _ = mesh.GetFaceVertexIndicesAttr().Set(SceneEdit.intArray(payload.indices), time)
-      _ = mesh.GetNormalsAttr().Set(SceneEdit.vec3fArray(payload.normals), time)
-      var surface = mesh
-      _ = surface.SetNormalsInterpolation(.vertex)
-      _ = mesh.CreateSubdivisionSchemeAttr(any, false).Set(Tf.Token.none_, time)
-
-      var extent = Pixar.VtVec3fArray()
-      if Pixar.UsdGeomPointBased.ComputeExtent(points, &extent) { _ = mesh.GetExtentAttr().Set(extent, time) }
-
-      let primvars = Pixar.UsdGeomPrimvarsAPI(mesh.GetPrim())
-      _ = primvars.CreatePrimvar(Tf.Token("displayColor"),
-                                 .color3fArray,
-                                 .vertex,
-                                 -1).Set(SceneEdit.vec3fArray(payload.colors), time)
-      _ = primvars.CreatePrimvar(glossName,
-                                 .floatArray,
-                                 .vertex,
-                                 -1).Set(SceneEdit.floatArray(payload.gloss), time)
-      if !payload.mask.isEmpty
+      USDChanges.batched(on: mesh.GetPrim())
       {
-        _ = primvars.CreatePrimvar(maskName,
+        _ = mesh.GetPointsAttr().Set(points, time)
+        _ = mesh.GetFaceVertexCountsAttr().Set(SceneEdit.intArray([Int32](repeating: 3,
+                                                                          count: payload.indices.count / 3)), time)
+        _ = mesh.GetFaceVertexIndicesAttr().Set(SceneEdit.intArray(payload.indices), time)
+        _ = mesh.GetNormalsAttr().Set(SceneEdit.vec3fArray(payload.normals), time)
+        var surface = mesh
+        _ = surface.SetNormalsInterpolation(.vertex)
+        _ = mesh.CreateSubdivisionSchemeAttr(any, false).Set(Tf.Token.none_, time)
+
+        var extent = Pixar.VtVec3fArray()
+        if Pixar.UsdGeomPointBased.ComputeExtent(points, &extent) { _ = mesh.GetExtentAttr().Set(extent, time) }
+
+        let primvars = Pixar.UsdGeomPrimvarsAPI(mesh.GetPrim())
+        _ = primvars.CreatePrimvar(Tf.Token("displayColor"),
+                                   .color3fArray,
+                                   .vertex,
+                                   -1).Set(SceneEdit.vec3fArray(payload.colors), time)
+        _ = primvars.CreatePrimvar(glossName,
                                    .floatArray,
                                    .vertex,
-                                   -1).Set(SceneEdit.floatArray(payload.mask), time)
-      }
-      else
-      {
-        var prim = mesh.GetPrim()
-        if prim.attribute(named: Tf.Token("primvars:akari:mask")) != nil { _ = prim.RemoveProperty(Tf.Token("primvars:akari:mask")) }
+                                   -1).Set(SceneEdit.floatArray(payload.gloss), time)
+        if !payload.mask.isEmpty
+        {
+          _ = primvars.CreatePrimvar(maskName,
+                                     .floatArray,
+                                     .vertex,
+                                     -1).Set(SceneEdit.floatArray(payload.mask), time)
+        }
+        else
+        {
+          var prim = mesh.GetPrim()
+          if prim.attribute(named: Tf.Token("primvars:akari:mask")) != nil { _ = prim.RemoveProperty(Tf.Token("primvars:akari:mask")) }
+        }
       }
     }
 

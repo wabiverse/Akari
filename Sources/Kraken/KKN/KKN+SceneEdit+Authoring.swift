@@ -43,6 +43,7 @@ import CxxStdlib
 import Foundation
 import HdAkari
 import HydraKit
+import LatticeUSD
 
 extension Kraken.SceneEdit
 {
@@ -50,6 +51,31 @@ extension Kraken.SceneEdit
   {
     let vectors = points.map { Pixar.GfVec3f($0.x, $0.y, $0.z) }
     return vectors.withUnsafeBufferPointer { Overlay.vtArray($0.baseAddress, $0.count) }
+  }
+
+  /// Returns the numbers of these vectors one after another, which is how usd lists edges and triangles.
+  nonisolated static func flat<Vector: SIMD>(_ vectors: [Vector]) -> [Vector.Scalar]
+  {
+    let size = Vector.scalarCount
+    return Array(unsafeUninitializedCapacity: vectors.count * size)
+    { numbers, count in
+      for (i, vector) in vectors.enumerated()
+      {
+        for k in 0 ..< size
+        {
+          numbers.initializeElement(at: i * size + k, to: vector[k])
+        }
+      }
+      count = vectors.count * size
+    }
+  }
+
+  /// Returns the vectors that a flat list of numbers holds, leaving out an unfinished one at the end.
+  nonisolated static func vectors<Vector: SIMD>(_ numbers: [Vector.Scalar],
+                                                as _: Vector.Type) -> [Vector]
+  {
+    let size = Vector.scalarCount
+    return (0 ..< numbers.count / size).map { Vector(numbers[$0 * size ..< ($0 + 1) * size]) }
   }
 
   nonisolated static func intArray(_ values: [Int32]) -> Pixar.VtIntArray
@@ -197,29 +223,33 @@ extension Kraken.SceneEdit
     let p = vec3fArray(points)
     let time = Pixar.UsdTimeCode.Default()
 
-    _ = mesh.GetPointsAttr().Set(p, time)
-    _ = mesh.GetFaceVertexCountsAttr().Set(intArray(counts), time)
-    _ = mesh.GetFaceVertexIndicesAttr().Set(intArray(indices), time)
-    _ = mesh.GetNormalsAttr().Set(vec3fArray(normals), time)
-    _ = mesh.SetNormalsInterpolation(.faceVarying)
-
-    var extent = Pixar.VtVec3fArray()
-    if Pixar.UsdGeomPointBased.ComputeExtent(p, &extent) { _ = mesh.GetExtentAttr().Set(extent, time) }
-
-    // Creases are only rewritten where there are creases now or were before, so plain meshes stay plain.
-    let creaseIndices = mesh.GetCreaseIndicesAttr()
-    if !creaseSharpness.isEmpty || creaseIndices.HasAuthoredValue()
+    USDChanges.batched(on: mesh.GetPrim())
     {
-      _ = creaseIndices.Set(intArray(creases), time)
-      _ = mesh.GetCreaseLengthsAttr().Set(intArray([Int32](repeating: 2, count: creaseSharpness.count)), time)
-      _ = mesh.GetCreaseSharpnessesAttr().Set(floatArray(creaseSharpness), time)
-    }
+      _ = mesh.GetPointsAttr().Set(p, time)
+      _ = mesh.GetFaceVertexCountsAttr().Set(intArray(counts), time)
+      _ = mesh.GetFaceVertexIndicesAttr().Set(intArray(indices), time)
+      _ = mesh.GetNormalsAttr().Set(vec3fArray(normals), time)
+      _ = mesh.SetNormalsInterpolation(.faceVarying)
 
-    let prim = mesh.GetPrim()
-    if let edges = prim.attribute(named: sharpEdgesName) ?? (sharp.isEmpty ? nil : prim.createAttribute(name: sharpEdgesName,
-                                                                                                        typeName: .intArray))
-    {
-      _ = edges.Set(intArray(sharp), time)
+      var extent = Pixar.VtVec3fArray()
+      if Pixar.UsdGeomPointBased.ComputeExtent(p, &extent) { _ = mesh.GetExtentAttr().Set(extent, time) }
+
+      // Creases are only rewritten where there are creases now or were before, so plain meshes stay plain.
+      let creaseIndices = mesh.GetCreaseIndicesAttr()
+      if !creaseSharpness.isEmpty || creaseIndices.HasAuthoredValue()
+      {
+        _ = creaseIndices.Set(intArray(creases), time)
+        _ = mesh.GetCreaseLengthsAttr().Set(intArray([Int32](repeating: 2,
+                                                             count: creaseSharpness.count)), time)
+        _ = mesh.GetCreaseSharpnessesAttr().Set(floatArray(creaseSharpness), time)
+      }
+
+      let prim = mesh.GetPrim()
+      if let edges = prim.attribute(named: sharpEdgesName) ?? (sharp.isEmpty ? nil : prim.createAttribute(name: sharpEdgesName,
+                                                                                                          typeName: .intArray))
+      {
+        _ = edges.Set(intArray(sharp), time)
+      }
     }
   }
 
@@ -274,10 +304,7 @@ extension Kraken.SceneEdit
     stage.SetEditTarget(Kraken.Authoring.target(stage.GetSessionLayer()))
     defer { stage.SetEditTarget(previous) }
 
-    for prim in found
-    {
-      _ = UsdShade.MaterialBindingAPI.apply(prim)
-    }
+    USDChanges.batched { found.forEach { _ = UsdShade.MaterialBindingAPI.apply($0) } }
   }
 
   /// Adds an item of `kind` from the shift a menu at `xyz` in the department layer.

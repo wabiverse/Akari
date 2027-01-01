@@ -42,6 +42,7 @@ import CxxStdlib
 import Foundation
 import HdAkari
 import HydraKit
+import LatticeUSD
 
 extension Kraken
 {
@@ -349,6 +350,19 @@ extension Kraken
       stage.SetEditTarget(target(session))
       defer { stage.SetEditTarget(previous) }
       body()
+    }
+
+    /// Runs edits of these prims and has the stage take them all in at once, so that hydra hears about them once.
+    ///
+    /// A prim that the department layer says nothing about yet is only composed there after the batch, so its first
+    /// edit goes through by itself.
+    nonisolated static func batched(_ stage: UsdStage,
+                                    _ paths: [String],
+                                    _ body: () -> Void)
+    {
+      let department = department(stage)
+      let isKnown = paths.allSatisfy { department.pointee.HasSpec(Sdf.Path($0)) }
+      isKnown ? USDChanges.batched(body) : body()
     }
 
     /// Runs `body` without the undo history seeing what it changes, for a preview that is taken off again.

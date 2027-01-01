@@ -44,6 +44,7 @@ import Foundation
 import HdAkari
 import HydraKit
 import LabAvatar
+import LatticeUSD
 
 extension Kraken.Cloth
 {
@@ -232,16 +233,21 @@ extension Kraken.Cloth.Start
     let always = Pixar.UsdTimeCode.Default()
     var mesh = Pixar.UsdGeomMesh(prim)
 
+    var extent = Pixar.VtVec3fArray()
+    let hasExtent = Pixar.UsdGeomPointBased.ComputeExtent(places, &extent)
+
     Kraken.Authoring.unrecorded
     {
       Kraken.Authoring.inSession(stage)
       {
-        _ = mesh.GetPointsAttr().Set(places, always)
-        _ = mesh.GetNormalsAttr().Set(normals, always)
-        _ = mesh.SetNormalsInterpolation(.vertex)
-
-        var extent = Pixar.VtVec3fArray()
-        if Pixar.UsdGeomPointBased.ComputeExtent(places, &extent) { _ = mesh.GetExtentAttr().Set(extent, always) }
+        // hydra hears once about each step of the cloth and not once for every value of it
+        USDChanges.batched
+        {
+          _ = mesh.GetPointsAttr().Set(places, always)
+          _ = mesh.GetNormalsAttr().Set(normals, always)
+          if hasExtent { _ = mesh.GetExtentAttr().Set(extent, always) }
+          if mesh.GetNormalsInterpolation() != .vertex { _ = mesh.SetNormalsInterpolation(.vertex) }
+        }
       }
     }
   }
