@@ -86,6 +86,7 @@ import Foundation
           case .entity: rgb(0.95, 0.58, 0.28)
           case .pair: rgb(0.55, 0.45, 0.88)
           case .file: rgb(0.65, 0.4, 0.25)
+          case .model: rgb(0.86, 0.5, 0.42)
           case .surface: rgb(0.35, 0.8, 0.4)
         }
       }
@@ -363,6 +364,12 @@ import Foundation
           write(plug.value.text.isEmpty ? "Choose…" : name,
                 in: inner,
                 Paint.text,
+                isRight: true)
+        case .model:
+          write(plug.socket.title, in: inner, Paint.dim)
+          write(Kraken.ModelMenu.title(plug.value.text) + " ▾",
+                in: inner,
+                plug.isMissingModel ? Paint.fault : Paint.text,
                 isRight: true)
         case .color:
           write(plug.socket.title, in: inner, Paint.text)

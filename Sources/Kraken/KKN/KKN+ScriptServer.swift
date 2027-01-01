@@ -86,6 +86,8 @@ extension Kraken
     private var selectionAfterScript: [String]?
     /// Where the reads that come one after another are answered, while it is open.
     private var desk: ReadingDesk?
+    /// The models games have spawned from files, so that the next one of a kind needs no look at its file.
+    private var spawnable: [URL: LibraryAsset] = [:]
     /// Whether the request at hand only reads.
     @TaskLocal private static var isReading = false
     #if os(macOS)
@@ -418,6 +420,8 @@ extension Kraken
       "game.state",
       "game.frame",
       "game.entity",
+      "game.home",
+      "game.saves",
     ]
 
     /// Answers the reads that a script asks for one after another between two frames. Each would wait for a frame of its
@@ -516,6 +520,7 @@ extension Kraken
         ("autoSave", \.autoSave),
         ("isMuted", \.sound.isMuted),
         ("vibrates", \.sound.vibrates),
+        ("autosavesGames", \.autosavesGames),
       ]
       for (name, keyPath) in toggles
       {
@@ -558,6 +563,7 @@ extension Kraken
         "autoSave": values.autoSave,
         "isMuted": values.sound.isMuted,
         "vibrates": values.sound.vibrates,
+        "autosavesGames": values.autosavesGames,
         "listening": values.sound.listening.rawValue.lowercased(),
         "unsaved": preferences.hasUnsavedChanges,
       ]
@@ -609,9 +615,8 @@ extension Kraken
 
     // MARK: assets and posing
 
-    /// Places a model from the asset library at the origin, standing on the ground and facing the front the way a drop
-    /// from the library does, and selects it.
-    private func placeAsset(_ name: String) async throws -> String
+    /// Finds a model of the asset library, whose name matches ignoring spaces and case.
+    private func model(named name: String) async throws -> LibraryAsset
     {
       // The library is still scanning for a moment after launch.
       let library = AssetLibrary.shared
@@ -627,6 +632,14 @@ extension Kraken
       })
       else { throw Failure("no model named \(name) in the asset library") }
 
+      return asset
+    }
+
+    /// Places a model from the asset library at the origin, standing on the ground and facing the front the way a drop
+    /// from the library does, and selects it.
+    private func placeAsset(_ name: String) async throws -> String
+    {
+      let asset = try await model(named: name)
       if layout.mode == .edit { layout.exitEdit() }
       layout.checkpoint("Place \(asset.name)")
       let zUp = layout.isZUp
@@ -1759,6 +1772,11 @@ extension Kraken
           return revealed
         case "asset.place":
           return try await placeAsset(string(args, "name"))
+        case "asset.import":
+          let file = try file(args, "file")
+          guard await AssetLibrary.shared.bringIn([file]) == 1 else { throw Failure("couldn't import \(file.lastPathComponent)") }
+
+          return file.deletingPathExtension().lastPathComponent
         case "pose.start":
           return try await startPosing(args)
         case "rig":
@@ -2006,12 +2024,23 @@ extension Kraken
           return "\(layout.game.state)"
         case "game.play":
           if let start = args["from"] as? String { try await startGame(from: start) }
+          if let name = args["saved"] as? String { try continueGame(from: name) }
           return try await playGame(caller: args["script"] as? String)
         case "game.starts":
           return await gameStarts()
         case "game.startPoint":
           if let name = args["name"] as? String { try await startGame(from: name) }
           return layout.game.startPoint ?? ""
+        case "game.saves":
+          layout.game.findSaves()
+          return layout.game.saves.map(\.name)
+        case "game.spawn":
+          return try await spawn(args)
+        case "game.command":
+          guard layout.game.isRunning else { throw Failure("no game is running") }
+          if let values = args["values"] as? [String: Double] { layout.game.values = values }
+          try layout.game.apply([gameCommand(args)])
+          return true
         case "game.pause":
           layout.game.pause()
           return "\(layout.game.state)"
@@ -2028,6 +2057,13 @@ extension Kraken
           let path = try string(args, "path")
           guard let report = layout.game.report(path) else { throw Failure("the game doesn't move \(path)") }
           return json(report)
+        case "game.home":
+          let path = try string(args, "path")
+          guard let home = layout.game.home(of: path) else { throw Failure("the game doesn't move \(path)") }
+          return [
+            "position": json(home.position),
+            "rotation": json(home.rotation),
+          ]
         case "game.input":
           return try gameInput(args)
         case "game.hud":
@@ -2060,6 +2096,83 @@ extension Kraken
       layout.game.startPoint = name.isEmpty ? nil : name
     }
 
+    /// Picks the saved game that play goes on from, and an empty name goes back to starting over.
+    private func continueGame(from name: String) throws
+    {
+      let game = layout.game
+      game.findSaves()
+      let save = game.saves.first { $0.name == name }
+      guard name.isEmpty || save != nil
+      else
+      {
+        let names = game.saves.map(\.name).joined(separator: ", ")
+        throw Failure("no saved game is named \(name), the scene has \(names.isEmpty ? "none" : names)")
+      }
+
+      if save != nil { game.startPoint = nil }
+      game.continued = save
+    }
+
+    /// Puts models into the running game and answers with their paths, and with the behaviors that prims in them name.
+    private func spawn(_ args: [String: Any]) async throws -> Any
+    {
+      let game = layout.game
+      guard game.isRunning else { throw Failure("no game is running") }
+
+      let asset: LibraryAsset
+      do
+      {
+        asset = try await modelToSpawn(args["asset"] as? String ?? "")
+      }
+      catch let failure as Failure
+      {
+        // A wrong name is worth a warning, and not the end of the game.
+        game.tell("Nothing was spawned: \(failure.message)")
+        return Self.nothingSpawned
+      }
+      let places = (args["at"] as? [[Double]] ?? []).filter { $0.count == 3 }.map { SIMD3($0[0], $0[1], $0[2]) }
+      let turn = try optionalVector(args, "rotation") ?? .zero
+      let paths = await game.spawn(places.map
+      { place in
+        GameSession.Order(asset: asset,
+                          name: args["name"] as? String,
+                          position: place,
+                          rotation: turn)
+      })
+      guard paths.count == places.count else { return Self.nothingSpawned }
+
+      return [
+        "paths": paths,
+        "behaviors": game.behaviors.filter
+        { path, _ in
+          paths.contains { path == $0 || GameStage.isAncestor($0, of: path) }
+        },
+      ]
+    }
+
+    /// What a script hears when no model got into the game.
+    private static let nothingSpawned: [String: Any] = [
+      "paths": [String](),
+      "behaviors": [String: String](),
+    ]
+
+    /// Finds a model by its name in the asset library, or by its file beside the scene or anywhere else.
+    private func modelToSpawn(_ name: String) async throws -> LibraryAsset
+    {
+      guard !name.isEmpty else { throw Failure("no model was picked") }
+      guard (name as NSString).pathExtension.hasPrefix("usd") else { return try await model(named: name) }
+
+      let file = GameSave.Spawn.locate((name as NSString).expandingTildeInPath,
+                                       from: layout.sceneURL?.deletingLastPathComponent())
+      if let known = spawnable[file] { return known }
+
+      let found = await Task.detached { AssetScan.describe(file) }.value
+      guard let asset = found.first(where: { $0.kind == .model }) else { throw Failure("no model in \(file.path)") }
+
+      spawnable[file] = asset
+      return asset
+    }
+
     /// Opens the game tab and plays the stage, answering once the game runs.
     private func playGame(caller: String?) async throws -> Any
     {
@@ -2081,6 +2194,7 @@ extension Kraken
     private func gameFrame(_ args: [String: Any]) async throws -> Any
     {
       let game = layout.game
+      if let values = args["values"] as? [String: Double] { game.values = values }
       try game.apply((args["commands"] as? [[String: Any]] ?? []).map(gameCommand))
       let hud = (args["hud"] as? [String: Any]).map(gameHUD)
       game.show(hud, hasSeenFrame: args["first"] as? Bool != true)
@@ -2148,7 +2262,13 @@ extension Kraken
       }
 
       // The script learns which prims run which behaviors once, on its first frame.
-      if args["first"] as? Bool == true { reply["behaviors"] = game.behaviors }
+      // It also takes over the numbers of the saved game it goes on from, and how long that had been played.
+      if args["first"] as? Bool == true
+      {
+        reply["behaviors"] = game.behaviors
+        reply["values"] = game.values
+        reply["before"] = game.timePlayedBefore
+      }
       return reply
     }
 
@@ -2213,6 +2333,12 @@ extension Kraken
           return .strike(args["azimuth"] as? Double)
         case "wind":
           return .wind(args["strength"] as? Double ?? 1)
+        case "save":
+          return .save(args["name"] as? String ?? GameSave.Slot.usual)
+        case "autosave":
+          return .autosave(args["value"] as? Bool ?? true)
+        case "keep":
+          return .keep
         case "settings":
           return .settings(args["prim"] as? String,
                            toward: args["toward"] as? String,
@@ -2300,6 +2426,8 @@ extension Kraken
         case "solid":
           return .solid(path,
                         args["value"] as? Bool ?? true)
+        case "despawn":
+          return .despawn(path)
         case "visible":
           return .visible(path,
                           args["value"] as? Bool ?? true)

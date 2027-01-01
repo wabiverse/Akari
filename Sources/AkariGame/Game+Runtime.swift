@@ -148,7 +148,40 @@ import Foundation
 
         // Every node is placed and given its settings before it enters the tree, so its behavior starts where the prim
         // stands.
-        for entity in scene.entities
+        fill(world, with: scene.entities)
+
+        root.addChild(node: world)
+        self.world = world
+        isRunning = true
+      }
+
+      /// Puts more entities into the game that is running.
+      public func add(_ entities: [Entity])
+      {
+        guard let world else { return }
+
+        fill(world, with: entities)
+      }
+
+      /// Takes entities out of the game that is running.
+      public func remove(_ ids: [String])
+      {
+        for id in ids
+        {
+          sent[id] = nil
+          limp[id] = nil
+          guard let node = nodes.removeValue(forKey: id) else { continue }
+
+          self.ids[UInt(node.getInstanceId())] = nil
+          node.queueFree()
+        }
+        characters = nodes.values.compactMap { $0 as? CharacterBody3D }
+      }
+
+      private func fill(_ world: Node3D,
+                        with entities: [Entity])
+      {
+        for entity in entities
         {
           let node = Self.node(for: entity)
           world.addChild(node: node)
@@ -156,12 +189,7 @@ import Foundation
           ids[UInt(node.getInstanceId())] = entity.id
           sent[entity.id] = entity.pose
         }
-
         characters = nodes.values.compactMap { $0 as? CharacterBody3D }
-
-        root.addChild(node: world)
-        self.world = world
-        isRunning = true
       }
 
       /// Runs Godot for the time that passed and returns the entities that moved since the last step.
@@ -328,6 +356,14 @@ import Foundation
           default:
             break
         }
+      }
+
+      /// How fast a dynamic body moves in meters and turns in radians per second, or nil for anything else.
+      public func motion(of id: String) -> (velocity: SIMD3<Double>, turning: SIMD3<Double>)?
+      {
+        guard let rigid = nodes[id] as? RigidBody3D else { return nil }
+
+        return (rigid.linearVelocity.simd, rigid.angularVelocity.simd)
       }
 
       /// Gives a dynamic body a kick through its center in newton seconds. A player takes it as a change of speed.
@@ -1058,6 +1094,17 @@ import Foundation
       public func overlapping(_: String) -> [String]
       {
         []
+      }
+
+      public func add(_: [Entity])
+      {}
+
+      public func remove(_: [String])
+      {}
+
+      public func motion(of _: String) -> (velocity: SIMD3<Double>, turning: SIMD3<Double>)?
+      {
+        nil
       }
 
       public func hasMomentum(_: String) -> Bool

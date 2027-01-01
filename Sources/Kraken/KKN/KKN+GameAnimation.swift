@@ -86,14 +86,7 @@ extension Kraken
          space: GameStage.Space)
     {
       self.space = space
-      for rig in rigs
-      {
-        let player = Player(rig,
-                            space: space)
-        players.append(player)
-        byPath[rig.skeleton] = player
-        if let mover = rig.mover { byPath[mover] = player }
-      }
+      add(rigs)
     }
 
     /// Starts `clip` on the rig of `path`, fading over `fade` seconds from the pose it holds now.
@@ -217,6 +210,32 @@ extension Kraken
       return carried
     }
 
+    /// How each skeleton that has been posed holds its joints now.
+    func poses() -> [String: GameSave.Pose]
+    {
+      Dictionary(uniqueKeysWithValues: players.compactMap { player in player.pose.map { (player.rig.skeleton, $0) } })
+    }
+
+    /// Takes in the rigs of something that was just put into the game.
+    func add(_ rigs: [GameStage.Rig])
+    {
+      for rig in rigs
+      {
+        let player = Player(rig,
+                            space: space)
+        players.append(player)
+        byPath[rig.skeleton] = player
+        if let mover = rig.mover { byPath[mover] = player }
+      }
+    }
+
+    /// Lets go of every rig in something that is being taken out of the game.
+    func remove(in path: String)
+    {
+      players.removeAll { GameStage.isAncestor(path, of: $0.rig.skeleton) }
+      byPath = byPath.filter { !GameStage.isAncestor(path, of: $1.rig.skeleton) }
+    }
+
     /// Lets every mesh the game posed go back to the joints the stage gives it.
     func release()
     {
@@ -305,6 +324,8 @@ extension Kraken
       /// Whether the rig has been posed at all, and whether its last pose is the one it will hold until something plays
       /// on it.
       private var isPosed = false
+      /// The push it goes limp with as soon as it has been posed, or nil when it isn't to.
+      private var fallsNext: SIMD3<Double>?
       private var isSettled = false
       /// The time that went by since the rig was last posed.
       private var unposed = 0.0
@@ -372,12 +393,14 @@ extension Kraken
       func goLimp(_ isLimp: Bool,
                   push: SIMD3<Double>)
       {
-        guard let path = rig.mover, isLimp != (limp != nil) else { return }
+        guard let path = rig.mover else { return }
 
+        // There is nothing to fall from until it has been posed, which the next step does.
+        fallsNext = isLimp && !isPosed ? push : nil
+        guard isPosed, isLimp != (limp != nil) else { return }
         isSettled = false
         let shove = space.game(push) * space.metersPerUnit
         guard isLimp,
-              isPosed,
               let begun = rig.pieces.isEmpty
               ? Limp.start(rig,
                            skel: skel,
@@ -639,6 +662,20 @@ extension Kraken
         rig.sockets[name].map { GameStage.row(GameStage.multiply(skel[$0], world), 3) }
       }
 
+      /// How the joints stand inside their parents, or nil until the rig has been posed.
+      var pose: GameSave.Pose?
+      {
+        guard isPosed else { return nil }
+
+        let joints = skel.indices.map
+        { i in
+          let parent = rig.parents[i]
+          return GameStage.joint(parent < 0 ? skel[i] : GameStage.local(skel[i], in: skel[parent]))
+        }
+        return GameSave.Pose(names: rig.names,
+                             joints: joints)
+      }
+
       /// Returns what the rig plays now, with every event it passed through since they were last taken.
       func state(taking: Bool) -> State
       {
@@ -711,6 +748,7 @@ extension Kraken
         send()
         isPosed = true
         isSettled = canSettle
+        if let push = fallsNext { goLimp(true, push: push) }
       }
 
       /// Returns whether the rig stands near enough and not too far behind the camera, so that it or its shadow could

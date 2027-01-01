@@ -239,6 +239,23 @@ extension Kraken.Lib
       #endif
     }
 
+    /// Picks models to copy into the asset library.
+    static func openModels(then open: @escaping @MainActor ([URL]) -> Void)
+    {
+      let endings = Kraken.AssetImport.extensions
+      #if os(macOS)
+        let request = Kraken.FileRequest("Import Models into My Assets",
+                                         action: "Import",
+                                         goal: .openMany,
+                                         filter: Kraken.FileFilter(title: "Models", extensions: endings))
+        Kraken.FileBrowser.ask(request, then: open)
+      #else
+        let types = endings.sorted().compactMap { UTType(filenameExtension: $0) }
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
+        Picker.shared.run(picker) { url in open([url]) }
+      #endif
+    }
+
     /// Picks a sound for the scene to play.
     static func openSound(then open: @escaping @MainActor (URL) -> Void)
     {

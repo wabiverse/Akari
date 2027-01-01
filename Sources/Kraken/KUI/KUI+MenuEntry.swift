@@ -174,13 +174,17 @@ extension Kraken
     /// A menu item that runs a closure, retained by the item.
     final class MenuAction: NSMenuItem
     {
+      /// What shows beside the title when there is no key to show.
+      let note: String
       private let run: () -> Void
 
       init(_ title: String,
            _ key: String = "",
            _ modifiers: NSEvent.ModifierFlags = [],
+           note: String = "",
            run: @escaping () -> Void)
       {
+        self.note = note
         self.run = run
         super.init(title: title,
                    action: #selector(fire),
@@ -240,6 +244,7 @@ extension Kraken
       let item = Kraken.MenuAction(title,
                                    key?.character ?? "",
                                    modifierFlags,
+                                   note: shortcut,
                                    run: action)
       item.state = checked == true ? .on : .off
       item.image = image

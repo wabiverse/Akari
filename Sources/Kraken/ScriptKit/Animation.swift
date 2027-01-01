@@ -490,6 +490,13 @@ public extension Scene
   }
 }
 
+/// Copies a model into My Assets in the asset library, with every texture and layer it uses. It stays there from then on,
+/// whatever happens to the file it came from.
+public func importAsset(_ file: String)
+{
+  _ = Connection.shared.call("asset.import", ["file": file])
+}
+
 /// A model from the asset library, placed and then moved under its parent.
 public func Asset(_ name: String,
                   @SceneBuilder _ children: () -> [Node] = { [] }) -> Node

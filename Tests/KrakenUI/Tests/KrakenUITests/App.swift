@@ -138,7 +138,7 @@ final class Socket
 final class KrakenApp
 {
   private let process = Process()
-  private let home: URL
+  let home: URL
   /// The copy of the scene that this app has open, which saving writes to.
   let stage: URL
   private let socket: Socket
@@ -163,7 +163,9 @@ final class KrakenApp
     return root.appendingPathComponent(".build/bundler/apps/Kraken/Kraken.app")
   }
 
-  init(scene: String) throws
+  /// Opens a scene in a home of its own, or in one that an app before it left.
+  init(scene: String,
+       in left: URL? = nil) throws
   {
     guard FileManager.default.isExecutableFile(atPath: Self.binary.path)
     else { throw Failure("no Kraken at \(Self.binary.path), build it with make dev") }
@@ -172,9 +174,10 @@ final class KrakenApp
                                          subdirectory: "Scenes")
     else { throw Failure("no scene \(scene)") }
 
-    home = FileManager.default.temporaryDirectory.appendingPathComponent("kraken-ui-\(UUID().uuidString.prefix(8))")
+    home = left ?? FileManager.default.temporaryDirectory.appendingPathComponent("kraken-ui-\(UUID().uuidString.prefix(8))")
     try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
     stage = home.appendingPathComponent(source.lastPathComponent)
+    try? FileManager.default.removeItem(at: stage)
     try FileManager.default.copyItem(at: source, to: stage)
 
     // the files that the scene refers to go along with it
@@ -225,11 +228,11 @@ final class KrakenApp
     socket = found
   }
 
-  /// Quits the app this started, and takes its home away.
-  func quit()
+  /// Quits the app this started, and takes its home away unless another app goes on in it.
+  func quit(leavingHome: Bool = false)
   {
     Self.stop(process)
-    try? FileManager.default.removeItem(at: home)
+    if !leavingHome { try? FileManager.default.removeItem(at: home) }
   }
 
   /// Asks an app to quit, and ends it when it is stuck, since a stuck app never gets to the request.
@@ -509,6 +512,15 @@ final class KrakenApp
   {
     try hand(["do": "up"])
     pause(0.1)
+  }
+
+  /// Rests on a line of text, which opens the menu inside a menu.
+  func hover(_ text: String) throws
+  {
+    guard let frame = try wait(for: { try self.label(text) }) else { throw missing("\"\(text)\"") }
+
+    try move(to: CGPoint(x: frame.midX, y: frame.midY))
+    pause(0.4)
   }
 
   /// Clicks a button or a menu's option by its words, scrolling its panel until it shows.

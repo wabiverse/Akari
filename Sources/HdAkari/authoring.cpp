@@ -113,6 +113,7 @@
 #include "Ts/knot.h"
 #include "Ts/spline.h"
 #include "Ts/types.h"
+#include "UsdUtils/localizeAsset.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1168,6 +1169,11 @@ HdAkariWriteGhostMesh(UsdPrim const &ghost,
     }
   }
   return ok;
+}
+
+bool HdAkariCopyWithDependencies(std::string const &file, std::string const &folder)
+{
+  return UsdUtilsLocalizeAsset(SdfAssetPath(file), folder);
 }
 
 PXR_NAMESPACE_CLOSE_SCOPE

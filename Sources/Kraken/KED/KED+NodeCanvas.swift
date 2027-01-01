@@ -182,7 +182,12 @@ import Foundation
       {
         super.viewDidMoveToWindow()
         window?.acceptsMouseMovedEvents = true
-        if window != nil { Self.shown = self }
+        if window != nil
+        {
+          Self.shown = self
+          // The library is scanned the first time it is asked for, so that its models are there to pick by now.
+          _ = AssetLibrary.shared
+        }
         ticker.run(window != nil) { [weak self] in self?.poll() }
 
         if window != nil, monitor == nil
@@ -470,6 +475,10 @@ import Foundation
             layout?.showNodeProperties()
           case .file:
             Nodes.pickFile { [session] in session.set(end, .file, .text($0)) }
+          case .model:
+            let entries = ModelMenu.entries(chosen: plug.value.text, beside: layout?.sceneURL)
+            { [session] in session.set(end, .model, .text($0)) }
+            open(entries, under: field)
           case .number,
                .whole,
                .vector,
@@ -496,6 +505,12 @@ import Foundation
           entry.checked = option == plug.value.text
           return entry
         }
+        open(entries, under: field)
+      }
+
+      private func open(_ entries: [MenuEntry],
+                        under field: CGRect)
+      {
         let r = onScreen(field)
         MenuPanel.show(MenuEntry.menu(entries),
                        at: CGPoint(x: r.minX + 12, y: r.maxY + 12),

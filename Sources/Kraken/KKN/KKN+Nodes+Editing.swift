@@ -510,7 +510,8 @@ extension Kraken.Nodes
         return attribute.set(Pixar.GfVec3f(v.x, v.y, v.z))
       case .flag: return attribute.set(value.flag)
       case .text,
-           .entity: return attribute.Set(Pixar.VtValue(std.string(value.text)), Pixar.UsdTimeCode.Default())
+           .entity,
+           .model: return attribute.Set(Pixar.VtValue(std.string(value.text)), Pixar.UsdTimeCode.Default())
     }
   }
 

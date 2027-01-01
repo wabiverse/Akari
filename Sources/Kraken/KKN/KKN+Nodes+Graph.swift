@@ -75,6 +75,14 @@ extension Kraken.Nodes
     {
       sources.first
     }
+
+    /// Whether it asks for a model and has none, with no wire that brings one.
+    var isMissingModel: Bool
+    {
+      socket.kind == .model
+        && value.text.isEmpty
+        && sources.isEmpty
+    }
   }
 
   /// One node as the scene has it.
@@ -220,6 +228,23 @@ extension Kraken.Nodes
         case Name.graph: out.nodes.append(group(child, purpose: purpose))
         default: continue
       }
+    }
+    return placed(out, on: prim)
+  }
+
+  /// Finds a place for the nodes that have none in the scene. Materials made elsewhere often leave that out, and their
+  /// nodes would all lie on top of each other.
+  private static func placed(_ graph: Graph,
+                             on prim: UsdPrim) -> Graph
+  {
+    let homeless = Set(prim.children.filter { place($0, Name.place) == nil }.map(\.path.string))
+    guard graph.nodes.count > 1, graph.nodes.contains(where: { homeless.contains($0.path) }) else { return graph }
+
+    let places = tidied(graph)
+    var out = graph
+    for i in out.nodes.indices where homeless.contains(out.nodes[i].path)
+    {
+      out.nodes[i].place = places[out.nodes[i].path] ?? .zero
     }
     return out
   }
@@ -428,7 +453,8 @@ extension Kraken.Nodes
         var value = false
         return attribute.Get(&value, time) ? .flag(value) : nil
       case .text,
-           .entity:
+           .entity,
+           .model:
         return string(attribute).map { .text($0) }
     }
   }
@@ -548,7 +574,8 @@ extension Kraken.Nodes.Kind
       case .flag: .flag(false)
       case .text,
            .file,
-           .entity: .text("")
+           .entity,
+           .model: .text("")
     }
   }
 }

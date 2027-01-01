@@ -546,6 +546,51 @@ struct GameNodeTests
     }
   }
 
+  @Test
+  func spawningAsksForAModel() throws
+  {
+    try work
+    { app in
+      let graph = try app.logic(on: crate)
+      let spawn = try app.flow(graph, [
+        "On Start",
+        "Spawn",
+      ])[1]
+
+      // without a model the node says what it needs, and the game says so too and plays on
+      try app.call("game.play")
+      #expect(try app.until { try (app.graph(graph)["faults"] as? [String: String])?[spawn] == "pick a model for it" })
+      func warnings() throws -> [String]
+      {
+        try (app.call("log", ["level": "warning"]) as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }
+      }
+      #expect(try app.until { try warnings().contains("Nothing was spawned: no model was picked") }, "the game says why")
+      #expect(try app.call("game.state") as? String == "playing", "and it plays on")
+      try app.call("game.stop")
+
+      // a name that is wrong doesn't end the game either
+      try app.set(graph,
+                  spawn,
+                  "model",
+                  "Crat")
+      try app.call("game.play")
+      #expect(try app.until { try warnings().contains("Nothing was spawned: no model named Crat in the asset library") })
+      #expect(try app.call("game.state") as? String == "playing")
+      try app.call("game.stop")
+
+      try app.set(graph,
+                  spawn,
+                  "model",
+                  "Crate")
+      try app.call("game.play")
+      let isThere = try app.until(20)
+      {
+        try (app.call("prims") as? [[String: Any]] ?? []).contains { ($0["path"] as? String)?.hasSuffix("/Crate") == true }
+      }
+      #expect(isThere, "a crate from the library is in the game")
+    }
+  }
+
   // MARK: every node there is
 
   @Test

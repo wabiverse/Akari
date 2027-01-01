@@ -143,6 +143,14 @@ extension Kraken.GameSession
     /// Hides the prim and everything under it from drawing and lighting, or shows it again.
     case visible(String,
                  Bool)
+    /// Takes a model that the game put in out of it again.
+    case despawn(String)
+    /// Saves the game under a name.
+    case save(String)
+    /// Sets whether this game saves itself at the places play can start from and as it ends.
+    case autosave(Bool)
+    /// Writes the moment into the scene itself.
+    case keep
     /// Slows the whole game to a scale of its speed for some seconds of real time, then eases it back over some more.
     case hitStop(seconds: Double,
                  scale: Double,
@@ -331,6 +339,17 @@ extension Kraken.GameSession
                                          taking: taking))
   }
 
+  /// Returns where the scene has a prim, whatever has moved it since.
+  func home(of path: String) -> (position: SIMD3<Double>, rotation: SIMD3<Double>)?
+  {
+    guard let world = reading?.placements[path]?.world else { return nil }
+
+    return (Kraken.GameStage.row(world, 3),
+            Kraken.GameStage.degrees(x: Kraken.GameStage.row(world, 0),
+                                     y: Kraken.GameStage.row(world, 1),
+                                     z: Kraken.GameStage.row(world, 2)))
+  }
+
   /// says why something a graph asks for would do nothing, which is nil when it works
   private func obstacle(to command: Command) -> String?
   {
@@ -425,10 +444,15 @@ extension Kraken.GameSession
   }
 
   /// tells the user something once while the game runs
-  private func tell(_ text: String)
+  func tell(_ text: String)
   {
     guard told.insert(text).inserted else { return }
 
+    warning = text
+    DispatchQueue.main.asyncAfter(deadline: .now() + 8)
+    { [weak self] in
+      if self?.warning == text { self?.warning = nil }
+    }
     Kraken.MessageBus.shared.post(.engine,
                                   text,
                                   level: .warning)
@@ -599,13 +623,28 @@ extension Kraken.GameSession
           rigs?.goLimp(path,
                        isLimp,
                        push: push)
+          bodies[path] = isLimp ? Kraken.GameSave.Body(isSolid: false, isLimp: true) : nil
 
         case let .solid(path, isSolid):
           runtime.setSolid(path, isSolid)
+          let isLimp = bodies[path]?.isLimp ?? false
+          bodies[path] = isSolid && !isLimp ? nil : Kraken.GameSave.Body(isSolid: isSolid, isLimp: isLimp)
 
         case let .visible(path, visible):
           Kraken.GameXforms.shared.hide(path,
                                         !visible)
+
+        case let .despawn(path):
+          if !despawn(path) { tell("\(name(path)) can't be taken out, since the game didn't put it in") }
+
+        case let .save(name):
+          save(as: name)
+
+        case let .autosave(saves):
+          autosavesHere = saves
+
+        case .keep:
+          keep()
 
         case let .hitStop(seconds, scale, ease):
           hitStop(seconds,

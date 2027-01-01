@@ -459,6 +459,7 @@ private extension Kraken.Nodes
         if kind == "@" { out += following(.node(node.path, name), in: frame) }
         else if let plug = node.inputs.first(where: { $0.socket.name == name })
         {
+          if plug.isMissingModel { faults[node.path] = "pick a model for it" }
           out += value(plug,
                        in: frame)
         }
@@ -499,7 +500,8 @@ private extension Kraken.Nodes
              .color: "Vec3(\(value.vector.x), \(value.vector.y), \(value.vector.z))"
         case .flag: "\(value.flag)"
         case .text,
-             .file: quoted(value.text)
+             .file,
+             .model: quoted(value.text)
         case .entity: value.text.isEmpty ? "entity" : "found(\(quoted(value.text)))"
         case .geometry,
              .surface,
@@ -527,7 +529,8 @@ private extension Kraken.Nodes
              .color: "Vec3"
         case .flag: "Bool"
         case .text,
-             .file: "String"
+             .file,
+             .model: "String"
         case .entity: "Entity"
         default: "Double"
       }

@@ -148,7 +148,8 @@ extension Kraken
             NodeValueRow(plug: plug,
                          change: { inspector.setInlet(plug, of: graph.path, $0) },
                          key: key(Nodes.End(path: graph.path, socket: plug.socket.name).target),
-                         live: { inspector.inlet(plug.socket.name, of: entry.name) })
+                         live: { inspector.inlet(plug.socket.name, of: entry.name) },
+                         scene: inspector.layout?.sceneURL)
           }
         }
         Properties.row("") { PanelButton("Edit Nodes") { inspector.layout?.showNodeEditor(graph.path) } }

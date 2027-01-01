@@ -152,6 +152,8 @@ final class Connection
     "game.state",
     "game.frame",
     "game.entity",
+    "game.home",
+    "game.saves",
   ]
   /// Tells whether this runs in the swift console, which keeps going after a failed call.
   private static let interactive = ProcessInfo.processInfo.environment["KRAKEN_INTERACTIVE"] == "1"

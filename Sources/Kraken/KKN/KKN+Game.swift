@@ -82,7 +82,9 @@ extension Kraken
     private(set) static var takesInput = false
 
     /// What the game bar says about the running game.
-    @Published private(set) var status = ""
+    @Published var status = ""
+    /// Something that went wrong in the game, which shows in place of the status for a while.
+    @Published var warning: String?
     /// What the script running the game shows over it.
     @Published var hud = HUD()
     /// Whether the game holds the mouse, hiding it and using it to turn the camera.
@@ -102,6 +104,20 @@ extension Kraken
     @Published private(set) var starts: [String] = []
     /// The place that play starts from, or nil for where the scene has everyone.
     @Published var startPoint: String?
+    /// The games saved in the open scene, newest first.
+    @Published var saves: [GameSave.Slot] = []
+    /// The saved game that the next play goes on from, or nil to start over.
+    var continued: GameSave.Slot?
+    /// Whether the script that runs the game asked for autosaves, or nil when it leaves that to the preferences.
+    var autosavesHere: Bool?
+    /// The numbers the game remembers, which its script keeps and a save writes down.
+    var values: [String: Double] = [:]
+    /// The models the game put in since it started.
+    var spawned: [GameSave.Spawn] = []
+    /// What others walk through now, or what has gone limp.
+    var bodies: [String: GameSave.Body] = [:]
+    /// The start place that the player is at, which autosaves once for every visit.
+    var rest: String?
     /// Whether play is waiting for the stage's script to compile and start the game.
     private(set) var awaitsScript = false
     /// Whether the view is held black until the script that started the game shows its first frame.
@@ -115,14 +131,18 @@ extension Kraken
 
     weak var layout: Layout?
 
-    private(set) var reading: GameStage.Reading?
+    var reading: GameStage.Reading?
     /// what the user was already told a graph can't do in this game
     var told: Set<String> = []
     private var timer: Timer?
     /// The game seconds since play started, leaving out the paused ones.
     private(set) var time = 0.0
+    /// How long the saved game that this one goes on from had been played, in seconds.
+    private(set) var timePlayedBefore = 0.0
     /// How many times the game has stepped since play started.
     private(set) var frame = 0
+    /// How many games have started, which tells this one from the ones before it.
+    private(set) var runs = 0
     private var lastTick: Date?
     /// The scripts waiting for the next frame.
     private var waiting: [CheckedContinuation<Void, Never>] = []
@@ -131,7 +151,7 @@ extension Kraken
     /// The usd skel rigs the game poses, carried by the entities that move them.
     private(set) var rigs: GameRigs?
     /// Each mover's world matrix as it last moved, which carries the rigs inside it.
-    private var moverWorlds: [String: GameStage.Matrix] = [:]
+    private(set) var moverWorlds: [String: GameStage.Matrix] = [:]
     /// The prims that a joint of someone's rig carries, like the flame on a torch.
     var riders: [String: (carrier: String, socket: String)] = [:]
     /// What the game sounds like.
@@ -149,6 +169,11 @@ extension Kraken
       /// The app's menu bar and delegate as they were when the game started. The editor's shortcuts live in them.
       private var appState: (menu: NSMenu?, delegate: (any NSApplicationDelegate)?)?
     #endif
+
+    init()
+    {
+      saveOnQuit()
+    }
 
     /// Picks up controllers as they connect, from when the game bar first shows.
     func watchPads()
@@ -168,9 +193,10 @@ extension Kraken
       Game.Runtime.isAvailable
     }
 
-    /// Lists the places the open scene lets play start from.
+    /// Lists the places the open scene lets play start from, and the games saved in it.
     func findStarts()
     {
+      findSaves()
       layout?.onStage
       { [weak self] stage in
         let found = GameStage.starts(stage)
@@ -205,6 +231,13 @@ extension Kraken
     func choose(_ start: String?)
     {
       startPoint = start
+      continued = nil
+      startOver()
+    }
+
+    /// Plays a paused game from the place that was just picked for it.
+    func startOver()
+    {
       guard state == .paused else { return }
 
       stop()
@@ -314,10 +347,22 @@ extension Kraken
       AssetThumbnails.shared.hold()
 
       let time = layout.hydra.currentTimeCode
+      let slot = continued
+      continued = nil
       layout.onStage
       { [weak self] stage in
+        let save = slot.flatMap
+        {
+          GameSave(contentsOf: $0.file,
+                   space: GameStage.space(of: stage))
+        }
+        save?.place(on: stage)
         let reading = GameStage.read(stage, at: time)
-        DispatchQueue.main.async { [weak self] in self?.start(reading) }
+        DispatchQueue.main.async
+        { [weak self] in
+          if let slot, save == nil { self?.warn("\(slot.name) can't be read, so the game starts over") }
+          self?.start(reading, from: save)
+        }
       }
     }
 
@@ -382,6 +427,7 @@ extension Kraken
     {
       guard state != .stopped else { return }
 
+      autosave()
       setFullscreen(false)
       timer?.invalidate()
       timer = nil
@@ -408,7 +454,12 @@ extension Kraken
       sound.stop()
       lastStrike = nil
       reading = nil
+      takeOffSpawned()
+      values = [:]
+      autosavesHere = nil
+      bodies = [:]
       told = []
+      warning = nil
       viewCamera = nil
       state = .stopped
       status = ""
@@ -481,10 +532,14 @@ extension Kraken
       woken.forEach { $0.resume() }
     }
 
-    private func start(_ reading: GameStage.Reading)
+    private func start(_ read: GameStage.Reading,
+                       from save: GameSave?)
     {
-      guard state == .starting, let layout else { return }
+      spawned = save?.spawned ?? []
+      guard state == .starting, let layout else { return takeOffSpawned() }
 
+      var reading = read
+      let resumed = save?.resume(&reading) ?? [:]
       do
       {
         try Game.Runtime.shared.load(reading.scene)
@@ -495,6 +550,7 @@ extension Kraken
         status = "Godot could not start"
         AssetThumbnails.shared.letGo()
         handBackInput()
+        takeOffSpawned()
         wake()
         return
       }
@@ -514,10 +570,16 @@ extension Kraken
         layout.viewport?.takeKeys()
       #endif
       status = "\(reading.scene.entities.count) game objects"
-      time = 0
+      time = save?.time ?? 0
+      timePlayedBefore = time
+      values = save?.values ?? [:]
       frame = 0
+      runs += 1
       lastTick = Date()
-      begin(reading)
+      if let save { carryOn(reading, from: save, resumed) } else { begin(reading) }
+      bodies = reading.bodies.merging(save?.bodies ?? [:]) { $1 }
+      settle(bodies)
+      rest = startNearby()
 
       // The viewport looks through the game camera while the game plays.
       if let camera = reading.camera, let cameraView = layout.driver?.cameraView
@@ -534,6 +596,59 @@ extension Kraken
       RunLoop.main.add(timer,
                        forMode: .common)
       self.timer = timer
+    }
+
+    /// Puts everything where a saved game left it, before the first frame. What still stands where the scene has it is
+    /// left to the stage.
+    private func carryOn(_ reading: GameStage.Reading,
+                         from save: GameSave,
+                         _ worlds: [String: GameStage.Matrix])
+    {
+      for (path, world) in worlds
+      {
+        guard let placement = reading.placements[path],
+              GameStage.differs(world, from: placement.world, reading.space)
+        else { continue }
+
+        draw(placement,
+             of: path,
+             at: world)
+      }
+      for (path, isShown) in save.shown
+      {
+        GameXforms.shared.hide(path, !isShown)
+      }
+      if let camera = reading.camera { apply([.recenter(camera, atOnce: true)]) }
+    }
+
+    /// Lets others through what isn't solid, and lets go of the bones of whatever lies limp.
+    func settle(_ bodies: [String: GameSave.Body])
+    {
+      for (path, body) in bodies
+      {
+        Game.Runtime.shared.setSolid(path, body.isSolid)
+        if body.isLimp { rigs?.goLimp(path, true, push: .zero) }
+      }
+    }
+
+    /// Has hydra draw a prim and everything it carries with the prim at `world` from the next frame on.
+    func draw(_ placement: GameStage.Placement,
+              of path: String,
+              at world: GameStage.Matrix)
+    {
+      moverWorlds[path] = world
+      GameXforms.shared.post(Dictionary(uniqueKeysWithValues: placement.drawn.map
+        { drawn in
+          (drawn.path, GameStage.multiply(drawn.offset, world))
+        }))
+    }
+
+    /// Forgets where something that is taken out of the game stood.
+    func forget(_ path: String)
+    {
+      moverWorlds[path] = nil
+      riders[path] = nil
+      bodies[path] = nil
     }
 
     /// Runs the game on and hands the prims it moved to the next frame.
@@ -553,7 +668,8 @@ extension Kraken
       listen(for: delta)
       lastTick = now
       frame += 1
-      if isCovered, time > longestCover { show(nil, hasSeenFrame: true) }
+      if isCovered, time - timePlayedBefore > longestCover { show(nil, hasSeenFrame: true) }
+      if frame % 30 == 0 { autosaveAtRest() }
 
       // Scripts run once the frame is stepped, even on a frame where nothing moved.
       defer { wake() }
@@ -614,17 +730,11 @@ extension Kraken
         else { continue }
 
         pose.origin = reading.space.game(place) * reading.space.metersPerUnit
-        let world = GameStage.world(pose,
-                                    scale: placement.scale,
-                                    reading.space)
-        moverWorlds[path] = world
-        var worlds: [String: GameStage.Matrix] = [:]
-        for drawn in placement.drawn
-        {
-          worlds[drawn.path] = GameStage.multiply(drawn.offset,
-                                                  world)
-        }
-        GameXforms.shared.post(worlds)
+        draw(placement,
+             of: path,
+             at: GameStage.world(pose,
+                                 scale: placement.scale,
+                                 reading.space))
       }
     }
 

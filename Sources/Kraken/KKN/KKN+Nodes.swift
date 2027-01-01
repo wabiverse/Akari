@@ -71,6 +71,8 @@ extension Kraken.Nodes
     case pair
     /// A file, such as a picture.
     case file
+    /// A model, by its name in the asset library or by its file.
+    case model
     /// How something is shaded, in a material.
     case surface
 
@@ -87,7 +89,8 @@ extension Kraken.Nodes
         case .color: Sdf.getValueType(for: .color3f)
         case .flag: Sdf.getValueType(for: .bool)
         case .text,
-             .entity: Sdf.getValueType(for: .string)
+             .entity,
+             .model: Sdf.getValueType(for: .string)
         case .pair: Sdf.getValueType(for: .float2)
         case .file: Sdf.getValueType(for: .asset)
         case .surface: Sdf.getValueType(for: .token)
@@ -377,6 +380,15 @@ extension Kraken.Nodes.Socket
     Self(name: name,
          title: title,
          kind: .entity,
+         fallback: .text(""))
+  }
+
+  static func model(_ name: String = "model",
+                    _ title: String = "Model") -> Self
+  {
+    Self(name: name,
+         title: title,
+         kind: .model,
          fallback: .text(""))
   }
 }

@@ -1221,6 +1221,19 @@ final class Wreck: Behavior
     if runes > 0 { fight.spill(runes, from: middle) }
   }
 
+  /// The name a save knows it by.
+  var name: String
+  {
+    entity.path.split(separator: "/").last.map(String.init) ?? ""
+  }
+
+  /// Leaves it in the pieces it was in when the game was saved.
+  func stayBroken()
+  {
+    isBroken = true
+    entity.goLimp()
+  }
+
   /// Puts it back together.
   func mend()
   {
@@ -1592,7 +1605,8 @@ final class Fighter
   /// Whether she is low, and the seconds left until she is all the way down or up.
   private var isLow = false
   private var lowering = 0.0
-  private var home: (position: Vec3, rotation: Vec3)?
+  private(set) var home: (position: Vec3, rotation: Vec3)?
+  private var isReady = false
   private var victim: Fighter?
   /// Whether each foot is off the ground, and whether the swing under way has been heard.
   private var lifted: [String: Bool] = [:]
@@ -1680,6 +1694,28 @@ final class Fighter
   func takeOut()
   {
     isSheathed = false
+  }
+
+  /// Takes up what she had put her runes into and how she was when the game was saved.
+  func resume(_ growth: Growth = Growth(),
+              health: Double,
+              focus: Double = Tuning.focus,
+              flasks: Int = 0)
+  {
+    self.growth = growth
+    self.health = health
+    self.focus = focus
+    self.flasks = flasks
+    stamina = maxStamina
+  }
+
+  /// Lies where it fell before the game was saved.
+  func stayDown()
+  {
+    health = 0
+    fallen = 1
+    begin(.dead)
+    entity.isSolid = false
   }
 
   /// Makes her whole again where she stands, with every flask filled.
@@ -1834,9 +1870,10 @@ final class Fighter
               _ frame: Frame)
   {
     delta = min(frame.delta, 0.1)
-    if home == nil
+    if !isReady
     {
-      home = (entity.position, entity.rotation)
+      isReady = true
+      home = home ?? (isPlayer ? (entity.position, entity.rotation) : entity.home)
       if !isBig
       {
         for held in [
@@ -4046,6 +4083,11 @@ struct Purse
     rate = max(Double(pending) / 1.1, 60)
   }
 
+  init(holding runes: Int = 0)
+  {
+    bank = runes
+  }
+
   /// Takes everything out of it.
   mutating func empty() -> Int
   {
@@ -4368,11 +4410,40 @@ final class Stalker
 
     isPassed = passed
     fighter.entity.isVisible = !passed
-    if passed { stand = fighter.position }
+    if passed { stand = fighter.entity.home.position }
 
     // it falls the whole time it is away, so it comes back to where it stood and not to so much above where it is
     fighter.entity.position = passed ? raised(stand, -60) : stand
     fighter.entity.velocity = .zero
+  }
+
+  /// What a save keeps of it, which is nothing while it is whole and in its place.
+  var kept: Double?
+  {
+    if isPassed { return Self.passed }
+
+    return fighter.health < fighter.maxHealth ? max(fighter.health, 0) : nil
+  }
+
+  private static let passed = -1.0
+
+  /// Goes on as it was when the game was saved.
+  func resume(_ kept: Double)
+  {
+    guard kept > 0
+    else
+    {
+      if kept < 0 { return pass(true) }
+
+      // It has long stopped moving, so only its weight is left for whoever walks into it.
+      gone = 5
+      isLimp = true
+      fighter.stayDown()
+      fighter.entity.goLimp()
+      return
+    }
+
+    fighter.resume(health: kept)
   }
 
   func update(_ frame: Frame,
@@ -4589,7 +4660,7 @@ final class Fight
   /// Finds everyone the scene has put in the way.
   func muster()
   {
-    shutHome = shut.position
+    shutHome = shut.home.position
     enter(hero.position.z / meter < Place.gate.z)
     if isInside { play(.hush) }
     stalkers = (0 ..< 32)
@@ -4597,13 +4668,15 @@ final class Fight
       .filter { scene[$0] != nil }
       .map(Stalker.init)
 
+    foes = [rival] + stalkers.map(\.fighter)
+    rival.post = (rival.entity.home.position, 14)
+    if game.values[Kept.runes] != nil { return resume() }
+
     // The cave runs down to its mouth, so whatever stands above her when play starts is behind her already.
     for stalker in stalkers
     {
       stalker.pass(stalker.fighter.position.z > hero.position.z + meter)
     }
-    foes = [rival] + stalkers.map(\.fighter)
-    rival.post = (rival.position, 14)
     stage()
   }
 
@@ -4615,6 +4688,163 @@ final class Fight
                speed: 0.0001)
     rival.entity.isVisible = false
     rival.entity.isSolid = false
+  }
+
+  // MARK: saved games
+
+  /// The names of the numbers that a saved game keeps. Skills, stalkers and wrecks go by names of their own.
+  private enum Kept
+  {
+    static let runes = "runes"
+    static let health = "health"
+    static let focus = "focus"
+    static let flasks = "flasks"
+    static let hasMet = "met Edrath"
+    static let hasWon = "beat Edrath"
+    static let isUnbound = "unbound Edrath"
+    static let rival = "Edrath's health"
+    static let hasKept = "kept the hour"
+    static let restYaw = "rest yaw"
+    static let lost = "lost runes"
+
+    static func skill(_ skill: Growth.Skill) -> String
+    {
+      skill.rawValue.lowercased()
+    }
+
+    static func stalker(_ number: Int) -> String
+    {
+      "stalker \(number)"
+    }
+
+    static func wreck(_ wreck: Wreck) -> String
+    {
+      "broke " + wreck.name
+    }
+
+    /// A place, as a number for each axis.
+    static func place(_ name: String,
+                      _ at: Vec3) -> [String: Double]
+    {
+      [
+        name + " x": at.x,
+        name + " y": at.y,
+        name + " z": at.z,
+      ]
+    }
+
+    static func place(_ name: String) -> Vec3
+    {
+      Vec3(number(name + " x"), number(name + " y"), number(name + " z"))
+    }
+
+    static func number(_ name: String) -> Double
+    {
+      game.values[name, default: 0]
+    }
+
+    static func says(_ name: String) -> Bool
+    {
+      number(name) != 0
+    }
+  }
+
+  /// Writes down what she has won and lost so far, which every save of the game takes along.
+  private func remember()
+  {
+    let carried = wisps.reduce(0) { $0 + $1.runes }
+    var now = [
+      Kept.runes: Double(purse.bank + purse.pending + carried),
+      Kept.health: hero.health,
+      Kept.focus: hero.focus,
+      Kept.flasks: Double(hero.flasks),
+      Kept.hasMet: hasMet ? 1 : 0,
+      Kept.hasWon: hasWon ? 1 : 0,
+      Kept.isUnbound: isUnbound ? 1 : 0,
+      Kept.rival: rival.health,
+      Kept.hasKept: hasKept ? 1 : 0,
+    ]
+    for skill in Growth.Skill.allCases
+    {
+      now[Kept.skill(skill)] = Double(hero.growth.points[skill] ?? 0)
+    }
+    if let home = hero.home
+    {
+      now.merge(Kept.place("rest", home.position)) { $1 }
+      now[Kept.restYaw] = home.rotation.y
+    }
+    if let stain
+    {
+      now[Kept.lost] = Double(stain.runes)
+      now.merge(Kept.place(Kept.lost, stain.at)) { $1 }
+    }
+    for (i, stalker) in stalkers.enumerated()
+    {
+      now[Kept.stalker(i)] = stalker.kept
+    }
+    for wreck in wrecks where wreck.isBroken
+    {
+      now[Kept.wreck(wreck)] = 1
+    }
+    if now != game.values { game.values = now }
+  }
+
+  /// Goes on from a saved game, with everything she had won and lost by then.
+  private func resume()
+  {
+    var growth = Growth()
+    for skill in Growth.Skill.allCases
+    {
+      growth.points[skill] = Int(Kept.number(Kept.skill(skill)))
+    }
+    hero.resume(growth,
+                health: Kept.number(Kept.health),
+                focus: Kept.number(Kept.focus),
+                flasks: Int(Kept.number(Kept.flasks)))
+    hero.rest(at: Kept.place("rest"),
+              facing: Kept.number(Kept.restYaw))
+    purse = Purse(holding: Int(Kept.number(Kept.runes)))
+    hasKept = Kept.says(Kept.hasKept)
+    if Kept.says(Kept.lost) { stain = (Int(Kept.number(Kept.lost)), Kept.place(Kept.lost), 0) }
+
+    for (i, stalker) in stalkers.enumerated()
+    {
+      if let kept = game.values[Kept.stalker(i)] { stalker.resume(kept) }
+    }
+    for wreck in wrecks where Kept.says(Kept.wreck(wreck))
+    {
+      wreck.stayBroken()
+    }
+
+    hasMet = Kept.says(Kept.hasMet)
+    hasWon = Kept.says(Kept.hasWon)
+    resumeRival()
+    enter(isInside)
+
+    // She had fallen already, so she wakes where she last rested.
+    if hero.health <= 0 { restart() }
+  }
+
+  /// Has Edrath as he was: silent, waiting to be met, or in the middle of the fight.
+  private func resumeRival()
+  {
+    if hasWon
+    {
+      rival.stand(tall: true)
+      rival.stayDown()
+      fog.isVisible = false
+      shut.position = raised(shutHome, -40)
+      return
+    }
+    guard hasMet else { return stage() }
+
+    rival.resume(health: Kept.number(Kept.rival))
+    isUnbound = Kept.says(Kept.isUnbound)
+    guard isUnbound else { return }
+
+    rival.stand(tall: true)
+    mind.dances = Dance.unbound
+    mind.temper = .risen
   }
 
   /// Sends runes floating out of `point` to her, shared between `count` wisps that leave one after another.
@@ -5525,6 +5755,7 @@ final class Fight
     // It stays black until the places around her are whole.
     if dark < 1 || !game.isStreaming { dark = max(0, dark - 0.8 * dt) }
     showBars(dt)
+    remember()
   }
 
   private func meetAgain()

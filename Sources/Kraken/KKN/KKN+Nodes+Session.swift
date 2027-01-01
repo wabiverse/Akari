@@ -238,6 +238,11 @@ extension Kraken.Nodes
       layout?.onStage
       { [weak self] stage in
         let graph = Kraken.Nodes.read(stage, path, at: time)
+        // Game logic says what it is missing right away, rather than once the game has been played.
+        if let graph, graph.purpose == .game
+        {
+          Reports.shared.keep(faults: Logic([(graph, path)]).faults, of: path)
+        }
         DispatchQueue.main.async { [weak self] in self?.show(graph, path) }
       }
     }

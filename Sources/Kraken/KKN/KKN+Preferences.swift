@@ -79,6 +79,9 @@ extension Kraken
     /// How loud games and soundtracks play.
     var sound = GameSound.Levels()
 
+    /// Whether a game saves itself at the places play can start from and as it ends, unless its script says otherwise.
+    var autosavesGames = false
+
     /// Whether every change is saved as it is made. When this is off, changes last until kraken quits unless they are
     /// saved from the menu under the sidebar.
     var autoSave = true
@@ -303,6 +306,7 @@ extension Kraken
       values.sound.music = number(prim, "sound:music") ?? values.sound.music
       values.sound.vibrates = boolean(prim, "sound:vibrates") ?? values.sound.vibrates
       values.sound.listening = text(prim, "sound:listening").flatMap(Akari.Listening.init) ?? values.sound.listening
+      values.autosavesGames = boolean(prim, "autosavesGames") ?? values.autosavesGames
       values.autoSave = boolean(prim, "autoSave") ?? values.autoSave
       return values
     }
@@ -330,6 +334,7 @@ extension Kraken
       set(prim, "sound:music", values.sound.music)
       set(prim, "sound:vibrates", values.sound.vibrates)
       set(prim, "sound:listening", values.sound.listening.rawValue)
+      set(prim, "autosavesGames", values.autosavesGames)
       set(prim, "autoSave", values.autoSave)
 
       let folder = url.deletingLastPathComponent()

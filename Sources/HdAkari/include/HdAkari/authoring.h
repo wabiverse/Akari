@@ -213,6 +213,10 @@ HDAKARI_API bool HdAkariWriteGhostMesh(UsdPrim const &ghost,
                                        std::vector<double> const &skeletonToWorld,
                                        std::vector<double> const &tint);
 
+/// Copies a layer into `folder` with every layer, texture and other file it uses, and points the copies at each other.
+/// The files it was made from are only read.
+HDAKARI_API bool HdAkariCopyWithDependencies(std::string const &file, std::string const &folder);
+
 PXR_NAMESPACE_CLOSE_SCOPE
 
 #endif // HDAKARI_AUTHORING_H

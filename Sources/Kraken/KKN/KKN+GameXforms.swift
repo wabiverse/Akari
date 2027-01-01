@@ -90,6 +90,9 @@ extension Kraken
     /// What shows along with each prim that the stage has invisible, touched only on the main thread.
     private var contents: [String: [String]] = [:]
 
+    /// Whether each prim that the game hid or showed is shown now, touched only on the main thread.
+    private(set) var shown: [String: Bool] = [:]
+
     private init()
     {
       store.register(Xform.self)
@@ -124,26 +127,44 @@ extension Kraken
       }
     }
 
-    /// Takes what shows along with each prim that the stage has invisible, as the game starts.
+    /// Takes what shows along with each prim that the stage has invisible, as the game starts or puts something new in.
     func adopt(contents: [String: [String]])
     {
-      self.contents = contents
+      self.contents.merge(contents) { $1 }
     }
 
     /// Hides the prim and everything under it from drawing and lighting from the next frame on, or shows it again.
     func hide(_ path: String,
               _ hidden: Bool)
     {
+      shown[path] = !hidden
       Pixar.HdAkariSetLiveHidden(std.string(path),
                                  hidden)
-      guard !hidden, let shown = contents[path] else { return }
+      guard !hidden, let inside = contents[path] else { return }
 
       // The stage hands its invisible prim's whole subtree over as invisible, so each prim in it is shown by name. What
       // the game hid in there itself stays hidden.
-      for child in shown where !Pixar.HdAkariIsLiveHidden(Sdf.Path(child))
+      for child in inside where !Pixar.HdAkariIsLiveHidden(Sdf.Path(child))
       {
         Pixar.HdAkariSetLiveHidden(std.string(child),
                                    false)
+      }
+    }
+
+    /// Gives these prims back to the stage on the next frame, for something that is about to be taken off it.
+    func release(_ paths: [String])
+    {
+      for path in paths where shown.removeValue(forKey: path) == false
+      {
+        Pixar.HdAkariSetLiveHidden(std.string(path),
+                                   false)
+      }
+      lock.withLock
+      {
+        for path in paths where latest.removeValue(forKey: path) != nil
+        {
+          pending[path] = .some(nil)
+        }
       }
     }
 
@@ -151,6 +172,7 @@ extension Kraken
     func releaseAll()
     {
       contents = [:]
+      shown = [:]
       Pixar.HdAkariClearLiveHidden()
       lock.withLock
       {
@@ -244,7 +266,7 @@ extension Kraken
     }
 
     /// Returns the game's row-major matrix in lattice's layout, which is the same.
-    private static func lattice(_ m: GameStage.Matrix) -> LatticeDouble4x4
+    static func lattice(_ m: GameStage.Matrix) -> LatticeDouble4x4
     {
       LatticeDouble4x4(m[0],
                        m[1],
@@ -262,6 +284,12 @@ extension Kraken
                        m[13],
                        m[14],
                        m[15])
+    }
+
+    /// Returns lattice's matrix as the game's, which has the same layout.
+    static func matrix(_ m: LatticeDouble4x4) -> GameStage.Matrix
+    {
+      unsafeBitCast(m, to: GameStage.Matrix.self)
     }
   }
 }

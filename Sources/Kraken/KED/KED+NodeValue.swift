@@ -61,6 +61,9 @@ extension Kraken
     /// The value on the frame that shows, which an animated one is read from without the panel being laid out again.
     var live: (@MainActor () -> Nodes.Plug?)?
 
+    /// The scene's file, which a model that is picked from beside it is named from.
+    var scene: URL?
+
     @Environment(\.controlWidth) private var ownControlWidth
 
     private var current: Nodes.Plug
@@ -117,6 +120,14 @@ extension Kraken
             }
           case .text:
             row(socket.title) { text }
+          case .model:
+            row(socket.title)
+            {
+              HeaderMenu(ModelMenu.title(plug.value.text), width: Double(Properties.controlWidth))
+              {
+                ModelMenu.entries(chosen: plug.value.text, beside: scene) { change(.text($0)) }
+              }
+            }
           case .geometry,
                .flow,
                .surface,

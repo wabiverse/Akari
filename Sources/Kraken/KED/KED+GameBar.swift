@@ -131,7 +131,23 @@ extension Kraken
           HeaderMenu(game.startPoint ?? Self.beginning, width: 142) { places }
         }
 
-        if !hint.isEmpty
+        // The button saves the running game, and the menu beside it lists the saves to go on from.
+        HStack(spacing: 1)
+        {
+          if game.isRunning
+          {
+            TransportButton("square.and.arrow.down", name: "Save Game") { game.saveNew() }
+          }
+          HeaderMenu("Saves", width: 74) { saving }
+        }
+
+        if let warning = game.warning
+        {
+          Text(warning)
+            .font(.system(size: 11))
+            .foregroundColor(Self.warningColor)
+        }
+        else if !hint.isEmpty
         {
           Text(hint)
             .font(.system(size: 11))
@@ -161,8 +177,65 @@ extension Kraken
       }
     }
 
+    /// The saved games, newest first, each with when it was saved. Older ones wait in a menu of their own.
+    private var continues: [MenuEntry]
+    {
+      guard !game.saves.isEmpty else { return [.header("No Saved Games Yet")] }
+
+      let saves = game.saves.map
+      { save in
+        MenuEntry(title: save.name, shortcut: Self.when(save.date)) { game.goOn(from: save) }
+      }
+      let older = Array(saves.dropFirst(Self.recent))
+      return [.header("Continue From")]
+        + saves.prefix(Self.recent)
+        + (older.isEmpty ? [] : [.submenu("Older", older)])
+        + [.separator]
+    }
+
+    /// How many saves the menu shows before the older ones.
+    private static let recent = 8
+
+    private static func when(_ date: Date) -> String
+    {
+      Calendar.current.isDateInToday(date)
+        ? date.formatted(date: .omitted, time: .shortened)
+        : date.formatted(date: .abbreviated, time: .omitted)
+    }
+
+    /// What can be done with the running game and the saved ones.
+    private var saving: [MenuEntry]
+    {
+      let autosaves = preferences.values.autosavesGames
+      var entries: [MenuEntry] = []
+      if game.isRunning
+      {
+        entries = [
+          MenuEntry(title: "Save Game") { game.saveNew() },
+          MenuEntry(title: "Keep Changes in Scene") { game.keep() },
+          .separator,
+        ]
+      }
+      entries += continues
+      entries.append(MenuEntry(title: "Autosave Games",
+                               shortcut: autosaves ? "On" : "Off",
+                               checked: autosaves)
+      {
+        preferences.binding(\.autosavesGames).wrappedValue.toggle()
+        })
+      #if os(macOS)
+        if let save = game.saves.first
+        {
+          entries.append(MenuEntry(title: "Show Saves in Finder") { preferences.reveal(save.file) })
+        }
+      #endif
+      return entries
+    }
+
     /// What the menu calls starting where the scene has everyone.
     private static let beginning = "From the Beginning"
+
+    private static let warningColor = Color(srgbRed: 1, green: 0.68, blue: 0.26)
 
     /// What the bar tells the player beside its buttons.
     private var hint: String

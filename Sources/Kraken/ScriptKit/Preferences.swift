@@ -158,6 +158,14 @@ public final class Preferences
     set { change(["vibrates": newValue]) }
   }
 
+  /// Whether games save themselves at the places play can start from and as they end. A script can say otherwise for its
+  /// own game with `game.autosave`.
+  public var autosavesGames: Bool
+  {
+    get { change()["autosavesGames"] as? Bool ?? false }
+    set { change(["autosavesGames": newValue]) }
+  }
+
   /// What sounds in the scene are placed for: automatic, headphones or speakers.
   public var listening: String
   {

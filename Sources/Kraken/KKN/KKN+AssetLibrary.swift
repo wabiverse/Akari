@@ -170,6 +170,7 @@ extension Kraken
       }
 
       let rootDepth = root.standardizedFileURL.pathComponents.count
+      if library == AssetLibrary.mineName { files = files.filter { isWhole($0, in: root) } }
       return topmost(entries(adoptingSidecars(files))).sorted { $0.path < $1.path }.flatMap
       { url -> [LibraryAsset] in
         let folders = Array(url.standardizedFileURL.deletingLastPathComponent().pathComponents.dropFirst(rootDepth))
@@ -186,6 +187,20 @@ extension Kraken
         if assets.count == 1, assets[0].thumbnail == nil { assets[0].thumbnail = picture(of: url) }
         return assets
       }
+    }
+
+    /// Whether a layer is a model of its own, and not a part of something imported. An import has a folder with the name of
+    /// its model, and everything else in that folder is what the model is made of.
+    private nonisolated static func isWhole(_ file: URL,
+                                            in root: URL) -> Bool
+    {
+      let steps = file.standardizedFileURL.pathComponents.dropFirst(root.standardizedFileURL.pathComponents.count)
+      guard steps.count > 1, let name = steps.first else { return true }
+
+      let folder = root.appendingPathComponent(name)
+      let main = extensions.map { folder.appendingPathComponent("\(name).\($0)").standardizedFileURL }
+        .first { FileManager.default.fileExists(atPath: $0.path) }
+      return main.map { $0 == file.standardizedFileURL } ?? true
     }
 
     /// Returns the picture that ships with a layer, a png of the same name in the thumbnails folder beside it.
@@ -462,7 +477,7 @@ extension Kraken
         let kept = folders.filter { !noiseFolders.contains($0.lowercased()) && $0.lowercased() != stem }.map(readable(folder:))
         asset.catalog = top + kept
         if asset.kind == .model, named.isEmpty, let group = cleaned.group { asset.catalog.append(group) }
-        if asset.catalog.count == top.count { asset.catalog.append(asset.kind == .material ? "Materials" : "Unassigned") }
+        if asset.catalog.count == top.count, base.library != AssetLibrary.mineName { asset.catalog.append(asset.kind == .material ? "Materials" : "Unassigned") }
       }
 
       asset.placement = AssetPlacement(rawValue: info(prim, "akari:placement").lowercased()) ?? .floor
@@ -623,7 +638,7 @@ extension Kraken
     {
       var roots: [(URL, String)] = []
       if let bundled = Self.bundled { roots.append((bundled, "Wabi Assets Library")) }
-      if FileManager.default.fileExists(atPath: Self.mine.path) { roots.append((Self.mine, "My Assets")) }
+      if FileManager.default.fileExists(atPath: Self.mine.path) { roots.append((Self.mine, Self.mineName)) }
       let env = ProcessInfo.processInfo.environment["KRAKEN_ASSET_LIBRARY"] ?? ""
       for path in env.split(separator: ":") + (UserDefaults.standard.stringArray(forKey: Self.foldersKey) ?? []).map({ Substring($0) })
       {
@@ -643,6 +658,8 @@ extension Kraken
 
     /// The library in the app's resources.
     private static let bundled = Bundle.akariResource("AssetLibrary", in: "Akari_Kraken")
+
+    nonisolated static let mineName = "My Assets"
 
     /// The user's own assets. On iOS they live in the documents folder that the Files app shows.
     static var mine: URL
@@ -699,9 +716,19 @@ extension Kraken
       }
     #endif
 
+    /// Whether something changed on disk while a scan was already on its way.
+    private var isStale = false
+
     func rescan()
     {
-      guard !scanning else { return }
+      guard !scanning
+      else
+      {
+        isStale = true
+        return
+      }
+
+      isStale = false
       AssetThumbnails.shared.retryFailed()
       scanning = true
       let roots = roots
@@ -721,6 +748,7 @@ extension Kraken
           self.revision += 1
           AssetThumbnails.shared.prepare(assets)
           Console.info("asset browser found \(assets.count) assets in \(roots.count) libraries")
+          if self.isStale { self.rescan() }
         }
       }
     }

@@ -195,7 +195,8 @@ extension Kraken
                      ended: { session.endSlide() },
                      promote: canPromote(plug) ? { session.promote(end) } : nil,
                      key: (end.target, { session.toggleKey(end) }),
-                     live: { session.plug(at: end) })
+                     live: { session.plug(at: end) },
+                     scene: session.layout?.sceneURL)
       }
     }
 
@@ -289,7 +290,8 @@ extension Kraken
                          change: { session.slide(end, plug.socket.kind, $0) },
                          ended: { session.endSlide() },
                          key: (end.target, { session.toggleKey(end) }),
-                         live: { session.plug(at: end) })
+                         live: { session.plug(at: end) },
+                         scene: session.layout?.sceneURL)
           }
           InletDetails(session: session, plug: plug)
         }

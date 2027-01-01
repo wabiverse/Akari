@@ -143,6 +143,14 @@ extension Kraken
                            "check every",
                            "copy",
                          ]),
+      PreferencesSection(id: "Games",
+                         category: .saveLoad,
+                         keywords: [
+                           "autosave",
+                           "auto save",
+                           "saved games",
+                           "progress",
+                         ]),
       PreferencesSection(id: "Data",
                          category: .filePaths,
                          keywords: [
@@ -346,6 +354,7 @@ extension Kraken
         case "Shadow Cache": shadowCache
         case "Sculpt Cache": sculptCache
         case "Recovery": recovery
+        case "Games": games
         case "Data": data
         default: EmptyView()
       }
@@ -592,6 +601,20 @@ extension Kraken
                       fallback: Self.factory.recoveryLongest) { String(format: "%.0f s", $0) }
         }
         Self.note("unsaved work is copied aside so a crash can restore it")
+      }
+    }
+
+    private var games: some View
+    {
+      PropertiesPanel("Games")
+      {
+        Self.check("Autosave Games",
+                   preferences.binding(\.autosavesGames),
+                   help: PropertyHelp(name: "Autosave Games",
+                                      summary: "Save a game when the player reaches a place that play can start from, and when it stops",
+                                      swift: "preferences.autosavesGames"),
+                   fallback: Self.factory.autosavesGames)
+        Self.note("a save goes into a Saves folder beside its scene")
       }
     }
 

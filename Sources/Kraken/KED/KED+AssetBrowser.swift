@@ -67,8 +67,6 @@ extension Kraken
     let compact: Bool
     /// The area it shows in, for its editor button.
     let slot: AreaSlot?
-    @State private var library = AssetLibrary.shared
-    @State private var thumbnails = AssetThumbnails.shared
     @State private var shelf: AssetShelf
 
     init(layout: Layout,
@@ -82,72 +80,125 @@ extension Kraken
       _shelf = State(wrappedValue: shelf)
     }
 
-    /// What the browser is busy with, or otherwise how many assets are showing.
-    private var status: String
-    {
-      if library.scanning { return "Scanning…" }
-      if thumbnails.queued > 0 { return "Rendering thumbnails \(thumbnails.rendered)/\(thumbnails.queued)" }
-      return "\(shelf.shown.count) of \(shelf.all.count)"
-    }
-
     var body: some View
     {
       VStack(spacing: 0)
       {
-        HStack(spacing: 8)
-        {
-          if let slot { AreaKindButton(layout: layout, slot: slot) }
-          if !compact
-          {
-            Text(shelf.title)
-              .font(Properties.font)
-              .foregroundColor(Properties.text)
-          }
-
-          Text(status)
-            .font(Properties.font)
-            .foregroundColor(Color(srgbWhite: 0.55))
-          Spacer()
-          #if os(macOS)
-            SearchField(text: Binding(get: { shelf.search }, set: { shelf.search = $0 }), width: 140)
-          #else
-            SearchField(text: Binding(get: { shelf.search }, set: { shelf.search = $0 }),
-                        width: compact ? 120 : 140) { _ in Kraken.AssetBrowserView.endSearch() }
-          #endif
-          #if os(macOS)
-            HeaderButton(title: "Add Folder…") { Self.chooseFolder() }
-            HeaderButton(title: "Rescan") { library.rescan() }
-          #else
-            MenuButton(symbol: "ellipsis.circle", size: 26)
-            {
-              [
-                MenuEntry(title: "Add Folder…") { Lib.Dialogs.chooseFolder { AssetLibrary.shared.add(folder: $0) } },
-                MenuEntry(title: "Open Assets Folder in Files") { Lib.Dialogs.showInFiles(AssetLibrary.mine) },
-                MenuEntry(title: "Rescan") { AssetLibrary.shared.rescan() },
-              ]
-            }
-          #endif
-        }
-        .padding(.horizontal, 8)
-        .headerRow(height: 26)
-        // The background stays put behind the row, so only the buttons fade at the edges.
-        .background(Properties.menu)
+        AssetBrowserHeader(layout: layout,
+                           shelf: shelf,
+                           compact: compact,
+                           slot: slot)
+          .padding(.horizontal, 8)
+          .headerRow(height: 26)
+          // The background stays put behind the row, so only the buttons fade at the edges.
+          .background(Properties.menu)
         NativeView(make: { [layout, shelf, compact] in AssetBrowserView(layout: layout,
                                                                         shelf: shelf,
                                                                         catalogs: !compact) },
                    size: { ViewSize($0.width ?? 600, $0.height ?? 200) })
       }
     }
+  }
 
-    #if os(macOS)
-      private static func chooseFolder()
+  /// The row over the assets, with the search and the ways to bring more in. A narrow area has no room for the buttons, so
+  /// there they wait in a menu.
+  @MainActor
+  private struct AssetBrowserHeader: View
+  {
+    let layout: Layout
+    let shelf: AssetShelf
+    let compact: Bool
+    let slot: AreaSlot?
+    @State private var library = AssetLibrary.shared
+    @State private var thumbnails = AssetThumbnails.shared
+    @Environment(\.headerWidth) private var width
+
+    private var isNarrow: Bool
+    {
+      width < 560
+    }
+
+    /// What the browser is busy with, or nil when it isn't.
+    private var progress: String?
+    {
+      if library.scanning { return "Scanning…" }
+      if thumbnails.queued > 0 { return "\(isNarrow ? "Drawing" : "Rendering thumbnails") \(thumbnails.rendered)/\(thumbnails.queued)" }
+      return nil
+    }
+
+    /// How many assets are showing. The catalogs have their own counts, so a narrow header leaves it out.
+    private var total: String?
+    {
+      isNarrow && !compact ? nil : "\(shelf.shown.count) of \(shelf.all.count)"
+    }
+
+    var body: some View
+    {
+      HStack(spacing: 8)
       {
+        if let slot { AreaKindButton(layout: layout, slot: slot) }
+        if !compact, !isNarrow || progress == nil
+        {
+          Text(shelf.title)
+            .font(Properties.font)
+            .foregroundColor(Properties.text)
+        }
+        if let status = progress ?? total
+        {
+          Text(status)
+            .font(Properties.font)
+            .foregroundColor(Color(srgbWhite: 0.55))
+        }
+
+        Spacer()
+        #if os(macOS)
+          SearchField(text: Binding(get: { shelf.search }, set: { shelf.search = $0 }),
+                      width: isNarrow ? 110 : 140)
+          if isNarrow
+          {
+            menu
+          }
+          else
+          {
+            HeaderButton(title: "Import…") { library.askImport() }
+            HeaderButton(title: "Add Folder…") { chooseFolder() }
+            HeaderButton(title: "Rescan") { library.rescan() }
+          }
+        #else
+          SearchField(text: Binding(get: { shelf.search }, set: { shelf.search = $0 }),
+                      width: compact ? 120 : 140) { _ in Kraken.AssetBrowserView.endSearch() }
+          menu
+        #endif
+      }
+    }
+
+    private var menu: some View
+    {
+      MenuButton(symbol: "plus", size: 26)
+      {
+        var entries = [
+          MenuEntry(title: "Import…") { library.askImport() },
+          MenuEntry(title: "Add Folder…") { chooseFolder() },
+        ]
+        #if !os(macOS)
+          entries.append(MenuEntry(title: "Open Assets Folder in Files") { Lib.Dialogs.showInFiles(AssetLibrary.mine) })
+        #endif
+        entries.append(MenuEntry(title: "Rescan") { library.rescan() })
+        return entries
+      }
+    }
+
+    private func chooseFolder()
+    {
+      #if os(macOS)
         let request = FileRequest("Add a Library of Assets",
                                   action: "Add Library",
                                   goal: .folder)
         FileBrowser.askOne(request) { AssetLibrary.shared.add(folder: $0) }
-      }
-    #endif
+      #else
+        Lib.Dialogs.chooseFolder { AssetLibrary.shared.add(folder: $0) }
+      #endif
+    }
   }
 
   @MainActor

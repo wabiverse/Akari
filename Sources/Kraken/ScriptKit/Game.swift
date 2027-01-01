@@ -68,16 +68,22 @@ public final class Game
   private var entities: [String: Entity] = [:]
   /// the behavior each prim names, by its path
   private(set) var behaviors: [String: String] = [:]
-  /// The behaviors running now, in prim path order so every run goes the same way.
-  private var running: [any Behavior] = []
+  /// The behaviors running now and the prims they run, in prim path order so every run goes the same way.
+  private var running: [(path: String, behavior: any Behavior)] = []
   /// What the behaviors asked for this frame, sent with the request for the next one.
   private var commands: [[String: Any]] = []
 
   /// What the game shows over the viewport while it plays.
   public let hud = HUD()
 
-  /// Numbers the game remembers by name, which its graphs share.
+  /// Numbers the game remembers by name, which its graphs share. They are saved with the game and are there again when it
+  /// goes on from a save.
   public var values: [String: Double] = [:]
+  /// The values as the app last heard them.
+  private var sentValues: [String: Double] = [:]
+
+  /// Whether a script runs the game now, so that what it asks for goes along with the next frame.
+  private var runs = false
 
   /// Where play is on the scene's timeline.
   private var clock = (seconds: 0.0, start: 1, rate: 24.0)
@@ -97,6 +103,91 @@ public final class Game
   {
     if let start { startPoint = start }
     Connection.shared.call("game.play", ["script": Kraken.scriptPath])
+  }
+
+  /// Plays the stage on from a saved game.
+  public func play(saved name: String)
+  {
+    Connection.shared.call("game.play", [
+      "script": Kraken.scriptPath,
+      "saved": name,
+    ])
+  }
+
+  /// The names of the games saved in the open scene, newest first.
+  public var saves: [String]
+  {
+    Connection.shared.call("game.saves") as? [String] ?? []
+  }
+
+  /// Saves the game as it stands now, over the save that has this name already.
+  ///
+  /// The save is a usd layer of its own over the scene. It holds where everything the game moved stands, how characters
+  /// are posed, what shows, what was spawned and `values`. It can be opened and edited like any other scene, and
+  /// `play(saved:)` goes on from it. Nothing is written until this is called, and the game doesn't wait for the file.
+  public func save(_ name: String = "Save")
+  {
+    send([
+      "op": "save",
+      "name": name,
+    ])
+  }
+
+  /// Whether this game saves itself when the player gets to a place that play can start from, when it stops and when
+  /// Kraken quits. The preferences decide for a game that doesn't say.
+  public var autosave = false
+  {
+    didSet
+    {
+      send([
+        "op": "autosave",
+        "value": autosave,
+      ])
+    }
+  }
+
+  /// Writes the moment into the scene itself, in the layer being edited and as one undo step, so that it stays once the
+  /// game stops.
+  public func keep()
+  {
+    send(["op": "keep"])
+  }
+
+  /// Puts a model into the running game and returns it, ready to be moved.
+  ///
+  /// The model is one of the asset library's by its name, or a usd file beside the scene. It brings its physics, its
+  /// clips and its behaviors along. It is gone when the game stops, and a save or `keep()` holds on to it. When there is
+  /// no such model the game says so and plays on, and this is nil.
+  @discardableResult
+  public func spawn(_ asset: String,
+                    at place: Vec3,
+                    rotation: Vec3 = .zero,
+                    named name: String? = nil) -> Entity?
+  {
+    spawn(asset,
+          at: [place],
+          rotation: rotation,
+          named: name).first
+  }
+
+  /// Puts a model into the running game at every one of these places, which costs no more than one does.
+  @discardableResult
+  public func spawn(_ asset: String,
+                    at places: [Vec3],
+                    rotation: Vec3 = .zero,
+                    named name: String? = nil) -> [Entity]
+  {
+    var ask: [String: Any] = [
+      "asset": asset,
+      "at": places.map(json),
+      "rotation": json(rotation),
+    ]
+    ask["name"] = name
+    let reply = Connection.shared.call("game.spawn", ask) as? [String: Any] ?? [:]
+    let named = reply["behaviors"] as? [String: String] ?? [:]
+    behaviors.merge(named) { $1 }
+    if runs { start(named) }
+    return (reply["paths"] as? [String] ?? []).map(entity)
   }
 
   /// The places the stage lets play start from, by the names their prims give in akari:game:start.
@@ -194,6 +285,8 @@ public final class Game
   {
     if state == .stopped { play() }
     clock = (0, Timeline.current.frames.lowerBound, Timeline.current.fps)
+    runs = true
+    defer { runs = false }
 
     var first = true
     var last = 0.0
@@ -207,6 +300,11 @@ public final class Game
         "feel": entities.values.filter(\.feels).map(\.path),
       ]
       ask["hud"] = hud.take()
+      if values != sentValues, !first
+      {
+        ask["values"] = values
+        sentValues = values
+      }
       let lookers = entities.values.filter { !$0.looksFor.isEmpty }
       if !lookers.isEmpty
       {
@@ -230,6 +328,8 @@ public final class Game
       if first
       {
         behaviors = reply["behaviors"] as? [String: String] ?? [:]
+        values.merge(reply["values"] as? [String: Double] ?? [:]) { $1 }
+        last = reply["before"] as? Double ?? 0
         start(behaviors)
         first = false
       }
@@ -243,7 +343,7 @@ public final class Game
 
       guard now == .playing else { continue }
 
-      for behavior in running
+      for (_, behavior) in running
       {
         behavior.update(frame)
       }
@@ -259,17 +359,25 @@ public final class Game
   /// Makes a behavior for every prim that names a registered one, then starts them all.
   private func start(_ named: [String: String])
   {
-    for (path, name) in named.sorted(by: { $0.key < $1.key })
-    {
-      guard let make = kinds[name] else { continue }
+    let made = named.sorted { $0.key < $1.key }.compactMap
+    { path, name in
+      kinds[name].map { (path: path, behavior: $0(entity(path))) }
+    }
+    running += made
+    made.forEach { $0.behavior.start() }
+  }
 
-      running.append(make(entity(path)))
+  /// Lets go of an entity that leaves the game, along with whatever is inside it and the behaviors that run them.
+  fileprivate func forget(_ entity: Entity)
+  {
+    func isInside(_ path: String) -> Bool
+    {
+      path == entity.path || path.hasPrefix(entity.path + "/")
     }
 
-    for behavior in running
-    {
-      behavior.start()
-    }
+    entities = entities.filter { !isInside($0.key) }
+    behaviors = behaviors.filter { !isInside($0.key) }
+    running.removeAll { isInside($0.path) }
   }
 
   private func entity(_ path: String) -> Entity
@@ -284,7 +392,10 @@ public final class Game
   /// Asks for something to happen to a prim before the next frame.
   fileprivate func send(_ command: [String: Any])
   {
-    commands.append(command)
+    // A script that doesn't run the game itself, like one in the console, has no next frame to send it along with.
+    guard !runs, state != .stopped else { return commands.append(command) }
+
+    Connection.shared.call("game.command", command.merging(["values": values]) { $1 })
   }
 
   /// Slows the whole game to `scale` of its speed for `seconds` of real time, which is the freeze a hard hit lands
@@ -497,6 +608,14 @@ public final class Entity: Hashable, CustomStringConvertible
     }
   }
 
+  /// Where the scene has it and how it is turned there. It stays the same wherever the game moves it, and in a game that
+  /// goes on from a save.
+  public var home: (position: Vec3, rotation: Vec3)
+  {
+    let home = Connection.shared.call("game.home", ["path": path]) as? [String: Any] ?? [:]
+    return (home.vector("position"), home.vector("rotation"))
+  }
+
   /// Its world rotation in degrees, turned about x, then y, then z, like xformOp:rotateXYZ.
   public var rotation: Vec3
   {
@@ -591,6 +710,17 @@ public final class Entity: Hashable, CustomStringConvertible
     return touchingPaths.contains(other.path)
   }
 
+  /// Takes it out of the game again, for something the game spawned. Anything else only goes out of sight, with
+  /// `isVisible`.
+  public func despawn()
+  {
+    game.forget(self)
+    game.send([
+      "op": "despawn",
+      "path": path,
+    ])
+  }
+
   /// Whether it draws and lights the scene. False keeps something the game isn't using yet, like a spark waiting to be
   /// thrown, out of the frame and out of the shadows without touching the stage. True also shows a prim that the stage
   /// itself has invisible. The stage has its way again once the game stops.
@@ -635,8 +765,9 @@ public final class Entity: Hashable, CustomStringConvertible
   {
     didSet
     {
-      guard isSolid != oldValue else { return }
+      guard isSolid != sentSolid else { return }
 
+      sentSolid = isSolid
       game.send([
         "op": "solid",
         "path": path,
@@ -645,8 +776,10 @@ public final class Entity: Hashable, CustomStringConvertible
     }
   }
 
-  /// What the game last heard about `isVisible`.
+  /// What the game last heard about `isVisible` and `isSolid`. It has heard nothing when it goes on from a save, where
+  /// either can be off already.
   private var sentVisible: Bool?
+  private var sentSolid: Bool?
 
   /// Kicks a dynamic body through its center, or kicks a player, who takes it as a change of speed that dies away.
   public func push(_ impulse: Vec3)

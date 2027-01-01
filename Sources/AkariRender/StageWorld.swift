@@ -95,6 +95,27 @@ public extension Akari
       public let distance = Usd.Property<Float?>()
       /// How far above its target a follow camera aims, in meters.
       public let height = Usd.Property<Float?>()
+      /// The model that a game put here as it ran, as its file and then the prim in it between angle brackets when it
+      /// isn't the file's default one.
+      public let spawned = Usd.Property<String?>()
+      /// Whether others are stopped by the prim as the game starts, which they are unless it says otherwise.
+      public let solid = Usd.Property<Bool?>()
+      /// Whether physics carries the bones of the rig it wears from the start, for someone who lies dead.
+      public let limp = Usd.Property<Bool?>()
+      public let save = Save()
+
+      public init()
+      {}
+    }
+
+    /// What a saved game keeps besides the prims it changed, on a prim of its own.
+    public struct Save: Usd.Namespace
+    {
+      /// How long the game had been played, in seconds.
+      public let time = Usd.Property<Double?>()
+      /// The numbers the game remembers, as a name for each value.
+      public let names = Usd.Property<Vt.TokenArray?>()
+      public let values = Usd.Property<Vt.DoubleArray?>()
 
       public init()
       {}

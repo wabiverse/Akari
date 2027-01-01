@@ -392,7 +392,7 @@ import Foundation
 
       fileprivate func shortcut(_ item: NSMenuItem) -> String
       {
-        guard !item.keyEquivalent.isEmpty else { return "" }
+        guard !item.keyEquivalent.isEmpty else { return (item as? MenuAction)?.note ?? "" }
         let flags = item.keyEquivalentModifierMask
         var words: [String] = []
         if flags.contains(.control) { words.append("Ctrl") }
