@@ -921,12 +921,12 @@ extension Kraken
                                                 rig: Posing.Rig,
                                                 bones: Bones)
     {
-      let kept = Set(bones.source)
       Animation.dropJoints(stage, skeleton: rig.skeleton)
       { joint in
         guard let i = rig.names.firstIndex(where: { $0 == joint || $0.hasSuffix("/" + joint) }) else { return false }
 
-        return !kept.contains(i)
+        // The joint of a deleted bone can stay as the end of the bone above, which has nothing left to swing.
+        return bones.into[i] < 0 || bones.source[bones.into[i]] != i
       }
 
       for name in [
@@ -942,7 +942,9 @@ extension Kraken
 
         write(tokens: held.map
         { joint in
-          guard let i = rig.names.firstIndex(where: { $0 == joint || $0.hasSuffix("/" + joint) }), bones.into[i] >= 0
+          guard let i = rig.names.firstIndex(where: { $0 == joint || $0.hasSuffix("/" + joint) }),
+                bones.into[i] >= 0,
+                bones.names[bones.into[i]] != rig.names[i]
           else { return joint }
 
           return bones.names[bones.into[i]]

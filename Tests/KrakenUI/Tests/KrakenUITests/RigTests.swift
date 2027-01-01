@@ -289,6 +289,30 @@ struct RigTests
   }
 
   @Test
+  func deletingAChainLeavesTheOthersWhole() throws
+  {
+    let app = try KrakenApp(scene: "Chains")
+    defer { app.quit() }
+
+    try app.call("pose.start", ["path": "/World/Doll"])
+    #expect(try app.until { try joints(app)["Root"] != nil }, "the doll can be posed")
+    try app.call("rig", [
+      "do": "delete",
+      "joints": [
+        "Cape",
+        "Hem",
+      ],
+    ])
+
+    #expect(try saves(app) { $0.contains("akari:kawaii:roots = [\"Braid\"]") }, "the cape is gone from the physics")
+    let saved = try String(contentsOf: app.stage, encoding: .utf8)
+    #expect(saved.contains("akari:kawaii:guardChains = [0]"), "the braid's guard goes along to its new place")
+    #expect(saved.contains("akari:kawaii:guardSpheres = [0, 0, 0, 0.22]"), "and it is the braid's own")
+    #expect(saved.contains("akari:kawaii:overlays = [0]"))
+    #expect(saved.contains("akari:kawaii:freeChains = [0]"))
+  }
+
+  @Test
   func aClothFollowsTheBodyItLiesOn() throws
   {
     try work

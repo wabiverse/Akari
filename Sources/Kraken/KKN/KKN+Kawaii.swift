@@ -348,10 +348,31 @@ extension Kraken.Animation
       writeTokens(skeleton, "akari:kawaii:links", keptLinks)
       writeInts(skeleton, "akari:kawaii:linkChains", linkOwners.owners)
     }
-    if skeleton.attribute(named: "akari:kawaii:freeChains") != nil
+    let guardOwners = renumbered(kawaiiNumbers(skeleton, "akari:kawaii:guardChains"))
+    keepGuards(skeleton, guardOwners.keep, owners: guardOwners.owners)
+    for name in [
+      "akari:kawaii:freeChains",
+      "akari:kawaii:overlays",
+    ] where skeleton.attribute(named: name) != nil
     {
-      writeInts(skeleton, "akari:kawaii:freeChains", renumbered(kawaiiNumbers(skeleton, "akari:kawaii:freeChains")).owners)
+      writeInts(skeleton, name, renumbered(kawaiiNumbers(skeleton, name)).owners)
     }
+  }
+
+  /// Keeps some of the balls that hold chains off the body, with the chain that each of those belongs to.
+  private nonisolated static func keepGuards(_ skeleton: UsdPrim,
+                                             _ keep: [Bool],
+                                             owners: [Int32])
+  {
+    let names = kawaiiStrings(skeleton, "akari:kawaii:guards")
+    let spheres = Kraken.SceneEdit.vectors(kawaiiNumbers(skeleton, "akari:kawaii:guardSpheres"),
+                                           as: SIMD4<Double>.self)
+    guard keep.contains(false), names.count == keep.count, spheres.count == keep.count else { return }
+
+    let kept = keep.indices.filter { keep[$0] }
+    writeTokens(skeleton, "akari:kawaii:guards", kept.map { names[$0] })
+    writeInts(skeleton, "akari:kawaii:guardChains", owners)
+    writeDoubles(skeleton, "akari:kawaii:guardSpheres", Kraken.SceneEdit.flat(kept.map { spheres[$0] }))
   }
 
   /// Takes joints that were deleted out of the physics, before what is left is pointed at its new names. Without this the
@@ -410,6 +431,10 @@ extension Kraken.Animation
       })
       writeInts(skeleton, "akari:kawaii:linkChains", heldLinks.map { Int32(owners[$0]) })
     }
+
+    let keptGuards = kawaiiStrings(skeleton, "akari:kawaii:guards").map { !isGone($0) }
+    let guardOwners = zip(kawaiiNumbers(skeleton, "akari:kawaii:guardChains"), keptGuards).filter(\.1).map { Int32($0.0) }
+    keepGuards(skeleton, keptGuards, owners: guardOwners)
   }
 
   /// Writes how much of a deep lean a chain leaves out. A skeleton that never had one keeps none until it is raised.
