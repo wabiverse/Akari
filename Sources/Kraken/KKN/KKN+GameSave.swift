@@ -137,6 +137,17 @@ extension Kraken.GameSave.Place: SavedRow
   /// What an op order starts with when the prim leaves its parents' transforms out.
   private static let reset = "!resetXformStack!"
 
+  /// Whether the layer moves the prim in another way than a save of Kraken's does, which is one matrix.
+  fileprivate static func isForeign(at path: String,
+                                    in source: USDStageSource) -> Bool
+  {
+    let ops = source.attributeNames(at: path).filter { $0.hasPrefix("xformOp:") }
+    guard case let .stringArray(order)? = source.attributeValue(at: path, attribute: "xformOpOrder")
+    else { return !ops.isEmpty }
+
+    return ops != ["xformOp:transform"] || order.filter { $0 != reset } != ["xformOp:transform"]
+  }
+
   fileprivate var values: [LatticeUSDValue]
   {
     [
@@ -454,6 +465,10 @@ extension Kraken.GameSave
     bodies = Self.rows(paths, in: source)
     shown = (Self.rows(paths, in: source) as [String: Showing]).mapValues(\.isShown)
 
+    followMoves(paths,
+                in: source,
+                of: file)
+
     let known = Set(paths)
     for path in paths where known.contains(Self.clip(for: path))
     {
@@ -461,18 +476,46 @@ extension Kraken.GameSave
                          in: source)
     }
 
-    spawned = paths.compactMap
+    let models = paths.filter { stage.GetPrimAtPath(Sdf.Path($0)).akari.game.spawned ?? false }
+    let references = models.isEmpty ? [:] : Spawn.references(in: file)
+    spawned = models.compactMap
     { path in
-      let model: String? = stage.GetPrimAtPath(Sdf.Path(path)).akari.game.spawned
-      return model.flatMap
+      let inner = Spawn.inner(path)
+      return (references[path] ?? references[inner]).flatMap
       {
         Spawn(path: path,
-              model: $0,
+              asset: $0.asset,
+              prim: $0.prim,
               inside: file.deletingLastPathComponent(),
-              space: known.contains(Spawn.inner(path)) ? space : nil)
+              space: references[inner] == nil ? nil : space)
       }
     }
     recall(stage.GetPrimAtPath(Sdf.Path(Self.progress)))
+  }
+
+  /// Takes over where prims stand that something other than Kraken moved in the save. Any transform ops may say so, and
+  /// they can be over ones the scene has, so the save is read together with the scene then.
+  private mutating func followMoves(_ paths: [String],
+                                    in source: USDStageSource,
+                                    of file: URL)
+  {
+    let moved = paths.filter { Place.isForeign(at: $0, in: source) }
+    guard !moved.isEmpty else { return }
+
+    let whole = UsdStage.open(file.path, load: .none)
+    let save = whole.getRootLayer()
+    if !save.pointee.IsDirty() { _ = save.pointee.Reload(false) }
+
+    for path in moved
+    {
+      let prim = whole.GetPrimAtPath(Sdf.Path(path))
+      guard prim.isValid else { continue }
+
+      var local = Pixar.GfMatrix4d(1.0)
+      var isLoose = false
+      _ = Pixar.UsdGeomXformable(prim).GetLocalTransformation(&local, &isLoose, Pixar.UsdTimeCode.Default())
+      places[path] = Place(local: local.simd, isLoose: isLoose)
+    }
   }
 
   private static func rows<Row: SavedRow>(_ paths: [String],
@@ -551,24 +594,24 @@ extension Kraken.GameSave
 
 extension Kraken.GameSave.Spawn
 {
-  /// The model as a save names it: its file, and the prim in it between angle brackets when it isn't the default one.
-  private func model(inside folder: URL?) -> String
+  /// Returns the model that each prim of a file references, by the prim's path.
+  static func references(in file: URL) -> [String: (asset: String, prim: String)]
   {
-    Kraken.SceneEdit.assetPath(file, inside: folder) + (prim.isEmpty ? "" : "<\(prim)>")
+    let found = Pixar.HdAkariReferences(std.string(file.path)).map { String($0) }
+    return Dictionary(stride(from: 0,
+                             to: found.count,
+                             by: 3).map { (found[$0], (found[$0 + 1], found[$0 + 2])) }) { first, _ in first }
   }
 
-  /// Finds a model that a save in `folder` names, or returns nil when its file is gone. `space` is left out for a model
-  /// whose own prim takes what turns and scales it.
+  /// Finds a model that a save in `folder` references, or returns nil when its file is gone. `space` is left out for a
+  /// model whose own prim takes what turns and scales it.
   init?(path: String,
-        model: String,
+        asset name: String,
+        prim: String,
         inside folder: URL,
         space: Kraken.GameStage.Space?)
   {
-    let parts = model.split(separator: "<", maxSplits: 1)
-    guard let name = parts.first.map(String.init) else { return nil }
-
     let file = Self.locate(name, from: folder)
-    let prim = parts.count > 1 ? String(parts[1].dropLast()) : ""
     guard let asset = Kraken.AssetScan.describe(file).first(where: { prim.isEmpty || $0.prim == prim }) else { return nil }
 
     self.init(path: path,
@@ -625,7 +668,7 @@ extension Kraken.GameSave.Spawn
     // The prim has no type of its own, so the model's comes through the reference. One that has to be turned or scaled
     // sits inside, which leaves the prim the game moves with straight axes.
     let root = stage.DefinePrim(Sdf.Path(path), fit == nil ? Tf.Token() : .xform)
-    root.akari.game.spawned = model(inside: folder)
+    root.akari.game.spawned = true
 
     let home = fit == nil ? root : stage.DefinePrim(Sdf.Path(Self.inner(path)), Tf.Token())
     let asset = Kraken.SceneEdit.assetPath(file, inside: folder)

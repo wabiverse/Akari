@@ -349,8 +349,7 @@ extension Kraken
     /// Returns whether a game put the prim on the stage, in this run or in the one that was saved.
     private nonisolated static func isSpawned(_ prim: UsdPrim) -> Bool
     {
-      let model: String? = prim.akari.game.spawned
-      return model != nil
+      prim.akari.game.spawned ?? false
     }
 
     /// Returns how the stage sends a rigid body off.

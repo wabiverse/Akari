@@ -60,6 +60,14 @@ PXR_NAMESPACE_OPEN_SCOPE
 /// failure.
 HDAKARI_API std::string HdAkariMovePrim(UsdStage *stage, std::string const &path, std::string const &destination);
 
+/// Returns the references that a file has on its prims, as it is on disk. Each is three strings: the prim that has the
+/// reference, the asset it names and the prim in that asset, which is empty for the default one.
+HDAKARI_API std::vector<std::string> HdAkariReferences(std::string const &file);
+
+/// Returns the references that a file has on its prims, as it is on disk. Each is three strings: the prim that has the
+/// reference, the asset it names and the prim in that asset, which is empty for the default one.
+HDAKARI_API std::vector<std::string> HdAkariReferences(std::string const &file);
+
 /// Adds a variant, and its set when the set is new, and selects it when asked.
 HDAKARI_API bool HdAkariAddVariant(UsdStage *stage, std::string const &path, std::string const &set,
                                    std::string const &variant, bool select);

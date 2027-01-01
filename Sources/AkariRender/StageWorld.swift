@@ -95,9 +95,8 @@ public extension Akari
       public let distance = Usd.Property<Float?>()
       /// How far above its target a follow camera aims, in meters.
       public let height = Usd.Property<Float?>()
-      /// The model that a game put here as it ran, as its file and then the prim in it between angle brackets when it
-      /// isn't the file's default one.
-      public let spawned = Usd.Property<String?>()
+      /// Whether a game put the prim here as it ran. What it is comes from the prim's reference, like any other model.
+      public let spawned = Usd.Property<Bool?>()
       /// Whether others are stopped by the prim as the game starts, which they are unless it says otherwise.
       public let solid = Usd.Property<Bool?>()
       /// Whether physics carries the bones of the rig it wears from the start, for someone who lies dead.

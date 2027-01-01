@@ -202,6 +202,83 @@ struct SaveTests
     }
   }
 
+  /// other tools move things with their own ops, over the ones the scene has
+  @Test
+  func aMoveFromAnotherToolCounts() throws
+  {
+    try play
+    { app in
+      try stop(app)
+
+      let moved = """
+        #usda 1.0
+        (
+            subLayers = [@../../Saves.usda@]
+        )
+
+        def Scope "GameSave"
+        {
+        }
+
+        over "World"
+        {
+            over "Crate"
+            {
+                double3 xformOp:translate = (-2, 0.5, -3)
+            }
+
+            over "Hero"
+            {
+                double3 xformOp:translate = (1, 1, 4)
+                float xformOp:rotateY = 90
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateY"]
+            }
+        }
+        """
+      let file = file(app, "Moved")
+      try FileManager.default.createDirectory(at: file.deletingLastPathComponent(),
+                                              withIntermediateDirectories: true)
+      try moved.write(to: file,
+                      atomically: true,
+                      encoding: .utf8)
+
+      try start(app, ["saved": "Moved"])
+      let crate = try place(app, "/World/Crate")
+      let hero = try place(app, "/World/Hero")
+      #expect(apart(crate, SIMD3(-2, 0.5, -3)) < 0.1, "the crate is at \(crate)")
+      #expect(apart(hero, SIMD3(1, 1, 4)) < 0.3, "the hero is at \(hero)")
+    }
+  }
+
+  /// a model that a game put in is whatever its reference says, whoever wrote it
+  @Test
+  func aSwappedModelComesBackAsTheNewOne() throws
+  {
+    try play
+    { app in
+      let path = try #require(try spawn(app, at: [[-3, 3, -3]]).first)
+      _ = try app.until(8) { try abs(place(app, path).y - 0.5) < 0.05 }
+      try command(app, "save", ["name": "Swapped"])
+      let saved = try text(app, "Swapped")
+      try stop(app)
+
+      let folder = app.stage.deletingLastPathComponent()
+      let small = try String(contentsOf: folder.appendingPathComponent("Ball.usda"), encoding: .utf8)
+        .replacing("50", with: "20")
+      try small.write(to: folder.appendingPathComponent("Small.usda"),
+                      atomically: true,
+                      encoding: .utf8)
+      try saved.replacing("Ball.usda", with: "Small.usda").write(to: file(app, "Swapped"),
+                                                                 atomically: true,
+                                                                 encoding: .utf8)
+
+      try start(app, ["saved": "Swapped"])
+      #expect(try app.until(8) { try abs(place(app, path).y - 0.2) < 0.05 }, "the smaller ball lies lower")
+      try command(app, "save", ["name": "Kept"])
+      #expect(try text(app, "Kept").contains("Small.usda"), "and the next save has it too")
+    }
+  }
+
   @Test
   func whatIsWalkedThroughStaysThatWay() throws
   {

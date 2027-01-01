@@ -164,6 +164,24 @@ HdAkariMovePrim(UsdStage *stage, std::string const &path, std::string const &des
   return to.GetString();
 }
 
+std::vector<std::string>
+HdAkariReferences(std::string const &file)
+{
+  std::vector<std::string> out;
+  const SdfLayerRefPtr layer = SdfLayer::OpenAsAnonymous(file);
+  if (!layer) return out;
+
+  layer->Traverse(SdfPath::AbsoluteRootPath(), [&](SdfPath const &path) {
+    const SdfPrimSpecHandle spec = path.IsPrimPath() ? layer->GetPrimAtPath(path) : SdfPrimSpecHandle();
+    if (!spec) return;
+
+    for (SdfReference const &reference : spec->GetReferenceList().GetAddedOrExplicitItems()) {
+      out.insert(out.end(), {path.GetString(), reference.GetAssetPath(), reference.GetPrimPath().GetString()});
+    }
+  });
+  return out;
+}
+
 bool
 HdAkariAddVariant(UsdStage *stage, std::string const &path, std::string const &set, std::string const &variant,
                   bool select)
