@@ -1895,6 +1895,8 @@ extension Kraken
           return try await importMesh(args)
         case "mesh.remesh":
           return try await remesh(args)
+        case "mesh.decimate":
+          return try await decimate(args)
         case "mesh.data":
           return try await meshData(needsPrim(args))
         case "mesh.write":
@@ -3324,6 +3326,44 @@ extension Kraken
           "seconds": stats.seconds,
           "hurried": stats.hurried,
         ] as [String: Any]
+      }
+    }
+
+    /// Thins the meshes at path or paths, or the selection, and returns what became of each.
+    private func decimate(_ args: [String: Any]) async throws -> Any
+    {
+      let paths = args["paths"] as? [String] ?? (args["path"] as? String).map { [$0] } ?? layout.selection
+      guard !paths.isEmpty else { throw Failure("needs path, paths or a selection") }
+
+      for path in paths
+      {
+        guard await exists(path) else { throw Failure("\(path) isn't on the stage") }
+      }
+
+      var options = Kraken.Decimate.Options()
+      options.ratio = args["ratio"] as? Double ?? options.ratio
+      options.triangles = args["triangles"] as? Int ?? options.triangles
+      options.deviation = args["deviation"] as? Double ?? options.deviation
+      if layout.mode == .edit { layout.exitEdit() }
+
+      let thinned = await withCheckedContinuation
+      { (done: CheckedContinuation<[Kraken.Layout.Decimated], Never>) in
+        layout.decimate(options: options,
+                        paths: paths)
+        { done.resume(returning: $0) }
+      }
+
+      await settle()
+      return thinned.map
+      { mesh in
+        var reply: [String: Any] = [
+          "path": mesh.path,
+          "inputTriangles": mesh.stats.inputTriangles,
+          "triangles": mesh.stats.triangles,
+          "seconds": mesh.stats.seconds,
+        ]
+        if let refusal = mesh.refusal { reply["refusal"] = refusal }
+        return reply
       }
     }
 

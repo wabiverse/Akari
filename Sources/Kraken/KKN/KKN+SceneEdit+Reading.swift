@@ -493,7 +493,9 @@ extension Kraken.SceneEdit
 
     out.counts = Array(UnsafeBufferPointer(start: faceCounts, count: counts.size()))
     out.indices = Array(UnsafeBufferPointer(start: faceIndices, count: indices.size()))
-    (out.creases, out.creaseSharpness) = creases(mesh, t)
+    let creased = creases(mesh, t)
+    out.creases = flat(creased.edges)
+    out.creaseSharpness = creased.sharpness
     var sharp = Pixar.VtIntArray()
     if let attribute = prim.attribute(named: sharpEdgesName), attribute.Get(&sharp, t)
     {
@@ -509,7 +511,7 @@ extension Kraken.SceneEdit
 
   /// Returns each creased edge's two verts and sharpness, read off the mesh's crease chains.
   nonisolated static func creases(_ mesh: Pixar.UsdGeomMesh,
-                                  _ t: Pixar.UsdTimeCode) -> (pairs: [Int32], sharpness: [Float])
+                                  _ t: Pixar.UsdTimeCode) -> (edges: [SIMD2<Int32>], sharpness: [Float])
   {
     var chainArray = Pixar.VtIntArray()
     var lengthArray = Pixar.VtIntArray()
@@ -526,7 +528,7 @@ extension Kraken.SceneEdit
     let lengths = Array(UnsafeBufferPointer(start: lengthData, count: lengthArray.size())).map(Int.init)
     let sharpness = Array(UnsafeBufferPointer(start: sharpnessData, count: sharpnessArray.size()))
     let perEdge = sharpness.count == lengths.reduce(0) { $0 + max($1 - 1, 0) }
-    var pairs: [Int32] = []
+    var edges: [SIMD2<Int32>] = []
     var values: [Float] = []
     var at = 0
     var edge = 0
@@ -536,10 +538,7 @@ extension Kraken.SceneEdit
       for i in 0 ..< max(length - 1, 0)
       {
         let s = perEdge ? sharpness[edge] : k < sharpness.count ? sharpness[k] : 0
-        pairs += [
-          chain[at + i],
-          chain[at + i + 1],
-        ]
+        edges.append(SIMD2(chain[at + i], chain[at + i + 1]))
         values.append(s)
         edge += 1
       }
@@ -547,7 +546,7 @@ extension Kraken.SceneEdit
       at += length
     }
 
-    return (pairs, values)
+    return (edges, values)
   }
 
   nonisolated static func units(_ stage: UsdStage) -> Float

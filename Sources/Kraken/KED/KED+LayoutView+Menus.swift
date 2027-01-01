@@ -125,6 +125,21 @@ extension Kraken.LayoutView
       Entry("Symmetric X, 8k Faces") { remesh(8000, 0) },
     ]
 
+    let decimate =
+    { (ratio: Double) in
+      if l.mode == .edit { l.exitEdit() }
+
+      var options = Kraken.Decimate.Options()
+      options.ratio = ratio
+      l.decimate(options: options)
+    }
+    let decimates: [Entry] = [
+      Entry("Keep 75%") { decimate(0.75) },
+      Entry("Keep 50%") { decimate(0.5) },
+      Entry("Keep 25%") { decimate(0.25) },
+      Entry("Keep 10%") { decimate(0.1) },
+    ]
+
     switch kind
     {
       case .add:
@@ -223,6 +238,7 @@ extension Kraken.LayoutView
           Entry.separator,
           Entry.submenu("Subdivision", subdivisions),
           Entry.submenu("Remesh", remeshes),
+          Entry.submenu("Decimate", decimates),
           Entry.separator,
           Entry("Duplicate Objects", "d", .shift) { [weak self] in self?.duplicate() },
           Entry("Delete") { l.deletePicked() },
@@ -284,6 +300,7 @@ extension Kraken.LayoutView
           ]),
           Entry.submenu("Subdivision", subdivisions),
           Entry.submenu("Remesh", remeshes),
+          Entry.submenu("Decimate", decimates),
           Entry.submenu("Clear", [
             Entry("Location", "g", .option) { l.clear(.location) },
             Entry("Rotation", "r", .option) { l.clear(.rotation) },
@@ -321,6 +338,7 @@ extension Kraken.LayoutView
           Entry.submenu("Snap", snap),
           Entry.separator,
           Entry.submenu("Remesh", remeshes),
+          Entry.submenu("Decimate", decimates),
         ]
       case .edge:
         items.append(Entry.header("Edge"))

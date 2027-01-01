@@ -243,6 +243,62 @@ public struct RemeshResult: CustomStringConvertible
   }
 }
 
+/// How a decimate thins a mesh, with the same options as its panel.
+public struct DecimateOptions: Sendable
+{
+  /// The share of the triangles to keep, from 0 to 1.
+  public var ratio = 0.5
+  /// The number of triangles to aim for instead of a share, when above zero.
+  public var triangles = 0
+  /// How far the surface may move, as a share of the size of the mesh. The mesh stops here even when it has more
+  /// triangles than asked for.
+  public var deviation = 0.003
+
+  public init(ratio: Double = 0.5,
+              triangles: Int = 0,
+              deviation: Double = 0.003)
+  {
+    self.ratio = ratio
+    self.triangles = triangles
+    self.deviation = deviation
+  }
+
+  var json: [String: Any]
+  {
+    [
+      "ratio": ratio,
+      "triangles": triangles,
+      "deviation": deviation,
+    ]
+  }
+}
+
+/// What a decimate made of one mesh.
+public struct DecimateResult: CustomStringConvertible
+{
+  public var path: String
+  public var inputTriangles: Int
+  public var triangles: Int
+  public var seconds: Double
+  /// Why the mesh was left as it was, or nil when it was thinned.
+  public var refusal: String?
+
+  init(_ reply: [String: Any])
+  {
+    path = reply["path"] as? String ?? ""
+    inputTriangles = reply["inputTriangles"] as? Int ?? 0
+    triangles = reply["triangles"] as? Int ?? 0
+    seconds = reply["seconds"] as? Double ?? 0
+    refusal = reply["refusal"] as? String
+  }
+
+  public var description: String
+  {
+    if let refusal { return "\(path) \(refusal)" }
+    return "\(path) \(inputTriangles) tris to \(triangles) in " + String(format: "%.1f s", seconds)
+  }
+}
+
 /// The settings of the import dialog. Each one only matters to the formats that have it.
 public struct ImportSettings: Sendable
 {
@@ -337,6 +393,18 @@ public extension Scene
     let built = Connection.shared.call("mesh.remesh", args) as? [[String: Any]] ?? []
     return built.map(RemeshResult.init)
   }
+
+  /// Decimates several meshes as one undo step.
+  @discardableResult
+  func decimate(_ meshes: [Mesh],
+                _ options: DecimateOptions = DecimateOptions()) -> [DecimateResult]
+  {
+    var args = options.json
+    args["paths"] = meshes.map(\.path)
+
+    let thinned = Connection.shared.call("mesh.decimate", args) as? [[String: Any]] ?? []
+    return thinned.map(DecimateResult.init)
+  }
 }
 
 public extension Mesh
@@ -368,5 +436,12 @@ public extension Mesh
   func remesh(_ options: RemeshOptions = RemeshOptions()) -> RemeshResult
   {
     Scene.current.remesh([self], options).first ?? RemeshResult(["path": path])
+  }
+
+  /// Thins the mesh into fewer triangles, and keeps its uvs, skin weights and materials.
+  @discardableResult
+  func decimate(_ options: DecimateOptions = DecimateOptions()) -> DecimateResult
+  {
+    Scene.current.decimate([self], options).first ?? DecimateResult(["path": path])
   }
 }

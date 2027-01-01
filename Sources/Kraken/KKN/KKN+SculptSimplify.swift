@@ -59,63 +59,50 @@ extension Kraken
     }
 
     /// The squared distances from a point to the planes it has gathered.
-    private struct Quadric
+    struct Quadric
     {
-      var xx = 0.0
-      var xy = 0.0
-      var xz = 0.0
-      var xw = 0.0
-      var yy = 0.0
-      var yz = 0.0
-      var yw = 0.0
-      var zz = 0.0
-      var zw = 0.0
-      var ww = 0.0
+      /// How much area the planes stand for, which turns the error back into a distance.
+      var area = 0.0
+
+      /// The sum of every plane multiplied with itself.
+      var planes = SIMD16<Double>.zero
 
       init() {}
 
-      init(plane n: SIMD3<Double>,
-           _ d: Double)
+      init(plane normal: SIMD3<Double>,
+           through point: SIMD3<Double>,
+           area: Double = 1)
       {
-        xx = n.x * n.x
-        xy = n.x * n.y
-        xz = n.x * n.z
-        xw = n.x * d
-        yy = n.y * n.y
-        yz = n.y * n.z
-        yw = n.y * d
-        zz = n.z * n.z
-        zw = n.z * d
-        ww = d * d
+        self.area = area
+        planes = Self.squared(SIMD4(normal, -Akari.Math.dot(normal, point))) * area
+      }
+
+      static func + (a: Quadric,
+                     b: Quadric) -> Quadric
+      {
+        var sum = a
+        sum += b
+        return sum
       }
 
       static func += (a: inout Quadric,
                       b: Quadric)
       {
-        a.xx += b.xx
-        a.xy += b.xy
-        a.xz += b.xz
-        a.xw += b.xw
-        a.yy += b.yy
-        a.yz += b.yz
-        a.yw += b.yw
-        a.zz += b.zz
-        a.zw += b.zw
-        a.ww += b.ww
+        a.area += b.area
+        a.planes += b.planes
       }
 
-      func error(_ p: SIMD3<Double>) -> Double
+      func error(_ point: SIMD3<Double>) -> Double
       {
-        xx * p.x * p.x + 2 * xy * p.x * p.y + 2 * xz * p.x * p.z + 2 * xw * p.x
-          + yy * p.y * p.y + 2 * yz * p.y * p.z + 2 * yw * p.y
-          + zz * p.z * p.z + 2 * zw * p.z + ww
+        Akari.Math.dot(planes, Self.squared(SIMD4(point, 1)))
       }
 
-      func adding(_ b: Quadric) -> Quadric
+      /// Returns every element of `v` multiplied with every other.
+      @inline(__always)
+      private static func squared(_ v: SIMD4<Double>) -> SIMD16<Double>
       {
-        var sum = self
-        sum += b
-        return sum
+        SIMD16(lowHalf: SIMD8(lowHalf: v * v.x, highHalf: v * v.y),
+               highHalf: SIMD8(lowHalf: v * v.z, highHalf: v * v.w))
       }
     }
 
@@ -153,7 +140,7 @@ extension Kraken
         if length > 0
         {
           let n = cross / length
-          let q = Quadric(plane: n, -Akari.Math.dot(n, a))
+          let q = Quadric(plane: n, through: a)
           for i in [tri.x, tri.y, tri.z]
           {
             quadrics[Int(i)] += q
@@ -254,7 +241,7 @@ extension Kraken
           for w in mine.points where !touched[Int(w)]
           {
             let v = Int(w)
-            let cost = quadrics[u].adding(quadrics[v]).error(SIMD3<Double>(points[v]))
+            let cost = (quadrics[u] + quadrics[v]).error(SIMD3<Double>(points[v]))
             guard cost <= lowest else { continue }
             guard folds(u,
                         into: v,

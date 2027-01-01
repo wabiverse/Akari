@@ -506,7 +506,9 @@ extension Kraken.SceneEdit
       piece.types[name] = typeName
     }
 
-    (piece.creases, piece.creaseSharpness) = creases(mesh, t)
+    let creased = creases(mesh, t)
+    piece.creases = flat(creased.edges)
+    piece.creaseSharpness = creased.sharpness
     piece.cornerIndices = ints(mesh.GetCornerIndicesAttr(), t)
     piece.cornerSharpness = floatValues(mesh.GetCornerSharpnessesAttr(), t)
     if piece.cornerIndices.count != piece.cornerSharpness.count

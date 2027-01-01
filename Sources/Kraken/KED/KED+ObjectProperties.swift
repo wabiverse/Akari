@@ -313,6 +313,7 @@ extension Kraken
           if inspector.isMesh
           {
             RemeshPanel(inspector: inspector)
+            DecimatePanel(inspector: inspector)
           }
           else if inspector.isCamera
           {

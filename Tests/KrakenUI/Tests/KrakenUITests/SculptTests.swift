@@ -200,6 +200,49 @@ struct SculptTests
   }
 
   @Test
+  func decimateThinsTheMeshAndKeepsItsPaint() throws
+  {
+    try work
+    { app, _ in
+      try app.open(tab: "Paint")
+      try app.press("Fill Surface")
+      let painted = try points(app).count
+      #expect(try colors(app) == painted, "every point has its paint")
+
+      try app.press("Layout")
+      try app.open(tab: "Object Data")
+      try app.press("Decimate")
+      #expect(try app.until(20) { try count(app) < painted }, "the ball has fewer points")
+      #expect(try app.until { try colors(app) == count(app) }, "and each one kept its paint")
+
+      try app.call("undo")
+      #expect(try app.until { try count(app) == painted }, "undo brings the ball back")
+    }
+  }
+
+  @Test
+  func decimateDropsTheCornersOfHiddenFaces() throws
+  {
+    let squares = "/World/Squares"
+    let app = try KrakenApp(scene: "Corners")
+    defer { app.quit() }
+
+    try app.call("mesh.decimate", [
+      "path": squares,
+      "ratio": 1.0,
+    ])
+    let points = try app.info("mesh.data", ["path": squares])["points"] as? [Double] ?? []
+    #expect(points.count == 4 * 3, "only the square that is drawn is left")
+
+    try app.call("save")
+    let saved = try String(contentsOf: app.stage, encoding: .utf8)
+    let list = try #require(saved.firstMatch(of: #/cornerIndices = \[(\d+)\]/#), "one sharp corner is left")
+    let corner = try #require(Int(list.1)) * 3
+    #expect(Array(points[corner ..< corner + 3]) == [-1, 1, 0], "which sits where it did")
+    #expect(saved.contains("cornerSharpnesses = [8]"), "and is as sharp as it was")
+  }
+
+  @Test
   func aStrokeNeverComesBackOverARemesh() throws
   {
     try work
