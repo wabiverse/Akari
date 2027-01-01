@@ -326,6 +326,39 @@ struct HairTests
   }
 
   @Test
+  func stripsThatAreInsideOutStillFaceOut() throws
+  {
+    try work(in: "Hair")
+    { app in
+      try app.call("select", ["paths": ["/World/Strips"]])
+      try app.press("Strips to Hair")
+      #expect(try app.until { try count("guides", app) > 0 }, "the strips become hair")
+      try app.key("s", 1, holding: ["command"])
+      let saved = try app.wait(6)
+      { () -> String? in
+        let text = try String(contentsOf: app.stage, encoding: .utf8)
+        return text.contains("primvars:normals:indices = [") ? text : nil
+      }
+
+      // the strips hang over the front of the ball, and the order of their corners says that they face into it
+      let text = try #require(saved)
+      let directions = numbers(after: "primvars:normals = [", in: text)
+      let used = numbers(after: "primvars:normals:indices = [", in: text)
+      let forward = used.map { directions[Int($0) * 3 + 2] }.reduce(0, +) / Double(max(used.count, 1))
+      #expect(forward > 0.1, "the strands lean \(forward) to the front, away from the ball")
+    }
+  }
+
+  /// The numbers of an array in a saved scene.
+  private func numbers(after name: String,
+                       in text: String) -> [Double]
+  {
+    guard let start = text.range(of: name)?.upperBound else { return [] }
+
+    return text[start...].prefix { $0 != "]" }.split { "(), ".contains($0) }.compactMap { Double($0) }
+  }
+
+  @Test
   func hairRestsOnOtherMeshes() throws
   {
     try work

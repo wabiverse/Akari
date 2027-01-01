@@ -275,7 +275,8 @@ extension Kraken.Groom.Opened
     }
 
     let sheets = follows.compactMap { path in made(path).map { (path, $0) } }.filter { !$0.1.isEmpty }
-    let faces = sheets.map { ($0.1, Self.corners(of: $0.0, on: stage, time: time)) }.filter { !$0.1.isEmpty }
+    let faces = sheets.map { ($0.1, facingOut(Self.corners(of: $0.0, on: stage, time: time), of: $0.1)) }
+      .filter { !$0.1.isEmpty }
     if !faces.isEmpty { strips = Self.joined(faces) }
 
     guard let rig else { return }
@@ -304,6 +305,26 @@ extension Kraken.Groom.Opened
     let isMirrored = Pixar.UsdGeomMesh(prim).GetOrientationAttr().Get(&orientation, Pixar.UsdTimeCode(time))
       && orientation == Tf.Token("leftHanded")
     return isMirrored ? corners.reversed() : corners
+  }
+
+  /// Turns the triangles of a mesh of strips around when most of them face the skin. Strips are seen from both sides, so
+  /// a model often has them inside out without anyone noticing.
+  private nonisolated func facingOut(_ corners: [Int32],
+                                     of points: [SIMD3<Float>]) -> [Int32]
+  {
+    let triangles = Kraken.SceneEdit.vectors(corners, as: SIMD3<Int32>.self)
+    let step = max(triangles.count / 4000, 1)
+    let sum = stride(from: 0,
+                     to: triangles.count,
+                     by: step).reduce(Float(0))
+    { sum, i in
+      let a = points[Int(triangles[i].x)]
+      let b = points[Int(triangles[i].y)]
+      let c = points[Int(triangles[i].z)]
+      return sum + Akari.Math.dot(Akari.Math.cross(b - a, c - a), skin.outward(at: (a + b + c) / 3,
+                                                                               isRoot: false))
+    }
+    return sum < 0 ? corners.reversed() : corners
   }
 
   /// Returns the points of another mesh in the space that this one, which is `prim`, was made in.
