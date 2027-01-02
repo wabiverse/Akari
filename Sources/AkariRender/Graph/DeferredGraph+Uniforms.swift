@@ -182,6 +182,8 @@ extension Akari.RenderGraph
     static let taaJitter = Uniform<SIMD4<Float>>("u_taaJitter")
     static let transparency = Uniform<SIMD4<Float>>("u_transparency")
     static let view = Uniform<Akari.Matrix4>("u_view", auto: .viewMatrix)
+    /// The output size, and the radius of the preview balls and how far they stay from the edge, in pixels.
+    static let previewBalls = Uniform<SIMD4<Float>>("u_previewBalls")
     static let viewGrid = Uniform<SIMD4<Float>>("u_viewGrid")
     static let viewShading = Uniform<SIMD4<Float>>("u_viewShading")
     static let volume = Uniform<SIMD4<Float>>("u_volume")

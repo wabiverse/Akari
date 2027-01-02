@@ -1204,6 +1204,15 @@ extension Akari.RenderGraph
         Output(TaaBuffer.final)
       }
 
+      Pass(.previewBalls)
+      {
+        Quad()
+        Blend(.alpha)
+        Shader(PreviewBallsShader())
+        Inputs(IrradianceBuffer.irradiance, PrefilteredBuffer.prefiltered)
+        Output(TaaBuffer.final)
+      }
+
       Pass(.tonemap)
       {
         Quad()

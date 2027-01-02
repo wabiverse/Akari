@@ -67,7 +67,12 @@ public extension Akari.LabFXEngine
 
     // A cut starts every history over, since reprojecting the shot before it ghosts that shot over this one until it
     // fades.
-    let cut = temporal.prevView.map { cameraCut(from: $0, to: camera.view) } ?? false
+    let cut = temporal.prevView.map
+    {
+      temporal.cuts.isCut(from: $0,
+                          to: camera.view,
+                          sceneExtent: sceneExtent)
+    } ?? false
     if cut
     {
       ssgi.needsReset = true
@@ -119,20 +124,46 @@ public extension Akari.LabFXEngine
     temporal.thisFrame = true
   }
 
-  /// Returns whether the camera jumped between two frames rather than moved, meaning a tenth of the scene or 15 degrees
-  /// in one frame.
-  func cameraCut(from before: Akari.Matrix4,
-                 to now: Akari.Matrix4) -> Bool
+  /// How large the scene is from corner to corner.
+  var sceneExtent: Float
   {
-    let a = before.inverse()
-    let b = now.inverse()
-    let eyeA = a.transform(.zero)
-    let eyeB = b.transform(.zero)
-    let aheadA = Akari.Math.unit(a.transform(SIMD3(0, 0, -1)) - eyeA)
-    let aheadB = Akari.Math.unit(b.transform(SIMD3(0, 0, -1)) - eyeB)
-    let extent = sceneBounds.map { Akari.Math.length($0.max - $0.min) } ?? 1
-    return Akari.Math.distance(eyeA, eyeB) > extent * 0.1
-      || Akari.Math.dot(aheadA, aheadB) < cos(Float.pi / 12)
+    sceneBounds.map { Akari.Math.length($0.max - $0.min) } ?? 1
+  }
+
+  /// Tells a camera that jumps to another shot from one that only moves quickly.
+  struct CutDetector
+  {
+    /// How far the camera lately went from one frame to the next, and how far it turned in radians.
+    private var pace = SIMD2<Float>.zero
+
+    /// How many times quicker than it lately was a camera can get while it still only moves.
+    private static let quickening: Float = 4
+
+    /// Returns whether the camera jumped, meaning a tenth of the scene or 15 degrees in one frame. A quick orbit covers
+    /// that much too, but it builds up to it, and a cut doesn't.
+    mutating func isCut(from before: Akari.Matrix4,
+                        to now: Akari.Matrix4,
+                        sceneExtent: Float) -> Bool
+    {
+      let step = Self.step(from: before, to: now)
+      let most = pointwiseMax(SIMD2(sceneExtent * 0.1, .pi / 12), pace * Self.quickening)
+      let isCut = any(step .> most)
+      pace = isCut ? .zero : pointwiseMax(step, pace * 0.5)
+      return isCut
+    }
+
+    private static func step(from before: Akari.Matrix4,
+                             to now: Akari.Matrix4) -> SIMD2<Float>
+    {
+      let a = before.inverse()
+      let b = now.inverse()
+      let eyeA = a.transform(.zero)
+      let eyeB = b.transform(.zero)
+      let aheadA = Akari.Math.unit(a.transform(SIMD3(0, 0, -1)) - eyeA)
+      let aheadB = Akari.Math.unit(b.transform(SIMD3(0, 0, -1)) - eyeB)
+      let turned = min(max(Akari.Math.dot(aheadA, aheadB), -1), 1)
+      return SIMD2(Akari.Math.distance(eyeA, eyeB), acos(turned))
+    }
   }
 
   /// Starts every temporal accumulation over next frame, so a final render frame never blends the one before it.

@@ -413,6 +413,13 @@ public extension Akari
       labfx.isWireframe = settings.shading == .wireframe
       settings.features.formIntersection(settings.shading.features)
 
+      // A preview sky always looks the same, whatever the scene is lit and exposed like.
+      if settings.shading == .materialPreview, settings.previewSky.isLit
+      {
+        settings.light = LightSettings()
+        settings.autoExposure.enabled = false
+      }
+
       // The plain shading modes light everything the same, so there is nothing to follow.
       if settings.shading == .wireframe
         || settings.shading == .solid
@@ -655,6 +662,7 @@ public extension Akari
       {
         revisions.append(UInt64(truncatingIfNeeded: atlas.FilmRevision()))
         flags.append(atlas.HasPendingUploads())
+        flags.append(Akari.PaintedTextures.shared.isWaiting)
       }
 
       var values = [

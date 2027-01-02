@@ -163,6 +163,8 @@ public struct RenderSettings: Sendable
   public var supersampling: Float = 1
   /// The viewport's shading mode. A final render is always `.rendered`.
   public var shading: ViewportShading = .rendered
+  /// The sky the material preview is lit by.
+  public var previewSky = PreviewSky()
   /// Draws the viewport's floor grid and axes.
   public var overlays = false
 

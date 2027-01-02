@@ -383,6 +383,7 @@ public extension Akari
       var reset = true
       /// The next frame starts the accumulation over, keeping the last camera for motion.
       var restart = false
+      var cuts = CutDetector()
       /// The unjittered view the last temporal resolve ran with, used to tell a cut in an animation from a move.
       var prevView: Matrix4?
       /// The unjittered projection this frame is drawn with.

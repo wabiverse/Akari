@@ -55,7 +55,8 @@ extension Akari.LabFXEngine
                              unjitteredProjection: Akari.Matrix4,
                              selection: Akari.Selection?,
                              planetCloudMarchSteps: Int,
-                             showsSky: Bool = true)
+                             showsSky: Bool = true,
+                             previewSky: PreviewSky? = nil)
   {
     guard let scene = renderParam.GetScene() else { return }
 
@@ -73,6 +74,7 @@ extension Akari.LabFXEngine
     bindMaterialAtlas(renderParam)
 
     let eye = view.inverse().transform(.zero)
+    environment.preview = previewSky
     syncEnvironment(scene,
                     view: view,
                     eye: eye,
@@ -179,6 +181,7 @@ extension Akari.LabFXEngine
   {
     guard let atlas = renderParam.GetTextureAtlas() else { return }
 
+    Akari.PaintedTextures.shared.bake(into: atlas)
     let textureUploads = materialAtlas.uploads
     let (materialTex, colorTex, normalTex, emissiveTex) = materialAtlas.uploadIfNeeded(atlas)
     if materialAtlas.uploads != textureUploads { sceneEdits &+= 1 }
@@ -203,13 +206,22 @@ extension Akari.LabFXEngine
                                cloudMarchSteps: Int,
                                showsSky: Bool)
   {
-    syncDome(scene, showsSky: showsSky)
-    syncDistant(scene)
+    let litPreview = environment.preview.flatMap { $0.isLit ? $0 : nil }
+    if let litPreview { syncPreviewSky(litPreview) }
+    else { syncDome(scene, showsSky: showsSky) }
+
+    // a sky that lights the preview takes the scene's sun away with its other lights
+    if litPreview?.usesSceneLights ?? true { syncDistant(scene) }
+    else { environment.distantSun = nil }
 
     setMatrix(.eyeToWorld, view.inverse())
-    syncAtmosphere(scene,
-                   eye: eye,
-                   cloudMarchSteps: cloudMarchSteps)
+    if litPreview == nil
+    {
+      syncAtmosphere(scene,
+                     eye: eye,
+                     cloudMarchSteps: cloudMarchSteps)
+    }
+
     syncVolumes(scene)
   }
 

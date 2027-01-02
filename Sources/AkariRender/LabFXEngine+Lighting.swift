@@ -65,7 +65,7 @@ extension Akari.LabFXEngine
     setMatrix(.proj, projection)
     setMatrix(.invProj, projection.inverse())
 
-    adoptAuthoredSun()
+    if environment.preview?.isLit != true { adoptAuthoredSun() }
 
     // The stage dome and sun hand over to the procedural sunset, and then to the moon, as the sun height goes down.
     let sunHeight = effectiveSunHeight(light)
@@ -176,10 +176,11 @@ extension Akari.LabFXEngine
     // The grid draws over the final image with the unjittered camera, so its lines hold still.
     setMatrix(.gridInvProj, (gridProjection ?? projection).inverse())
     runtime.setPassActive(.gridOverlay, active: grid)
+    applyPreview()
     guard shading != .rendered else { return }
 
     runtime.setPassActive(.atmosphereBackground, active: false)
-    if shading == .materialPreview
+    if shading == .materialPreview, environment.preview?.isLit != true, environment.preview?.usesSceneLights != true
     {
       let key = view.simd.inverse * SIMD4(Akari.Math.unit(SIMD3<Float>(-0.45, 0.65, 0.6)), 0)
       setVector(.sunDirection, SIMD4(key.x,
@@ -187,8 +188,31 @@ extension Akari.LabFXEngine
                                      key.z,
                                      light.sunAngle * 0.5))
       setVector(.sunIrradiance, SIMD4(2.5, 2.5, 2.5, 0))
-      setFloat(.pointLightCount, 0)
     }
+  }
+
+  /// Sets what shows behind the scene in the material preview, and the balls that show its light.
+  private func applyPreview()
+  {
+    let showsBalls = environment.preview?.showsBalls == true
+    runtime.setPassActive(.previewBalls, active: showsBalls)
+    guard let preview = environment.preview else { return }
+
+    if !preview.usesSceneLights { setFloat(.pointLightCount, 0) }
+
+    // the rougher copies of the sky lose their colors fast, so most of the slider stays with the smoother ones
+    setVector(.viewShading, SIMD4(1,
+                                  0.05,
+                                  pow(preview.blur, 2.5) * 5,
+                                  preview.opacity))
+
+    // the balls grow with the view, up to a size
+    let size = SIMD2(Float(sizes.target.width), Float(sizes.target.height))
+    let radius = min(max(size.min() * 0.075, 24), 180)
+    setVector(.previewBalls, SIMD4(size.x,
+                                   size.y,
+                                   radius,
+                                   radius * 0.35))
   }
 
   /// The texels per light: six for every light, then a glowing mesh's outline points, then three for usdlux shaping.

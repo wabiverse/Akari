@@ -194,6 +194,7 @@ extension Akari.LabFXEngine
     case taa = "u_taa"
     case taaJitter = "u_taaJitter"
     case transparency = "u_transparency"
+    case previewBalls = "u_previewBalls"
     case viewGrid = "u_viewGrid"
     case viewShading = "u_viewShading"
     case vignette = "u_vignette"
@@ -303,6 +304,7 @@ extension Akari.LabFXEngine
     case glassTransmit = "glass transmit"
     case waterCaustics = "water caustics"
     case waterCausticTrace = "water caustic trace"
+    case previewBalls = "preview balls"
     case gridOverlay = "grid overlay"
     case hiz
     case irradiance

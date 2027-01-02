@@ -550,7 +550,7 @@ extension Akari.RenderGraph
             vec3 rayEye = eyeRay(var.texCoord * 2.0 - 1.0, u_invProj);
             vec3 worldDir = invView * rayEye;
             vec3 sky = texture(u_envCube_texture, toSkySpace(worldDir)).rgb * u_iblTint.rgb;
-            if (u_viewShading.x > 0.5) sky = textureLod(u_prefiltered_texture, toSkySpace(worldDir), 3.0).rgb * u_iblTint.rgb;
+            if (u_viewShading.x > 0.5 && u_viewShading.z > 0.0) sky = textureLod(u_prefiltered_texture, toSkySpace(worldDir), u_viewShading.z).rgb * u_iblTint.rgb;
             else if (u_domeEnabled > 0.0) {
               vec3 d = normalize(mat3(u_domeFromWorld) * worldDir);
               vec2 uv = vec2((atan(d.z, d.x) + 0.5 * PI) / (2.0 * PI), acos(clamp(d.y, -1.0, 1.0)) / PI);
@@ -584,6 +584,7 @@ extension Akari.RenderGraph
                                   u_lightning, u_lightningDirection.w, 1.0 - through, pixel);
             }
             sky *= u_domeBackground;
+            if (u_viewShading.x > 0.5) sky = mix(vec3(u_viewShading.y), sky, u_viewShading.w);
             vec4 fog = volumeFog(gl_FragCoord.xy, u_volumeRange.y);
             o_final_texture = vec4(sky * fog.a + fog.rgb, 1.0);
           } else {
@@ -1862,7 +1863,7 @@ extension Akari.RenderGraph
             float3 rayEye = eyeRay(var.texCoord * 2.0 - 1.0, u_invProj);
             float3 worldDir = invView * rayEye;
             float3 sky = texture(u_envCube_texture, toSkySpace(worldDir, u_zUp)).rgb * u_iblTint.rgb;
-            if (u_viewShading.x > 0.5) sky = textureLod(u_prefiltered_texture, toSkySpace(worldDir, u_zUp), 3.0).rgb * u_iblTint.rgb;
+            if (u_viewShading.x > 0.5 && u_viewShading.z > 0.0) sky = textureLod(u_prefiltered_texture, toSkySpace(worldDir, u_zUp), u_viewShading.z).rgb * u_iblTint.rgb;
             else if (u_domeEnabled > 0.0) {
               float3x3 rot = float3x3(u_domeFromWorld[0].xyz, u_domeFromWorld[1].xyz, u_domeFromWorld[2].xyz);
               float3 d = normalize(rot * worldDir);
@@ -1898,6 +1899,7 @@ extension Akari.RenderGraph
                                   u_lightning, u_lightningDirection.w, 1.0 - through, pixel);
             }
             sky *= u_domeBackground;
+            if (u_viewShading.x > 0.5) sky = mix(float3(u_viewShading.y), sky, u_viewShading.w);
             float4 fog = volumeFog(gl_FragCoord.xy, u_volumeRange.y,
                                    u_volumeIntegrated_texture, u_volumeIntegrated_texture_smp, _u);
             o_final_texture = float4(sky * fog.a + fog.rgb, 1.0);

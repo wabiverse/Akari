@@ -109,7 +109,8 @@ public extension Akari
                                planetCloudMarchSteps: ctx.isFinalRender
                                  ? ctx.settings.renderPlanetCloudMarchSteps
                                  : ctx.settings.planetCloudMarchSteps,
-                               showsSky: ctx.settings.light.showsSky)
+                               showsSky: ctx.settings.light.showsSky,
+                               previewSky: ctx.settings.shading == .materialPreview ? ctx.settings.previewSky : nil)
       ctx.labfx.cullStaticGeometry(projection: ctx.unjitteredCamera.projection,
                                    view: ctx.camera.view,
                                    drawnProjection: ctx.settings.shading == .wireframe ? nil : ctx.camera.projection)
