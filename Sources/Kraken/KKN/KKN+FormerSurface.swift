@@ -57,6 +57,7 @@ extension Kraken
     private static let grain = 512
 
     private let points: [SIMD3<Float>]
+    private let counts: [Int32]
     private let indices: [Int32]
     /// Where each face's corners start, with the end of the last one.
     private let starts: [Int]
@@ -84,6 +85,7 @@ extension Kraken
       }
 
       self.points = points
+      self.counts = counts
       self.indices = indices
       self.starts = starts
       self.around = around
@@ -172,6 +174,25 @@ extension Kraken
         }
         count = counts.count
       }
+    }
+
+    /// Returns the points of the shapes that were added beside this one. No face connects them to it, and a copy of its own
+    /// faces is not one of them.
+    func additions(_ points: [SIMD3<Float>],
+                   _ counts: [Int32],
+                   _ indices: [Int32]) -> Set<Int>
+    {
+      let own = self.points.count
+      guard points.count > own,
+            counts.starts(with: self.counts),
+            indices.starts(with: self.indices) else { return [] }
+
+      let places = Set(self.points)
+      let added = Groom.Strips.pieces(counts,
+                                      indices,
+                                      of: points.count)
+        .filter { $0.allSatisfy { $0 >= own } && !$0.allSatisfy { places.contains(points[$0]) } }
+      return Set(added.joined())
     }
 
     /// Returns for each corner of a new mesh whether its whole face lies flat on the face under it.
@@ -280,9 +301,15 @@ extension Kraken.SceneEdit
         setUVs(stage, path, flat(corners))
       }
 
+      guard !sets.isEmpty else { return }
+
+      let additions = surface.additions(points, counts, indices)
+      let starts = counts.reduce(into: [0]) { $0.append($0[$0.count - 1] + Int($1)) }
       for (set, faces) in sets
       {
-        let now = under.indices.filter { faces.contains(under[$0]) }.map(Int32.init)
+        let now = under.indices
+          .filter { faces.contains(under[$0]) && !additions.contains(Int(indices[starts[$0]])) }
+          .map(Int32.init)
         set.attribute(named: Self.members)?.set(Vt.IntArray(now), at: .Default())
       }
     }

@@ -72,9 +72,9 @@ extension Kraken.Groom
     }
 
     /// The points of each part of a mesh that no face connects to the others.
-    private static func pieces(_ counts: [Int32],
-                               _ corners: [Int32],
-                               of count: Int) -> [[Int]]
+    static func pieces(_ counts: [Int32],
+                       _ corners: [Int32],
+                       of count: Int) -> [[Int]]
     {
       var parents = Array(0 ..< count)
       func top(_ point: Int) -> Int
