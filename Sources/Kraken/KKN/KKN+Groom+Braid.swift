@@ -195,8 +195,8 @@ extension Kraken.Groom
   {
     let forBraid = Float(weave.crossings) / 3 * 12
     let all = forBraid / max((1 - share) * (1 - Float(weave.tail)), 1e-4)
-    // All of the hair gets as many points, so there has to be room left to draw enough strands of it.
-    let room = max(Growth.mostPoints / (max(count, 1) * 20), 64)
+    // All of the hair gets as many points, so there has to be room left to draw ten strands for each.
+    let room = max(Growth.mostPoints / (max(count, 1) * 10), 64)
     return max(fewest, min(Int(all.rounded(.up)), room, Guides.mostPoints))
   }
 
