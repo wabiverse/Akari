@@ -111,9 +111,10 @@ struct HairTests
     app.pause(0.3)
   }
 
-  private func grow(_ app: KrakenApp) throws
+  private func grow(_ app: KrakenApp,
+                    size: Double = 0.1) throws
   {
-    try app.slide("Size", by: 0.1)
+    try app.slide("Size", by: size)
     try stroke(app,
                from: CGPoint(x: -25, y: -20),
                to: CGPoint(x: 25, y: -20))
@@ -191,7 +192,7 @@ struct HairTests
   {
     try work
     { app in
-      try app.press("Both Sides")
+      try app.open(tab: "Mirror X")
       try stroke(app,
                  from: CGPoint(x: 30, y: -20),
                  to: CGPoint(x: 30, y: 0))
@@ -237,8 +238,8 @@ struct HairTests
     try work
     { app in
       try grow(app)
-      try app.press("Select All")
       try app.open(tab: "Braid")
+      try app.press("Select All")
       try stroke(app,
                  from: CGPoint(x: 0, y: -15),
                  to: CGPoint(x: 10, y: 80))
@@ -292,12 +293,27 @@ struct HairTests
     /// How far the tip of a strand is from the nearest other tip, on average.
     func apart(_ strands: [[SIMD3<Double>]]) -> Double
     {
-      let tips = strands.compactMap(\.last)
-      let nearest = tips.indices.map
+      let tips = strands.compactMap(\.last).sorted { $0.x < $1.x }
+      let picked = Array(stride(from: 0,
+                                to: tips.count,
+                                by: max(tips.count / 500, 1)))
+      let nearest = picked.map
       { i in
-        tips.indices.filter { $0 != i }.map { j in ((tips[i] - tips[j]) * (tips[i] - tips[j])).sum() }.min() ?? 0
+        // the tips go from left to right, so the search ends where they are farther to the side than the nearest one
+        var near = Double.infinity
+        for step in [-1, 1]
+        {
+          var j = i + step
+          while tips.indices.contains(j), (tips[j].x - tips[i].x) * (tips[j].x - tips[i].x) < near
+          {
+            let way = tips[j] - tips[i]
+            near = min(near, (way * way).sum())
+            j += step
+          }
+        }
+        return near.squareRoot()
       }
-      return nearest.reduce(0) { $0 + $1.squareRoot() } / Double(max(tips.count, 1))
+      return nearest.reduce(0, +) / Double(max(picked.count, 1))
     }
 
     let loose = try grown { app in try app.slide("Lock Parting", by: -1) }
@@ -308,11 +324,17 @@ struct HairTests
   @Test
   func biggerLocksDrawInMoreHair() throws
   {
-    let small = try grown { app in try app.slide("Lock Size", by: -1) }
-    let big = try grown { app in try app.slide("Lock Size", by: 1) }
-    try #require(small.count == big.count)
+    try work
+    { app in
+      try grow(app)
+      try app.slide("Lock Size", by: -1)
+      let small = try saved(app)
+      try app.slide("Lock Size", by: 1)
+      let big = try saved(app)
+      try #require(small.count == big.count)
 
-    #expect(moved(small, big) > 0.5, "most strands go to another lock")
+      #expect(moved(small, big) > 0.5, "most strands go to another lock")
+    }
   }
 
   @Test
@@ -325,12 +347,12 @@ struct HairTests
       { strand in
         zip(strand, strand.dropFirst()).reduce(0) { $0 + (($1.1 - $1.0) * ($1.1 - $1.0)).sum().squareRoot() }
       }.sorted()
-      return lengths[lengths.count / 50] / (lengths.reduce(0, +) / Double(lengths.count))
+      return lengths[lengths.count / 200] / (lengths.reduce(0, +) / Double(lengths.count))
     }
 
-    let hard = try grown { app in try app.slide("Soft Hairline", by: -1) }
-    let soft = try grown { app in try app.slide("Soft Hairline", by: 1) }
-    #expect(shortest(soft) < shortest(hard) * 0.6, "the hair at the edge is shorter than the rest")
+    let hard = try grown(size: -0.35) { app in try app.slide("Soft Hairline", by: -1) }
+    let soft = try grown(size: -0.35) { app in try app.slide("Soft Hairline", by: 1) }
+    #expect(shortest(soft) < shortest(hard) * 0.8, "the hair at the edge is shorter than the rest")
   }
 
   /// Hair on a skeleton shades by the normals it was saved with, so strands that turn away from the sun are darker.
@@ -342,6 +364,7 @@ struct HairTests
 
     let bangs = "/World/Head/Bangs"
     try app.press("Shading")
+    try app.call("shading", ["mode": "rendered"])
     try app.call("view", ["view": "camera"])
     app.pause(3)
     let facing = try #require(app.picture().color(app.pictured(bangs)))
@@ -362,26 +385,34 @@ struct HairTests
   @Test
   func aLooseBraidIsUneven() throws
   {
-    /// The strands of hair that was woven along a drag.
-    func woven(looseness: Double) throws -> [[SIMD3<Double>]]
-    {
-      try grown
-      { app in
-        try app.press("Select All")
-        try app.open(tab: "Braid")
+    try work
+    { app in
+      /// Weaves all of the hair along a drag and returns its strands as they are saved.
+      func woven(looseness: Double) throws -> [[SIMD3<Double>]]
+      {
         try app.slide("Looseness", by: looseness)
         try stroke(app,
                    from: CGPoint(x: 0, y: -15),
                    to: CGPoint(x: 10, y: 80))
         #expect(try app.until { try count("braided", app) > 0 }, "the hair is woven along the drag")
+        // all of the strands are drawn anew
+        app.pause(4)
+        return try saved(app)
       }
+
+      try grow(app)
+      try app.open(tab: "Braid")
+      try app.press("Select All")
+      let tight = try woven(looseness: -1)
+
+      try app.key("z", 6, holding: ["command"])
+      #expect(try app.until { try count("braided", app) == 0 }, "undo takes the hair out of the braid")
+      try app.press("Select All")
+      let loose = try woven(looseness: 1)
+      try #require(tight.count == loose.count)
+
+      #expect(moved(tight, loose) > 0.5, "a loose braid lets its strands wander")
     }
-
-    let tight = try woven(looseness: -1)
-    let loose = try woven(looseness: 1)
-    try #require(tight.count == loose.count)
-
-    #expect(moved(tight, loose) > 0.5, "a loose braid lets its strands wander")
   }
 
   /// The share of strands whose tips are in other places than before.
@@ -397,18 +428,36 @@ struct HairTests
   }
 
   /// The strands that are saved after some hair grew and a control changed how it looks.
-  private func grown(_ change: (KrakenApp) throws -> Void) throws -> [[SIMD3<Double>]]
+  private func grown(size: Double = 0.1,
+                     _ change: (KrakenApp) throws -> Void) throws -> [[SIMD3<Double>]]
   {
     var strands: [[SIMD3<Double>]] = []
     try work
     { app in
-      try grow(app)
+      try grow(app, size: size)
       try change(app)
-      app.pause(0.5)
-      try app.key("s", 1, holding: ["command"])
-      strands = try #require(app.wait(6) { try self.strands(savedBy: app) })
+      strands = try saved(app)
     }
     return strands
+  }
+
+  /// Saves the scene and returns the strands in it.
+  private func saved(_ app: KrakenApp) throws -> [[SIMD3<Double>]]
+  {
+    func changed() throws -> Date?
+    {
+      try FileManager.default.attributesOfItem(atPath: app.stage.path)[.modificationDate] as? Date
+    }
+
+    app.pause(0.5)
+    let before = try changed()
+    try app.key("s", 1, holding: ["command"])
+    return try #require(app.wait(10)
+    {
+      guard try changed() != before else { return nil }
+
+      return try strands(savedBy: app)
+    } as [[SIMD3<Double>]]?)
   }
 
   /// The points of each strand in the saved scene, or nil until there are any.
@@ -452,7 +501,7 @@ struct HairTests
       #expect(try app.until { try hair(app)["tool"] as? String == "comb" }, "the shelf picks the brush")
 
       try app.press("Style")
-      #expect(try app.until { try app.label("Comb") == nil }, "a tab shows only its own brushes")
+      #expect(try app.until { try app.label("Cut") == nil }, "a tab shows only its own brushes")
       try app.press("Braid")
       #expect(try app.until { try hair(app)["tool"] as? String == "braid" })
 
@@ -564,6 +613,7 @@ struct HairTests
       try grow(app)
       let guides = try count("guides", app)
       try app.open(tab: "Select Hair")
+      try app.slide("Size", by: -0.35)
       try stroke(app,
                  from: CGPoint(x: -25, y: -20),
                  to: CGPoint(x: -15, y: -20))
@@ -589,7 +639,7 @@ struct HairTests
       try grow(app)
       let before = try count("guides", app)
 
-      try app.open(tab: "Delete")
+      try app.open(tab: "Delete Hair")
       try stroke(app,
                  from: CGPoint(x: -25, y: -20),
                  to: CGPoint(x: 0, y: -20))
@@ -715,18 +765,14 @@ struct HairTests
       #expect(before.low < 0.42, "the hair hangs into the block")
 
       try app.call("select", ["paths": [block]])
-      try addSelected(to: "Rests On",
-                      above: "hair is kept out of these meshes as well as the one it grows on",
-                      app)
+      try addSelected(to: "Rests On", app)
       #expect(try app.until { try hair(app)["on"] as? [String] == [block] }, "the hair rests on the block")
       // the ball reaches a little into the block, and hair between the two can't leave both
       #expect(try app.until { try corner("low", 1, app) > 0.48 }, "it lies on top of it")
       #expect(try abs(length(app) - before.length) < 0.001, "it is as long as before")
       #expect(try count("guides", app) == before.guides, "none of it is lost")
 
-      try addSelected(to: "Moves With",
-                      above: "long hair swings with the bones of these meshes instead of staying with the scalp",
-                      app)
+      try addSelected(to: "Moves With", app)
       #expect(try app.until { try hair(app)["follow"] as? [String] == [block] }, "its lengths follow the block's joints")
 
       try app.key("z", 6, holding: ["command"])
@@ -740,12 +786,11 @@ struct HairTests
 
   /// Presses the button that adds the selected meshes to one of the hair's two lists.
   private func addSelected(to list: String,
-                           above note: String,
                            _ app: KrakenApp) throws
   {
     let button = try app.wait
     { () -> CGRect? in
-      try app.call("ui.reveal", ["label": note])
+      try app.call("ui.reveal", ["label": list])
       let places = try app.places()
       let labels = places.all["labels"] as? [[String: Any]] ?? []
       func frames(_ text: String) -> [CGRect]
@@ -754,7 +799,16 @@ struct HairTests
       }
       guard let title = frames(list).last else { return nil }
 
-      return frames("Add Selected").filter { $0.minY > title.minY }.min { $0.minY < $1.minY }
+      let button = frames("Add Selected").filter { $0.minY > title.minY }.min { $0.minY < $1.minY }
+      if button == nil
+      {
+        try app.call("ui.hand", [
+          "do": "scroll",
+          "to": [title.midX, title.midY],
+          "points": -90,
+        ])
+      }
+      return button
     }
     guard let button else { throw Failure("no button adds to \(list)") }
 

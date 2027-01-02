@@ -486,7 +486,7 @@ struct SculptTests
     { app, at in
       let top = try points(app).map(\.y).max() ?? 0
       try app.open(tab: "Box Trim")
-      try app.drag(from: CGPoint(x: at.x - 120, y: at.y - 120), to: CGPoint(x: at.x + 120, y: at.y))
+      try app.drag(from: CGPoint(x: at.x - 200, y: at.y - 200), to: CGPoint(x: at.x + 200, y: at.y))
       app.pause(0.5)
       #expect(try (points(app).map(\.y).max() ?? 0) < top - 0.1, "the part in the box is gone")
     }
@@ -497,7 +497,7 @@ struct SculptTests
   {
     try work
     { app, at in
-      try app.open(tab: "Mirror X")
+      // sculpting mirrors across x from the start
       try app.press("Clay")
       let side = CGPoint(x: at.x + 40, y: at.y)
       for _ in 0 ..< 4

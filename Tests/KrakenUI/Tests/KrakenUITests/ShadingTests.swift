@@ -128,13 +128,15 @@ struct ShadingTests
   func partsOfTheViewportHide() throws
   {
     try work
-    { app, _ in
-      #expect(try app.tip("Zoom") != nil, "the view's buttons show")
+    { app, view in
+      // the picture editor has a zoom button too
+      #expect(try app.tip("Zoom", in: view) != nil, "the view's buttons show")
       try app.open(tab: "Gizmo Options")
+      #expect(try app.until { try app.label("Viewport Gizmos") != nil }, "the gizmo options open")
       try app.press("Navigate")
-      #expect(try app.until { try app.tip("Zoom") == nil }, "they hide")
+      #expect(try app.until { try app.tip("Zoom", in: view) == nil }, "they hide")
       try app.press("Navigate")
-      #expect(try app.until { try app.tip("Zoom") != nil }, "they come back")
+      #expect(try app.until { try app.tip("Zoom", in: view) != nil }, "they come back")
 
       try app.key("\u{1b}", 53)
       try app.open(tab: "Overlay Options")
@@ -165,6 +167,22 @@ struct ShadingTests
     }
   }
 
+  /// The strongest color from the middle of a ball to its left, since fuzz only shows at the rim.
+  private func rim(_ app: KrakenApp,
+                   _ ball: String) throws -> SIMD3<Double>
+  {
+    let picture = try app.picture()
+    let middle = try app.pictured(ball)
+    let colors = stride(from: 30.0,
+                        to: 300,
+                        by: 1).compactMap
+    {
+      picture.color(CGPoint(x: middle.x - $0,
+                            y: middle.y))
+    }
+    return try #require(colors.max { Swift.abs($0.x - $0.z) < Swift.abs($1.x - $1.z) })
+  }
+
   /// Each scene counts its own materials from the start, so a new one must not draw with what the last one left behind.
   @Test
   func anotherSceneShowsItsOwnMaterials() throws
@@ -174,9 +192,10 @@ struct ShadingTests
 
     let ball = "/World/Ball"
     try app.press("Shading")
+    try app.call("shading", ["mode": "rendered"])
     try app.call("view", ["view": "camera"])
     app.pause(3)
-    let red = try #require(app.picture().color(app.pictured(ball)))
+    let red = try rim(app, ball)
     #expect(red.x > red.z + 0.05, "the ball is red, and it is \(red)")
 
     let other = app.home.appendingPathComponent("Blue.usda")
@@ -188,7 +207,7 @@ struct ShadingTests
     try app.call("open", ["path": other.path])
     try app.call("view", ["view": "camera"])
     app.pause(3)
-    let blue = try #require(app.picture().color(app.pictured(ball)))
+    let blue = try rim(app, ball)
     #expect(blue.z > blue.x + 0.05, "the ball of the next scene is blue, and it is \(blue)")
   }
 }

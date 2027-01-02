@@ -87,22 +87,22 @@ struct NodeCodeTests
     try body(app)
   }
 
-  /// Where the middle of the code shows once it stops moving, which is above the note that says how to run it.
+  /// Where the middle of the code shows once it stops moving, which is under the title of its panel.
   private func box(_ app: KrakenApp) throws -> CGPoint
   {
-    let note = "command return runs it, once for every point"
-    if try app.label(note) == nil { _ = try? app.call("ui.reveal", ["label": note]) }
+    let title = "Swift"
+    if try app.label(title) == nil { _ = try? app.call("ui.reveal", ["label": title]) }
 
     var last: CGRect?
     let steady = try app.wait
     { () -> CGRect? in
-      let now = try app.label(note)
+      let now = try app.label(title)
       defer { last = now }
       return now == last ? now : nil
     }
     guard let steady else { throw Failure("the node shows no code") }
 
-    return CGPoint(x: steady.midX, y: steady.minY - 100)
+    return CGPoint(x: steady.midX + 60, y: steady.maxY + 60)
   }
 
   /// Types over all of the code.
