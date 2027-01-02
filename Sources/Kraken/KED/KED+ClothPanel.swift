@@ -164,11 +164,12 @@ extension Kraken
                             in: 2 ... 32,
                             step: 1,
                             fallback: Double(Cloth.Hanging().rows)) { String(format: "%.0f", $0) }
-          Properties.slider("Ease In",
-                            $cloth.hanging.ease,
-                            in: 0.01 ... 0.5,
-                            step: 0.01,
-                            fallback: Cloth.Hanging().ease) { String(format: "%.0f cm", $0 * 100) }
+          LengthSlider("Ease In",
+                       $cloth.hanging.ease,
+                       in: 0.01 ... 0.5,
+                       step: 0.01,
+                       fallback: Cloth.Hanging().ease,
+                       on: cloth.layout)
           Properties.row("")
           {
             PanelButton("Hang on Character") { Task { try? await cloth.hang(path) } }
@@ -232,6 +233,11 @@ extension Kraken
     {
       Binding(get: { cloth.settings.preset?.rawValue ?? Self.custom },
               set: { name in name.flatMap(Cloth.Preset.init).map { cloth.settings.wear($0) } })
+    }
+
+    private var metersPerUnit: Double
+    {
+      cloth.layout?.metersPerUnit ?? 1
     }
 
     /// Every preset, and a name for a fabric that is none of them.
@@ -305,7 +311,10 @@ extension Kraken
                  "thickness",
                  in: 0.001 ... 0.05,
                  step: 0.001,
-                 isFabric: true) { String(format: "%.1f cm", $0 * 100) }
+                 isFabric: true)
+          {
+            LengthUnit(metersPerUnit: metersPerUnit).text($0 / metersPerUnit)
+          }
         }
         Group
         {
@@ -342,11 +351,12 @@ extension Kraken
     {
       PropertiesPanel("Hand and Pins")
       {
-        Properties.slider("Hand Size",
-                          $cloth.hand,
-                          in: 0.005 ... 0.3,
-                          step: 0.005,
-                          fallback: Cloth.Session.defaultHand) { String(format: "%.1f cm", $0 * 100) }
+        LengthSlider("Hand Size",
+                     $cloth.hand,
+                     in: 0.005 ... 0.3,
+                     step: 0.005,
+                     fallback: Cloth.Session.defaultHand,
+                     on: cloth.layout)
         Properties.check("Pin Where Dropped",
                          $cloth.pinsDropped,
                          fallback: false)

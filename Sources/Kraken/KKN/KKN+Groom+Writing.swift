@@ -131,7 +131,7 @@ extension Kraken.Groom.Opened
 
     Kraken.Authoring.inDepartment(stage, for: prim.path)
     {
-      look.write(on: prim)
+      look.write(on: prim, meters: Double(frame.meters))
       prim.akari.groom.bodies = bodies.map { Sdf.Path($0) }
       prim.akari.groom.follows = follows.map { Sdf.Path($0) }
 

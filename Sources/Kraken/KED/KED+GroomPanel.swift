@@ -182,11 +182,12 @@ extension Kraken
     {
       PropertiesPanel("New Hair")
       {
-        Properties.slider("Length",
-                          length,
-                          in: 0.005 ... 1,
-                          step: 0.005,
-                          fallback: Double(Groom.Sprout().length)) { String(format: "%.1f cm", $0 * 100) }
+        LengthSlider("Length",
+                     length,
+                     in: 0.005 ... groom.reach,
+                     step: 0.005,
+                     fallback: Double(Groom.Sprout().length),
+                     on: groom.layout)
         Properties.slider("Fall",
                           fall,
                           in: 0 ... 1,
@@ -195,11 +196,12 @@ extension Kraken
         Properties.check("Match Hair Around",
                          $groom.sprout.isMatching,
                          fallback: true)
-        Properties.slider("Guide Spacing",
-                          spacing,
-                          in: 0.002 ... 0.05,
-                          step: 0.0005,
-                          fallback: Double(Groom.Sprout().spacing)) { String(format: "%.1f mm", $0 * 1000) }
+        LengthSlider("Guide Spacing",
+                     spacing,
+                     in: 0.002 ... 0.05 * groom.reach,
+                     step: 0.0005,
+                     fallback: Double(Groom.Sprout().spacing),
+                     on: groom.layout)
       }
     }
   }
@@ -236,11 +238,12 @@ extension Kraken
         {
           PanelButton("Select Loose") { Task { await groom.pick(.loose) } }
         }
-        Properties.slider("Braid Width",
-                          $groom.weave.width,
-                          in: 0.005 ... 0.1,
-                          step: 0.001,
-                          fallback: Groom.Weave().width) { String(format: "%.1f cm", $0 * 100) }
+        LengthSlider("Braid Width",
+                     $groom.weave.width,
+                     in: 0.005 ... 0.1 * groom.reach,
+                     step: 0.001,
+                     fallback: Groom.Weave().width,
+                     on: groom.layout)
         Properties.slider("Taper",
                           $groom.weave.taper,
                           in: 0.1 ... 1,
@@ -290,6 +293,25 @@ extension Kraken
               set: { count in Task { await groom.setAlong(Int(count)) } })
     }
 
+    private func setting(_ key: WritableKeyPath<Groom.Look, Double> & Sendable) -> Binding<Double>
+    {
+      Binding(get: { groom.look[keyPath: key] },
+              set: { groom.set(key, $0) })
+    }
+
+    private func length(_ label: String,
+                        _ key: WritableKeyPath<Groom.Look, Double> & Sendable,
+                        in range: ClosedRange<Double>,
+                        step: Double) -> some View
+    {
+      LengthSlider(label,
+                   setting(key),
+                   in: range,
+                   step: step,
+                   fallback: Groom.Look()[keyPath: key],
+                   on: groom.layout)
+    }
+
     private func slider(_ label: String,
                         _ key: WritableKeyPath<Groom.Look, Double> & Sendable,
                         in range: ClosedRange<Double>,
@@ -297,17 +319,11 @@ extension Kraken
                         _ format: @escaping (Double) -> String = { String(format: "%.2f", $0) }) -> some View
     {
       Properties.slider(label,
-                        Binding(get: { groom.look[keyPath: key] },
-                                set: { groom.set(key, $0) }),
+                        setting(key),
                         in: range,
                         step: step,
                         fallback: Groom.Look()[keyPath: key],
                         format)
-    }
-
-    private static func millimeters(_ meters: Double) -> String
-    {
-      String(format: "%.1f mm", meters * 1000)
     }
 
     var body: some View
@@ -321,10 +337,10 @@ extension Kraken
                  \.strands,
                  in: 1 ... 200,
                  step: 1) { String(format: "%.0f", $0) }
-          slider("Width",
+          length("Width",
                  \.width,
-                 in: 0.00002 ... 0.001,
-                 step: 0.00001) { String(format: "%.2f mm", $0 * 1000) }
+                 in: 0.00002 ... 0.001 * groom.reach,
+                 step: 0.00001)
           slider("Tip", \.tip, in: 0 ... 1)
           Properties.slider("Points",
                             along,
@@ -335,22 +351,19 @@ extension Kraken
         Group
         {
           slider("Clumping", \.clumping, in: 0 ... 1)
-          slider("Lock Size",
+          length("Lock Size",
                  \.lockSize,
-                 in: 0.002 ... 0.04,
-                 step: 0.0005,
-                 Self.millimeters)
+                 in: 0.002 ... 0.04 * groom.reach,
+                 step: 0.0005)
           slider("Lock Parting", \.parting, in: 0 ... 1)
-          slider("Frizz",
+          length("Frizz",
                  \.frizz,
-                 in: 0 ... 0.02,
-                 step: 0.0001,
-                 Self.millimeters)
-          slider("Curl",
+                 in: 0 ... 0.02 * groom.reach,
+                 step: 0.0001)
+          length("Curl",
                  \.curl,
-                 in: 0 ... 0.03,
-                 step: 0.0005,
-                 Self.millimeters)
+                 in: 0 ... 0.03 * groom.reach,
+                 step: 0.0005)
           slider("Curl Turns",
                  \.turns,
                  in: 0.5 ... 20,
@@ -432,12 +445,13 @@ extension Kraken
     {
       PropertiesPanel("From a Mesh")
       {
-        Properties.slider("Shortest",
-                          Binding(get: { groom.shortestStrip },
-                                  set: { groom.shortestStrip = $0 }),
-                          in: 0 ... 0.3,
-                          step: 0.005,
-                          fallback: 0.02) { String(format: "%.1f cm", $0 * 100) }
+        LengthSlider("Shortest",
+                     Binding(get: { groom.shortestStrip },
+                             set: { groom.shortestStrip = $0 }),
+                     in: 0 ... 0.3 * groom.reach,
+                     step: 0.005,
+                     fallback: 0.02,
+                     on: groom.layout)
         Properties.row("")
         {
           PanelButton("Strips to Hair")

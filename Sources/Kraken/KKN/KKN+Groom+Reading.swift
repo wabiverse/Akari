@@ -452,7 +452,7 @@ extension Kraken.Groom.Opened
                                              _ prim: UsdPrim)
   {
     hair = prim.path.string
-    look = Kraken.Groom.Look(of: prim)
+    look = Kraken.Groom.Look(of: prim, meters: Double(frame.meters))
 
     let held = stage.GetPrimAtPath(prim.path.AppendChild(Tf.Token("Guides")))
     guard held.isValid,
@@ -766,18 +766,20 @@ extension Kraken.Groom.Look
     ]
   }
 
-  nonisolated init(of prim: UsdPrim)
+  /// Reads the look kept on a prim, whose lengths are in units that are `meters` long.
+  nonisolated init(of prim: UsdPrim,
+                   meters: Double)
   {
     self.init()
     let kept = prim.akari.groom
     strands = kept.strands ?? strands
-    width = kept.width ?? width
+    width = kept.width.map { $0 * meters } ?? width
     tip = kept.tip ?? tip
     clumping = kept.clumping ?? clumping
-    lockSize = kept.lockSize ?? lockSize
+    lockSize = kept.lockSize.map { $0 * meters } ?? lockSize
     parting = kept.parting ?? parting
-    frizz = kept.frizz ?? frizz
-    curl = kept.curl ?? curl
+    frizz = kept.frizz.map { $0 * meters } ?? frizz
+    curl = kept.curl.map { $0 * meters } ?? curl
     turns = kept.turns ?? turns
     unevenness = kept.unevenness ?? unevenness
     flyaways = kept.flyaways ?? flyaways
@@ -833,16 +835,24 @@ extension Kraken.Groom.Look
     }
   }
 
-  nonisolated func write(on prim: UsdPrim)
+  /// Keeps the look on a prim, with its lengths in units that are `meters` long.
+  nonisolated func write(on prim: UsdPrim,
+                         meters: Double)
   {
+    /// Six digits hold any length, without the noise that the matrix of the mesh brings.
+    func units(_ length: Double) -> Double
+    {
+      Double(String(format: "%.6g", length / meters)) ?? length / meters
+    }
+
     prim.akari.groom.strands = strands
-    prim.akari.groom.width = width
+    prim.akari.groom.width = units(width)
     prim.akari.groom.tip = tip
     prim.akari.groom.clumping = clumping
-    prim.akari.groom.lockSize = lockSize
+    prim.akari.groom.lockSize = units(lockSize)
     prim.akari.groom.parting = parting
-    prim.akari.groom.frizz = frizz
-    prim.akari.groom.curl = curl
+    prim.akari.groom.frizz = units(frizz)
+    prim.akari.groom.curl = units(curl)
     prim.akari.groom.turns = turns
     prim.akari.groom.unevenness = unevenness
     prim.akari.groom.flyaways = flyaways

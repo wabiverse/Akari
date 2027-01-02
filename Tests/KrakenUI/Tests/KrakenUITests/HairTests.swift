@@ -909,6 +909,44 @@ struct HairTests
   }
 
   @Test
+  func hairLengthsFollowTheUnitsOfTheStage() throws
+  {
+    let app = try KrakenApp(scene: "Cloth")
+    defer { app.quit() }
+
+    try app.call("groom.start", ["path": ball])
+    let meters = try #require(app.wait { try app.slider("Width") }).range
+    try app.call("groom.stop")
+
+    try app.call("stage", ["metersPerUnit": 0.01])
+    try app.call("groom.start", ["path": ball])
+    let centimeters = try #require(app.wait { try app.slider("Width") }).range
+    #expect(abs(centimeters.lowerBound / meters.lowerBound - 100) < 0.01, "the width slider counts in centimeters")
+
+    // the ball is a few millimeters wide now, and scripts still take meters
+    try app.call("groom.set", [
+      "width": 0.00012,
+      "length": 0.003,
+      "spacing": 0.0005,
+    ])
+    try app.call("groom.stroke", [
+      "tool": "add",
+      "through": [0, 0.0095, 0],
+      "size": 0.001,
+    ])
+    #expect(try app.until { try count("guides", app) > 2 }, "hair grows on top")
+    try app.call("save")
+
+    let text = try String(contentsOf: app.stage, encoding: .utf8)
+    #expect(text.contains("akari:groom:width = 0.012\n"), "the scene keeps the width in centimeters")
+    let hair = try #require(hair(app)["hair"] as? String)
+    try app.call("open", ["path": app.stage.path])
+    app.pause(1)
+    try app.call("groom.start", ["path": hair])
+    #expect(try app.until { try count("strands", app) > 0 }, "the hair opens again")
+  }
+
+  @Test
   func savingAgainLeavesNoOldHairInTheFile() throws
   {
     let app = try KrakenApp(scene: "Cloth")

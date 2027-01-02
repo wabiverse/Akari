@@ -230,6 +230,8 @@ extension Kraken.Groom
     @Published var weave = Weave()
     /// Strips shorter than this don't turn into hair, in meters.
     @Published var shortestStrip = 0.02
+    /// How many times further the sliders for lengths go, so that a giant can have hair its size.
+    @Published private(set) var reach = 1.0
     @Published private(set) var look = Look()
     @Published private(set) var along = Guides().along
     @Published private(set) var bodies: [String] = []
@@ -334,6 +336,7 @@ extension Kraken.Groom
       let view = await onQueue { bench.view }
       self.bench = bench
       mesh = opened.mesh
+      reach = max(Double(opened.skin.radius), 1)
       remember(opened.hair)
       adopt(opened, view)
     }

@@ -60,6 +60,8 @@ extension Kraken.Groom
     let triangles: [SIMD3<Int32>]
     let normals: [SIMD3<Float>]
     let middle: SIMD3<Float>
+    /// How far its box reaches from its middle.
+    let radius: Float
 
     private let boxes: Boxes
 
@@ -74,6 +76,7 @@ extension Kraken.Groom
       let low = points.reduce(points.first ?? .zero) { pointwiseMin($0, $1) }
       let high = points.reduce(points.first ?? .zero) { pointwiseMax($0, $1) }
       middle = (low + high) / 2
+      radius = Akari.Math.distance(low, high) / 2
     }
 
     /// Which way is out of the skin at a place above it.

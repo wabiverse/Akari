@@ -477,6 +477,39 @@ extension Kraken
       self = Self.allCases.first { $0.metersPerUnit.map { abs($0 - metersPerUnit) <= $0 * 1e-6 } ?? false } ?? .custom
     }
 
+    /// What is written after a length, which is nothing for a custom unit.
+    var symbol: String
+    {
+      switch self
+      {
+        case .kilometers: " km"
+        case .meters: " m"
+        case .centimeters: " cm"
+        case .millimeters: " mm"
+        case .feet: " ft"
+        case .inches: " in"
+        case .custom: ""
+      }
+    }
+
+    /// Writes a length in this unit with three digits, however small it is.
+    func text(_ length: Double) -> String
+    {
+      guard abs(length) > 1e-9 else { return "0" + symbol }
+
+      let places = max(2 - Int(log10(abs(length)).rounded(.down)), 0)
+      var digits = String(format: "%.*f", places, length)
+      if places > 0
+      {
+        while digits.hasSuffix("0")
+        {
+          digits.removeLast()
+        }
+        if digits.hasSuffix(".") { digits.removeLast() }
+      }
+      return digits + symbol
+    }
+
     var description: String
     {
       switch self
@@ -489,6 +522,44 @@ extension Kraken
         case .inches: "Inches"
         case .custom: "Custom"
       }
+    }
+  }
+
+  /// A slider for a length that is kept in meters and shown in the units of the stage.
+  @MainActor
+  struct LengthSlider: View
+  {
+    let label: String
+    let meters: Binding<Double>
+    let range: ClosedRange<Double>
+    let step: Double
+    let fallback: Double
+    let metersPerUnit: Double
+
+    init(_ label: String,
+         _ meters: Binding<Double>,
+         in range: ClosedRange<Double>,
+         step: Double,
+         fallback: Double,
+         on layout: Layout?)
+    {
+      self.label = label
+      self.meters = meters
+      self.range = range
+      self.step = step
+      self.fallback = fallback
+      metersPerUnit = layout?.metersPerUnit ?? 1
+    }
+
+    var body: some View
+    {
+      Properties.slider(label,
+                        Binding(get: { meters.wrappedValue / metersPerUnit },
+                                set: { meters.wrappedValue = $0 * metersPerUnit }),
+                        in: range.lowerBound / metersPerUnit ... range.upperBound / metersPerUnit,
+                        step: step / metersPerUnit,
+                        fallback: fallback / metersPerUnit,
+                        LengthUnit(metersPerUnit: metersPerUnit).text)
     }
   }
 

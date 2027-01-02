@@ -43,7 +43,8 @@ import HydraKit
 
 public extension Akari.Properties
 {
-  /// Hair groomed on a mesh, kept on the prim that holds its guides and strands. Lengths are in meters.
+  /// Hair groomed on a mesh, kept on the prim that holds its guides and strands. Lengths are in the units
+  /// of the mesh, like the widths of the strands.
   struct Groom: Usd.Namespace
   {
     /// The mesh it grows on.
