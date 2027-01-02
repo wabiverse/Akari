@@ -52,6 +52,17 @@ sign() { codesign --force --timestamp --options runtime --sign "$identity" "$@";
 
 echo "signing $name $version"
 
+# c++ writes the path of each source file into its error messages, so the folder of this checkout becomes slashes of the
+# same length, which keeps every address in the file, and nothing in the app may still name a home folder
+checkout="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+export checkout
+while IFS= read -r -d '' file; do
+  LC_ALL=C perl -0777 -pi -e 's{\Q$ENV{checkout}\E}{"/" x length($ENV{checkout})}ge' "$file"
+done < <(find "$app/Contents" -type f -print0 | xargs -0 grep -laF --null "$checkout" || true)
+if left="$(grep -rlaF "$HOME/" "$app/Contents")"; then
+  fail "these files still name $HOME:"$'\n'"$left"
+fi
+
 # loose mach-o files first, deepest paths first, then frameworks as whole bundles, then the app itself
 while IFS= read -r -d '' file; do
   [[ "$file" == *.framework/* ]] && continue
