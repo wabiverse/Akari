@@ -89,17 +89,17 @@ extension Kraken
       Strip(spacing: 6, fill: 6)
       {
         AreaKindButton(layout: layout, slot: slot)
+        #if os(macOS)
+          menus
+        #endif
+        Spacer()
         HeaderMenu(title, width: 150) { choices }
           .tip("Graph", "Picks one of the graphs on what is selected")
         HeaderMenu("New", width: 62) { news }
           .tip("New Graph")
-        IconButton("plus", enabled: session.graph != nil) { showAdd() }
-          .tip("Add Node", "Shift A does the same at the pointer")
-        IconButton("square.on.square.dashed", enabled: !session.picked.isEmpty) { session.group() }
-          .tip("Make Into One Node")
+        Spacer()
         IconButton("slider.horizontal.3", enabled: session.graph != nil) { layout.showNodeProperties() }
           .tip("Node Properties")
-        Spacer()
         if session.graph?.purpose == .game
         {
           IconButton("swift") { showCode() }
@@ -111,6 +111,19 @@ extension Kraken
       .background(Properties.region)
     }
 
+    #if os(macOS)
+      private var menus: some View
+      {
+        HStack(spacing: 2)
+        {
+          HeaderMenu("View", width: 50) { NodeCanvas.shown?.headerViewEntries ?? [] }
+          HeaderMenu("Select", width: 58) { NodeCanvas.shown?.headerSelectEntries ?? [] }
+          HeaderMenu("Add", width: 46) { NodeCanvas.shown?.headerAddEntries ?? [] }
+          HeaderMenu("Node", width: 58) { NodeCanvas.shown?.headerNodeEntries ?? [] }
+        }
+      }
+    #endif
+
     private var title: String
     {
       session.trail.first ?? "No Nodes"
@@ -118,7 +131,7 @@ extension Kraken
 
     private var choices: [MenuEntry]
     {
-      guard !session.choices.isEmpty else { return [MenuEntry(title: "Nothing here yet")] }
+      guard !session.choices.isEmpty else { return [MenuEntry(title: "None")] }
 
       return session.choices.map
       { path in
@@ -135,13 +148,6 @@ extension Kraken
         MenuEntry("Material Nodes") { session.make(.material) },
         MenuEntry("Game Logic") { session.make(.game) },
       ]
-    }
-
-    private func showAdd()
-    {
-      #if os(macOS)
-        NodeCanvas.shown?.showAddInMiddle()
-      #endif
     }
 
     /// Writes the scene's game graphs as Swift and opens that in the script editor.

@@ -53,31 +53,63 @@ import Foundation
     {
       guard let shown = session.shown else { return }
 
-      let designs = shown.purpose.designs.filter { loose?.fits($0) ?? true }
-      var entries = Design.Category.allCases.compactMap
-      { category -> Entry? in
-        let kinds = designs.filter { $0.category == category }
-        return kinds.isEmpty ? nil : .submenu(category.rawValue, kinds.map { entry($0, loose) })
-      }
-      if loose == nil
-      {
-        entries += [
-          .separator,
-          Entry("Node From File…") { [weak self] in self?.bringFile() },
-        ]
-      }
-
-      Kraken.MenuPanel.show(Entry.menu(entries),
+      Kraken.MenuPanel.show(Entry.menu(addEntries(to: shown, from: loose)),
                             at: CGPoint(x: mouse.x + 12, y: mouse.y + 10),
                             in: self,
                             searches: true)
     }
 
-    /// Opens the add menu from the header's button, for a node in the middle of the view.
-    func showAddInMiddle()
+    private func addEntries(to graph: Kraken.Nodes.Graph,
+                            from loose: Kraken.Nodes.Loose?) -> [Entry]
     {
-      mouse = CGPoint(x: bounds.midX, y: min(bounds.midY, 40))
-      showAdd()
+      let designs = graph.purpose.designs.filter { loose?.fits($0) ?? true }
+      let entries = Design.Category.allCases.compactMap
+      { category -> Entry? in
+        let kinds = designs.filter { $0.category == category }
+        return kinds.isEmpty ? nil : .submenu(category.rawValue, kinds.map { entry($0, loose) })
+      }
+      guard loose == nil else { return entries }
+
+      return entries + [
+        .separator,
+        Entry("Node From File…") { [weak self] in self?.bringFile() },
+      ]
+    }
+
+    // MARK: the header's menus
+
+    /// Adds nodes in the middle of the view, where the pointer isn't yet.
+    var headerAddEntries: [Kraken.MenuEntry]
+    {
+      guard let shown = session.shown else { return [] }
+
+      mouse = CGPoint(x: bounds.midX, y: bounds.midY)
+      return addEntries(to: shown, from: nil)
+    }
+
+    var headerViewEntries: [Kraken.MenuEntry]
+    {
+      [
+        Entry("Frame All", "Home") { [weak self] in self.map { $0.frame($0.board.bounds()) } },
+        Entry("Frame Selected", "f") { [weak self] in self.map { $0.frame($0.board.bounds(of: $0.session.picked)) } },
+        .separator,
+        Entry("Tidy Up", "t") { [session] in session.tidy() },
+      ]
+    }
+
+    var headerSelectEntries: [Kraken.MenuEntry]
+    {
+      let all = Set(session.shown?.nodes.map(\.path) ?? [])
+      return [
+        Entry("All", "a") { [session] in session.picked = all },
+        Entry("None", "a", .option) { [session] in session.picked = [] },
+        Entry("Invert") { [session] in session.picked = all.subtracting(session.picked) },
+      ]
+    }
+
+    var headerNodeEntries: [Kraken.MenuEntry]
+    {
+      nodeEntries() + [.separator] + groupEntries()
     }
 
     private func entry(_ design: Design,

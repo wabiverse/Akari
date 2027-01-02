@@ -139,12 +139,7 @@ import Foundation
       dirty.fill()
       drawDots()
 
-      guard session.graph != nil
-      else
-      {
-        drawInvitation()
-        return
-      }
+      guard session.graph != nil else { return }
 
       for wire in board.wires
       {
@@ -205,18 +200,6 @@ import Foundation
         }
       }
       return path
-    }
-
-    private func drawInvitation()
-    {
-      let line = layout?.active == nil
-        ? "Select something to see its nodes"
-        : "No nodes here yet, press New to add some"
-      let text = line as NSString
-      let look = attributes(12, Paint.dim)
-      let size = text.size(withAttributes: look)
-      text.draw(at: CGPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2),
-                withAttributes: look)
     }
 
     // MARK: wires
@@ -360,19 +343,23 @@ import Foundation
              .pair: drawVector(plug.value.vector, plug.socket.kind.parts, in: field)
         case .file:
           let name = URL(fileURLWithPath: plug.value.text).lastPathComponent
-          write(plug.socket.title, in: inner, Paint.dim)
-          write(plug.value.text.isEmpty ? "Choose…" : name,
-                in: inner,
-                Paint.text,
-                isRight: true)
+          write(plug.socket.title,
+                Paint.dim,
+                beside: plug.value.text.isEmpty ? "Choose…" : name,
+                in: inner)
         case .model:
-          write(plug.socket.title, in: inner, Paint.dim)
-          write(Kraken.ModelMenu.title(plug.value.text) + " ▾",
+          write(plug.socket.title,
+                Paint.dim,
+                beside: Kraken.ModelMenu.title(plug.value.text) + " ▾",
                 in: inner,
-                plug.isMissingModel ? Paint.fault : Paint.text,
-                isRight: true)
+                plug.isMissingModel ? Paint.fault : Paint.text)
         case .color:
-          write(plug.socket.title, in: inner, Paint.text)
+          write(plug.socket.title,
+                in: CGRect(x: inner.minX,
+                           y: inner.minY,
+                           width: field.midX - inner.minX,
+                           height: inner.height),
+                Paint.text)
           let color = plug.value.vector
           NSColor(srgbRed: Self.display(color.x),
                   green: Self.display(color.y),
@@ -386,18 +373,16 @@ import Foundation
                        xRadius: round,
                        yRadius: round).fill()
         case .text:
-          write(plug.socket.title, in: inner, Paint.dim)
-          write(plug.value.text,
-                in: inner,
-                Paint.text,
-                isRight: true)
+          write(plug.socket.title,
+                Paint.dim,
+                beside: plug.value.text,
+                in: inner)
         default:
           drawShare(plug, in: field, shape)
-          write(plug.socket.title, in: inner, Paint.text)
-          write(Kraken.Nodes.text(plug.value.number),
-                in: inner,
+          write(plug.socket.title,
                 Paint.text,
-                isRight: true)
+                beside: Kraken.Nodes.text(plug.value.number),
+                in: inner)
       }
     }
 
@@ -607,29 +592,83 @@ import Foundation
                 attributes: look)
     }
 
-    /// The way in, from the whole graph to the part that shows. A click on a name goes back out to it.
+    /// The way in, from the prim that has the graph to the part that shows. A click on a graph goes back out to it.
     private func drawTrail()
     {
-      for (name, r) in trail()
+      let crumbs = trail()
+      if let owner = session.owner, let first = crumbs.first
       {
-        Paint.body.setFill()
-        NSBezierPath(roundedRect: r,
-                     xRadius: 4,
-                     yRadius: 4).fill()
-        (name as NSString).draw(at: CGPoint(x: r.minX + 8, y: r.minY + 3),
-                                withAttributes: attributes(11, Paint.text))
+        let name = String(owner.split(separator: "/").last ?? "")
+        drawCrumb(name, "cube", at: CGPoint(x: Self.trailStart, y: first.frame.minY))
       }
+      for (i, crumb) in crumbs.enumerated()
+      {
+        draw("chevron.right",
+             at: CGPoint(x: crumb.frame.minX - 13, y: crumb.frame.midY),
+             size: 8)
+        drawCrumb(crumb.name,
+                  i == 0 ? symbol : "point.3.connected.trianglepath.dotted",
+                  at: crumb.frame.origin)
+      }
+    }
+
+    private static let trailStart = 12.0
+
+    /// The picture that stands for what the graph makes.
+    private var symbol: String
+    {
+      switch session.graph?.purpose
+      {
+        case .material: "circle.lefthalf.filled"
+        case .game: "gamecontroller"
+        default: "point.3.connected.trianglepath.dotted"
+      }
+    }
+
+    private func drawCrumb(_ name: String,
+                           _ symbol: String,
+                           at p: CGPoint)
+    {
+      draw(symbol,
+           at: CGPoint(x: p.x + 7, y: p.y + 10),
+           size: 11)
+      (name as NSString).draw(at: CGPoint(x: p.x + 20, y: p.y + 3),
+                              withAttributes: attributes(11, Paint.text))
+    }
+
+    private func draw(_ symbol: String,
+                      at middle: CGPoint,
+                      size: CGFloat)
+    {
+      guard let picture = Kraken.Box.symbol(symbol,
+                                            size: size,
+                                            color: Paint.text) else { return }
+
+      picture.draw(in: CGRect(x: middle.x - picture.size.width / 2,
+                              y: middle.y - picture.size.height / 2,
+                              width: picture.size.width,
+                              height: picture.size.height),
+                   from: .zero,
+                   operation: .sourceOver,
+                   fraction: 1,
+                   respectFlipped: true,
+                   hints: nil)
+    }
+
+    private func crumbWidth(_ name: String) -> Double
+    {
+      (name as NSString).size(withAttributes: attributes(11, Paint.text)).width + 20
     }
 
     func trail() -> [(name: String, frame: CGRect)]
     {
-      guard !session.entered.isEmpty else { return [] }
+      guard let owner = session.owner else { return [] }
 
-      var x = 8.0
+      var x = Self.trailStart + crumbWidth(String(owner.split(separator: "/").last ?? "")) + 20
       return session.trail.map
       { name in
-        let width = (name as NSString).size(withAttributes: attributes(11, Paint.text)).width + 16
-        defer { x += width + 6 }
+        let width = crumbWidth(name)
+        defer { x += width + 20 }
         return (name, CGRect(x: x,
                              y: 8,
                              width: width,
@@ -647,6 +686,24 @@ import Foundation
         .font: NSFont.systemFont(ofSize: size, weight: isBold ? .medium : .regular),
         .foregroundColor: color,
       ]
+    }
+
+    /// Writes a name on the left and its value on the right, and cuts the name short where the value starts.
+    private func write(_ name: String,
+                       _ color: NSColor,
+                       beside value: String,
+                       in r: CGRect,
+                       _ valueColor: NSColor = Paint.text)
+    {
+      let taken = (value as NSString).size(withAttributes: attributes(11 * zoom, valueColor)).width
+      var left = r
+      left.size.width = max(r.width - taken - 6 * zoom, 0)
+
+      write(name, in: left, color)
+      write(value,
+            in: r,
+            valueColor,
+            isRight: true)
     }
 
     private func write(_ text: String,

@@ -101,7 +101,6 @@ extension Kraken
         }
         Properties.row("") { PanelButton("New Material Nodes") { session.make(.material) } }
         Properties.row("") { PanelButton("New Game Logic") { session.make(.game) } }
-        Properties.note("mesh nodes shape a mesh, material nodes color it, game logic runs when the game plays")
       }
     }
   }
@@ -240,10 +239,6 @@ extension Kraken
         {
           Properties.note(fault)
         }
-        else
-        {
-          Properties.note("command return runs it, once for every point")
-        }
       }
     }
   }
@@ -302,7 +297,6 @@ extension Kraken
         }
         Properties.row("") { PanelButton("Add Input") { declare(isInput: true) } }
         Properties.row("") { PanelButton("Add Output") { declare(isInput: false) } }
-        Properties.note("these show wherever the graph is used")
       }
     }
 

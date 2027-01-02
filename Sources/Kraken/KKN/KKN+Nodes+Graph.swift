@@ -380,7 +380,7 @@ extension Kraken.Nodes
 
       let details = Details(attribute)
       let socket = Socket(name: String(name.dropFirst(prefix.count)),
-                          title: details.title ?? String(name.dropFirst(prefix.count)),
+                          title: details.title ?? Kraken.Inspector.label(Tf.Token(String(name.dropFirst(prefix.count)))),
                           kind: details.kind,
                           fallback: literal(attribute, details.kind) ?? details.kind.empty,
                           range: details.range,

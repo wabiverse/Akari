@@ -310,6 +310,7 @@ import Foundation
         let wasEmpty = bounds.width < 2 || bounds.height < 2
         super.setFrameSize(size)
         if wasEmpty { frame(board.bounds()) }
+        needsDisplay = true
       }
 
       var isInside: Bool
@@ -1066,7 +1067,7 @@ import Foundation
     }
   }
 
-  private extension CGRect
+  extension CGRect
   {
     /// The rectangle between two corners.
     init(corner a: CGPoint,
