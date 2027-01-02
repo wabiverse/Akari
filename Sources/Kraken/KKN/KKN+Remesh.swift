@@ -64,9 +64,8 @@ extension Kraken
       /// How strongly the loops follow the bends of the surface.
       var curvature: Float = 0
 
-      /// Mirrors the result across the plane through the origin that faces this local axis, where 0 is x, 1 is y and 2
-      /// is z.
-      var symmetry: Int?
+      /// The local axes the result mirrors across, through the origin.
+      var mirror = MirrorAxes()
 
       /// Splits every face once so the result is made of nothing but quads.
       var pureQuads = true
@@ -231,24 +230,26 @@ extension Kraken
       weld(&p, &tri)
       guard tri.count >= 3 else { return nil }
 
-      var plane: Float = 0
-      if let axis = options.symmetry, (0 ... 2).contains(axis)
+      // Only one side of each mirror is rebuilt, and the finished mesh is copied over to the others.
+      var planes: [(axis: Int, at: Float)] = []
+      for axis in options.mirror.ordered.map(\.rawValue)
       {
         let lo = p.reduce(V(repeating: .infinity)) { Akari.Math.min($0, $1) }
         let hi = p.reduce(V(repeating: -.infinity)) { Akari.Math.max($0, $1) }
-        plane = lo[axis] < 0 && hi[axis] > 0 ? 0 : (lo[axis] + hi[axis]) * 0.5
+        let plane = lo[axis] < 0 && hi[axis] > 0 ? 0 : (lo[axis] + hi[axis]) * 0.5
         cut(&p,
             &tri,
             axis: axis,
             at: plane)
         guard tri.count >= 3 else { return nil }
+
+        planes.append((axis, plane))
       }
 
       let area = totalArea(p, tri)
       guard area > 0, area.isFinite else { return nil }
 
-      let half = options.symmetry != nil ? 0.5 : 1.0
-      let faces = max(Double(options.faces) * half, 8)
+      let faces = max(Double(options.faces) / Double(options.mirror.sides.count), 8)
       let edge = options.edge > 0 ? options.edge : Float((Double(area) / faces).squareRoot())
       let scale = options.pureQuads ? edge * 2 : edge
       dropSpecks(&p, &tri, below: max(scale * scale, area * min(options.smallestPart, 1)))
@@ -315,11 +316,11 @@ extension Kraken
       result.counts = mesh.counts
       result.indices = mesh.indices
       result.sharp = sharp
-      if let axis = options.symmetry, (0 ... 2).contains(axis)
+      for plane in planes
       {
         mirror(&result,
-               axis: axis,
-               at: plane,
+               axis: plane.axis,
+               at: plane.at,
                edge: edge)
       }
       clock.lap("finish")

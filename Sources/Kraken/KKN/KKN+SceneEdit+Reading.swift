@@ -496,18 +496,29 @@ extension Kraken.SceneEdit
     let creased = creases(mesh, t)
     out.creases = flat(creased.edges)
     out.creaseSharpness = creased.sharpness
-    var sharp = Pixar.VtIntArray()
-    if let attribute = prim.attribute(named: sharpEdgesName), attribute.Get(&sharp, t)
-    {
-      let pairs: UnsafePointer<Int32>? = Overlay.cdata(sharp)
-      out.sharp = Array(UnsafeBufferPointer(start: pairs, count: sharp.size() - sharp.size() % 2))
-    }
+    out.sharp = edgePairs(prim, sharpEdgesName, t)
+    out.seams = edgePairs(prim, seamsName, t)
 
     return out
   }
 
   /// Where akari keeps the edges marked sharp, each as its two verts, since usd has no schema for them.
   nonisolated static let sharpEdgesName = Tf.Token("akari:sharpEdges")
+
+  /// Where akari keeps the edges that unwrapping cuts along, each as its two verts.
+  nonisolated static let seamsName = Tf.Token("akari:seams")
+
+  /// Reads the edges kept on a mesh as pairs of verts.
+  private nonisolated static func edgePairs(_ prim: UsdPrim,
+                                            _ name: Tf.Token,
+                                            _ time: Pixar.UsdTimeCode) -> [Int32]
+  {
+    var values = Pixar.VtIntArray()
+    guard let attribute = prim.attribute(named: name), attribute.Get(&values, time) else { return [] }
+
+    let pairs: UnsafePointer<Int32>? = Overlay.cdata(values)
+    return Array(UnsafeBufferPointer(start: pairs, count: values.size() - values.size() % 2))
+  }
 
   /// Returns each creased edge's two verts and sharpness, read off the mesh's crease chains.
   nonisolated static func creases(_ mesh: Pixar.UsdGeomMesh,

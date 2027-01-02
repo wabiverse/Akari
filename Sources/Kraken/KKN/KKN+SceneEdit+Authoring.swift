@@ -210,16 +210,15 @@ extension Kraken.SceneEdit
                                  _ indices: [Int32],
                                  creases: [Int32] = [],
                                  creaseSharpness: [Float] = [],
-                                 sharp: [Int32] = [])
+                                 sharp: [Int32] = [],
+                                 seams: [Int32] = [],
+                                 uvs: [SIMD2<Float>] = [])
   {
     var mesh = mesh
-    let sharpEdges = Set(stride(from: 0,
-                                to: sharp.count - 1,
-                                by: 2).map { Kraken.Edge(Int(sharp[$0]), Int(sharp[$0 + 1])) })
     let normals = smoothNormals(points,
                                 counts,
                                 indices,
-                                sharp: sharpEdges)
+                                sharp: Kraken.Edge.set(sharp))
     let p = vec3fArray(points)
     let time = Pixar.UsdTimeCode.Default()
 
@@ -245,12 +244,22 @@ extension Kraken.SceneEdit
       }
 
       let prim = mesh.GetPrim()
-      if let edges = prim.attribute(named: sharpEdgesName) ?? (sharp.isEmpty ? nil : prim.createAttribute(name: sharpEdgesName,
-                                                                                                          typeName: .intArray))
-      {
-        _ = edges.Set(intArray(sharp), time)
-      }
+      writePairs(sharp, to: prim, sharpEdgesName)
+      writePairs(seams, to: prim, seamsName)
+      if !uvs.isEmpty { writeUVs(flat(uvs), to: prim) }
     }
+  }
+
+  /// Keeps edges on a mesh as pairs of verts. A mesh that never had any stays plain.
+  nonisolated static func writePairs(_ pairs: [Int32],
+                                     to prim: UsdPrim,
+                                     _ name: Tf.Token)
+  {
+    if pairs.isEmpty, prim.attribute(named: name) == nil { return }
+    guard let edges = prim.attribute(named: name) ?? prim.createAttribute(name: name,
+                                                                          typeName: .intArray) else { return }
+
+    _ = edges.Set(intArray(pairs), Pixar.UsdTimeCode.Default())
   }
 
   nonisolated static func uniqueChild(_ stage: UsdStage,
@@ -394,7 +403,8 @@ extension Kraken.SceneEdit
           author(mesh,
                  shape.points.map { toStage($0, unit: unit, yUp: up) },
                  shape.faces.map { Int32($0.count) },
-                 shape.faces.flatMap { $0.map(Int32.init) })
+                 shape.faces.flatMap { $0.map(Int32.init) },
+                 uvs: shape.places)
 
           // A sheet has no inside, so it shows from both sides, as it does while modeling.
           if [.plane, .grid, .circle].contains(kind) { _ = mesh.CreateDoubleSidedAttr(any, false).Set(true, Pixar.UsdTimeCode.Default()) }
@@ -510,7 +520,8 @@ extension Kraken.SceneEdit
                                   _ indices: [Int32],
                                   creases: [Int32] = [],
                                   creaseSharpness: [Float] = [],
-                                  sharp: [Int32] = []) -> Bool
+                                  sharp: [Int32] = [],
+                                  seams: [Int32] = []) -> Bool
   {
     Kraken.Authoring.edit(stage, path)
     { prim, _ in
@@ -531,13 +542,19 @@ extension Kraken.SceneEdit
       let primvars = Pixar.UsdGeomPrimvarsAPI(prim)
       let sameTopology = old.counts == counts && old.indices == indices
       // A mesh bound to bones keeps following them, with its weights spread over the points it has now,
-      // and a painted one keeps its paint.
+      // and a painted one keeps its paint, its uvs and its face sets.
       var skin: Kraken.SculptUSD.Skin?
       var paint: Kraken.SculptUSD.Paint?
+      var kept: Kept?
+      let normals = KeptNormals(prim, old)
       if !sameTopology || old.points.count != points.count
       {
         skin = Kraken.SculptUSD.Skin.read(prim, Pixar.UsdTimeCode.Default())
         paint = Kraken.SculptUSD.Paint.read(prim, Pixar.UsdTimeCode.Default())
+        kept = Kept(stage,
+                    prim,
+                    path,
+                    old)
         for primvar in primvars.GetPrimvars() where primvar.GetInterpolation() != .constant
         {
           #if compiler(>=6.4) && canImport(Usd)
@@ -552,11 +569,11 @@ extension Kraken.SceneEdit
       }
 
       #if compiler(>=6.4) && canImport(Usd)
-        let normals = primvars.GetPrimvar(.normals).GetAttrConsuming()
+        let blocked = primvars.GetPrimvar(.normals).GetAttrConsuming()
       #else
-        let normals = primvars.GetPrimvar(.normals).GetAttr()
+        let blocked = primvars.GetPrimvar(.normals).GetAttr()
       #endif
-      if normals.isValid { normals.Block() }
+      if blocked.isValid { blocked.Block() }
 
       author(mesh,
              p,
@@ -564,13 +581,23 @@ extension Kraken.SceneEdit
              indices,
              creases: creases,
              creaseSharpness: creaseSharpness,
-             sharp: sharp)
+             sharp: sharp,
+             seams: seams)
       skin?.spread(over: p,
                    on: prim,
                    Pixar.UsdTimeCode.Default())
       paint?.spread(over: p,
                     on: prim,
                     Pixar.UsdTimeCode.Default())
+      kept?.put(on: stage,
+                path,
+                p,
+                counts,
+                indices)
+      normals?.put(on: prim,
+                   p,
+                   counts,
+                   indices)
       return true
     }
   }
@@ -1017,7 +1044,8 @@ extension Kraken.SceneEdit
       author(mesh,
              shape.points,
              shape.counts,
-             shape.indices)
+             shape.indices,
+             uvs: shape.uvs)
       return true
     }
   }
@@ -1025,7 +1053,7 @@ extension Kraken.SceneEdit
   /// Returns the mesh an implicit primitive draws as, in its own space, or nil for anything that isn't one.
   nonisolated static func implicitMesh(_ prim: UsdPrim,
                                        _ time: Double)
-    -> (points: [SIMD3<Float>], counts: [Int32], indices: [Int32])?
+    -> (points: [SIMD3<Float>], counts: [Int32], indices: [Int32], uvs: [SIMD2<Float>])?
   {
     guard prim.isValid, !prim.isA(.mesh) else { return nil }
 
@@ -1105,6 +1133,6 @@ extension Kraken.SceneEdit
       return up == .x ? SIMD3(q.z, q.x, q.y) : up == .y ? SIMD3(q.y, q.z, q.x) : q
     }
 
-    return (points, shape.faces.map { Int32($0.count) }, shape.faces.flatMap { $0.map(Int32.init) })
+    return (points, shape.faces.map { Int32($0.count) }, shape.faces.flatMap { $0.map(Int32.init) }, shape.places)
   }
 }

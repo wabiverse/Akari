@@ -81,6 +81,13 @@ extension Kraken.EditMesh
     if on { sharp.formUnion(chosen) } else { sharp.subtract(chosen) }
   }
 
+  /// Marks the selected edges as seams, or clears them.
+  mutating func markSeam(_ on: Bool)
+  {
+    let chosen = Set(selectedEdgeList)
+    if on { seams.formUnion(chosen) } else { seams.subtract(chosen) }
+  }
+
   /// Selects the edges whose two faces meet at more than `angle` degrees.
   mutating func selectSharp(angle: Float = 30)
   {
@@ -99,7 +106,7 @@ extension Kraken.EditMesh
     selectedFaces = Set(faces.indices.filter { Self.edges(of: faces[$0]).allSatisfy(edges.contains) })
   }
 
-  /// Edges split at a new middle vert carry their crease and sharpness on to both halves.
+  /// Edges split at a new middle vert carry their crease, sharpness and seam on to both halves.
   mutating func inherit(_ middles: [Kraken.Edge: Int])
   {
     for (e, m) in middles
@@ -114,6 +121,12 @@ extension Kraken.EditMesh
       {
         sharp.insert(Kraken.Edge(e.a, m))
         sharp.insert(Kraken.Edge(m, e.b))
+      }
+
+      if seams.contains(e)
+      {
+        seams.insert(Kraken.Edge(e.a, m))
+        seams.insert(Kraken.Edge(m, e.b))
       }
     }
   }

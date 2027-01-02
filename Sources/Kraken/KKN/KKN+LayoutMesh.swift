@@ -54,6 +54,26 @@ extension Kraken
       a = min(x, y)
       b = max(x, y)
     }
+
+    /// Edges as the pairs of verts that usd keeps, in order.
+    static func pairs(_ edges: Set<Edge>) -> [Int32]
+    {
+      edges.sorted { ($0.a, $0.b) < ($1.a, $1.b) }.flatMap
+      {
+        [
+          Int32($0.a),
+          Int32($0.b),
+        ]
+      }
+    }
+
+    /// The edges that `pairs` names, two verts at a time.
+    static func set(_ pairs: [Int32]) -> Set<Edge>
+    {
+      Set(stride(from: 0,
+                 to: pairs.count - 1,
+                 by: 2).map { Edge(Int(pairs[$0]), Int(pairs[$0 + 1])) })
+    }
   }
 
   enum SelectMode: Int
@@ -84,11 +104,15 @@ extension Kraken
     /// The edges marked sharp, which the shading normals split along.
     var sharp = Set<Edge>()
 
+    /// The edges that unwrapping cuts the mesh along.
+    var seams = Set<Edge>()
+
     init(path: String,
          points: [SIMD3<Float>],
          faces: [[Int]],
          creases: [Edge: Float] = [:],
-         sharp: Set<Edge> = [])
+         sharp: Set<Edge> = [],
+         seams: Set<Edge> = [])
     {
       self.path = path
       self.points = points
@@ -98,6 +122,7 @@ extension Kraken
       let present = Set(allEdges)
       self.creases = creases.filter { present.contains($0.key) && $0.value > 0 }
       self.sharp = sharp.intersection(present)
+      self.seams = seams.intersection(present)
     }
 
     static func edges(of face: [Int]) -> [Edge]
@@ -164,7 +189,7 @@ extension Kraken
       topology = mesh
       snapshot()
 
-      // Creases and sharp edges follow their verts, and are dropped along with the edges an op removed.
+      // Creases, sharp edges and seams follow their verts, and are dropped along with the edges an op removed.
       let present = Set(allEdges)
       var held = [Edge: Float]()
       for (e, c) in creases
@@ -174,6 +199,7 @@ extension Kraken
 
       creases = held
       sharp = Set(sharp.compactMap { remap(edge: $0, vertMap) }).intersection(present)
+      seams = Set(seams.compactMap { remap(edge: $0, vertMap) }).intersection(present)
 
       return (vertMap, faceMap)
     }

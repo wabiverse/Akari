@@ -117,6 +117,8 @@ extension Kraken
       var creaseSharpness: [Float] = []
       /// Each sharp edge's two verts.
       var sharp: [Int32] = []
+      /// Each seam's two verts.
+      var seams: [Int32] = []
     }
 
     struct Attribute

@@ -242,6 +242,69 @@ extension Kraken.EditMesh
     return true
   }
 
+  /// Closes every gap between the selected verts that has up to `sides` sides, and returns how many there were.
+  mutating func fillHoles(sides: Int) -> Int
+  {
+    // a hole runs along its edges against the one face that each of them has
+    var ways: [Int: [Int]] = [:]
+    for edge in allEdges where verts.contains(edge.a) && verts.contains(edge.b)
+    {
+      guard let e = topology.edge(edge.a, edge.b), topology.facesAround(e).count == 1 else { continue }
+
+      let isForward = topology.isDirected(edge.a, edge.b)
+      ways[isForward ? edge.b : edge.a, default: []].append(isForward ? edge.a : edge.b)
+    }
+
+    var made: [Int?] = []
+    for start in ways.keys.sorted()
+    {
+      while let hole = hole(from: start, ways)
+      {
+        for (i, corner) in hole.enumerated()
+        {
+          let next = hole[(i + 1) % hole.count]
+          ways[corner]?.removeAll { $0 == next }
+        }
+        if (3 ... max(sides, 3)).contains(hole.count) { made.append(topology.addFace(hole)) }
+      }
+    }
+
+    let count = made.compactMap(\.self).count
+    if count > 0 { finish(selecting: made) }
+    return count
+  }
+
+  /// The shortest way around a hole that leaves from `start` and comes back to it.
+  private func hole(from start: Int,
+                    _ ways: [Int: [Int]]) -> [Int]?
+  {
+    var came: [Int: Int] = [:]
+    var line = [start]
+    var at = 0
+    while at < line.count
+    {
+      let v = line[at]
+      at += 1
+      for next in ways[v] ?? []
+      {
+        if next == start
+        {
+          var hole = [v]
+          while let before = came[hole[hole.count - 1]]
+          {
+            hole.append(before)
+          }
+          return hole.reversed()
+        }
+        guard came[next] == nil else { continue }
+
+        came[next] = v
+        line.append(next)
+      }
+    }
+    return nil
+  }
+
   /// Remakes the faces touching any vert that `into` moves, with that vert moved.
   private mutating func weld(_ into: [Int: Int])
   {

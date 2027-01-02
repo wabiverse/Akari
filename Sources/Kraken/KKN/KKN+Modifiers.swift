@@ -78,23 +78,6 @@ extension Kraken
         }
       }
 
-      /// What the panel says the modifier does, shown under its parameters.
-      var note: String
-      {
-        switch self
-        {
-          case .subdivision: "refines the whole stack last, on the gpu"
-          case .mirror: "mirrors the mesh across the objects own axes"
-          case .array: "repeats the mesh along an offset"
-          case .bevel: "rounds off the edges where faces meet sharper than the angle"
-          case .solidify: "gives the surface a thickness"
-          case .weld: "merges points closer together than the distance"
-          case .smooth: "relaxes each point toward its neighbours"
-          case .triangulate: "cuts every face into triangles"
-          case .nodes: "runs a node graph on the mesh"
-        }
-      }
-
       /// Subdivision belongs to the renderer, so the stack leaves it alone and evaluates everything before it.
       var isRefinement: Bool
       {

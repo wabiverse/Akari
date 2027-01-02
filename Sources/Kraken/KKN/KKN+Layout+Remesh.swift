@@ -47,11 +47,11 @@ extension Kraken.Layout
   /// Rebuilds each selected mesh as clean quads that follow its shape and sharp edges, off the main thread, as one undo
   /// step.
   func remesh(faces: Int,
-              symmetry: Int? = nil)
+              mirror: Kraken.MirrorAxes = Kraken.MirrorAxes())
   {
     var options = Kraken.Remesh.Options()
     options.faces = faces
-    options.symmetry = symmetry
+    options.mirror = mirror
     remesh(options: options)
   }
 

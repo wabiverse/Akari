@@ -155,7 +155,7 @@ extension Kraken.Decimate
 
 // MARK: reading
 
-private extension Kraken.Decimate
+extension Kraken.Decimate
 {
   nonisolated static func isSubdivided(_ mesh: Pixar.UsdGeomMesh) -> Bool
   {

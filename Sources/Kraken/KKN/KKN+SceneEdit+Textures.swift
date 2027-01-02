@@ -179,7 +179,7 @@ extension Kraken.SceneEdit
   }
 
   /// The inputs of a PxrSurface that can read a picture, with the ones that take their place on a UsdPreviewSurface.
-  private nonisolated static let pictured: [(from: Kraken.ShaderInput, to: Kraken.ShaderInput, use: TextureUse)] = [
+  nonisolated static let pictured: [(from: Kraken.ShaderInput, to: Kraken.ShaderInput, use: TextureUse)] = [
     (.diffuseColor, .diffuseColor, .color),
     (.specularFaceColor, .diffuseColor, .color),
     (.specularRoughness, .roughness, .number),
@@ -239,9 +239,9 @@ extension Kraken.SceneEdit
   }
 
   /// The file of the picture an input reads.
-  private nonisolated static func picture(_ stage: UsdStage,
-                                          on surface: UsdPrim,
-                                          _ input: Kraken.ShaderInput) -> URL?
+  nonisolated static func picture(_ stage: UsdStage,
+                                  on surface: UsdPrim,
+                                  _ input: Kraken.ShaderInput) -> URL?
   {
     guard let (path, name) = pictureReader(of: surface, input.token),
           let attribute = stage.GetPrimAtPath(Sdf.Path(path)).attribute(named: name) else { return nil }

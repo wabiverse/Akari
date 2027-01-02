@@ -411,7 +411,7 @@ extension Kraken
         }
         else
         {
-          layer.Save(false)
+          saveWhole(handle)
         }
 
         if !wrote { failed.append(layerName(handle)) }
@@ -419,6 +419,37 @@ extension Kraken
 
       if let path, failed.isEmpty { failed += settleCopy(stage, at: URL(fileURLWithPath: path)) }
       return (failed.isEmpty, failed)
+    }
+
+    /// Saves a layer without the old versions of what changed in it.
+    ///
+    /// A binary layer only adds to the file it was opened from, so every stroke over a large mesh would stay in there.
+    /// Writing it to another spelling of the same path makes usd write all of it again into a new file, put that in the
+    /// place of the old one and read from there. The layer's later saves are then whole by themselves.
+    private nonisolated static func saveWhole(_ handle: Pixar.SdfLayerHandle) -> Bool
+    {
+      let layer = handle.pointee
+      let file = URL(fileURLWithPath: handle.realPath)
+      let before = size(of: file)
+      guard layer.Save(false) else { return false }
+      guard file.pathExtension != "usda" else { return true }
+
+      // A very large scene is only written again once it has enough old data in it to be worth the wait.
+      let after = size(of: file)
+      let large = 1 << 30
+      guard before > 0, after > before, after < large || after > before / 4 * 5 else { return true }
+
+      let respelled = file.deletingLastPathComponent().path + "/./" + file.lastPathComponent
+      let format = Pixar.SdfFileFormat.FindByExtension(std.string(file.pathExtension), std.string())
+      return format.pointee.SaveToFile(layer,
+                                       std.string(respelled),
+                                       std.string(),
+                                       Pixar.SdfLayer.FileFormatArguments())
+    }
+
+    private nonisolated static func size(of file: URL) -> Int
+    {
+      (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int) ?? 0
     }
 
     /// Makes a scene that was just saved under another name whole. It gets its own copies of the layers that belong to
