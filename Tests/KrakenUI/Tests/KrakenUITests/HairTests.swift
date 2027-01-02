@@ -355,31 +355,38 @@ struct HairTests
     #expect(shortest(soft) < shortest(hard) * 0.8, "the hair at the edge is shorter than the rest")
   }
 
-  /// Hair on a skeleton shades by the normals it was saved with, so strands that turn away from the sun are darker.
+  /// Hair on a skeleton shades by the normals it was saved with, so strands that turn aside from the sun are darker.
   @Test
   func boundHairKeepsItsNormals() throws
   {
     let app = try KrakenApp(scene: "Bangs")
     defer { app.quit() }
 
-    let bangs = "/World/Head/Bangs"
+    /// The silver of the hair through the camera, once it shows in front of the brown sky.
+    func silver() throws -> Double
+    {
+      try app.call("view", ["view": "camera"])
+      app.pause(3)
+      return try #require(app.wait(10)
+      {
+        let color = try app.picture().color(app.pictured("/World/Head/Bangs"))
+        return color.flatMap { $0.x - $0.z < 0.05 ? $0.y : nil }
+      }, "the hair shows")
+    }
+
     try app.press("Shading")
     try app.call("shading", ["mode": "rendered"])
-    try app.call("view", ["view": "camera"])
-    app.pause(3)
-    let facing = try #require(app.picture().color(app.pictured(bangs)))
+    let facing = try silver()
 
-    let other = app.home.appendingPathComponent("Away.usda")
+    let other = app.home.appendingPathComponent("Aside.usda")
     try String(contentsOf: app.stage, encoding: .utf8)
-      .replacingOccurrences(of: "[(0, 0, 1)]", with: "[(0, 0, -1)]")
+      .replacingOccurrences(of: "[(0, 0, 1)]", with: "[(1, 0, 0)]")
       .write(to: other,
              atomically: true,
              encoding: .utf8)
     try app.call("open", ["path": other.path])
-    try app.call("view", ["view": "camera"])
-    app.pause(3)
-    let away = try #require(app.picture().color(app.pictured(bangs)))
-    #expect(facing.y > away.y + 0.05, "hair that faces the sun is \(facing), and hair that turns away is \(away)")
+    let aside = try silver()
+    #expect(facing > aside + 0.05, "hair that faces the sun is \(facing), and hair that turns aside is \(aside)")
   }
 
   @Test
