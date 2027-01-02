@@ -147,6 +147,8 @@ extension Kraken
     var tool: SculptTool
     var start: SIMD3<Float>
     var pivot: SIMD3<Float>
+    /// The shortest arm that sizing works with, so a drag from the middle of the clay doesn't blow it up.
+    var arm: Float
     var forward: SIMD3<Float>
     /// The clay and where it sat in the scene before the drag.
     var volume: SculptVolume
@@ -167,7 +169,8 @@ extension Kraken
           let angle = atan2(Akari.Math.dot(Akari.Math.cross(from, to), forward), Akari.Math.dot(from, to))
           return Self.around(pivot, .init(Akari.Math.QuaternionFloat(angle: angle, axis: forward)))
         case .scale:
-          let size = Akari.Math.length(to) / max(Akari.Math.length(from), 1e-6)
+          let reach = Akari.Math.length(from)
+          let size = 1 + (Akari.Math.length(to) - reach) / max(reach, arm)
           return Self.around(pivot, scale: min(max(size, 0.05), 20))
         default:
           var matrix = Akari.Math.Float4x4.identity
@@ -236,11 +239,13 @@ extension Kraken.Sculpt
           tool.transforms else { return false }
 
     settle()
-    guard let pivot = volume.middle else { return false }
+    guard let pivot = volume.middle,
+          let bounds = volume.bounds else { return false }
 
     drag = Kraken.SculptDrag(tool: tool,
                              start: pointer.onPlane(through: pivot),
                              pivot: pivot,
+                             arm: max(Akari.Math.distance(bounds.lo, bounds.hi) * 0.25, 1e-6),
                              forward: pointer.forward,
                              volume: volume,
                              frame: frame,
