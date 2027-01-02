@@ -95,8 +95,9 @@ private:
   std::vector<float> _skinJointBounds;
   uint64_t _skinRevision = 0;
 
-  // The rest points and weights that this revision was built from.
+  // The rest points and weights that this revision was built from, and the rest points as the scene has them.
   VtVec3fArray _skinRestPoints;
+  VtVec3fArray _skinSourcePoints;
   VtVec2fArray _skinInfluences;
 
   // The subdivision from the last full sync, kept so moving points can refine without rebuilding it.

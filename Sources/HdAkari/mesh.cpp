@@ -469,7 +469,11 @@ HdAkariMesh::Sync(HdSceneDelegate *sceneDelegate,
   // An instanced skin whose instancer held still only moved its joints, so its stored instances still stand.
   const bool stillInstances =
     instanced && !(*dirtyBits & (HdChangeTracker::DirtyInstancer | HdChangeTracker::DirtyInstanceIndex));
-  if ((pointsOnly || (stillInstances && sameSurface)) && !_skinComputation.IsEmpty()) {
+
+  // An edit moves the rest points themselves, which the joints say nothing about.
+  const bool posesOnly = (pointsOnly || (stillInstances && sameSurface)) && !_skinComputation.IsEmpty() &&
+                         HdAkariSkinRestPoints(sceneDelegate, _skinComputation) == _skinSourcePoints;
+  if (posesOnly) {
     VtMatrix4fArray xforms;
     GfVec3f lo, hi;
     if (HdAkariReadSkinXforms(sceneDelegate, id, _skinComputation, _skinJointBounds, xforms, lo, hi) &&
@@ -523,6 +527,8 @@ HdAkariMesh::Sync(HdSceneDelegate *sceneDelegate,
         HdAkariReadSkinRest(sceneDelegate, _skinComputation, joints, data, _skinJointBounds) &&
         HdAkariReadSkinXforms(sceneDelegate, id, _skinComputation, _skinJointBounds, data.skinXforms, data.skinMin,
                        data.skinMax)) {
+      _skinSourcePoints = HdAkariSkinRestPoints(sceneDelegate, _skinComputation);
+
       // An instanced skin syncs in full every frame, and only new rest points or weights lay it out again.
       if (_skinRevision == 0 || data.points != _skinRestPoints || data.skinInfluences != _skinInfluences) {
         _skinRestPoints = data.points;
@@ -533,6 +539,7 @@ HdAkariMesh::Sync(HdSceneDelegate *sceneDelegate,
     } else {
       _skinComputation = SdfPath();
       _skinRestPoints = VtVec3fArray();
+      _skinSourcePoints = VtVec3fArray();
       _skinInfluences = VtVec2fArray();
       data.points = VtVec3fArray();
       data.skinInfluences = VtVec2fArray();
