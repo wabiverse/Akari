@@ -393,6 +393,8 @@ extension Kraken.Groom
       waiting = []
       isPressed = false
       changed()
+      // the mesh has hair now, which the panel learns by reading it again
+      layout?.inspector.reload()
     }
 
     /// Reads the hair again after undo or redo changed it.
