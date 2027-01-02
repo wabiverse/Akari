@@ -156,6 +156,16 @@ struct RigTests
     }
   }
 
+  /// How much of the window looks different around a place.
+  private func change(since before: Picture,
+                      around middle: CGPoint,
+                      _ app: KrakenApp) throws -> Double
+  {
+    try app.picture().difference(from: before,
+                                 around: middle,
+                                 radius: 20)
+  }
+
   /// The joints stay where they are, so only the points can tell the picture that the mesh changed.
   @Test
   func anEditShowsOnABoundMesh() throws
@@ -178,13 +188,7 @@ struct RigTests
       ])
       try app.call("object")
 
-      let isGone = try app.until
-      {
-        try app.picture().difference(from: before,
-                                     around: middle,
-                                     radius: 20) > 0.02
-      }
-      #expect(isGone, "the ball leaves the place its points left")
+      #expect(try app.until { try change(since: before, around: middle, app) > 0.02 }, "the ball leaves the place its points left")
     }
   }
 

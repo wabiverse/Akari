@@ -553,7 +553,7 @@ final class KrakenApp
               of row: String) throws
   {
     _ = try? call("ui.reveal", ["label": row])
-    guard let title = try wait(for: { try self.label(row) }) else { throw missing("" \ row"") }
+    guard let title = try wait(for: { try self.label(row) }) else { throw missing("\"\(row)\"") }
 
     try click(CGPoint(x: title.maxX + 60, y: title.midY))
     try press(option)
