@@ -24,8 +24,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/wabiverse/Lattice.git",
       "state" : {
-        "revision" : "2a1faf73a5e5aa0b4870cba11533d8dfeb02d8ef",
-        "version" : "1.0.4"
+        "revision" : "d77c3d1b1ec61553650cc97abf239db2225285ed",
+        "version" : "1.0.5"
       }
     },
     {

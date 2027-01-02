@@ -42,7 +42,7 @@ let package = Package(
     .package(url: "https://github.com/wabiverse/MetaOpenSubdiv.git", from: "2.0.6"),
     .package(url: "https://github.com/wabiverse/MetaOpenColorIO.git", from: "1.0.1"),
     .package(url: "https://github.com/wabiverse/MetaOpenEXR.git", from: "1.0.1"),
-    .package(url: "https://github.com/wabiverse/Lattice.git", from: "1.0.4"),
+    .package(url: "https://github.com/wabiverse/Lattice.git", from: "1.0.5"),
     .package(url: "https://github.com/wabiverse/LabCamera.git", from: "1.0.0"),
     .package(url: "https://github.com/furbytm/SwiftLabGL.git", from: "0.3.11"),
     .package(url: "https://github.com/furbytm/Nanocolor.git", from: "1.0.0"),
