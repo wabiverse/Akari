@@ -191,6 +191,14 @@ dev: install
 			echo "updated AssetLibrary"; \
 		fi; \
 	done
+	@# the preview skies and the studios sit beside the library
+	@for library in $$(find $(APP_BUNDLE)/Contents/Resources -type d -name AssetLibrary -prune 2>/dev/null); do \
+		for folder in Skydomes Studios; do \
+			if [ -n "$$(rsync -ai --delete --exclude .DS_Store Sources/Kraken/$$folder/ $$(dirname $$library)/$$folder/)" ]; then \
+				echo "updated $$folder"; \
+			fi; \
+		done; \
+	done
 	@# each package keeps its resources in a bundle of its own, like the splash artwork, and those follow the build too
 	@for kit in $(APP_BUNDLE)/Contents/Resources/*.bundle; do \
 		from=$(DEV_PRODUCTS)/$$(basename $$kit)/Contents/Resources; \

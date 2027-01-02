@@ -1,0 +1,12 @@
+The skies in this folder are CC0, which puts them in the public domain.
+
+Greg Zaal made them for Poly Haven, https://polyhaven.com. Each is a 1K copy of one of these:
+
+City       https://polyhaven.com/a/portland_landing_pad
+Courtyard  https://polyhaven.com/a/courtyard
+Forest     https://polyhaven.com/a/ninomaru_teien
+Interior   https://polyhaven.com/a/hotel_room
+Night      https://polyhaven.com/a/moonless_golf
+Studio     https://polyhaven.com/a/studio_small_01
+Sunrise    https://polyhaven.com/a/spruit_sunrise
+Sunset     https://polyhaven.com/a/venice_sunset

@@ -185,6 +185,8 @@ let package = Package(
         .copy("ScriptKit"),
         // the wabi assets library the asset browser ships with, showcases and their scripts included
         .copy("AssetLibrary"),
+        // the skies the material preview is lit by
+        .copy("Skydomes"),
         // the lit studios the asset viewer shows artifacts in
         .copy("Studios"),
       ],

@@ -77,6 +77,7 @@ extension Akari.LabFXEngine
     fileprivate var target: Float = 0
     fileprivate var updatedAt = 0.0
     fileprivate var view: Akari.Matrix4?
+    fileprivate var cuts = Akari.LabFXEngine.CutDetector()
 
     /// The exposure that the last frame of a render ended on, and the time since. It is nil for a still, which is exposed
     /// for its own light alone.
@@ -103,7 +104,12 @@ extension Akari.LabFXEngine
     }
 
     let opened = !exposure.meters || exposure.isRender != isFinalRender
-    let cut = exposure.view.map { cameraCut(from: $0, to: view) } ?? false
+    let cut = exposure.view.map
+    {
+      exposure.cuts.isCut(from: $0,
+                          to: view,
+                          sceneExtent: sceneExtent)
+    } ?? false
     exposure.meters = true
     exposure.isRender = isFinalRender
     exposure.view = view

@@ -104,6 +104,8 @@ extension Akari.LabFXEngine
     var playbackBakePhase = PlaybackBakePhase.idle
     /// The sky cube follows the animated sun, even between filtered environment updates.
     var skyNeedsUpdate = false
+    /// The sky the material preview asks for, or nil in the other shading modes.
+    var preview: PreviewSky?
     /// The dome's camera and glass visibility, read from the stage at this frame's time code.
     var stageDomeVisibility: (camera: Bool, glass: Bool)?
   }
@@ -132,6 +134,21 @@ extension Akari.LabFXEngine
     var refractionVisible = true
     /// The dome light's prim, used to read its keyed visibility at the frame the camera is posed at.
     var path = Sdf.Path()
+
+    /// A dome that has no picture yet.
+    static var empty: Dome
+    {
+      Dome(file: "\u{0}",
+           map: 0,
+           small: [],
+           smallFull: [],
+           smallSize: .zero,
+           fromWorld: .identity,
+           fromSky: .identity,
+           color: .one,
+           sun: nil,
+           sunDirection: nil)
+    }
   }
 
   /// Takes the dome's keyed camera and glass visibility straight from the stage at the camera's time code. Hydra hands
@@ -201,99 +218,16 @@ extension Akari.LabFXEngine
       return
     }
 
-    let file = String(data.textureFile)
-    var next = dome ?? Dome(file: "\u{0}",
-                            map: 0,
-                            small: [],
-                            smallFull: [],
-                            smallSize: .zero,
-                            fromWorld: .identity,
-                            fromSky: .identity,
-                            color: .one,
-                            sun: nil,
-                            sunDirection: nil)
-
-    if file != next.file || data.textureAcesCg != next.acesCg
-    {
-      next.file = file
-      next.acesCg = data.textureAcesCg
-      if next.map != 0
-      {
-        gl.deleteTextures(count: 1, textures: &next.map)
-        next.map = 0
-      }
-
-      var width = 2
-      var height = 1
-      var pixels = [UInt16](repeating: Self.halfOne, count: 8)
-      next.small = [UInt16](repeating: Self.halfOne, count: Self.domeSmallWidth * Self.domeSmallWidth / 2 * 4)
-      next.smallFull = next.small
-      next.smallSize = SIMD2(Self.domeSmallWidth, Self.domeSmallWidth / 2)
-      next.sun = nil
-
-      if !file.isEmpty,
-         let image = Pixar.HdAkariLoadDomeImage(std.string(file),
-                                                Int32(Self.domeSmallWidth),
-                                                Self.domeSunThreshold,
-                                                &reloadState.pointee.progress,
-                                                next.acesCg)
-      {
-        defer { Pixar.HdAkariFreeDomeImage(image) }
-        width = Int(Pixar.HdAkariDomeImageWidth(image))
-        height = Int(Pixar.HdAkariDomeImageHeight(image))
-        pixels = Array(UnsafeBufferPointer(start: Pixar.HdAkariDomeImagePixels(image),
-                                           count: width * height * 4))
-
-        let sw = Int(Pixar.HdAkariDomeImageSmallWidth(image))
-        let sh = Int(Pixar.HdAkariDomeImageSmallHeight(image))
-        next.small = Array(UnsafeBufferPointer(start: Pixar.HdAkariDomeImageSmall(image), count: sw * sh * 4))
-        next.smallFull = Array(UnsafeBufferPointer(start: Pixar.HdAkariDomeImageSmallFull(image),
-                                                   count: sw * sh * 4))
-        next.smallSize = SIMD2(sw, sh)
-
-        if Pixar.HdAkariDomeImageHasSun(image)
-        {
-          let v = (0 ..< 7).map { Pixar.HdAkariDomeImageSun(image, Int32($0)) }
-          next.sun = (SIMD3(v[0], v[1], v[2]), SIMD3(v[3], v[4], v[5]), v[6])
-        }
-      }
-
-      // The full size image is freed, since the allocator would otherwise hold on to it.
-      Self.relieveMemoryPressure()
-
-      gl.genTextures(count: 1, textures: &next.map)
-      gl.bindTexture(target: GL_TEXTURE_2D, texture: next.map)
-      gl.texParameter(target: GL_TEXTURE_2D,
-                      pname: GL_TEXTURE_MIN_FILTER,
-                      param: GLint(GL_LINEAR))
-      gl.texParameter(target: GL_TEXTURE_2D,
-                      pname: GL_TEXTURE_MAG_FILTER,
-                      param: GLint(GL_LINEAR))
-      gl.texImage2D(target: GL_TEXTURE_2D,
-                    level: 0,
-                    internalFormat: GL_RGBA16F,
-                    width: GLsizei(width),
-                    height: GLsizei(height),
-                    border: 0,
-                    format: GL_RGBA,
-                    type: GLenum(GL_HALF_FLOAT),
-                    pixels: pixels)
-    }
+    var next = dome ?? .empty
+    load(String(data.textureFile),
+         acesCg: data.textureAcesCg,
+         into: &next)
 
     let m = Pixar.GfMatrix4f(data.transform)
     if let p = m.GetArray()
     {
       let rows = (0 ..< 3).map { Akari.Math.normalize(SIMD3(p[$0 * 4], p[$0 * 4 + 1], p[$0 * 4 + 2])) }
-      let fromWorld = Akari.Math.Float3x3(rows: rows)
-      let skyToWorld = stageIsZUp ? Akari.Math.Float3x3(rows: [
-        SIMD3(1, 0, 0),
-        SIMD3(0, 0, -1),
-        SIMD3(0, 1, 0),
-      ])
-        : .identity
-      next.fromWorld = Akari.Matrix4(Self.expand(fromWorld))
-      next.fromSky = Akari.Matrix4(Self.expand(fromWorld * skyToWorld))
-      next.sunDirection = next.sun.map { Akari.Math.normalize(fromWorld.transpose * $0.direction) }
+      turn(&next, by: Akari.Math.Float3x3(rows: rows))
     }
 
     next.color = SIMD3(data.colorR, data.colorG, data.colorB) * data.intensity * exp2(data.exposure)
@@ -303,10 +237,138 @@ extension Akari.LabFXEngine
     next.path = path
     next.cameraVisible = staged?.camera ?? data.cameraVisible
     next.refractionVisible = staged?.glass ?? data.refractionVisible
+    adopt(next)
+  }
+
+  /// Lights the scene with the material preview's own sky, in place of the stage's dome, sun and planet.
+  func syncPreviewSky(_ sky: PreviewSky)
+  {
+    var next = dome ?? .empty
+    load(sky.file,
+         acesCg: false,
+         into: &next)
+
+    // The pictures stand y up, and turn around the stage's up axis.
+    let c = cos(sky.rotation)
+    let s = sin(sky.rotation)
+    let turned = Akari.Math.Float3x3(rows: [
+      SIMD3(c, 0, -s),
+      SIMD3(0, 1, 0),
+      SIMD3(s, 0, c),
+    ])
+    let upright = stageIsZUp ? Akari.Math.Float3x3(rows: [
+      SIMD3(1, 0, 0),
+      SIMD3(0, 0, 1),
+      SIMD3(0, -1, 0),
+    ])
+      : .identity
+    turn(&next, by: turned * upright)
+
+    next.color = SIMD3(repeating: sky.strength)
+    next.path = Sdf.Path()
+    next.cameraVisible = true
+    next.refractionVisible = true
+    adopt(next)
+
+    // the stage's own sky and planet are read again once the preview lets go of theirs
+    environment.domeRevision = .max
+    atmosphere.planet = nil
+    atmosphere.revision = .max
+  }
+
+  /// Reads the dome's picture when it isn't the one in hand.
+  private func load(_ file: String,
+                    acesCg: Bool,
+                    into next: inout Dome)
+  {
+    guard file != next.file || acesCg != next.acesCg else { return }
+
+    next.file = file
+    next.acesCg = acesCg
+    if next.map != 0
+    {
+      gl.deleteTextures(count: 1, textures: &next.map)
+      next.map = 0
+    }
+
+    var width = 2
+    var height = 1
+    var pixels = [UInt16](repeating: Self.halfOne, count: 8)
+    next.small = [UInt16](repeating: Self.halfOne, count: Self.domeSmallWidth * Self.domeSmallWidth / 2 * 4)
+    next.smallFull = next.small
+    next.smallSize = SIMD2(Self.domeSmallWidth, Self.domeSmallWidth / 2)
+    next.sun = nil
+
+    if !file.isEmpty,
+       let image = Pixar.HdAkariLoadDomeImage(std.string(file),
+                                              Int32(Self.domeSmallWidth),
+                                              Self.domeSunThreshold,
+                                              &reloadState.pointee.progress,
+                                              next.acesCg)
+    {
+      defer { Pixar.HdAkariFreeDomeImage(image) }
+      width = Int(Pixar.HdAkariDomeImageWidth(image))
+      height = Int(Pixar.HdAkariDomeImageHeight(image))
+      pixels = Array(UnsafeBufferPointer(start: Pixar.HdAkariDomeImagePixels(image),
+                                         count: width * height * 4))
+
+      let sw = Int(Pixar.HdAkariDomeImageSmallWidth(image))
+      let sh = Int(Pixar.HdAkariDomeImageSmallHeight(image))
+      next.small = Array(UnsafeBufferPointer(start: Pixar.HdAkariDomeImageSmall(image), count: sw * sh * 4))
+      next.smallFull = Array(UnsafeBufferPointer(start: Pixar.HdAkariDomeImageSmallFull(image),
+                                                 count: sw * sh * 4))
+      next.smallSize = SIMD2(sw, sh)
+
+      if Pixar.HdAkariDomeImageHasSun(image)
+      {
+        let v = (0 ..< 7).map { Pixar.HdAkariDomeImageSun(image, Int32($0)) }
+        next.sun = (SIMD3(v[0], v[1], v[2]), SIMD3(v[3], v[4], v[5]), v[6])
+      }
+    }
+
+    // The full size image is freed, since the allocator would otherwise hold on to it.
+    Self.relieveMemoryPressure()
+
+    gl.genTextures(count: 1, textures: &next.map)
+    gl.bindTexture(target: GL_TEXTURE_2D, texture: next.map)
+    gl.texParameter(target: GL_TEXTURE_2D,
+                    pname: GL_TEXTURE_MIN_FILTER,
+                    param: GLint(GL_LINEAR))
+    gl.texParameter(target: GL_TEXTURE_2D,
+                    pname: GL_TEXTURE_MAG_FILTER,
+                    param: GLint(GL_LINEAR))
+    gl.texImage2D(target: GL_TEXTURE_2D,
+                  level: 0,
+                  internalFormat: GL_RGBA16F,
+                  width: GLsizei(width),
+                  height: GLsizei(height),
+                  border: 0,
+                  format: GL_RGBA,
+                  type: GLenum(GL_HALF_FLOAT),
+                  pixels: pixels)
+  }
+
+  /// Turns the dome, with `fromWorld` taking a direction in the stage to one in its picture.
+  private func turn(_ next: inout Dome,
+                    by fromWorld: Akari.Math.Float3x3)
+  {
+    let skyToWorld = stageIsZUp ? Akari.Math.Float3x3(rows: [
+      SIMD3(1, 0, 0),
+      SIMD3(0, 0, -1),
+      SIMD3(0, 1, 0),
+    ])
+      : .identity
+    next.fromWorld = Akari.Matrix4(Self.expand(fromWorld))
+    next.fromSky = Akari.Matrix4(Self.expand(fromWorld * skyToWorld))
+    next.sunDirection = next.sun.map { Akari.Math.normalize(fromWorld.transpose * $0.direction) }
+  }
+
+  /// Takes the dome into use. The baked lighting scales with the dome color, so a color change only updates the tint,
+  /// while a new image or frame rebakes.
+  private func adopt(_ next: Dome)
+  {
     dome = next
 
-    // The baked lighting scales with the dome color, so a color change only updates the tint, while a new image or
-    // frame rebakes.
     var values: [Float] = []
     next.fromWorld.withUnsafeFloats { values = $0.map { ($0 * 1000).rounded() } }
     let key = (file: next.file, acesCg: next.acesCg, values: values)
