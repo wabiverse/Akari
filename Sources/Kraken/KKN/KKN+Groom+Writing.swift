@@ -250,7 +250,7 @@ extension Kraken.Groom.Opened
       let t = Float(k) / Float(along - 1)
       return Float(look.width) * (1 - (1 - Float(look.tip)) * t * t) / frame.meters
     }
-    let all = [[Float]](repeating: widths, count: strands.count).flatMap(\.self)
+    let all = growth.thicknesses.flatMap { thickness in widths.map { $0 * thickness } }
     _ = curves.CreateWidthsAttr(Pixar.VtValue(), false).Set(Kraken.SceneEdit.floatArray(all), Self.always)
     _ = curves.SetWidthsInterpolation(.vertex)
 

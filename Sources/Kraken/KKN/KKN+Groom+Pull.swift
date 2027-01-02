@@ -81,8 +81,8 @@ extension Kraken.Groom
       }
     }
 
-    private mutating func add(_ joint: Int32,
-                              _ weight: Float)
+    mutating func add(_ joint: Int32,
+                      _ weight: Float)
     {
       let seat = Self.first(joints .== joint)
       if seat < count { weights[seat] += weight }
@@ -101,6 +101,13 @@ extension Kraken.Groom
         joints[weakest] = joint
         weights[weakest] = weight
       }
+    }
+
+    /// Whether a joint has a real part in moving it.
+    func holds(_ joint: Int32) -> Bool
+    {
+      let seat = Self.first(joints .== joint)
+      return seat < count && weights[seat] > 0.1
     }
 
     /// The four joints that move it the most, with weights that add up to one in steps of a 255th. Finer steps don't

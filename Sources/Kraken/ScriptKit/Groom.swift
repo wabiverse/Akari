@@ -67,11 +67,16 @@ public enum HairPick: String, CaseIterable, Sendable
 
 public extension Scene
 {
-  /// Opens the hair of a mesh to groom it, or gets a mesh without any ready to grow some.
+  /// Opens the hair of a mesh to groom it, or gets a mesh without any ready to grow some. `adding` grows another hair
+  /// beside the one it has.
   @discardableResult
-  func groom(_ prim: Prim) -> Groom
+  func groom(_ prim: Prim,
+             adding: Bool = false) -> Groom
   {
-    Connection.shared.call("groom.start", ["path": prim.path])
+    Connection.shared.call("groom.start", [
+      "path": prim.path,
+      "adding": adding,
+    ])
     return Groom()
   }
 }
@@ -123,11 +128,14 @@ public final class Groom
                    width: Double? = nil,
                    tip: Double? = nil,
                    clumping: Double? = nil,
+                   lockSize: Double? = nil,
+                   parting: Double? = nil,
                    frizz: Double? = nil,
                    curl: Double? = nil,
                    turns: Double? = nil,
                    unevenness: Double? = nil,
                    flyaways: Double? = nil,
+                   hairline: Double? = nil,
                    variation: Double? = nil,
                    brightness: Double? = nil,
                    shine: Double? = nil,
@@ -140,11 +148,14 @@ public final class Groom
     arguments["width"] = width
     arguments["tip"] = tip
     arguments["clumping"] = clumping
+    arguments["lockSize"] = lockSize
+    arguments["parting"] = parting
     arguments["frizz"] = frizz
     arguments["curl"] = curl
     arguments["turns"] = turns
     arguments["unevenness"] = unevenness
     arguments["flyaways"] = flyaways
+    arguments["hairline"] = hairline
     arguments["variation"] = variation
     arguments["brightness"] = brightness
     arguments["shine"] = shine
@@ -155,10 +166,10 @@ public final class Groom
     return self
   }
 
-  /// Sets how the brushes work: on both sides at once, how long and how far apart new hair grows, how much it falls,
-  /// whether it matches the hair around it, and how many points each hair has.
+  /// Sets how the brushes work: the axes of the mesh they mirror across, how long and how far apart new hair grows, how
+  /// much it falls, whether it matches the hair around it, and how many points each hair has.
   @discardableResult
-  public func brushes(mirrored: Bool? = nil,
+  public func brushes(mirror: [Axis]? = nil,
                       length: Double? = nil,
                       spacing: Double? = nil,
                       fall: Double? = nil,
@@ -166,7 +177,7 @@ public final class Groom
                       points: Int? = nil) -> Self
   {
     var arguments: [String: Any] = [:]
-    arguments["mirrored"] = mirrored
+    arguments["mirror"] = mirror.map(switches)
     arguments["length"] = length
     arguments["spacing"] = spacing
     arguments["fall"] = fall
@@ -208,12 +219,14 @@ public final class Groom
                     width: Double? = nil,
                     taper: Double? = nil,
                     crossings: Double? = nil,
+                    looseness: Double? = nil,
                     looseEnd: Double? = nil) -> Self
   {
     var arguments: [String: Any] = ["through": path.flatMap { [$0.x, $0.y, $0.z] }]
     arguments["width"] = width
     arguments["taper"] = taper
     arguments["crossings"] = crossings
+    arguments["looseness"] = looseness
     arguments["tail"] = looseEnd
     Connection.shared.call("groom.braid", arguments)
     return self

@@ -78,13 +78,14 @@ extension Kraken.Groom
       return t < 1 ? 1 - t * t * (3 - 2 * t) : 0
     }
 
-    /// The same touch on the other side of the body.
-    func mirrored(across middle: Float) -> Dab
+    /// The same touch on another side of the middle, as `side` of a mirror flips it.
+    func mirrored(to side: SIMD3<Float>,
+                  around middle: SIMD3<Float>) -> Dab
     {
       var other = self
-      other.center.x = 2 * middle - center.x
-      other.by.x = -by.x
-      other.down.x = -down.x
+      other.center = middle + (center - middle) * side
+      other.by = by * side
+      other.down = down * side
       return other
     }
   }
@@ -147,6 +148,8 @@ extension Kraken.Groom
 
       for spot in spots(dab, spacing: spacing, &dice)
       {
+        guard guides.count * guides.along < Growth.mostPoints else { return }
+
         let isTaken = around.isTaken(spot.point, within: spacing)
           || fresh.contains { Akari.Math.distance($0, spot.point) < spacing }
         guard !isTaken else { continue }

@@ -61,6 +61,9 @@ public extension Akari.Properties
     public let tip = Usd.Property<Double?>()
     /// How much the strands around a guide draw together, from 0 to 1.
     public let clumping = Usd.Property<Double?>()
+    /// How wide the locks are that the hair falls into, and how tightly, from 0 to 1.
+    public let lockSize = Usd.Property<Double?>()
+    public let parting = Usd.Property<Double?>()
     /// How far strands stray sideways at their tips.
     public let frizz = Usd.Property<Double?>()
     /// The radius of the curls.
@@ -71,6 +74,8 @@ public extension Akari.Properties
     public let unevenness = Usd.Property<Double?>()
     /// How many strands go their own way, from 0 to 1.
     public let flyaways = Usd.Property<Double?>()
+    /// How far the hair thins out into short fine ones at the edge of where it grows, from 0 to 1.
+    public let hairline = Usd.Property<Double?>()
     /// How much the strands differ in brightness, from 0 to 1.
     public let variation = Usd.Property<Double?>()
     /// The color at the roots and at the tips.

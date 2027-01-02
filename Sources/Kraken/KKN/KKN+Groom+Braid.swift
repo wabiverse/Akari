@@ -50,26 +50,29 @@ extension Kraken.Groom
     private let outs: [SIMD3<Float>]
     let length: Float
 
-    /// Lays a line along `path`, high enough that a braid `radius` thick lies on the skin and not in it.
+    /// Lays a line along `path`, high enough that hair which reaches `height` to both sides of it lies on the skin and
+    /// not in it. The line faces one way over a stretch as long as the hair is wide.
     init(_ path: [SIMD3<Float>],
-         radius: Float,
+         height: Float,
+         width: Float,
          _ skin: Skin,
          _ bodies: Skin?)
     {
       let count = 64
       var line = Kraken.Groom.resample(path, to: count)
       var outs = line.map { Self.out($0, skin, bodies) }
-      for _ in 0 ..< 24
+      let wide = width * Float(count) / max(Kraken.Groom.length(line[...]), 1e-5)
+      for _ in 0 ..< min(max(Int(wide * wide), 24), 400)
       {
         outs = Self.evened(outs).map { unit($0, or: SIMD3(0, 0, 1)) }
       }
 
       for i in line.indices
       {
-        let lifted = line[i] + outs[i] * (radius * 0.9)
-        line[i] = bodies?.clear(skin.clear(lifted, by: radius * 0.8),
-                                by: radius * 0.8) ?? skin.clear(lifted,
-                                                                by: radius * 0.8)
+        let lifted = line[i] + outs[i] * (height * 0.9)
+        line[i] = bodies?.clear(skin.clear(lifted, by: height * 0.8),
+                                by: height * 0.8) ?? skin.clear(lifted,
+                                                                by: height * 0.8)
       }
       // Hair bridges the folds of cloth under it, so the line is evened out a good way past each of them.
       for _ in 0 ..< 24
@@ -119,6 +122,9 @@ extension Kraken.Groom
     }
   }
 
+  /// How high a lock is for how wide it is, since a comb leaves it flat.
+  private nonisolated static let lockHeight: Float = 0.4
+
   /// Weaves the selected guides into a braid along a path over the skin, in the space of the guides.
   nonisolated static func braid(_ guides: inout Guides,
                                 along path: [SIMD3<Float>],
@@ -132,14 +138,19 @@ extension Kraken.Groom
     guard chosen.count >= 3 else { throw .noneBraided }
 
     let rail = Rail(path,
-                    radius: Float(weave.width) / 2 * (weave.isLock ? 0.4 : 1),
+                    height: Float(weave.width) / 2 * (weave.isLock ? Self.lockHeight : 1),
+                    width: Float(weave.width),
                     skin,
                     bodies)
-    guides = guides.resampled(pointsNeeded(by: weave,
-                                           along: rail,
-                                           reaching: chosen.map { guides.root($0) },
-                                           atLeast: guides.along))
     let start = rail.at(0)
+    let gathered = chosen.reduce(0) { $0 + Akari.Math.distance(guides.root($1), start.place) } / Float(chosen.count)
+    let share = gathered / (rail.length + gathered)
+    guides = guides.resampled(pointsNeeded(by: weave,
+                                           gathering: share,
+                                           atLeast: guides.along,
+                                           among: guides.count))
+    // All of the hair enters the braid at the same point of its guides, so that hairs side by side stay side by side.
+    let gather = min(max(Int(Float(guides.along) * share), 3), guides.along / 2)
     // Hair from the left goes into the left strand, so that none of it crosses on its way there.
     let across = chosen.sorted
     {
@@ -158,11 +169,13 @@ extension Kraken.Groom
                              strand: strand,
                              place: Float(place - strand * third) / Float(max(size, 1)),
                              number: place,
+                             gather: gather,
+                             along: guides.along,
                              rail,
                              weave,
                              skin,
                              bodies)
-      return (guide, strand, resample(curve, to: guides.along))
+      return (guide, strand, curve)
     }
 
     for (guide, strand, curve) in woven
@@ -173,25 +186,51 @@ extension Kraken.Groom
     }
   }
 
-  /// How many points hair needs to bend smoothly through every crossing.
+  /// How many points each of `count` guides needs to bend smoothly through every crossing, when `share` of its length is
+  /// on the way to the braid.
   private nonisolated static func pointsNeeded(by weave: Weave,
-                                               along rail: Rail,
-                                               reaching roots: [SIMD3<Float>],
-                                               atLeast fewest: Int) -> Int
+                                               gathering share: Float,
+                                               atLeast fewest: Int,
+                                               among count: Int) -> Int
   {
-    let start = rail.at(0).place
-    let gathered = roots.reduce(0) { $0 + Akari.Math.distance($1, start) } / Float(max(roots.count, 1))
-    let forBraid = Float(weave.crossings) / 3 * 8
-    let all = forBraid * (rail.length + gathered) / max(rail.length * (1 - Float(weave.tail)), 1e-4)
-    return max(fewest, min(Int(all.rounded(.up)), Guides.mostPoints))
+    let forBraid = Float(weave.crossings) / 3 * 12
+    let all = forBraid / max((1 - share) * (1 - Float(weave.tail)), 1e-4)
+    // All of the hair gets as many points, so there has to be room left to draw enough strands of it.
+    let room = max(Growth.mostPoints / (max(count, 1) * 20), 64)
+    return max(fewest, min(Int(all.rounded(.up)), room, Guides.mostPoints))
   }
 
-  /// The way one guide takes from its root over the skin and down the braid.
+  /// How far a strand has turned around the middle of its braid, `t` of the way along. A loose braid is woven unevenly.
+  private nonisolated static func phase(of strand: Int,
+                                        _ t: Float,
+                                        _ weave: Weave) -> Float
+  {
+    let woven = min(max(t / (1 - Float(weave.tail)), 0), 1)
+    let turns = woven * Float(weave.crossings) / 3
+    let uneven = sin(turns * 4.1) * 0.05 * Float(weave.looseness)
+    return (turns + uneven + Float(strand) / 3) * 2 * .pi + .pi
+  }
+
+  /// The middle of a strand where it swings from side to side and over and under the others.
+  private nonisolated static func middle(of strand: Int,
+                                         _ t: Float,
+                                         _ line: (place: SIMD3<Float>, along: SIMD3<Float>, out: SIMD3<Float>, side: SIMD3<Float>),
+                                         _ swing: Float,
+                                         _ weave: Weave) -> SIMD3<Float>
+  {
+    let turn = phase(of: strand, t, weave)
+    return line.place + line.side * (swing * cos(turn)) + line.out * (swing * 0.75 * sin(2 * turn))
+  }
+
+  /// The way one guide takes from its root over the skin and down the braid. Its first `gather` points are on the way to
+  /// the braid, and the rest are in it.
   private nonisolated static func woven(_ guide: Int,
                                         root: SIMD3<Float>,
                                         strand: Int,
                                         place: Float,
                                         number: Int,
+                                        gather: Int,
+                                        along: Int,
                                         _ rail: Rail,
                                         _ weave: Weave,
                                         _ skin: Skin,
@@ -202,7 +241,11 @@ extension Kraken.Groom
     let spread = SIMD2(place.squareRoot(), Float(number) * 2.399_963)
     var dice = Dice(guide, number)
     let sideways = place * 2 - 1
-    let raised = (dice.roll() * 2 - 1) * (1 - sideways * sideways).squareRoot() * 0.4
+    let raised = (dice.roll() * 2 - 1) * (1 - sideways * sideways).squareRoot() * Self.lockHeight
+    // Hair that hangs loose at the end is never all the same length.
+    let shorter = dice.roll()
+    let reach = 1 - Float(weave.tail) * 0.45 * shorter * shorter
+    let astray = SIMD3(dice.roll() * 2 * .pi, dice.roll() * 2 * .pi, dice.roll())
     func inBraid(_ t: Float) -> SIMD3<Float>
     {
       let line = rail.at(t)
@@ -215,25 +258,51 @@ extension Kraken.Groom
       {
         return line.place + (line.side * sideways + line.out * raised) * (radius * (1 - below * below * 0.7))
       }
-      let swing = radius * 0.52 * (1 - min(below * 3, 1))
-      let thick = radius * 0.5 * (1 + min(below * 3, 1) * 0.3) * (1 - below * below * 0.7)
 
-      let phase = (min(t / braided, 1) * Float(weave.crossings) / 3 + Float(strand) / 3) * 2 * .pi + .pi
-      let middle = line.place + line.side * (swing * cos(phase)) + line.out * (swing * 0.75 * sin(2 * phase))
-      let turn = spread.y
-      return middle + (line.side * cos(turn) + line.out * sin(turn)) * (thick * spread.x)
+      let loose = Float(weave.looseness)
+      let apart = 1 - min(below * 3, 1)
+      let middle = Self.middle(of: strand,
+                               t,
+                               line,
+                               radius * 0.52 * apart,
+                               weave)
+      let ahead = Self.middle(of: strand,
+                              t + 0.004,
+                              rail.at(t + 0.004),
+                              radius * 0.52 * apart,
+                              weave)
+
+      // A strand is broad and flat where it lies on top, and squeezed thin where it goes under the others.
+      let turn = Self.phase(of: strand, t, weave)
+      let uneven = sin(turn * 0.7 + Float(strand) * 2.1) * 0.25 * loose
+      let size = (1 + (sin(2 * turn) * 0.18 + uneven) * apart) * (1 + (1 - apart) * 0.3) * (1 - below * below * 0.7)
+      let thick = radius * 0.5 * size
+      let way = unit(ahead - middle, or: line.along)
+      let broad = unit(Akari.Math.cross(way, line.out), or: line.side)
+      let high = Akari.Math.cross(broad, way)
+
+      // Loose hair doesn't keep its place, and some of it slides out at the sides.
+      let drift = SIMD2(sin(t * 23 + astray.x), sin(t * 17 + astray.y)) * (0.45 * loose)
+      let slip = 1 + loose * astray.z * astray.z * 0.6
+      let place = SIMD2(cos(spread.y), sin(spread.y)) * (spread.x * slip) + drift
+      return middle + (broad * (place.x * 1.15) + high * (place.y * 0.8)) * thick
     }
 
     let into = inBraid(0)
-    let gather = max(Int(Akari.Math.distance(root, into) / 0.008), 4)
-    let depth = Float(weave.width) * 0.3
+    let apart = Akari.Math.distance(root, into)
+    let from = into - root
+    let onward = unit(inBraid(0.02) - into, or: rail.at(0).along) * apart
+    let depth = Float(weave.width) * (weave.isLock ? (raised / Self.lockHeight + 1) * 0.05 : spread.x * 0.3)
     var curve = (0 ..< gather).map
     { k -> SIMD3<Float> in
       let t = Float(k) / Float(gather)
-      let p = Akari.Math.mix(root, into, t)
       guard k > 0 else { return root }
 
-      let height = gap(guide, 4) + depth * t * spread.x
+      // It bends into the way the braid goes and doesn't turn a corner there.
+      let bend = t * t * (t - 1)
+      let p = root + from * (t * t * (3 - 2 * t) + t * (1 - t) * (1 - t)) + onward * bend
+
+      let height = gap(guide, 4) + depth * t
       return bodies?.clear(skin.clear(p,
                                       by: height,
                                       within: 0.15),
@@ -242,8 +311,8 @@ extension Kraken.Groom
                                                      within: 0.15)
     }
 
-    let steps = 160
-    curve += (0 ... steps).map { inBraid(Float($0) / Float(steps)) }
+    let steps = along - gather
+    curve += (0 ..< steps).map { inBraid(Float($0) / Float(steps - 1) * reach) }
     return curve
   }
 

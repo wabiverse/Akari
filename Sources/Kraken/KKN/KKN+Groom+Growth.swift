@@ -71,11 +71,19 @@ extension Kraken.Groom
       var weights: SIMD3<Float>
       /// How much of its guide's length it has.
       var length: Float
+      /// How thick it is next to the others.
+      var thickness: Float
       var isFlyaway: Bool
       /// Whether it starts above the skin, among other hair.
       var isAfloat: Bool
       /// Where it lies among the strands of its guide, across them and out of the hair, in a circle one wide.
       var place: SIMD2<Float>
+      /// The same for the wisp it is in.
+      var wisp: SIMD2<Float>
+      /// The guide in the middle of the lock it falls into.
+      var lock: Int32
+      /// Random turns that the whole lock sways by, and how high it lies among the others.
+      var lockTurns: SIMD3<Float>
       /// Random turns and ways that make it stray and curl by itself.
       var turns: SIMD4<Float>
       var ways: (SIMD3<Float>, SIMD3<Float>)
@@ -90,11 +98,16 @@ extension Kraken.Groom
       var weights: SIMD3<Float>
       /// The guide it grows nearest to.
       var guide: Int
+      /// How much of that guide's length the strand has.
+      var length: Float
     }
 
     let look: Look
     let roots: [Root]
     private let seeds: [Seed]
+    /// As many points as the strands of one mesh can have and still be drawn at once.
+    static let mostPoints = 6_000_000
+
     /// How far apart the guides grow around each of them.
     private let spacing: [Float]
     /// The modeled strips that some of the hair lies along.
@@ -103,6 +116,12 @@ extension Kraken.Groom
     var count: Int
     {
       seeds.count
+    }
+
+    /// How thick each strand is next to the others.
+    var thicknesses: [Float]
+    {
+      seeds.map(\.thickness)
     }
 
     /// How bright each strand is next to the others.
@@ -123,7 +142,11 @@ extension Kraken.Groom
         return near.isEmpty ? 0.004 : min(near.reduce(0) { $0 + $1.distance } / Float(near.count), 0.02)
       }
 
-      let each = max(Int(look.strands.rounded()), 1)
+      let locks = Self.locks(guides, Float(look.lockSize))
+      let edges = (0 ..< guides.count).map { Edge(of: $0, spacing[$0], guides, around) }
+
+      let room = Self.mostPoints / max(guides.count * guides.along, 1)
+      let each = max(min(Int(look.strands.rounded()), room), 1)
       var found = [(Seed, Root)?](repeating: nil, count: guides.count * each)
       found.withUnsafeMutableBufferPointer
       { found in
@@ -134,6 +157,8 @@ extension Kraken.Groom
             found[guide * each + strand] = Self.seed(guide,
                                                      strand,
                                                      spacing[guide],
+                                                     edges[guide],
+                                                     locks[guide],
                                                      guides,
                                                      around,
                                                      skin,
@@ -153,6 +178,8 @@ extension Kraken.Groom
     private static func seed(_ guide: Int,
                              _ strand: Int,
                              _ spacing: Float,
+                             _ edge: Edge,
+                             _ lock: Int32,
                              _ guides: Guides,
                              _ around: Neighbors,
                              _ skin: Skin,
@@ -169,7 +196,15 @@ extension Kraken.Groom
       // Hair that starts well above the skin, such as a braid laid over other hair, isn't pulled down to it.
       let isAfloat = Akari.Math.distance(under.point, start) > 0.008
       let center = isAfloat ? start : under.point
-      let place = center + side * (cos(turn) * away) + front * (sin(turn) * away)
+      var place = center + side * (cos(turn) * away) + front * (sin(turn) * away)
+
+      // Past the last guides the hair thins out instead of ending in a line.
+      let fine = isAfloat ? 0 : edge.fineness(at: &place,
+                                              from: center,
+                                              spacing,
+                                              Float(look.hairline),
+                                              &dice)
+      guard dice.roll() >= fine * 0.6 else { return nil }
       guard let spot = skin.nearest(to: place, within: .infinity) else { return nil }
 
       // A strand follows its own guide first, since many can start at one spot and go their own ways. Hair woven into a
@@ -187,27 +222,113 @@ extension Kraken.Groom
       }
       weights /= weights.sum()
 
-      let uneven = dice.roll()
       let isFlyaway = dice.roll() < Float(look.flyaways)
-      let shade = 1 + Float(look.variation) * (dice.roll() * 2 - 1)
-      let among = dice.roll() * 2 * .pi
+      let among = Self.among(guide,
+                             from: root - start,
+                             spacing,
+                             guides,
+                             out: under.normal)
+      let wisp = Self.wisp(around: among, of: guide)
+
+      // Hair in one lock is about as long and as bright, and the hair in one wisp bends the same way.
+      var ofLock = Dice(Int(lock), -1)
+      var ofWisp = Dice(guide, -2, wisp.number)
+      let uneven = dice.roll()
+      let shorter = Float(look.unevenness) * (ofLock.roll() * 0.5 + uneven * uneven * 0.5)
+      let shade = 1 + Float(look.variation) * ((ofLock.roll() * 2 - 1) * 0.6 + (dice.roll() * 2 - 1) * 0.4)
+      let turns = SIMD4(ofWisp.roll(),
+                        ofWisp.roll(),
+                        ofWisp.roll(),
+                        ofWisp.roll())
+      let ownTurns = SIMD4(dice.roll(),
+                           dice.roll(),
+                           dice.roll(),
+                           dice.roll())
+      let own: Float = isFlyaway ? 1 : 0.4
+      let ways = (unit(ofWisp.way() * (1 - own) + dice.way() * own, or: SIMD3(1, 0, 0)),
+                  unit(ofWisp.way() * (1 - own) + dice.way() * own, or: SIMD3(0, 0, 1)))
       let seed = Seed(root: root,
                       guides: three,
                       weights: weights,
-                      length: 1 - Float(look.unevenness) * uneven * uneven,
+                      length: max((1 - shorter) * (1 - fine * (0.35 + dice.roll() * 0.6)), 0.03),
+                      thickness: (1 - fine * 0.55) * (isFlyaway ? 0.7 : 0.85 + dice.roll() * 0.3),
                       isFlyaway: isFlyaway,
                       isAfloat: isAfloat,
-                      place: SIMD2(cos(among), sin(among)) * dice.roll().squareRoot(),
-                      turns: SIMD4(dice.roll(),
-                                   dice.roll(),
-                                   dice.roll(),
-                                   dice.roll()) * 2 * .pi,
-                      ways: (dice.way(), dice.way()),
+                      place: among,
+                      wisp: wisp.place,
+                      lock: lock,
+                      lockTurns: SIMD3(ofLock.roll(), ofLock.roll(), ofLock.roll()) * 2 * .pi,
+                      turns: (turns + ownTurns * own) * 2 * .pi,
+                      ways: ways,
                       shade: shade)
       let corners = skin.triangles[spot.triangle]
       return (seed, Root(corners: corners,
                          weights: SIMD3(1 - spot.u - spot.v, spot.u, spot.v),
-                         guide: Int(three[0])))
+                         guide: Int(three[0]),
+                         length: seed.length))
+    }
+
+    /// Where a strand lies among those of its guide. Strands stay beside the ones they grow beside, and hair that grows
+    /// further back along the way it falls lies under the hair in front of it.
+    private static func among(_ guide: Int,
+                              from offset: SIMD3<Float>,
+                              _ spacing: Float,
+                              _ guides: Guides,
+                              out: SIMD3<Float>) -> SIMD2<Float>
+    {
+      let way = guides.way(guide, max(guides.along / 4, 1))
+      let flat = unit(way - out * Akari.Math.dot(way, out),
+                      or: unit(Akari.Math.cross(out, SIMD3(1, 0, 0.1)), or: SIMD3(0, 0, 1)))
+      let side = Akari.Math.cross(flat, out)
+      let place = SIMD2(Akari.Math.dot(offset, side), -Akari.Math.dot(offset, flat)) / max(spacing * 0.8, 1e-6)
+      return place / max(Akari.Math.length(place), 1)
+    }
+
+    /// The wisp of a guide's strands that is nearest to one of them.
+    private static func wisp(around place: SIMD2<Float>,
+                             of guide: Int) -> (number: Int, place: SIMD2<Float>)
+    {
+      let count = 7
+      var dice = Dice(guide, -3)
+      let start = dice.roll() * 2 * .pi
+      let middles = (0 ..< count).map
+      { number in
+        let turn = start + Float(number) * 2.399_963
+        return SIMD2(cos(turn), sin(turn)) * ((Float(number) + 0.5) / Float(count)).squareRoot()
+      }
+      let number = middles.indices.min { Akari.Math.distance(middles[$0], place) < Akari.Math.distance(middles[$1], place) } ?? 0
+      return (number, middles[number])
+    }
+
+    // MARK: locks
+
+    /// Divides the guides into locks about `size` wide, and returns the guide in the middle of the one each belongs to.
+    /// Hair only falls into one lock with hair that goes the same way, and in a braid only with hair of its own strand.
+    private static func locks(_ guides: Guides,
+                              _ size: Float) -> [Int32]
+    {
+      let order = (0 ..< guides.count).sorted
+      { a, b in
+        var (first, second) = (Dice(a, -4), Dice(b, -4))
+        return first.roll() < second.roll()
+      }
+      let ways = (0 ..< guides.count).map { unit(guides.way($0, guides.along / 2), or: .zero) }
+      var middles: [Int32: [Int]] = [:]
+      var locks = [Int32](repeating: 0, count: guides.count)
+      for guide in order
+      {
+        let part = guides.parts[guide]
+        let others = middles[part, default: []].filter { Akari.Math.dot(ways[$0], ways[guide]) > 0.8 }
+        let nearest = others.map { (middle: $0, away: Akari.Math.distance(guides.root($0), guides.root(guide))) }
+          .min { $0.away < $1.away }
+        if let nearest, nearest.away < size * 0.7 { locks[guide] = Int32(nearest.middle) }
+        else
+        {
+          middles[part, default: []].append(guide)
+          locks[guide] = Int32(guide)
+        }
+      }
+      return locks
     }
 
     // MARK: growing
@@ -260,7 +381,8 @@ extension Kraken.Groom
               let between = seeds[s].guides
               guard changed[Int(between.x)]
                 || changed[Int(between.y)]
-                || changed[Int(between.z)] else { continue }
+                || changed[Int(between.z)]
+                || changed[Int(seeds[s].lock)] else { continue }
 
               grow(seeds[s],
                    guides,
@@ -291,7 +413,10 @@ extension Kraken.Groom
       let length = Kraken.Groom.length(guides.points[lead ..< lead + along])
       let short = min(length / wavy, 1)
       let frizz = Float(look.frizz) * Float(stray) * short
-      let pull = isWoven ? 0 : Float(look.clumping) * (seed.isFlyaway ? 0.2 : 1)
+      let clumping = Float(look.clumping) * (seed.isFlyaway ? 0.2 : 1)
+      let parting = Float(look.parting) * (seed.isFlyaway ? 0.3 : 1)
+
+      let lockSize = Float(look.lockSize)
 
       func blend<V: SIMD<Float>>(_ values: [V],
                                  _ k: Int) -> V
@@ -319,15 +444,30 @@ extension Kraken.Groom
 
         // Strands start where they grow and soon fill the room their guide has, which is next to none in a tight braid.
         let side = unit(Akari.Math.cross(way, out), or: seed.ways.0)
-        let among = (side * seed.place.x + out * (seed.place.y * 0.5 + 0.3)) * (room * 1.5)
+        let place = among(seed, t, parting)
+        let among = (side * place.x + out * (place.y * 0.6 + 0.3)) * (room * 1.5)
         let settled = seed.isAfloat ? 1 : min(t * 6, 1)
         var p = Akari.Math.mix(blend(guides.points, from), blend(guides.points, to), part)
         p += Akari.Math.mix(offset, among, settled)
+
+        let lock = lockPlace(of: seed,
+                             at: t,
+                             from,
+                             to,
+                             part,
+                             guides)
+        // Hair parts into locks a little way out of the skin.
+        let hold = parting * Akari.Math.smoothstep(0, min(length * 0.5, 0.08), t * length)
+        p = Akari.Math.mix(p, lock.middle, hold * 0.6)
+        p += (side * lock.drift.x + out * lock.drift.y) * (hold * min(lockSize, room * 6) * 0.25)
+
         let center = Akari.Math.mix(guides.points[lead + from], guides.points[lead + to], part)
-        p = Akari.Math.mix(p, center, pull * t)
+        // Woven hair only draws together where it hangs loose, at the end.
+        p = Akari.Math.mix(p, center, clumping * (isWoven ? Akari.Math.smoothstep(0.7, 1, t) : t))
 
         let sway = SIMD2(sin(t * 7 + seed.turns.x), sin(t * 17 + seed.turns.y))
         p += (seed.ways.0 * sway.x + seed.ways.1 * sway.y * 0.4) * (frizz * t)
+        if seed.isFlyaway { p += out * (frizz * t * (1 + sin(seed.turns.z))) }
         if look.curl > 0
         {
           p += curled(seed, t, along: way) * short
@@ -345,8 +485,32 @@ extension Kraken.Groom
 
         points[k] = p
         let round = (p - center) / max(room, Akari.Math.distance(p, center))
-        normals[k] = unit(out + round * 0.35 * min(t * 3, 1), or: SIMD3(0, 1, 0))
+        let rounder = (p - lock.middle) / max(lockSize * 0.5, Akari.Math.distance(p, lock.middle))
+        normals[k] = unit(out + round * 0.35 * min(t * 3, 1) + rounder * hold * 0.7, or: SIMD3(0, 1, 0))
       }
+    }
+
+    /// Where a strand lies among those of its guide `t` of the way along, as its wisp draws together.
+    private func among(_ seed: Seed,
+                       _ t: Float,
+                       _ parting: Float) -> SIMD2<Float>
+    {
+      Akari.Math.mix(seed.place, seed.wisp, parting * Akari.Math.smoothstep(0, 0.6, t) * 0.8)
+    }
+
+    /// The middle of the lock a strand falls into, and how far it drifts to the side and out of the hair. Each lock does
+    /// so by itself and lies at its own height.
+    private func lockPlace(of seed: Seed,
+                           at t: Float,
+                           _ from: Int,
+                           _ to: Int,
+                           _ part: Float,
+                           _ guides: Guides) -> (middle: SIMD3<Float>, drift: SIMD2<Float>)
+    {
+      let first = Int(seed.lock) * guides.along
+      let high = (sin(t * 7 + seed.lockTurns.y) + sin(seed.lockTurns.z)) * 0.5 + 0.5
+      return (Akari.Math.mix(guides.points[first + from], guides.points[first + to], part),
+              SIMD2(sin(t * 9 + seed.lockTurns.x), high))
     }
 
     /// The weights of a strand's guides, without those that were combed another way than the one it is nearest to or
@@ -391,6 +555,8 @@ extension Kraken.Groom
 
     /// How far hair may be combed away from a strip and still face the way it does, in meters.
     private static let besideStrip: Float = 0.005
+    /// How far off the skin hair hangs freely, in meters.
+    private static let free: Float = 0.06
 
     /// Works out which way each point of the changed guides faces: away from the skin and out of the lock it is in, or
     /// out of the braid it is woven into. Hair along a modeled strip faces the way the strip does. The strands there get
@@ -423,10 +589,18 @@ extension Kraken.Groom
               continue
             }
 
+            // Hair that lies on the skin faces the way the skin does. Further away from it, its own shape counts more.
+            let gap = skin.nearest(to: p,
+                                   within: Self.free).map { Akari.Math.distance($0.point, p) } ?? Self.free
+            let loose = k == 0 ? 0 : Akari.Math.smoothstep(0.01, Self.free, gap)
+            let ahead = guides.points[guide * along + min(k + 1, along - 1)]
+            let behind = guides.points[guide * along + max(k - 1, 0)]
             let way = centers.outward(p,
+                                      along: unit(ahead - behind, or: .zero),
                                       part: guides.parts[guide],
                                       k: k,
-                                      or: k == 0 ? away : unit(away * 0.6 + edge, or: away))
+                                      or: unit(away + edge * (0.15 + loose * 0.85), or: away),
+                                      loose: loose)
             out[i] = SIMD4(way, room)
           }
         }
@@ -434,10 +608,61 @@ extension Kraken.Groom
     }
   }
 
+  /// How close to the edge of the hair a guide grows, and which way leads out of it.
+  private nonisolated struct Edge
+  {
+    private var way = SIMD3<Float>.zero
+    /// From 0 for a guide with others all around it to 1 for one at the very edge.
+    private var amount: Float = 0
+
+    init(of guide: Int,
+         _ spacing: Float,
+         _ guides: Guides,
+         _ around: Neighbors)
+    {
+      let root = guides.root(guide)
+      let near = around.nearest(to: root, count: 13).filter { $0.guide != guide && $0.distance < spacing * 4 }
+      guard near.count > 3 else { return }
+
+      // The others all lie to one side of a guide at the edge.
+      let lean = near.reduce(SIMD3<Float>.zero)
+      {
+        $0 + unit(root - guides.root($1.guide),
+                  or: .zero)
+      } / Float(near.count)
+      way = unit(lean, or: .zero)
+      amount = Akari.Math.smoothstep(0.25, 0.6, Akari.Math.length(lean))
+    }
+
+    /// Moves some of the strands further out, and returns how fine the one at `place` is, from 0 to 1.
+    func fineness(at place: inout SIMD3<Float>,
+                  from center: SIMD3<Float>,
+                  _ spacing: Float,
+                  _ hairline: Float,
+                  _ dice: inout Dice) -> Float
+    {
+      let soft = amount * hairline
+      guard soft > 0 else { return 0 }
+
+      if dice.roll() < 0.5
+      {
+        let far = dice.roll()
+        place += way * (spacing * soft * far * far * 1.6)
+      }
+      let out = Akari.Math.dot(place - center, way) / spacing
+      return soft * Akari.Math.smoothstep(-0.6, 1.4, out)
+    }
+  }
+
   /// The middle of each braid, and of the three strands it is woven from, at every point along them.
   private nonisolated struct Braided
   {
+    /// How many points further along a place in the hair is compared with, to tell whether it still narrows.
+    private static let ahead = 4
+
     private var strands: [Int32: [SIMD3<Float>]] = [:]
+    /// How far the hair of each strand has come together along it, from 0 where it still lies on the head to 1.
+    private var gathered: [Int32: [Float]] = [:]
 
     init(_ guides: Guides)
     {
@@ -457,20 +682,60 @@ extension Kraken.Groom
       {
         strands[part] = strands[part]?.map { $0 / count }
       }
+      gather(guides, counts)
     }
 
+    private mutating func gather(_ guides: Guides,
+                                 _ counts: [Int32: Float])
+    {
+      var widths = strands.mapValues { [Float](repeating: 0, count: $0.count) }
+      for guide in 0 ..< guides.count
+      {
+        let part = guides.parts[guide]
+        guard let middle = strands[part], let count = counts[part] else { continue }
+
+        for k in middle.indices
+        {
+          widths[part]?[k] += Akari.Math.distance(guides.points[guide * guides.along + k], middle[k]) / count
+        }
+      }
+
+      gathered = widths.mapValues
+      { widths in
+        // Hair that still narrows is on its way into the braid, and the braid itself stays about as wide as it is.
+        widths.indices.map
+        { k in
+          let next = widths[min(k + Self.ahead, widths.count - 1)]
+          return 1 - Akari.Math.smoothstep(1.15, 1.5, widths[k] / max(next, 1e-5))
+        }
+      }
+    }
+
+    /// Which way hair at `p` faces that runs `along` a strand of a braid.
     func outward(_ p: SIMD3<Float>,
+                 along: SIMD3<Float>,
                  part: Int32,
                  k: Int,
-                 or normal: SIMD3<Float>) -> SIMD3<Float>
+                 or normal: SIMD3<Float>,
+                 loose: Float) -> SIMD3<Float>
     {
-      guard part != 0, let own = strands[part]?[k] else { return normal }
+      guard part != 0,
+            let own = strands[part]?[k],
+            let gathered = gathered[part]?[k],
+            gathered > 0 else { return normal }
 
       let first = (part - 1) / 3 * 3 + 1
       let all = (first ..< first + 3).compactMap { strands[$0]?[k] }
       let middle = all.reduce(.zero, +) / Float(max(all.count, 1))
-      let out = unit(p - own, or: .zero) + unit(own - middle, or: .zero) * 0.6 + normal * 0.5
-      return unit(out, or: normal)
+      // A strand that crosses the middle is as near to it as it gets, so how far out the others are is what counts.
+      let wide = all.reduce(0) { $0 + Akari.Math.distance($1, middle) } / Float(max(all.count, 1))
+      let isLock = all.count < 2
+      let across = p - own - along * Akari.Math.dot(p - own, along)
+      let round = across / max(Akari.Math.length(across), 0.004)
+      let out = isLock
+        ? normal + round * (0.2 + loose * 0.8)
+        : round + (own - middle) / max(wide, 1e-5) * 0.6 + normal * (1 - loose * 0.5)
+      return unit(Akari.Math.mix(normal, unit(out, or: normal), gathered), or: normal)
     }
   }
 }

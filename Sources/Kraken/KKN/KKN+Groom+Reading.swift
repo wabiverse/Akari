@@ -66,6 +66,44 @@ extension Kraken.Groom
     }
   }
 
+  /// A row of bones that were made for hair to swing with.
+  nonisolated struct HairBones
+  {
+    /// The joint the row hangs from, which moves the skin.
+    var parent: Int32
+    var joints: [Int32]
+    /// Where each joint is, in the space of the guides.
+    var places: [SIMD3<Float>]
+
+    func distance(to p: SIMD3<Float>) -> Float
+    {
+      places.map { Akari.Math.distance($0, p) }.min() ?? .infinity
+    }
+
+    /// The joints that move a place beside the row. Each bone moves the hair next to it, and hands over to the next one
+    /// around the joint between them. Hair above the row stays with the joint the row hangs from.
+    func pull(at p: SIMD3<Float>) -> Pull
+    {
+      var best = (distance: Float.infinity, along: Float(0))
+      for bone in 0 ..< places.count - 1
+      {
+        let way = places[bone + 1] - places[bone]
+        let lowest: Float = bone == 0 ? -0.5 : 0
+        let t = min(max(Akari.Math.dot(p - places[bone], way) / max(Akari.Math.dot(way, way), 1e-9), lowest), 1)
+        let distance = Akari.Math.distance(places[bone] + way * t, p)
+        if distance < best.distance { best = (distance, Float(bone) + t) }
+      }
+
+      let at = min(max(best.along - 0.5, -1), Float(joints.count - 1))
+      let from = Int(at.rounded(.down))
+      let part = at - Float(from)
+      var pull = Pull()
+      pull.add(from < 0 ? parent : joints[from], 1 - part)
+      if part > 0 { pull.add(joints[min(from + 1, joints.count - 1)], part) }
+      return pull
+    }
+  }
+
   /// How the joints of a character move the skin that hair grows on, from where it was made to where it stands.
   nonisolated struct Stand
   {
@@ -141,6 +179,8 @@ extension Kraken.Groom
     var rig: Kraken.Posing.Rig?
     /// The points of the meshes that the lengths follow, with their joints.
     private var followed: [(grid: Kraken.SculptUSD.PointGrid, weights: Kraken.SkinWeights)] = []
+    /// The bones made for hair, which move it when it follows no mesh.
+    private var bones: [HairBones] = []
     /// The faces of those meshes, which tell hair that lies along them which way is out.
     var strips: Skin?
 
@@ -171,15 +211,18 @@ extension Kraken.Groom.Opened
   private typealias Pose = Kraken.Posing.Pose
 
   /// Opens the hair on a mesh, or gets a mesh ready to grow some. `path` is the mesh, or the prim that holds its hair.
+  /// A mesh can have more than one hair, and `adding` starts another beside what it has.
   nonisolated static func read(_ stage: UsdStage,
                                _ path: String,
+                               adding: Bool = false,
                                time: Double,
                                stance: Kraken.Cloth.Stance?,
                                bodies: [String]? = nil,
                                follows: [String]? = nil) throws(Kraken.Groom.Refusal) -> Kraken.Groom.Opened
   {
-    let hair = hair(stage, at: path)
-    let mesh = hair?.akari.groom.scalp.first?.string ?? path
+    let there = hair(stage, at: path)
+    let mesh = there?.akari.groom.scalp.first?.string ?? path
+    let hair = adding ? nil : there
     guard let prim = Kraken.SceneEdit.prim(stage, mesh), prim.isA(.mesh) else { throw .notMesh }
 
     let cage = Kraken.Modifiers.cage(stage, mesh, time)
@@ -287,6 +330,44 @@ extension Kraken.Groom.Opened
             weights.count == points.count else { return nil }
 
       return (Kraken.SculptUSD.PointGrid(points), weights)
+    }
+    bones = hairBones(prim, rig)
+  }
+
+  /// Finds the rows of bones that hang from one that moves the skin but don't move any of it themselves.
+  private nonisolated func hairBones(_ prim: UsdPrim,
+                                     _ rig: Kraken.Posing.Rig) -> [Groom.HairBones]
+  {
+    guard let weights else { return [] }
+
+    var moves = [Bool](repeating: false, count: rig.names.count)
+    for (joint, value) in zip(weights.joints, weights.values) where value > 0
+      && moves.indices.contains(Int(joint))
+    {
+      moves[Int(joint)] = true
+    }
+
+    let toSkeleton = Kraken.Posing.matrices(prim, Rigging.bindName).first ?? Pose.identity
+    let toMesh = Pose.gf(toSkeleton).GetInverse().simd
+    let binds = Rigging.binds(rig)
+    guard binds.count == rig.names.count else { return [] }
+
+    return rig.parents.indices.compactMap
+    { first in
+      let parent = rig.parents[first]
+      guard !moves[first], moves.indices.contains(parent), moves[parent] else { return nil }
+
+      var joints = [first]
+      while let next = rig.children(joints[joints.count - 1]).first
+      {
+        joints.append(next)
+      }
+      guard joints.count > 1, !joints.contains(where: { moves[$0] }) else { return nil }
+
+      let places = joints.map { frame.inMeters(SIMD3<Float>(Rigging.place(Pose.row(binds[$0], 3), toMesh))) }
+      return Groom.HairBones(parent: Int32(parent),
+                             joints: joints.map(Int32.init),
+                             places: places)
     }
   }
 
@@ -417,7 +498,13 @@ extension Kraken.Groom.Opened
   /// of the skin over its first fifth, and hair that starts on one of those meshes was never on the skin.
   private nonisolated func follow(of guides: Kraken.Groom.Guides) -> [Float]
   {
-    guard !followed.isEmpty else { return [Float](repeating: 0, count: guides.points.count) }
+    guard !followed.isEmpty
+      || !bones.isEmpty
+    else
+    {
+      return [Float](repeating: 0,
+                     count: guides.points.count)
+    }
 
     var out = [Float](repeating: 0, count: guides.points.count)
     out.withUnsafeMutableBufferPointer
@@ -447,12 +534,18 @@ extension Kraken.Groom.Opened
     var out = [Kraken.Groom.Pull](repeating: Kraken.Groom.Pull(), count: guides.points.count)
     guard weights != nil else { return out }
 
+    let braids = braidPulls(of: guides)
     out.withUnsafeMutableBufferPointer
     { out in
       Kraken.concurrently(guides.count)
       { guide in
+        let braid = braids[Self.braid(guides.parts[guide])]
+        let length = braid == nil ? 0 : Kraken.Groom.length(guides.points[guides.range(guide)])
         let spot = skin.nearest(to: guides.root(guide), within: 0.05)
         let root = spot.map { pull(skin.triangles[$0.triangle], SIMD3(1 - $0.u - $0.v, $0.u, $0.v)) } ?? Kraken.Groom.Pull()
+        let hung = braid == nil && followed.isEmpty
+          ? hairBones(under: root, at: guides.points[guides.range(guide).upperBound - 1])
+          : nil
         for k in 0 ..< guides.along
         {
           let i = guide * guides.along + k
@@ -460,21 +553,118 @@ extension Kraken.Groom.Opened
           let part = follow[i]
           guard part > 0 else { continue }
 
-          let p = guides.points[i]
-          let near = followed.compactMap { mesh in mesh.grid.nearest(p, count: 1).first.map { (mesh, $0) } }
-            .min { $0.1.distance < $1.1.distance }
-          guard let near else { continue }
+          let fromTip = length * (1 - Float(k) / Float(guides.along - 1))
+          let near = braid?.pull(fromTip) ?? hung?.pull(at: guides.points[i]) ?? followedPull(at: guides.points[i],
+                                                                                              among: 1)
+          guard near.count > 0 else { continue }
 
           var pull = Kraken.Groom.Pull()
           pull.add(root, times: 1 - part)
-          pull.add(near.0.weights,
-                   at: near.1.point,
-                   times: part)
+          pull.add(near, times: part)
           out[i] = pull
         }
       }
     }
     return out
+  }
+
+  /// The bones for hair that hang from what moves its root, or the row that its tip is nearest to when there are more.
+  private nonisolated func hairBones(under root: Kraken.Groom.Pull,
+                                     at tip: SIMD3<Float>) -> Kraken.Groom.HairBones?
+  {
+    bones.filter { root.holds($0.parent) }.min { $0.distance(to: tip) < $1.distance(to: tip) }
+  }
+
+  /// The joints of the meshes that the hair follows, averaged over the points that are nearest to a place.
+  private nonisolated func followedPull(at p: SIMD3<Float>,
+                                        among count: Int) -> Kraken.Groom.Pull
+  {
+    let near = followed.map { mesh in (mesh, mesh.grid.nearest(p, count: count)) }
+      .min { $0.1.first?.distance ?? .infinity < $1.1.first?.distance ?? .infinity }
+    var pull = Kraken.Groom.Pull()
+    guard let near, !near.1.isEmpty else { return pull }
+
+    for spot in near.1
+    {
+      pull.add(near.0.weights,
+               at: spot.point,
+               times: 1 / Float(near.1.count))
+    }
+    return pull
+  }
+
+  /// The joints that move a braid, step by step from its tip up to where its hair grows.
+  private nonisolated struct BraidPulls
+  {
+    var steps: [Kraken.Groom.Pull]
+    var length: Float
+
+    func pull(_ fromTip: Float) -> Kraken.Groom.Pull
+    {
+      let at = min(max(fromTip / max(length, 1e-5), 0), 1) * Float(steps.count - 1)
+      let from = min(Int(at), steps.count - 2)
+      let part = at - Float(from)
+      var pull = Kraken.Groom.Pull()
+      pull.add(steps[from], times: 1 - part)
+      pull.add(steps[from + 1], times: part)
+      return pull
+    }
+  }
+
+  /// Which braid a guide is woven into, from 1 on, or 0 when it hangs loose.
+  private nonisolated static func braid(_ part: Int32) -> Int32
+  {
+    (part + 2) / 3
+  }
+
+  /// Finds the joints along the middle of each braid, so that all of the hair across it moves as one and stays woven.
+  private nonisolated func braidPulls(of guides: Kraken.Groom.Guides) -> [Int32: BraidPulls]
+  {
+    guard !followed.isEmpty || !bones.isEmpty else { return [:] }
+
+    let count = 64
+    let woven = Dictionary(grouping: (0 ..< guides.count).filter { guides.parts[$0] != 0 }) { Self.braid(guides.parts[$0]) }
+    return woven.mapValues
+    { members in
+      let lengths = members.map { Kraken.Groom.length(guides.points[guides.range($0)]) }
+      let longest = lengths.max() ?? 0
+
+      // All of its hair ends together, so the same way up from the tip is the same place along the braid.
+      var middle = [SIMD4<Float>](repeating: .zero, count: count)
+      for (guide, length) in zip(members, lengths)
+      {
+        for step in 0 ..< count
+        {
+          let fromTip = longest * Float(step) / Float(count - 1)
+          guard fromTip <= length, length > 0 else { break }
+
+          let at = (1 - fromTip / length) * Float(guides.along - 1)
+          let from = min(Int(at), guides.along - 2)
+          let points = guide * guides.along + from
+          middle[step] += SIMD4(Akari.Math.mix(guides.points[points], guides.points[points + 1], at - Float(from)), 1)
+        }
+      }
+
+      var roots = Kraken.Groom.Pull()
+      for guide in members
+      {
+        guard let spot = skin.nearest(to: guides.root(guide), within: 0.05) else { continue }
+        roots.add(pull(skin.triangles[spot.triangle], SIMD3(1 - spot.u - spot.v, spot.u, spot.v)),
+                  times: 1 / Float(members.count))
+      }
+
+      let places = middle.map { SIMD3($0.x, $0.y, $0.z) / max($0.w, 1) }
+      let hung = followed.isEmpty ? hairBones(under: roots, at: places[0]) : nil
+      var steps = [Kraken.Groom.Pull](repeating: Kraken.Groom.Pull(), count: count)
+      steps.withUnsafeMutableBufferPointer
+      { steps in
+        Kraken.concurrently(count)
+        { step in
+          steps[step] = hung?.pull(at: places[step]) ?? followedPull(at: places[step], among: 32)
+        }
+      }
+      return BraidPulls(steps: steps, length: longest)
+    }
   }
 
   /// Where each point of some guides stands in the world, as the matrix that takes it there.
@@ -513,13 +703,22 @@ extension Kraken.Groom.Opened
           let alone = own.strongest()
           for k in 0 ..< along
           {
+            // A shorter strand ends partway down its guide, so it moves with the joints that are there.
+            let at = Float(k) * root.length
+            let from = min(Int(at), along - 1)
+            let to = min(from + 1, along - 1)
+            let further = at - Float(from)
+            let above = root.guide * along + from
+            let below = root.guide * along + to
+
             var kept = alone
-            let part = follow[root.guide * along + k]
+            let part = Akari.Math.mix(follow[above], follow[below], further)
             if part > 0
             {
               var both = Kraken.Groom.Pull()
               both.add(own, times: 1 - part)
-              both.add(held[root.guide * along + k], times: part)
+              both.add(held[above], times: part * (1 - further))
+              both.add(held[below], times: part * further)
               kept = both.strongest()
             }
 
@@ -552,11 +751,14 @@ extension Kraken.Groom.Look
       "width": \.width,
       "tip": \.tip,
       "clumping": \.clumping,
+      "lockSize": \.lockSize,
+      "parting": \.parting,
       "frizz": \.frizz,
       "curl": \.curl,
       "turns": \.turns,
       "unevenness": \.unevenness,
       "flyaways": \.flyaways,
+      "hairline": \.hairline,
       "variation": \.variation,
       "brightness": \.brightness,
       "shine": \.shine,
@@ -572,11 +774,14 @@ extension Kraken.Groom.Look
     width = kept.width ?? width
     tip = kept.tip ?? tip
     clumping = kept.clumping ?? clumping
+    lockSize = kept.lockSize ?? lockSize
+    parting = kept.parting ?? parting
     frizz = kept.frizz ?? frizz
     curl = kept.curl ?? curl
     turns = kept.turns ?? turns
     unevenness = kept.unevenness ?? unevenness
     flyaways = kept.flyaways ?? flyaways
+    hairline = kept.hairline ?? hairline
     variation = kept.variation ?? variation
     root = (kept.rootColor as Gf.Vec3f?)?.simd ?? root
     end = (kept.tipColor as Gf.Vec3f?)?.simd ?? end
@@ -634,11 +839,14 @@ extension Kraken.Groom.Look
     prim.akari.groom.width = width
     prim.akari.groom.tip = tip
     prim.akari.groom.clumping = clumping
+    prim.akari.groom.lockSize = lockSize
+    prim.akari.groom.parting = parting
     prim.akari.groom.frizz = frizz
     prim.akari.groom.curl = curl
     prim.akari.groom.turns = turns
     prim.akari.groom.unevenness = unevenness
     prim.akari.groom.flyaways = flyaways
+    prim.akari.groom.hairline = hairline
     prim.akari.groom.variation = variation
     prim.akari.groom.rootColor = Gf.Vec3f(root.x, root.y, root.z)
     prim.akari.groom.tipColor = Gf.Vec3f(end.x, end.y, end.z)

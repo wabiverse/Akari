@@ -94,6 +94,46 @@ extension Kraken
       case braid = "Braid"
       case delete = "Delete"
 
+      /// The brushes by the way they work, as the viewport's toolbar sets them apart.
+      static let groups: [[Tool]] = [
+        [
+          .add,
+          .delete,
+          .select,
+        ],
+        [
+          .comb,
+          .smooth,
+          .grow,
+          .cut,
+        ],
+        [
+          .puff,
+          .clump,
+          .twist,
+          .braid,
+        ],
+      ]
+
+      /// The symbol it shows in the toolbar.
+      var symbol: String
+      {
+        switch self
+        {
+          case .add: "plus"
+          case .comb: "comb"
+          case .grow: "arrow.up.and.down"
+          case .cut: "scissors"
+          case .smooth: Kraken.DrawnSymbol.smoothHair.rawValue
+          case .puff: "cloud"
+          case .clump: "arrow.triangle.merge"
+          case .twist: "tornado"
+          case .select: "lasso"
+          case .braid: "infinity"
+          case .delete: "trash"
+        }
+      }
+
       /// What the brush lands on under the pointer.
       var surface: Surface
       {
@@ -135,6 +175,9 @@ extension Kraken
       var tip = 0.25
       /// How much the strands around a guide draw together toward their tips, from 0 to 1.
       var clumping = 0.35
+      /// How wide the locks are that the hair falls into, and how tightly those hold together, from 0 to 1.
+      var lockSize = 0.01
+      var parting = 0.5
       /// How far strands stray sideways at their tips.
       var frizz = 0.002
       /// The radius of the curls, and how many turns each strand takes.
@@ -144,6 +187,8 @@ extension Kraken
       var unevenness = 0.15
       /// How many strands go their own way, from 0 to 1.
       var flyaways = 0.03
+      /// How far the hair thins out into short fine ones where it starts and ends on the skin, from 0 to 1.
+      var hairline = 0.5
       /// How much light the hair scatters every way, which is what makes pale hair pale.
       var brightness = 0.6
       /// How bright the highlights are, and how far they spread along the strands in degrees.
@@ -164,6 +209,8 @@ extension Kraken
       var taper = 0.55
       /// How many times the strands cross each other. Without any, the hair is gathered into a lock or a ponytail.
       var crossings = 10.0
+      /// How uneven the weave is and how far its hair strays, from 0 for a tight one to 1.
+      var looseness = 0.3
       /// How much of the hair hangs loose below the braid, from 0 to 1.
       var tail = 0.12
 
@@ -177,7 +224,7 @@ extension Kraken
     nonisolated struct Guides: Equatable
     {
       static let fewestPoints = 4
-      static let mostPoints = 64
+      static let mostPoints = 192
 
       var along = 16
       var points: [SIMD3<Float>] = []

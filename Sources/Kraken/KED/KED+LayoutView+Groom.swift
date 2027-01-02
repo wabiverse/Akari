@@ -49,7 +49,7 @@ import Foundation
 /// Grooms hair by hand in the viewport, and draws the brush and the guides over it.
 extension Kraken.LayoutView
 {
-  private static let brush = PlatformColor(red: 1, green: 0.78, blue: 0.3, alpha: 1)
+  private static let picked = PlatformColor(red: 1, green: 0.78, blue: 0.3, alpha: 1)
   private static let guide = PlatformColor(red: 0.45, green: 0.75, blue: 1, alpha: 0.35)
 
   private var groom: Kraken.Groom.Session
@@ -82,8 +82,9 @@ extension Kraken.LayoutView
   func groomPress(at p: CGPoint,
                   shift: Bool) -> Bool?
   {
-    guard groom.running, let place = groomPlace(at: p) else { return nil }
+    guard groom.holdsBrush, let place = groomPlace(at: p) else { return nil }
 
+    if let spot = groomSpot(place) { groom.size = spot.radius * layout.metersPerUnit }
     groom.press(place, inverts: shift)
     return true
   }
@@ -105,7 +106,9 @@ extension Kraken.LayoutView
     if let found, Akari.Math.distance(found.at, across) < Float(groom.size) * 2 { groom.drag(to: found) }
     else if groom.tool != .add
     {
-      groom.drag(to: Kraken.Groom.Place(at: across, matrix: last.matrix))
+      groom.drag(to: Kraken.Groom.Place(at: across,
+                                        matrix: last.matrix,
+                                        normal: last.normal))
     }
     return true
   }
@@ -114,20 +117,20 @@ extension Kraken.LayoutView
   {
     guard groom.running, !groom.isPressed else { return }
 
-    groom.hover(groomPlace(at: p))
+    groom.hover(groom.isPutDown ? nil : groomPlace(at: p))
   }
 
   // MARK: keys
 
-  /// The brackets size the brush, or set its strength with shift held. A selects all of the hair and alt a none of it.
+  /// The keys that every brush has, and A, which selects all of the hair, or none of it with alt held.
   func groomKey(_ code: Int,
                 _ char: String,
                 alt: Bool,
                 shift: Bool) -> Bool
   {
-    guard groom.running else { return false }
+    guard groom.holdsBrush else { return false }
+    guard !groom.brushKey(char, shift: shift) else { return true }
 
-    let step = 1.15
     switch (code, char)
     {
       case (53, _):
@@ -137,14 +140,6 @@ extension Kraken.LayoutView
            (_, "x"):
         // The character isn't deleted out from under the brush.
         return true
-      case (_, "["),
-           (_, "{"):
-        if shift { groom.strength = max(groom.strength - 0.05, 0.05) }
-        else { groom.size = max(groom.size / step, Kraken.Groom.Session.sizes.lowerBound) }
-      case (_, "]"),
-           (_, "}"):
-        if shift { groom.strength = min(groom.strength + 0.05, 1) }
-        else { groom.size = min(groom.size * step, Kraken.Groom.Session.sizes.upperBound) }
       case (_, "a") where !shift:
         Task { await groom.pick(alt ? .none : .all) }
       default:
@@ -161,22 +156,17 @@ extension Kraken.LayoutView
 
     drawGuides(camera)
     drawTrail(camera)
-    guard let under = groom.under else { return }
+  }
 
-    let middle = groom.inWorld(under.at) / layout.metersPerUnit
-    guard let p = camera.project(middle) else { return }
+  /// Where the brush lies on the hair or skin, and how far it reaches there.
+  func groomSpot(_ place: Kraken.Groom.Place) -> Kraken.BrushRing.Spot?
+  {
+    guard let camera else { return nil }
 
-    let radius = reach(middle,
-                       groom.size / layout.metersPerUnit,
-                       camera)
-    ring(p,
-         radius + 1,
-         PlatformColor(white: 0, alpha: 0.5),
-         1)
-    ring(p,
-         radius,
-         Self.brush,
-         1.2)
+    let center = groom.inWorld(place.at) / layout.metersPerUnit
+    return Kraken.BrushRing.Spot(center: center,
+                                 normal: SIMD3<Double>(place.normal),
+                                 radius: groom.radius * camera.pixelSize(at: center))
   }
 
   /// Draws the selected guides, and all of them when asked to or while selecting.
@@ -213,7 +203,7 @@ extension Kraken.LayoutView
       }
     }
     stroke(all, Self.guide, 1)
-    stroke(picked, Self.brush, 1.5)
+    stroke(picked, Self.picked, 1.5)
   }
 
   /// Draws the path a braid is being laid along.
@@ -230,6 +220,6 @@ extension Kraken.LayoutView
         b,
       ]
     }
-    stroke(path, Self.brush, 2.5)
+    stroke(path, Self.picked, 2.5)
   }
 }

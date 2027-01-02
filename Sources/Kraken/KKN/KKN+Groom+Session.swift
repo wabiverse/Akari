@@ -167,6 +167,8 @@ extension Kraken.Groom
   {
     var at: SIMD3<Float>
     var matrix: SIMD16<Float>
+    /// Which way the hair or skin faces there.
+    var normal = SIMD3<Float>(0, 1, 0)
 
     /// The same place as the mesh was made.
     var made: SIMD3<Float>
@@ -180,9 +182,8 @@ extension Kraken.Groom
 {
   /// Grooming the hair of a mesh by hand in the viewport.
   @MainActor
-  final class Session: ObservableObject
+  final class Session: Kraken.BrushHolder
   {
-    static let sizes = 0.002 ... 0.3
     static let defaultSize = 0.03
     static let defaultStrength = 0.5
 
@@ -191,15 +192,34 @@ extension Kraken.Groom
     /// The mesh whose hair is groomed, or nil while none is.
     @Published private(set) var mesh: String?
     @Published var tool = Tool.add
-    /// How far around the pointer a brush works, in meters.
-    @Published var size = Session.defaultSize
+    {
+      didSet { isPutDown = false }
+    }
+
+    /// Whether the brush is put down, so that the viewport's own tools pick and move prims.
+    @Published var isPutDown = false
     {
       didSet { changed() }
     }
 
+    @Published var radius = Kraken.Brush.radius
+    {
+      didSet { changed() }
+    }
+
+    /// How far around its places a stroke works, in meters. In the viewport each press sets it from the radius.
+    var size = Session.defaultSize
+
     @Published var strength = Session.defaultStrength
-    /// Whether the brushes work on both sides of the body at once.
-    @Published var isMirrored = false
+    @Published var showsRing = true
+    {
+      didSet { changed() }
+    }
+
+    /// The axes of the mesh that the brushes mirror across, through its middle.
+    @Published var mirror = Kraken.MirrorAxes()
+    /// Whether the brushes are laid out under the viewport.
+    @Published var showsShelf = true
     /// Whether the viewport draws every guide over the hair.
     @Published var showsGuides = false
     {
@@ -229,6 +249,8 @@ extension Kraken.Groom
     /// Whether the stroke does the opposite of what its brush is for.
     private var isInverted = false
 
+    /// The hair that is groomed now, which redo brings back after undo took it away.
+    private var own: String?
     /// The hair that was groomed since the scene opened, whose strands undo has to grow again.
     private var touched: Set<String> = []
     private var bench: Bench?
@@ -240,9 +262,18 @@ extension Kraken.Groom
     private var hasStroked = false
     private var lookChange: Task<Void, Never>?
 
+    /// Whether hair is being opened right now.
+    private(set) var isStarting = false
+
     var running: Bool
     {
       mesh != nil
+    }
+
+    /// Whether the pointer grooms hair in the viewport.
+    var holdsBrush: Bool
+    {
+      mesh != nil && !isPutDown
     }
 
     private func changed()
@@ -252,17 +283,21 @@ extension Kraken.Groom
 
     // MARK: starting and ending
 
-    /// Opens the hair on a mesh, or gets a mesh without any ready to grow some.
-    func start(_ path: String) async throws(Refusal)
+    /// Opens the hair on a mesh, or gets a mesh without any ready to grow some. The Strands tab opens for it, since that
+    /// is where hair is groomed. `adding` grows another hair beside the one a mesh has.
+    func start(_ path: String,
+               adding: Bool = false) async throws(Refusal)
     {
       guard let layout else { return }
 
+      isStarting = true
+      defer { isStarting = false }
       await finish()
-      if layout.mode == .edit { layout.exitEdit() }
+      if layout.tab != .grooming { layout.open(.grooming) }
 
       do
       {
-        try await open(path)
+        try await open(path, adding: adding)
       }
       catch
       {
@@ -270,10 +305,10 @@ extension Kraken.Groom
         throw error
       }
       layout.inspector.open(.groom)
-      layout.status = "drag over the skin to grow hair, or pick another brush"
     }
 
     private func open(_ path: String,
+                      adding: Bool = false,
                       bodies: [String]? = nil,
                       follows: [String]? = nil) async throws(Refusal)
     {
@@ -287,6 +322,7 @@ extension Kraken.Groom
         { () throws(Refusal) in
           try Opened.read(stage,
                           path,
+                          adding: adding,
                           time: time,
                           stance: stance,
                           bodies: bodies,
@@ -298,8 +334,16 @@ extension Kraken.Groom
       let view = await onQueue { bench.view }
       self.bench = bench
       mesh = opened.mesh
-      if let hair = opened.hair { touched.insert(hair) }
+      remember(opened.hair)
       adopt(opened, view)
+    }
+
+    private func remember(_ hair: String?)
+    {
+      guard let hair else { return }
+
+      own = hair
+      touched.insert(hair)
     }
 
     private func adopt(_ opened: Opened,
@@ -341,6 +385,7 @@ extension Kraken.Groom
       lookChange = nil
       bench = nil
       opened = nil
+      own = nil
       mesh = nil
       view = View()
       under = nil
@@ -366,9 +411,12 @@ extension Kraken.Groom
       }
       guard let mesh else { return }
 
+      let own = own
       Task
       {
-        do { try await open(mesh) } catch { stop() }
+        // Undo can take away the hair itself, and then the mesh is ready to grow it again.
+        let isThere = await onStage(layout) { stage in own.flatMap { Kraken.SceneEdit.prim(stage, $0) } != nil }
+        do { try await open(isThere ? own ?? mesh : mesh, adding: !isThere) } catch { stop() }
       }
     }
 
@@ -456,7 +504,7 @@ extension Kraken.Groom
           Kraken.SceneEdit.setVisible(stage, mesh, false)
         }
       }
-      if let hair = bench.opened.hair { touched.insert(hair) }
+      remember(bench.opened.hair)
       await show(bench)
       if isNew
       {
@@ -612,7 +660,8 @@ extension Kraken.Groom
 
       let look = look
       let along = along
-      try await open(mesh,
+      try await open(opened?.hair ?? mesh,
+                     adding: opened?.hair == nil,
                      bodies: bodies ?? self.bodies,
                      follows: follows ?? self.follows)
       guard guideCount == 0 else { return }
@@ -687,40 +736,47 @@ extension Kraken.Groom
       await show(bench)
     }
 
-    /// Weaves the selected hair into a braid along a path, and its other side along the mirrored path when both sides
-    /// are worked on.
+    /// Weaves the selected hair into a braid along a path. While mirrored, the hair on every other side goes along the
+    /// path as it is mirrored to there.
     func braid(along places: [Place]) async throws(Refusal)
     {
       let path = places.map(\.made)
       let weave = weave
-      let isMirrored = isMirrored
+      let mirror = mirror
       try await change("Braid")
       { bench throws(Refusal) in
-        let middle = bench.opened.skin.middle.x
-        let side = path.reduce(Float(0)) { $0 + $1.x - middle }
+        let middle = bench.opened.skin.middle
+        let lean = path.reduce(SIMD3<Float>.zero) { $0 + $1 - middle }
         var guides = bench.opened.guides
-        let picked = guides.picked
+        let picked = guides.picked.indices.filter { guides.picked[$0] }
 
-        func weaveSide(_ path: [SIMD3<Float>],
-                       _ isThisSide: (Float) -> Bool) throws(Refusal)
+        func isOn(_ side: SIMD3<Float>,
+                  _ guide: Int) -> Bool
         {
-          for guide in 0 ..< guides.count
+          let same = (guides.root(guide) - middle) * lean
+          return mirror.axes.allSatisfy { (same[$0.rawValue] > 0) == (side[$0.rawValue] > 0) }
+        }
+
+        let sides = mirror.sides.map { side in (side: side, guides: picked.filter { isOn(side, $0) }) }
+          .filter { !$0.guides.isEmpty }
+        guard !sides.isEmpty else { throw .noneBraided }
+
+        for (side, members) in sides
+        {
+          for guide in guides.picked.indices
           {
-            guides.picked[guide] = picked[guide] && isThisSide(guides.root(guide).x - middle)
+            guides.picked[guide] = false
+          }
+          for guide in members
+          {
+            guides.picked[guide] = true
           }
           try Kraken.Groom.braid(&guides,
-                                 along: path,
+                                 along: path.map { middle + ($0 - middle) * side },
                                  weave,
                                  on: bench.opened.skin,
                                  bench.opened.rests)
         }
-
-        if isMirrored
-        {
-          try weaveSide(path) { $0 * side > 0 }
-          try weaveSide(path.map { SIMD3(2 * middle - $0.x, $0.y, $0.z) }) { $0 * side <= 0 }
-        }
-        else { try weaveSide(path) { _ in true } }
         bench.opened.guides = guides
       }
     }
@@ -747,17 +803,22 @@ extension Kraken.Groom
       var place: Place?
       if let skin, skin.distance <= nearest
       {
-        place = Place(at: skin.spot.point, matrix: opened.matrix(at: skin.spot))
+        place = Place(at: skin.spot.point,
+                      matrix: opened.matrix(at: skin.spot),
+                      normal: skin.spot.normal)
       }
       if surface == .skin { return place }
 
       if place == nil, let body
       {
-        place = Place(at: body.spot.point, matrix: matrix(near: body.spot.point))
+        place = Place(at: body.spot.point,
+                      matrix: matrix(near: body.spot.point),
+                      normal: body.spot.normal)
       }
       if surface == .body, place != nil { return place }
 
       let reach = Float(min(size * 0.4, 0.01))
+      var strand: Int?
       for (i, p) in view.points.enumerated()
       {
         let away = Akari.Math.dot(p - from, way)
@@ -766,9 +827,56 @@ extension Kraken.Groom
               Akari.Math.distanceSquared(from + way * away, p) < reach * reach else { continue }
 
         nearest = away
-        place = Place(at: from + way * away, matrix: view.matrices[i])
+        strand = i
       }
-      return place
+      guard let strand else { return place }
+
+      let at = from + way * nearest
+      return Place(at: at,
+                   matrix: view.matrices[strand],
+                   normal: hairNormal(at: at, seenAlong: way))
+    }
+
+    /// Which way the hair around a place faces, from a plane laid through the strands that are in front there.
+    private func hairNormal(at place: SIMD3<Float>,
+                            seenAlong way: SIMD3<Float>) -> SIMD3<Float>
+    {
+      let across = Kraken.Groom.unit(Akari.Math.cross(way, abs(way.y) < 0.9 ? SIMD3(0, 1, 0) : SIMD3(1, 0, 0)),
+                                     or: SIMD3(1, 0, 0))
+      let up = Akari.Math.cross(across, way)
+      let cells = 8
+      let reach = Float(size)
+      var front = [SIMD3<Float>](repeating: SIMD3(0, 0, .infinity), count: cells * cells)
+      for p in view.points
+      {
+        let by = p - place
+        guard Akari.Math.dot(by, by) < reach * reach else { continue }
+
+        let at = SIMD3(Akari.Math.dot(by, across), Akari.Math.dot(by, up), Akari.Math.dot(by, way))
+        let cell = (SIMD2(at.x, at.y) / reach * 0.5 + 0.5) * Float(cells)
+        let index = min(Int(cell.y), cells - 1) * cells + min(Int(cell.x), cells - 1)
+        if at.z < front[index].z { front[index] = at }
+      }
+
+      let seen = front.filter { $0.z < .infinity }
+      guard seen.count > 3 else { return -way }
+
+      let middle = seen.reduce(.zero, +) / Float(seen.count)
+      var squares = SIMD3<Float>.zero
+      var slopes = SIMD2<Float>.zero
+      for at in seen
+      {
+        let by = at - middle
+        squares += SIMD3(by.x, by.y, by.x) * SIMD3(by.x, by.y, by.y)
+        slopes += SIMD2(by.x, by.y) * by.z
+      }
+
+      let spread = squares.x * squares.y - squares.z * squares.z
+      guard spread > squares.x * squares.y * 0.01 else { return -way }
+
+      let x = (slopes.x * squares.y - slopes.y * squares.z) / spread
+      let y = (slopes.y * squares.x - slopes.x * squares.z) / spread
+      return Kraken.Groom.unit(across * x + up * y - way, or: -way)
     }
 
     /// The matrix of the hair or skin nearest to a place.
@@ -791,7 +899,9 @@ extension Kraken.Groom
       opened.map
       {
         let at = SIMD3<Float>(world - $0.stand.origin)
-        return Place(at: at, matrix: matrix(near: at))
+        return Place(at: at,
+                     matrix: matrix(near: at),
+                     normal: $0.posed.nearest(to: at, within: 1)?.normal ?? SIMD3(0, 1, 0))
       }
     }
 
@@ -904,16 +1014,14 @@ extension Kraken.Groom
                     by: Stand.unturned(by, place.matrix),
                     down: down(at: place),
                     inverts: isInverted)
-      waiting.append(Touch(tool: tool,
-                           dab: dab,
-                           sprout: sprout))
-      if isMirrored, let middle = opened?.skin.middle.x
+      let middle = opened?.skin.middle ?? .zero
+      for side in mirror.sides
       {
+        var mirrored = dab.mirrored(to: side, around: middle)
         // Seen in a mirror, a twist turns the other way.
-        var other = dab.mirrored(across: middle)
-        if tool == .twist { other.inverts.toggle() }
+        if tool == .twist, side.x * side.y * side.z < 0 { mirrored.inverts.toggle() }
         waiting.append(Touch(tool: tool,
-                             dab: other,
+                             dab: mirrored,
                              sprout: sprout))
       }
       pump()

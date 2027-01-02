@@ -55,7 +55,7 @@ extension Kraken.ScriptServer
     {
       switch op
       {
-        case "start": try await groom.start(string(args, "path"))
+        case "start": try await groom.start(string(args, "path"), adding: args["adding"] as? Bool ?? false)
         case "stop": await groom.finish()
         case "info": break
         default:
@@ -112,9 +112,9 @@ extension Kraken.ScriptServer
     look.end = try color(args, "end") ?? look.end
     if look != groom.look { await groom.wear(look) }
 
-    if let size = number(args, "size") { groom.size = size }
+    if let radius = number(args, "radius") { groom.radius = radius.clamped(to: Kraken.Brush.radii) }
     if let strength = number(args, "strength") { groom.strength = strength }
-    if let isMirrored = args["mirrored"] as? Bool { groom.isMirrored = isMirrored }
+    if let mirror = args["mirror"] as? [Bool] { groom.mirror = .init(mirror) }
     if let spacing = number(args, "spacing") { groom.sprout.spacing = Float(spacing) }
     if let length = number(args, "length") { groom.sprout.length = Float(length) }
     if let fall = number(args, "fall") { groom.sprout.fall = Float(fall) }
@@ -128,6 +128,7 @@ extension Kraken.ScriptServer
     groom.weave.width = number(args, "width") ?? groom.weave.width
     groom.weave.taper = number(args, "taper") ?? groom.weave.taper
     groom.weave.crossings = number(args, "crossings") ?? groom.weave.crossings
+    groom.weave.looseness = number(args, "looseness") ?? groom.weave.looseness
     groom.weave.tail = number(args, "tail") ?? groom.weave.tail
   }
 
@@ -183,10 +184,14 @@ extension Kraken.ScriptServer
 
     return [
       "running": groom.running,
+      "tool": groom.tool.rawValue.lowercased(),
+      "radius": groom.radius,
+      "strength": groom.strength,
       "mesh": groom.mesh ?? "",
       "hair": groom.hair ?? "",
       "guides": groom.guideCount,
       "strands": groom.strandCount,
+      "along": groom.along,
       "picked": groom.pickedCount,
       "braided": groom.view.guides.parts.count { $0 > 0 },
       "length": groom.averageLength,

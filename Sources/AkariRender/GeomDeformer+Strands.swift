@@ -106,13 +106,13 @@ extension Akari.Geom.Deformer
     }
   }
 
-  /// How wide a drawn strand should be in pixels, and the fewest strands that still look like hair. A strand thinner
-  /// than a pixel falls between them as it moves, which breaks hair up into grain.
-  private static let strandPixels: Float = 1.2
+  /// How wide a strand is drawn at least, in pixels, and the fewest strands that still look like hair. A strand thinner
+  /// than a pixel falls between them as it moves, which breaks hair up into grain. A wider one looks like a tube.
+  private static let strandPixels: Float = 0.6
   private static let fewestStrands: Float = 300
-  /// How much wider the strands left from afar are than it takes to cover for the others, which closes the gaps that
-  /// would show between them as specks.
-  private static let overlap: Float = 1.2
+  /// How much more the strands left from afar cover than all of them would, which closes the gaps that would show
+  /// between them as specks. More strands do that, never wider ones.
+  private static let cover: Float = 2.5
 
   /// Returns how much of a prim's hair to draw for its size on screen.
   func strandShare(_ mesh: Akari.Geom.Recorder.RawMesh) -> StrandShare
@@ -125,11 +125,11 @@ extension Akari.Geom.Deformer
     let nearest = pointwiseMin(pointwiseMax(eye, bounds.min), bounds.max)
     let pixel = pixelSize * max(Akari.Math.length(eye - nearest), 1e-4)
 
-    let wanted = mesh.strandWidth * scale / (pixel * Self.strandPixels)
-    let kept = min(max(wanted, Self.fewestStrands / Float(strands)), 1)
-    let overlap = 1 + (1 - kept) * Self.overlap
-    return StrandShare(kept: kept,
-                       widening: max(overlap / (kept * (1 + StrandShare.fade / 2)), 1))
+    // Strands that are thinner than a pixel are all drawn as wide as one, and only as many of them as it takes to cover.
+    let widening = max(pixel * Self.strandPixels / max(mesh.strandWidth * scale, 1e-9), 1)
+    let wanted = widening > 1 ? Self.cover / widening : 1
+    return StrandShare(kept: min(max(wanted, Self.fewestStrands / Float(strands)), 1),
+                       widening: widening)
   }
 
   /// The corners of the box around a prim's hair, in its own space.

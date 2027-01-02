@@ -70,8 +70,6 @@ extension Kraken
         {
           if groom.running
           {
-            GroomBrush(groom: groom,
-                       width: width - 24)
             if groom.tool == .add { GroomGrowing(groom: groom) }
             if groom.tool == .select || groom.tool == .braid { GroomBraid(groom: groom) }
             GroomStrands(groom: groom)
@@ -99,80 +97,53 @@ extension Kraken
           Properties.row(inspector.isMesh ? "Grows On" : "Name") { Readout(inspector.name) }
           Properties.row("")
           {
-            PanelButton("Groom Hair", accent: true) { Task { try? await groom.start(path) } }
+            PanelButton("Groom Hair", accent: true)
+            {
+              Task { try? await groom.start(path) }
+            }
           }
-          Properties.note("paint hair onto the mesh, then comb, cut and braid it by hand")
+          if inspector.isMesh, inspector.isGroom
+          {
+            Properties.row("")
+            {
+              PanelButton("Add Hair")
+              {
+                Task { try? await groom.start(path, adding: true) }
+              }
+            }
+          }
         }
       }
     }
   }
 
-  /// The brushes, and how big and strong they are.
+  /// The bar under the header while hair is groomed, with how big and strong the brush is and what it mirrors across.
   @MainActor
-  private struct GroomBrush: View
+  struct GroomHeader: View
   {
     @State private var groom: Groom.Session
-    let width: Double
 
-    private static let columns = 3
-    private static let spacing = 4
-
-    init(groom: Groom.Session,
-         width: Double)
+    init(groom: Groom.Session)
     {
       _groom = State(wrappedValue: groom)
-      self.width = width
-    }
-
-    private var rows: [[Groom.Tool]]
-    {
-      stride(from: 0,
-             to: Groom.Tool.allCases.count,
-             by: Self.columns).map { Array(Groom.Tool.allCases.dropFirst($0).prefix(Self.columns)) }
-    }
-
-    private var button: Double
-    {
-      (width - Double(Self.spacing * (Self.columns - 1))) / Double(Self.columns)
     }
 
     var body: some View
     {
-      PropertiesPanel("Brush")
+      if groom.running
       {
-        ForEach(rows, id: \.self)
-        { row in
-          HStack(spacing: Self.spacing)
-          {
-            ForEach(row, id: \.self)
-            { tool in
-              PanelButton(tool.rawValue,
-                          accent: groom.tool == tool,
-                          width: button) { groom.tool = tool }
-            }
-          }
-        }
-        Properties.note(groom.tool.hint)
-        Properties.slider("Size",
-                          $groom.size,
-                          in: Groom.Session.sizes,
-                          step: 0.001,
-                          fallback: Groom.Session.defaultSize) { String(format: "%.1f cm", $0 * 100) }
-        Properties.slider("Strength",
-                          $groom.strength,
-                          in: 0.05 ... 1,
-                          step: 0.01,
-                          fallback: Groom.Session.defaultStrength) { String(format: "%.2f", $0) }
-        Properties.check("Both Sides",
-                         $groom.isMirrored,
-                         fallback: false)
-        Properties.check("Show Guides",
-                         $groom.showsGuides,
-                         fallback: false)
-        Properties.row("Hair") { Readout("\(groom.guideCount) guides, \(groom.strandCount) strands") }
-        Properties.row("")
+        ToolHeader(mirror: groom.$mirror)
         {
-          PanelButton("Done") { Task { await groom.finish() } }
+          SymbolIcon(groom.tool.symbol,
+                     size: 11,
+                     white: 0.9)
+          Text(groom.tool.rawValue)
+            .font(Properties.font)
+            .foregroundColor(Properties.text)
+            .frame(width: 44, alignment: .leading)
+          BrushBar.size(groom.$radius)
+          BrushBar.strength(groom.$strength, fallback: Groom.Session.defaultStrength)
+          BrushBar.cursor(groom.$showsRing)
         }
       }
     }
@@ -284,6 +255,11 @@ extension Kraken
           $0 < 1 ? "None, a lock" : String(format: "%.0f",
                                            $0)
         }
+        Properties.slider("Looseness",
+                          $groom.weave.looseness,
+                          in: 0 ... 1,
+                          step: 0.01,
+                          fallback: Groom.Weave().looseness) { String(format: "%.2f", $0) }
         Properties.slider("Loose End",
                           $groom.weave.tail,
                           in: 0 ... 0.5,
@@ -338,6 +314,7 @@ extension Kraken
     {
       PropertiesPanel("Strands")
       {
+        Properties.row("Hair") { Readout("\(groom.guideCount) guides, \(groom.strandCount) strands") }
         Group
         {
           slider("Per Guide",
@@ -358,6 +335,12 @@ extension Kraken
         Group
         {
           slider("Clumping", \.clumping, in: 0 ... 1)
+          slider("Lock Size",
+                 \.lockSize,
+                 in: 0.002 ... 0.04,
+                 step: 0.0005,
+                 Self.millimeters)
+          slider("Lock Parting", \.parting, in: 0 ... 1)
           slider("Frizz",
                  \.frizz,
                  in: 0 ... 0.02,
@@ -374,6 +357,7 @@ extension Kraken
                  step: 0.5) { String(format: "%.1f", $0) }
           slider("Unevenness", \.unevenness, in: 0 ... 1)
           slider("Flyaways", \.flyaways, in: 0 ... 0.5)
+          slider("Soft Hairline", \.hairline, in: 0 ... 1)
         }
       }
     }
@@ -461,7 +445,6 @@ extension Kraken
             Task { try? await groom.grow(alongStrips: (groom.layout?.selection ?? []).filter { $0 != groom.mesh }) }
           }
         }
-        Properties.note("select a mesh of hair strips, which then hides and leaves its shape to real hair")
       }
     }
   }
@@ -511,7 +494,6 @@ extension Kraken
         {
           PanelButton("Add Selected") { Task { await groom.rest(on: groom.bodies + selected) } }
         }
-        Properties.note("hair is kept out of these meshes as well as the one it grows on")
       }
       PropertiesPanel("Moves With")
       {
@@ -520,7 +502,39 @@ extension Kraken
         {
           PanelButton("Add Selected") { Task { await groom.rest(follow: groom.follows + selected) } }
         }
-        Properties.note("long hair swings with the bones of these meshes instead of staying with the scalp")
+      }
+    }
+  }
+}
+
+extension Kraken.Groom.Session
+{
+  /// What the viewport's toolbar has for hair: the brushes that place it, and how every brush works. The other brushes
+  /// join them where no shelf holds them under the viewport.
+  var tools: [[Kraken.PoseTools.Item]]
+  {
+    let hasShelf = showsShelf && !Kraken.Lib.FormFactor.isTouch
+    return brushes(hasShelf ? Array(Kraken.Groom.Tool.groups.prefix(1)) : Kraken.Groom.Tool.groups) + [[showsGuidesTool]]
+  }
+
+  private var showsGuidesTool: Kraken.PoseTools.Item
+  {
+    Kraken.PoseTools.Item(title: "Show Guides",
+                          help: "Draws the guides that the strands grow between.",
+                          symbol: "point.topleft.down.to.point.bottomright.curvepath",
+                          lit: showsGuides) { self.showsGuides.toggle() }
+  }
+
+  private func brushes(_ groups: [[Kraken.Groom.Tool]]) -> [[Kraken.PoseTools.Item]]
+  {
+    groups.map
+    { group in
+      group.map
+      { tool in
+        Kraken.PoseTools.Item(title: "\(tool.rawValue) Hair",
+                              help: tool.help,
+                              symbol: tool.symbol,
+                              lit: self.holdsBrush && self.tool == tool) { self.tool = tool }
       }
     }
   }
@@ -528,6 +542,12 @@ extension Kraken
 
 extension Kraken.Groom.Tool
 {
+  /// Its hint as a sentence, for its tooltip.
+  var help: String
+  {
+    hint.prefix(1).uppercased() + hint.dropFirst() + "."
+  }
+
   /// What a stroke of it does, and what it does with shift held.
   var hint: String
   {
