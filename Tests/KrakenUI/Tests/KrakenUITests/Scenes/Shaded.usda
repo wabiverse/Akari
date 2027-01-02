@@ -1,0 +1,21 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "World"
+{
+    # a strip of three flat squares that shades as if it were bent
+    def Mesh "Strip"
+    {
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [4, 4, 4]
+        int[] faceVertexIndices = [0, 1, 5, 4, 1, 2, 6, 5, 2, 3, 7, 6]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (2, 0, 0), (3, 0, 0), (0, 1, 0), (1, 1, 0), (2, 1, 0), (3, 1, 0)]
+        normal3f[] normals = [(-0.6, 0, 0.8), (0, 0, 1), (0, 0, 1), (-0.6, 0, 0.8), (0, 0, 1), (0.6, 0, 0.8), (0.6, 0, 0.8), (0, 0, 1), (0.6, 0, 0.8), (0.8, 0, 0.6), (0.8, 0, 0.6), (0.6, 0, 0.8)] (
+            interpolation = "faceVarying"
+        )
+    }
+}

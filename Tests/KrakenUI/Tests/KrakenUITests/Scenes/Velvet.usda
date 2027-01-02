@@ -1,0 +1,44 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "World"
+{
+    # a ball that only shows its fuzz, which comes from a table that all materials share
+    def Sphere "Ball" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double radius = 0.8
+        rel material:binding = </World/Velvet>
+    }
+
+    def Material "Velvet"
+    {
+        token outputs:ri:surface.connect = </World/Velvet/Surface.outputs:out>
+
+        def Shader "Surface"
+        {
+            uniform token info:id = "PxrSurface"
+            float inputs:diffuseGain = 0
+            float inputs:fuzzGain = 1
+            color3f inputs:fuzzColor = (1, 0, 0)
+            token outputs:out
+        }
+    }
+
+    def DomeLight "Sky"
+    {
+        float inputs:intensity = 2
+    }
+
+    def Camera "Camera"
+    {
+        float focalLength = 35
+        double3 xformOp:translate = (0, 0, 4)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+}

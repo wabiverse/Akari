@@ -453,4 +453,69 @@ struct SculptTests
       #expect(try app.until { try count(app) == sculpted }, "and the ball is whole when it opens")
     }
   }
+
+  /// A drag over the front of the ball with one of the tools on the left.
+  @Test(arguments: [
+    "Move",
+    "Scale",
+  ])
+  func theToolMovesTheClay(_ tool: String) throws
+  {
+    try work
+    { app, at in
+      let before = try points(app)
+      try app.open(tab: tool)
+      try app.drag(from: at, to: CGPoint(x: at.x + 60, y: at.y))
+      app.pause(0.5)
+      let after = try points(app)
+      let low = after.map(\.x).min() ?? 0
+      let high = after.map(\.x).max() ?? 0
+      #expect(high > (before.map(\.x).max() ?? 0) + 0.01, "the clay goes along with the drag")
+      if tool == "Scale" { #expect(low < (before.map(\.x).min() ?? 0) - 0.01, "and grows on the other side too") }
+
+      try app.key("z", 6, holding: ["command"])
+      app.pause(0.5)
+      #expect(try abs((points(app).map(\.x).max() ?? 0) - (before.map(\.x).max() ?? 0)) < 0.005, "undo puts it back")
+    }
+  }
+
+  @Test
+  func aBoxCutsTheClayOff() throws
+  {
+    try work
+    { app, at in
+      let top = try points(app).map(\.y).max() ?? 0
+      try app.open(tab: "Box Trim")
+      try app.drag(from: CGPoint(x: at.x - 120, y: at.y - 120), to: CGPoint(x: at.x + 120, y: at.y))
+      app.pause(0.5)
+      #expect(try (points(app).map(\.y).max() ?? 0) < top - 0.1, "the part in the box is gone")
+    }
+  }
+
+  @Test
+  func theMirrorSculptsBothSides() throws
+  {
+    try work
+    { app, at in
+      try app.open(tab: "Mirror X")
+      try app.press("Clay")
+      let side = CGPoint(x: at.x + 40, y: at.y)
+      for _ in 0 ..< 4
+      {
+        try app.drag(from: CGPoint(x: side.x, y: side.y - 15), to: CGPoint(x: side.x, y: side.y + 15))
+      }
+      app.pause(0.5)
+
+      // how far the ball's surface is from its middle on one side
+      let surface = try points(app)
+      func reach(_ way: Double) -> Double
+      {
+        surface.filter { $0.x * way > 0.04 && abs($0.y - 0.6) < 0.08 && $0.z > 0 }
+          .map { ($0.x * $0.x + ($0.y - 0.6) * ($0.y - 0.6) + $0.z * $0.z).squareRoot() }
+          .max() ?? 0
+      }
+      #expect(reach(1) > 0.302, "clay builds up under the brush")
+      #expect(abs(reach(1) - reach(-1)) < 0.002, "and as much across from it")
+    }
+  }
 }

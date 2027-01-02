@@ -143,4 +143,23 @@ struct MaterialNodeTests
       #expect(try app.until { try source(app, "Place", "texcoord") == "UV" })
     }
   }
+
+  @Test
+  func namesReadLikeNamesAndMenusWork() throws
+  {
+    try work
+    { app in
+      let nodes = try app.graph(material)["nodes"] as? [[String: Any]] ?? []
+      let labels = nodes.flatMap { $0["inputs"] as? [[String: Any]] ?? [] }.compactMap { $0["title"] as? String }
+      #expect(labels.contains("Roughness"), "sockets have names, and they are \(labels.prefix(5))")
+      #expect(labels.allSatisfy { $0.first?.isLowercase == false }, "none shows its name in code")
+
+      try app.press("Select")
+      try app.press("All")
+      try app.press("Select")
+      try app.press("None")
+      try app.press("View")
+      #expect(try app.until { try app.label("Tidy Up") != nil }, "the View menu opens")
+    }
+  }
 }

@@ -116,7 +116,7 @@ struct Picture
     return (greens.max() ?? 0) - (greens.min() ?? 0)
   }
 
-  private func color(_ point: CGPoint) -> SIMD3<Double>?
+  func color(_ point: CGPoint) -> SIMD3<Double>?
   {
     guard let color = pixels.colorAt(x: Int(point.x * scale), y: Int(point.y * scale)) else { return nil }
 

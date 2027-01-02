@@ -325,11 +325,14 @@ final class KrakenApp
   }
 
   /// Where a line of text shows, which is how a button or a menu's option is found.
-  func label(_ text: String) throws -> CGRect?
+  func label(_ text: String,
+             in area: CGRect? = nil) throws -> CGRect?
   {
     let places = try places()
     let labels = places.all["labels"] as? [[String: Any]] ?? []
-    return labels.last { $0["text"] as? String == text }.flatMap { places.frame($0["frame"]) }
+    return labels.filter { $0["text"] as? String == text }
+      .compactMap { places.frame($0["frame"]) }
+      .last { area?.contains(CGPoint(x: $0.midX, y: $0.midY)) ?? true }
   }
 
   /// Where a button that is only a picture shows, by the name its tooltip gives, in an area when one is given.
@@ -524,10 +527,11 @@ final class KrakenApp
   }
 
   /// Clicks a button or a menu's option by its words, scrolling its panel until it shows.
-  func press(_ text: String) throws
+  func press(_ text: String,
+             in area: CGRect? = nil) throws
   {
-    if try label(text) == nil { _ = try? call("ui.reveal", ["label": text]) }
-    guard let frame = try wait(for: { try self.label(text) }) else { throw missing("\"\(text)\"") }
+    if try label(text, in: area) == nil { _ = try? call("ui.reveal", ["label": text]) }
+    guard let frame = try wait(for: { try self.label(text, in: area) }) else { throw missing("\"\(text)\"") }
 
     try click(CGPoint(x: frame.midX, y: frame.midY))
   }
@@ -542,6 +546,17 @@ final class KrakenApp
     }) else { throw missing("\(name) button") }
 
     try click(CGPoint(x: frame.midX, y: frame.midY))
+  }
+
+  /// Picks an option from the menu in a row of a panel.
+  func choose(_ option: String,
+              of row: String) throws
+  {
+    _ = try? call("ui.reveal", ["label": row])
+    guard let title = try wait(for: { try self.label(row) }) else { throw missing("" \ row"") }
+
+    try click(CGPoint(x: title.maxX + 60, y: title.midY))
+    try press(option)
   }
 
   /// Drags a slider's handle by a part of its width.

@@ -156,6 +156,38 @@ struct RigTests
     }
   }
 
+  /// The joints stay where they are, so only the points can tell the picture that the mesh changed.
+  @Test
+  func anEditShowsOnABoundMesh() throws
+  {
+    try work
+    { app in
+      try app.press("Bind Ball")
+      #expect(try app.until(10) { try isBound(app) }, "the ball joins the bones")
+
+      let middle = try app.pictured(bound)
+      app.pause(1)
+      let before = try app.picture()
+
+      let count = try (app.info("mesh.data", ["path": bound])["points"] as? [Double] ?? []).count / 3
+      try app.call("edit", ["path": bound])
+      try app.call("mesh.select", ["verts": Array(0 ..< count)])
+      try app.call("mesh.op", [
+        "op": "move",
+        "by": [0, 50, 0],
+      ])
+      try app.call("object")
+
+      let isGone = try app.until
+      {
+        try app.picture().difference(from: before,
+                                     around: middle,
+                                     radius: 20) > 0.02
+      }
+      #expect(isGone, "the ball leaves the place its points left")
+    }
+  }
+
   @Test
   func aPosedBoneMoves() throws
   {
@@ -249,7 +281,11 @@ struct RigTests
           "at": $0.at,
         ] as [String: Any]
       },
-      "symmetric": false,
+      "mirror": [
+        false,
+        false,
+        false,
+      ],
     ])
     #expect(try app.until { try joints(app).count == before + bones.count }, "the added bones show")
   }
@@ -400,23 +436,11 @@ struct RigTests
       // only the picked bones are followed
       try pick("Arm", app)
       try app.press("Skin")
-      try choose("Block", of: "Cloth", app)
-      try choose("Ball", of: "Lies On", app)
+      try app.choose("Block", of: "Cloth")
+      try app.choose("Ball", of: "Lies On")
       try app.slide("Reach", by: 0.45)
       try app.press("Follow the Body")
       #expect(try app.until(10) { try followed() > 0 }, "the part of the block by the ball goes along with it")
     }
-  }
-
-  /// Picks a mesh from the menu in a row of the skin panel.
-  private func choose(_ mesh: String,
-                      of row: String,
-                      _ app: KrakenApp) throws
-  {
-    _ = try? app.call("ui.reveal", ["label": row])
-    guard let title = try app.wait(for: { try app.label(row) }) else { throw Failure("no \"\(row)\" is showing") }
-
-    try app.click(CGPoint(x: title.maxX + 60, y: title.midY))
-    try app.press(mesh)
   }
 }

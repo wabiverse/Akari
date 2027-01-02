@@ -1,0 +1,40 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "World"
+{
+    # two big squares at the top of where a new sphere lands, and only the first one is red
+    def Mesh "Patch"
+    {
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [4, 4]
+        int[] faceVertexIndices = [0, 3, 4, 1, 1, 4, 5, 2]
+        point3f[] points = [(-0.3, 1, -0.3), (0.3, 1, -0.3), (0.9, 1, -0.3), (-0.3, 1, 0.3), (0.3, 1, 0.3), (0.9, 1, 0.3)]
+
+        def GeomSubset "RedFaces" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token elementType = "face"
+            uniform token familyName = "materialBind"
+            int[] indices = [0]
+            rel material:binding = </World/Red>
+        }
+    }
+
+    def Material "Red"
+    {
+        token outputs:ri:surface.connect = </World/Red/Surface.outputs:out>
+
+        def Shader "Surface"
+        {
+            uniform token info:id = "PxrSurface"
+            color3f inputs:diffuseColor = (1, 0, 0)
+            token outputs:out
+        }
+    }
+}

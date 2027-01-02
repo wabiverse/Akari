@@ -147,7 +147,7 @@ struct HairTests
       try grow(app)
       let before = try (length: length(app), right: corner("high", 0, app))
 
-      try app.press("Comb")
+      try app.open(tab: "Comb")
       try stroke(app,
                  from: CGPoint(x: 30, y: 0),
                  to: CGPoint(x: 90, y: -10))
@@ -164,7 +164,7 @@ struct HairTests
       try grow(app)
       let before = try length(app)
 
-      try app.press("Grow")
+      try app.open(tab: "Grow")
       try stroke(app,
                  from: CGPoint(x: -25, y: -10),
                  to: CGPoint(x: 25, y: -10))
@@ -178,7 +178,7 @@ struct HairTests
       #expect(try app.until { try length(app) < grown * 0.98 }, "with shift held it shrinks")
 
       let shrunk = try length(app)
-      try app.press("Cut")
+      try app.open(tab: "Cut")
       try stroke(app,
                  from: CGPoint(x: -30, y: 12),
                  to: CGPoint(x: 30, y: 12))
@@ -200,7 +200,7 @@ struct HairTests
       #expect(try corner("high", 0, app) > 0.02)
 
       let before = try (left: corner("low", 0, app), right: corner("high", 0, app))
-      try app.press("Comb")
+      try app.open(tab: "Comb")
       try stroke(app,
                  from: CGPoint(x: 30, y: 0),
                  to: CGPoint(x: 90, y: -10))
@@ -215,12 +215,12 @@ struct HairTests
     try work
     { app in
       try grow(app)
-      try app.press("Select")
+      try app.open(tab: "Select Hair")
       try app.press("Select All")
       let guides = try count("guides", app)
       #expect(try app.until { try count("picked", app) == guides }, "all of the hair is selected")
 
-      try app.press("Braid")
+      try app.open(tab: "Braid")
       try stroke(app,
                  from: CGPoint(x: 0, y: -15),
                  to: CGPoint(x: 10, y: 50))
@@ -232,25 +232,350 @@ struct HairTests
   }
 
   @Test
+  func braidedHairBendsSmoothly() throws
+  {
+    try work
+    { app in
+      try grow(app)
+      try app.press("Select All")
+      try app.open(tab: "Braid")
+      try stroke(app,
+                 from: CGPoint(x: 0, y: -15),
+                 to: CGPoint(x: 10, y: 80))
+      #expect(try app.until { try count("braided", app) > 0 }, "the hair is woven along the drag")
+      try app.press("Layout")
+      #expect(try app.until { try hair(app)["running"] as? Bool == false }, "grooming ends")
+
+      try app.key("s", 1, holding: ["command"])
+      let strands = try #require(app.wait(6) { try self.strands(savedBy: app) })
+      let turns = strands.flatMap(turns)
+      let sharp = turns.count { $0 > 60 }
+      #expect(Double(sharp) < Double(turns.count) * 0.01,
+              "\(sharp) of \(turns.count) places along the strands turn a sharp corner")
+    }
+  }
+
+  /// A mesh can have more than one hair, and each keeps its own points along a strand.
+  @Test
+  func aMeshHasMoreThanOneHair() throws
+  {
+    try work
+    { app in
+      try grow(app)
+      let first = try hair(app)["hair"] as? String ?? ""
+      #expect(!first.isEmpty)
+
+      try app.call("groom.stop")
+      try app.press("Add Hair")
+      #expect(try app.until { try hair(app)["running"] as? Bool == true }, "the brushes are ready again")
+      #expect(try count("guides", app) == 0, "the new hair starts out empty")
+
+      try app.call("groom.set", ["along": 150])
+      try stroke(app,
+                 from: CGPoint(x: -25, y: 10),
+                 to: CGPoint(x: 25, y: 10))
+      #expect(try app.until { try count("guides", app) > 10 }, "a drag grows hair in the new one")
+
+      let second = try hair(app)["hair"] as? String ?? ""
+      #expect(!second.isEmpty && second != first, "it is another hair")
+      #expect(try count("along", app) == 150)
+
+      try app.call("groom.stop")
+      try app.call("groom.start", ["path": first])
+      #expect(try count("along", app) < 150, "the first hair keeps its own points")
+    }
+  }
+
+  @Test
+  func strandsFallIntoLocks() throws
+  {
+    /// How far the tip of a strand is from the nearest other tip, on average.
+    func apart(_ strands: [[SIMD3<Double>]]) -> Double
+    {
+      let tips = strands.compactMap(\.last)
+      let nearest = tips.indices.map
+      { i in
+        tips.indices.filter { $0 != i }.map { j in ((tips[i] - tips[j]) * (tips[i] - tips[j])).sum() }.min() ?? 0
+      }
+      return nearest.reduce(0) { $0 + $1.squareRoot() } / Double(max(tips.count, 1))
+    }
+
+    let loose = try grown { app in try app.slide("Lock Parting", by: -1) }
+    let parted = try grown { app in try app.slide("Lock Parting", by: 1) }
+    #expect(apart(parted) < apart(loose) * 0.9, "the tips of a lock lie close together")
+  }
+
+  @Test
+  func biggerLocksDrawInMoreHair() throws
+  {
+    let small = try grown { app in try app.slide("Lock Size", by: -1) }
+    let big = try grown { app in try app.slide("Lock Size", by: 1) }
+    try #require(small.count == big.count)
+
+    #expect(moved(small, big) > 0.5, "most strands go to another lock")
+  }
+
+  @Test
+  func hairIsShortAndFineAtItsEdge() throws
+  {
+    /// How long the shortest strands are next to the average.
+    func shortest(_ strands: [[SIMD3<Double>]]) -> Double
+    {
+      let lengths = strands.map
+      { strand in
+        zip(strand, strand.dropFirst()).reduce(0) { $0 + (($1.1 - $1.0) * ($1.1 - $1.0)).sum().squareRoot() }
+      }.sorted()
+      return lengths[lengths.count / 50] / (lengths.reduce(0, +) / Double(lengths.count))
+    }
+
+    let hard = try grown { app in try app.slide("Soft Hairline", by: -1) }
+    let soft = try grown { app in try app.slide("Soft Hairline", by: 1) }
+    #expect(shortest(soft) < shortest(hard) * 0.6, "the hair at the edge is shorter than the rest")
+  }
+
+  /// Hair on a skeleton shades by the normals it was saved with, so strands that turn away from the sun are darker.
+  @Test
+  func boundHairKeepsItsNormals() throws
+  {
+    let app = try KrakenApp(scene: "Bangs")
+    defer { app.quit() }
+
+    let bangs = "/World/Head/Bangs"
+    try app.press("Shading")
+    try app.call("view", ["view": "camera"])
+    app.pause(3)
+    let facing = try #require(app.picture().color(app.pictured(bangs)))
+
+    let other = app.home.appendingPathComponent("Away.usda")
+    try String(contentsOf: app.stage, encoding: .utf8)
+      .replacingOccurrences(of: "[(0, 0, 1)]", with: "[(0, 0, -1)]")
+      .write(to: other,
+             atomically: true,
+             encoding: .utf8)
+    try app.call("open", ["path": other.path])
+    try app.call("view", ["view": "camera"])
+    app.pause(3)
+    let away = try #require(app.picture().color(app.pictured(bangs)))
+    #expect(facing.y > away.y + 0.05, "hair that faces the sun is \(facing), and hair that turns away is \(away)")
+  }
+
+  @Test
+  func aLooseBraidIsUneven() throws
+  {
+    /// The strands of hair that was woven along a drag.
+    func woven(looseness: Double) throws -> [[SIMD3<Double>]]
+    {
+      try grown
+      { app in
+        try app.press("Select All")
+        try app.open(tab: "Braid")
+        try app.slide("Looseness", by: looseness)
+        try stroke(app,
+                   from: CGPoint(x: 0, y: -15),
+                   to: CGPoint(x: 10, y: 80))
+        #expect(try app.until { try count("braided", app) > 0 }, "the hair is woven along the drag")
+      }
+    }
+
+    let tight = try woven(looseness: -1)
+    let loose = try woven(looseness: 1)
+    try #require(tight.count == loose.count)
+
+    #expect(moved(tight, loose) > 0.5, "a loose braid lets its strands wander")
+  }
+
+  /// The share of strands whose tips are in other places than before.
+  private func moved(_ before: [[SIMD3<Double>]],
+                     _ after: [[SIMD3<Double>]]) -> Double
+  {
+    let moved = zip(before, after).count
+    { old, new in
+      let way = new.last! - old.last!
+      return (way * way).sum() > 1e-8
+    }
+    return Double(moved) / Double(max(before.count, 1))
+  }
+
+  /// The strands that are saved after some hair grew and a control changed how it looks.
+  private func grown(_ change: (KrakenApp) throws -> Void) throws -> [[SIMD3<Double>]]
+  {
+    var strands: [[SIMD3<Double>]] = []
+    try work
+    { app in
+      try grow(app)
+      try change(app)
+      app.pause(0.5)
+      try app.key("s", 1, holding: ["command"])
+      strands = try #require(app.wait(6) { try self.strands(savedBy: app) })
+    }
+    return strands
+  }
+
+  /// The points of each strand in the saved scene, or nil until there are any.
+  private func strands(savedBy app: KrakenApp) throws -> [[SIMD3<Double>]]?
+  {
+    let text = try String(contentsOf: app.stage, encoding: .utf8)
+    guard let start = text.range(of: "def BasisCurves \"Strands\"") else { return nil }
+
+    let hair = String(text[start.upperBound...])
+    let values = numbers(after: "point3f[] points = [", in: hair)
+    let along = Int(numbers(after: "int[] curveVertexCounts = [", in: hair).first ?? 0)
+    guard along > 2, values.count >= along * 3 else { return nil }
+
+    let points = stride(from: 0,
+                        to: values.count - 2,
+                        by: 3).map { SIMD3(values[$0], values[$0 + 1], values[$0 + 2]) }
+    return stride(from: 0,
+                  to: points.count,
+                  by: along).map { Array(points[$0 ..< min($0 + along, points.count)]) }
+  }
+
+  /// How far a strand turns at each of its points, in degrees.
+  private func turns(_ strand: [SIMD3<Double>]) -> [Double]
+  {
+    let ways = zip(strand, strand.dropFirst()).map { $1 - $0 }
+    return zip(ways, ways.dropFirst()).compactMap
+    { before, after in
+      let size = ((before * before).sum() * (after * after).sum()).squareRoot()
+      guard size > 0 else { return nil }
+
+      return acos(min(max((before * after).sum() / size, -1), 1)) * 180 / .pi
+    }
+  }
+
+  @Test
+  func brushesAreUnderTheViewportToo() throws
+  {
+    try work
+    { app in
+      try app.press("Comb")
+      #expect(try app.until { try hair(app)["tool"] as? String == "comb" }, "the shelf picks the brush")
+
+      try app.press("Style")
+      #expect(try app.until { try app.label("Comb") == nil }, "a tab shows only its own brushes")
+      try app.press("Braid")
+      #expect(try app.until { try hair(app)["tool"] as? String == "braid" })
+
+      try app.open(tab: "Delete Hair")
+      #expect(try app.until { try hair(app)["tool"] as? String == "delete" }, "the toolbar picks the ones that place hair")
+      #expect(try app.tip("Comb Hair") == nil, "the shelf alone has the others")
+
+      try app.press("All")
+      #expect(try app.until { try app.label("Comb") != nil })
+    }
+  }
+
+  @Test
+  func theKeysSizeTheBrush() throws
+  {
+    try work
+    { app in
+      func radius() throws -> Double
+      {
+        try hair(app)["radius"] as? Double ?? 0
+      }
+
+      let before = try radius()
+      try app.move(to: app.place(of: ball))
+      try app.key("]", 30)
+      #expect(try app.until { try radius() > before * 1.1 }, "a bracket makes it larger")
+      try app.key("[", 33)
+      #expect(try app.until { try abs(radius() - before) < 0.01 }, "the other one makes it smaller")
+    }
+  }
+
+  @Test
+  func theStrandsTabOpensHair() throws
+  {
+    let app = try KrakenApp(scene: "Cloth")
+    defer { app.quit() }
+
+    try app.call("view", ["view": "camera"])
+    try app.click(app.place(of: ball))
+    try app.press("Strands")
+    #expect(try app.until { try hair(app)["running"] as? Bool == true }, "the tab gets the selected mesh ready")
+    #expect(try hair(app)["mesh"] as? String == ball)
+
+    try grow(app)
+    try app.press("Layout")
+    #expect(try app.until { try hair(app)["running"] as? Bool == false }, "another tab ends the grooming")
+
+    try app.click(app.place(of: ball))
+    try app.key("a", 0, holding: ["option"])
+    try app.press("Strands")
+    #expect(try app.until { try count("guides", app) > 10 }, "with nothing selected it opens the hair of the scene")
+  }
+
+  @Test
+  func groomModeIsInTheModeMenu() throws
+  {
+    let app = try KrakenApp(scene: "Cloth")
+    defer { app.quit() }
+
+    try app.call("view", ["view": "camera"])
+    try app.click(app.place(of: ball))
+    try app.press("Object Mode")
+    try app.press("Groom Mode")
+    #expect(try app.until { try hair(app)["running"] as? Bool == true }, "the mode starts grooming the selected mesh")
+
+    try app.press("Groom Mode")
+    try app.press("Object Mode")
+    #expect(try app.until { try hair(app)["running"] as? Bool == false }, "another mode ends it")
+  }
+
+  @Test
+  func hairHangsFromTheBonesThatMoveOnlyHair() throws
+  {
+    let app = try KrakenApp(scene: "Tail")
+    defer { app.quit() }
+
+    try app.call("groom.start", ["path": "/World/Head/Ball"])
+    try app.call("groom.set", [
+      "length": 0.5,
+      "spacing": 0.03,
+      "fall": 0,
+    ])
+    try app.call("groom.stroke", [
+      "tool": "add",
+      "through": [0, 0.95, 0],
+      "size": 0.08,
+    ])
+    #expect(try app.until { try count("guides", app) > 2 }, "hair grows on top")
+    try app.call("groom.stop")
+    try app.key("s", 1, holding: ["command"])
+    let joints = try #require(app.wait(6)
+    {
+      let text = try String(contentsOf: app.stage, encoding: .utf8)
+      guard let start = text.range(of: "def BasisCurves \"Strands\"") else { return nil }
+
+      let found = numbers(after: "int[] primvars:skel:jointIndices = [",
+                          in: String(text[start.upperBound...]))
+      return found.isEmpty ? nil : Set(found.map { Int($0) })
+    } as Set<Int>?)
+    #expect(joints.contains(0), "its roots stay with the head")
+    #expect(joints.contains(3), "its tips swing with the last bone, and it holds \(joints.sorted())")
+  }
+
+  @Test
   func looseHairIsWhatNoBraidHolds() throws
   {
     try work
     { app in
       try grow(app)
       let guides = try count("guides", app)
-      try app.press("Select")
+      try app.open(tab: "Select Hair")
       try stroke(app,
                  from: CGPoint(x: -25, y: -20),
                  to: CGPoint(x: -15, y: -20))
       #expect(try app.until { try (1 ..< guides).contains(count("picked", app)) }, "the brush selects some of the hair")
 
-      try app.press("Braid")
+      try app.open(tab: "Braid")
       try stroke(app,
                  from: CGPoint(x: -20, y: -15),
                  to: CGPoint(x: -20, y: 50))
       #expect(try app.until { try count("braided", app) > 0 }, "that hair is woven")
 
-      try app.press("Select")
+      try app.open(tab: "Select Hair")
       try app.press("Select Loose")
       #expect(try app.until { try count("picked", app) == guides - count("braided", app) }, "the rest is loose")
     }
@@ -264,7 +589,7 @@ struct HairTests
       try grow(app)
       let before = try count("guides", app)
 
-      try app.press("Delete")
+      try app.open(tab: "Delete")
       try stroke(app,
                  from: CGPoint(x: -25, y: -20),
                  to: CGPoint(x: 0, y: -20))
@@ -280,7 +605,7 @@ struct HairTests
       try grow(app)
       let before = try (length: length(app), front: corner("high", 2, app))
 
-      try app.press("Puff")
+      try app.open(tab: "Puff")
       for _ in 0 ..< 3
       {
         try stroke(app,
@@ -523,13 +848,70 @@ struct HairTests
   }
 
   @Test
+  func savingAgainLeavesNoOldHairInTheFile() throws
+  {
+    let app = try KrakenApp(scene: "Cloth")
+    defer { app.quit() }
+
+    let file = app.stage.deletingPathExtension().appendingPathExtension("usdc")
+    func size() throws -> Int
+    {
+      try FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int ?? 0
+    }
+
+    try app.call("save", ["path": file.path])
+    try app.call("open", ["path": file.path])
+    app.pause(1)
+    try app.call("groom.start", ["path": ball])
+    try app.call("groom.stroke", [
+      "tool": "add",
+      "through": [0, 0.95, 0],
+      "size": 0.1,
+    ])
+    #expect(try app.until { try count("guides", app) > 10 }, "hair grows")
+    try app.call("save")
+    let once = try size()
+
+    for side in [
+      0.1,
+      -0.1,
+      0.1,
+      -0.1,
+    ]
+    {
+      try app.call("groom.stroke", [
+        "tool": "comb",
+        "through": [
+          0,
+          0.95,
+          0,
+          side,
+          0.95,
+          0,
+        ],
+        "size": 0.15,
+      ])
+      app.pause(0.5)
+      try app.call("save")
+    }
+    let often = try size()
+    #expect(Double(often) < Double(once) * 1.2, "the file went from \(once) to \(often) bytes")
+
+    let guides = try count("guides", app)
+    try app.call("open", ["path": file.path])
+    app.pause(1)
+    try app.call("groom.start", ["path": ball])
+    #expect(try app.until { try count("guides", app) == guides }, "the hair in it opens again")
+  }
+
+  @Test
   func hairIsSavedAndOpensAgain() throws
   {
     try work
     { app in
       try grow(app)
       let guides = try count("guides", app)
-      try app.press("Done")
+      try app.press("Layout")
       #expect(try app.until { try hair(app)["running"] as? Bool == false }, "grooming ends")
 
       try app.key("s", 1, holding: ["command"])

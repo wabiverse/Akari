@@ -78,6 +78,45 @@ struct MenuTests
   }
 
   @Test
+  func aTooltipGoesAwayWithItsButton() throws
+  {
+    let app = try KrakenApp(scene: "GameNodes")
+    defer { app.quit() }
+
+    try app.press("Game")
+    let saves = try app.wait(for: { try app.label("Saves") })
+    let bar = try #require(saves)
+    let button = try app.tip("Play",
+                             in: CGRect(x: 0,
+                                        y: bar.minY - 20,
+                                        width: 10000,
+                                        height: 40))
+    let play = try #require(button)
+
+    /// whether a tooltip with the name of the button shows
+    func isShown(_ name: String) throws -> Bool
+    {
+      let words = try app.places().all["tooltip"] as? String
+      return words?.components(separatedBy: "\n").first == name
+    }
+
+    let middle = CGPoint(x: play.midX, y: play.midY)
+    try app.move(to: middle)
+    #expect(try app.until { try isShown("Play") }, "the button says what it does")
+
+    try app.move(to: CGPoint(x: middle.x, y: middle.y + 200))
+    #expect(try app.until { try !isShown("Play") }, "it stops once the pointer is somewhere else")
+
+    try app.move(to: middle)
+    #expect(try app.until { try isShown("Play") })
+    try app.click(middle)
+    let isPlaying = try app.until(20) { try app.call("game.state") as? String == "playing" }
+    try #require(isPlaying, "the game plays")
+    app.pause(1.5)
+    #expect(try !isShown("Play") && !isShown("Pause"), "no tooltip stays over the game")
+  }
+
+  @Test
   func anAreaOutlineStaysUnderAnOpenMenu() throws
   {
     let app = try KrakenApp(scene: "Boxes")
