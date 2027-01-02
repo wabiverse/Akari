@@ -596,7 +596,7 @@ HdAkariBasisCurves::_PoseHair(HdSceneDelegate *sceneDelegate, HdAkariScene *scen
                                HdChangeTracker::DirtyNormals | HdChangeTracker::DirtyWidths |
                                HdChangeTracker::DirtyMaterialId | HdChangeTracker::DirtyInstancer;
   if (_skinComputation.IsEmpty() || (bits & rebuilds)) return false;
-  if (!HdAkariSkinRestPoints(sceneDelegate, _skinComputation).IsIdentical(_skinRestPoints)) return false;
+  if (HdAkariSkinRestPoints(sceneDelegate, _skinComputation) != _skinRestPoints) return false;
 
   SdfPath const &id = GetId();
   VtMatrix4fArray xforms;
@@ -637,6 +637,7 @@ HdAkariBasisCurves::_SyncHair(HdSceneDelegate *sceneDelegate, HdRenderParam *ren
     _skinComputation = skin;
     _skinRestPoints = HdAkariSkinRestPoints(sceneDelegate, skin);
     hair.points = data.points;
+    hair.normals = HdAkariSkinRestNormals(sceneDelegate, skin);
     data.skinRevision = ++_skinRevision;
 
     const GfMatrix4f bind = HdAkariSkinBind(sceneDelegate, skin);

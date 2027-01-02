@@ -69,6 +69,7 @@ PXR_NAMESPACE_OPEN_SCOPE
 
 TF_DEFINE_PRIVATE_TOKENS(_skinTokens,
   (restPoints)
+  (restNormals)
   (geomBindXform)
   (influences)
   (numInfluencesPerComponent)
@@ -230,6 +231,19 @@ VtVec3fArray HdAkariSkinRestPoints(HdSceneDelegate *sceneDelegate, SdfPath const
 {
   const VtValue rest = SkinInput(sceneDelegate, comp, _skinTokens->restPoints);
   return rest.IsHolding<VtVec3fArray>() ? rest.UncheckedGet<VtVec3fArray>() : VtVec3fArray();
+}
+
+// A skinned prim has no normals of its own left, but the computation that holds its rest points holds them too.
+VtVec3fArray HdAkariSkinRestNormals(HdSceneDelegate *sceneDelegate, SdfPath const &comp)
+{
+  for (HdExtComputationInputDescriptor const &in : sceneDelegate->GetExtComputationInputDescriptors(comp)) {
+    if (in.name != _skinTokens->restPoints) continue;
+
+    const VtValue rest = sceneDelegate->GetExtComputationInput(in.sourceComputationId, _skinTokens->restNormals);
+    return rest.GetWithDefault<VtVec3fArray>();
+  }
+
+  return VtVec3fArray();
 }
 
 GfMatrix4f HdAkariSkinBind(HdSceneDelegate *sceneDelegate, SdfPath const &comp)

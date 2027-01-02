@@ -61,7 +61,7 @@ PXR_NAMESPACE_OPEN_SCOPE
 namespace {
 
 /// The fewest and the most points along a strand.
-constexpr int kFewest = 2, kMost = 64;
+constexpr int kFewest = 2, kMost = 192;
 
 /// The most joints that one point follows once two of its neighbors blend.
 constexpr int kInfluences = 4;

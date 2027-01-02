@@ -70,6 +70,7 @@ size_t HdAkariSkinJointCount(HdSceneDelegate *sceneDelegate, SdfPath const &comp
 
 /// The points a skinning computation bends, before the prim's bind transform, and that transform.
 VtVec3fArray HdAkariSkinRestPoints(HdSceneDelegate *sceneDelegate, SdfPath const &comp);
+VtVec3fArray HdAkariSkinRestNormals(HdSceneDelegate *sceneDelegate, SdfPath const &comp);
 GfMatrix4f HdAkariSkinBind(HdSceneDelegate *sceneDelegate, SdfPath const &comp);
 
 /// Reads the bind space rest points, the influences of each point and the rest bounds of each joint.
