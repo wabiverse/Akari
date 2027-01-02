@@ -202,10 +202,17 @@ extension Kraken
     /// Where a point of the scene shows, from the view's top left, or nil when it is behind the camera.
     func project(_ point: SIMD3<Double>) -> CGPoint?
     {
+      project(point, in: sculpt.upright)
+    }
+
+    /// Where a point of the space that `frame` turns into the view's shows.
+    private func project(_ point: SIMD3<Double>,
+                         in frame: Akari.Math.Float4x4) -> CGPoint?
+    {
       guard window != nil, bounds.height > 0 else { return nil }
 
       let aspect = Float(bounds.width / bounds.height)
-      let clip = camera.projection(aspect: aspect) * camera.view * sculpt.upright * SIMD4(SIMD3<Float>(point), 1)
+      let clip = camera.projection(aspect: aspect) * camera.view * frame * SIMD4(SIMD3<Float>(point), 1)
       guard clip.w > 0 else { return nil }
 
       return CGPoint(x: Double(clip.x / clip.w + 1) / 2 * bounds.width,
@@ -214,10 +221,13 @@ extension Kraken
 
     private var renderer: SculptRenderer?
     private var drawn = 0
-    private var painted = 0
     private var navigating: Navigation?
     private var last = CGPoint.zero
     private var hasCursor = false
+    /// The corners of the box being dragged, and whether it clears instead of masking.
+    private var marquee: (from: CGPoint, to: CGPoint, inverts: Bool)?
+    private let marqueeLine = CAShapeLayer()
+    private let ring = BrushRing()
     private var framed = 0
     /// The other mesh the button went down on, and where.
     private var pressed: (path: String, point: CGPoint)?
@@ -318,34 +328,26 @@ extension Kraken
                                 height: Int(size.height),
                                 scale: scale)
 
-      // The brush ring rides on top of the finished picture, so moving it alone only redraws the last pass.
-      var ring = Hasher()
-      ring.combine(hasCursor)
-      withUnsafeBytes(of: u.cursor) { ring.combine(bytes: $0) }
-      withUnsafeBytes(of: u.cursorNormal) { ring.combine(bytes: $0) }
-      u.cursor = .zero
-      u.cursorNormal = .zero
+      showRing()
+
       var h = Hasher()
       h.combine(sculpt.revision)
       h.combine(sculpt.pencilRevision)
       h.combine(sculpt.sceneRevision)
       withUnsafeBytes(of: &u) { h.combine(bytes: $0) }
-      let scene = h.finalize()
-      let state = scene &+ ring.finalize()
+      let state = h.finalize()
 
       // A frame still on the gpu is left to finish instead of being waited on, so the window keeps taking clicks.
       guard state != drawn
         || sculpt.isStroking,
         !renderer.isBusy,
         let drawable = currentDrawable else { return }
+      let repaint = state != drawn
       drawn = state
-      let repaint = scene != painted
-      painted = scene
       renderer.draw(sculpt,
                     camera: camera,
                     drawable: drawable,
                     scale: scale,
-                    showsCursor: hasCursor,
                     repaint: repaint)
     }
 
@@ -490,6 +492,162 @@ extension Kraken
                           sculptAt: reach)
     }
 
+    /// Whether the brush circle shows, which the tools that don't brush leave out.
+    private var showsRing: Bool
+    {
+      hasCursor
+        && sculpt.showsRing
+        && (sculpt.tool == .brush || sculpt.tool == .shape)
+    }
+
+    private func showRing()
+    {
+      let spot = showsRing ? sculpt.cursor.map
+      {
+        BrushRing.Spot(center: SIMD3<Double>($0.center),
+                       normal: SIMD3<Double>($0.normal),
+                       radius: Double($0.radius))
+      } : nil
+      ring.show(spot, over: self) { project($0, in: sculpt.frame) }
+    }
+
+    // MARK: tools
+
+    /// Starts what the tool in hand does. Returns false when the press missed, and the view turns instead.
+    private func press(_ p: CGPoint,
+                       pressure: Float = 1,
+                       invert: Bool = false,
+                       smooth: Bool = false) -> Bool
+    {
+      let at = pointer(p,
+                       pressure: pressure,
+                       invert: invert,
+                       smooth: smooth)
+      switch sculpt.tool
+      {
+        case .brush:
+          return sculpt.begin(at)
+        case .shape:
+          sculpt.hover(at)
+          guard sculpt.cursor != nil else { return false }
+
+          sculpt.insertShape()
+          return true
+        case .boxMask,
+             .boxTrim:
+          guard sculpt.primPath != nil else { return false }
+
+          marquee = (p, p, invert)
+          return true
+        case .move,
+             .rotate,
+             .scale:
+          return sculpt.beginDrag(at)
+      }
+    }
+
+    private func drag(_ p: CGPoint,
+                      pressure: Float = 1,
+                      invert: Bool = false,
+                      smooth: Bool = false)
+    {
+      if marquee != nil
+      {
+        marquee?.to = p
+        showMarquee()
+        return
+      }
+
+      let at = pointer(p,
+                       pressure: pressure,
+                       invert: invert,
+                       smooth: smooth)
+      if sculpt.drag != nil { sculpt.drag(to: at) }
+      else if sculpt.tool == .brush { sculpt.move(at) }
+    }
+
+    private func release()
+    {
+      if let box = marquee
+      {
+        marquee = nil
+        showMarquee()
+        guard abs(box.to.x - box.from.x) > 2, abs(box.to.y - box.from.y) > 2 else { return }
+
+        use(sculpt.tool,
+            from: box.from,
+            to: box.to,
+            inverts: box.inverts)
+      }
+      else if sculpt.drag != nil { sculpt.endDrag() }
+      else { sculpt.end() }
+    }
+
+    /// Drops what the press started, as if it never happened.
+    private func drop()
+    {
+      if marquee != nil
+      {
+        marquee = nil
+        showMarquee()
+      }
+      else if sculpt.drag != nil { sculpt.cancelDrag() }
+      else { sculpt.cancel() }
+    }
+
+    /// Masks or trims the box between two points of the view.
+    func use(_ tool: SculptTool,
+             from: CGPoint,
+             to: CGPoint,
+             inverts: Bool = false)
+    {
+      let corners = [
+        from,
+        CGPoint(x: to.x, y: from.y),
+        to,
+        CGPoint(x: from.x, y: to.y),
+      ]
+      guard let box = SculptBox(corners: corners.map { pointer($0) }) else { return }
+
+      if tool == .boxTrim { sculpt.trim(box) } else { sculpt.mask(in: box, clears: inverts) }
+    }
+
+    private func showMarquee()
+    {
+      guard let box = marquee
+      else
+      {
+        marqueeLine.removeFromSuperlayer()
+        return
+      }
+
+      let y = { [height = bounds.height] (y: CGFloat) in Self.isFlippedLayer ? y : height - y }
+      let path = CGMutablePath()
+      path.addRect(CGRect(x: min(box.from.x, box.to.x),
+                          y: min(y(box.from.y), y(box.to.y)),
+                          width: abs(box.to.x - box.from.x),
+                          height: abs(box.to.y - box.from.y)))
+      marqueeLine.path = path
+      marqueeLine.fillColor = CGColor(gray: 1, alpha: 0.06)
+      marqueeLine.strokeColor = CGColor(gray: 1, alpha: 0.9)
+      marqueeLine.lineDashPattern = [4, 4]
+      #if os(macOS)
+        if marqueeLine.superlayer == nil { layer?.addSublayer(marqueeLine) }
+      #else
+        if marqueeLine.superlayer == nil { layer.addSublayer(marqueeLine) }
+      #endif
+    }
+
+    /// Whether the view's layer counts down from its top, like its points do.
+    private static var isFlippedLayer: Bool
+    {
+      #if os(macOS)
+        false
+      #else
+        true
+      #endif
+    }
+
     private func navigate(_ mode: Navigation,
                           by delta: CGPoint)
     {
@@ -582,7 +740,11 @@ extension Kraken
 
         // A click on another mesh opens that one to sculpt, and a drag from it turns the view.
         pressed = nil
-        if flags.isDisjoint(with: [.command, .shift, .option, .control]), !sculpt.isStroking, let piece = piece(at: p)
+        if flags.isDisjoint(with: [.command, .shift, .option, .control]),
+           !sculpt.isStroking,
+           !sculpt.tool.dragsBox,
+           !sculpt.tool.transforms,
+           let piece = piece(at: p)
         {
           pressed = (piece, p)
           navigating = .orbit
@@ -590,10 +752,10 @@ extension Kraken
         }
 
         if !flags.contains(.command),
-           sculpt.begin(pointer(p,
-                                pressure: pressure(event),
-                                invert: invert,
-                                smooth: flags.contains(.shift)))
+           press(p,
+                 pressure: pressure(event),
+                 invert: invert,
+                 smooth: flags.contains(.shift))
         {
           hasCursor = true
           return
@@ -615,15 +777,15 @@ extension Kraken
         }
 
         let flags = event.modifierFlags
-        sculpt.move(pointer(p,
-                            pressure: pressure(event),
-                            invert: flags.contains(.option) || flags.contains(.control),
-                            smooth: flags.contains(.shift)))
+        drag(p,
+             pressure: pressure(event),
+             invert: flags.contains(.option) || flags.contains(.control),
+             smooth: flags.contains(.shift))
       }
 
       override func mouseUp(with event: NSEvent)
       {
-        if navigating == nil { sculpt.end() }
+        if navigating == nil { release() }
         navigating = nil
 
         let p = location(event)
@@ -775,7 +937,7 @@ extension Kraken
             guard strokeTouch == nil else { continue }
             let p = touch.location(in: self)
             last = p
-            if sculpt.begin(pointer(p, pressure: pressure(touch)))
+            if press(p, pressure: pressure(touch))
             {
               strokeTouch = touch
               strokeBegan = Date()
@@ -802,7 +964,7 @@ extension Kraken
           // A second finger landing just after the first turns the first finger's stroke into a pinch.
           if let stroke = strokeTouch, stroke.type != .pencil
           {
-            if Date().timeIntervalSince(strokeBegan) < 0.3 { sculpt.cancel() } else { sculpt.end() }
+            if Date().timeIntervalSince(strokeBegan) < 0.3 { drop() } else { release() }
             strokeTouch = nil
           }
 
@@ -814,7 +976,7 @@ extension Kraken
         guard fingers.count == 1, strokeTouch == nil, let finger = fingers.first, began.contains(finger) else { return }
         let p = finger.location(in: self)
         last = p
-        if sculpt.fingersSculpt, sculpt.begin(pointer(p))
+        if sculpt.fingersSculpt, press(p)
         {
           strokeTouch = finger
           strokeBegan = Date()
@@ -833,7 +995,7 @@ extension Kraken
         {
           for touch in event?.coalescedTouches(for: stroke) ?? [stroke]
           {
-            sculpt.move(pointer(touch.location(in: self), pressure: pressure(touch)))
+            drag(touch.location(in: self), pressure: pressure(touch))
           }
         }
 
@@ -882,7 +1044,7 @@ extension Kraken
       {
         if let stroke = strokeTouch, lifted.contains(stroke)
         {
-          cancelled ? sculpt.cancel() : sculpt.end()
+          cancelled ? drop() : release()
           strokeTouch = nil
           hasCursor = false
         }
@@ -956,15 +1118,19 @@ extension Kraken
         return true
       }
 
+      if sculpt.brushKey(String(key), shift: shift) { return true }
+
+      if key == "\u{1b}", marquee != nil || sculpt.drag != nil
+      {
+        drop()
+        return true
+      }
+
       switch key
       {
-        case "[": shift ? (sculpt.strength = max(sculpt.strength - 0.05, 0)) : (sculpt.radius = max(sculpt.radius / 1.15, 2))
-        case "]": shift ? (sculpt.strength = min(sculpt.strength + 0.05, 1)) : (sculpt.radius = min(sculpt.radius * 1.15, 600))
-        case "{": sculpt.strength = max(sculpt.strength - 0.05, 0)
-        case "}": sculpt.strength = min(sculpt.strength + 0.05, 1)
-        case "x": sculpt.mirror[0].toggle()
-        case "y": sculpt.mirror[1].toggle()
-        case "z": sculpt.mirror[2].toggle()
+        case "x": sculpt.mirror[.x].toggle()
+        case "y": sculpt.mirror[.y].toggle()
+        case "z": sculpt.mirror[.z].toggle()
         case "1": sculpt.shading = .clay
         case "2": sculpt.shading = .studio
         case "3": sculpt.shading = .painterly

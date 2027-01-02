@@ -52,7 +52,7 @@ extension Kraken
     var radius: Float
     var strength: Float
     var falloff: SculptFalloff
-    var mirror: [Bool]
+    var mirror: MirrorAxes
     var lazy: Float
     var pressureSize: Bool
     var pressureStrength: Bool
@@ -560,7 +560,7 @@ extension Kraken
     {
       guard let volume, let mirror = stroke?.settings.mirror else { return }
       var dabs = [dab]
-      for axis in 0 ..< 3 where mirror[axis]
+      for axis in mirror.ordered.map(\.rawValue)
       {
         dabs += dabs.map { Self.mirrored($0, axis) }
       }

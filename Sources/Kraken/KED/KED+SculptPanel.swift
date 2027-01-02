@@ -268,18 +268,21 @@ extension Kraken
           x += side + 6
         }
 
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byTruncatingMiddle
         let attributes: [NSAttributedString.Key: Any] = [
           .font: Self.font,
           .foregroundColor: Self.ink,
+          .paragraphStyle: paragraph,
         ]
         let text = title as NSString
-        let size = text.size(withAttributes: attributes)
-        text.draw(at: CGPoint(x: x, y: r.midY - size.height / 2), withAttributes: attributes)
-
-        let arrow = "▾" as NSString
-        let arrowSize = arrow.size(withAttributes: attributes)
-        arrow.draw(at: CGPoint(x: r.maxX - arrowSize.width - 6, y: r.midY - arrowSize.height / 2),
-                   withAttributes: attributes)
+        let height = text.size(withAttributes: attributes).height
+        text.draw(in: CGRect(x: x,
+                             y: r.midY - height / 2,
+                             width: max(r.maxX - 18 - x, 0),
+                             height: height),
+                  withAttributes: attributes)
+        AreaKindButtonView.drawArrow(at: CGPoint(x: r.maxX - 10, y: r.midY), color: Self.ink)
       }
     }
   #endif
@@ -324,7 +327,8 @@ extension Kraken
     }
   }
 
-  /// The brushes down the side of the sculpt viewport, grouped by the way they work.
+  /// The tools down the side of the sculpt viewport. The brushes that shape clay are in the row under it, and the first
+  /// button goes back to the last one picked.
   @MainActor
   struct SculptToolShelf: View
   {
@@ -337,8 +341,74 @@ extension Kraken
       _sculpt = State(wrappedValue: layout.sculpt)
     }
 
+    /// A button of the toolbar: one of the tools, or a brush that has its own button.
+    private enum Item: Hashable
+    {
+      case tool(SculptTool)
+      case brush(SculptBrush)
+
+      var title: String
+      {
+        switch self
+        {
+          case let .tool(tool): tool.rawValue
+          case let .brush(brush): brush.rawValue
+        }
+      }
+
+      var help: String
+      {
+        switch self
+        {
+          case let .tool(tool): tool.help
+          case .brush(.paint): "Paints the clay."
+          case .brush(.mask): "Paints a mask that holds the clay in place."
+          case .brush: "Draws lines over the clay."
+        }
+      }
+    }
+
+    private static let groups: [[Item]] = [
+      [
+        .tool(.brush),
+        .brush(.paint),
+        .brush(.mask),
+        .brush(.pencil),
+      ],
+      [.tool(.shape)],
+      [
+        .tool(.boxMask),
+        .tool(.boxTrim),
+      ],
+      [
+        .tool(.move),
+        .tool(.rotate),
+        .tool(.scale),
+      ],
+    ]
+
     static let cell = Lib.FormFactor.isTouch ? 42.0 : 28.0
     static let width = cell + 16
+
+    private func isPicked(_ item: Item) -> Bool
+    {
+      switch item
+      {
+        case .tool(.brush): sculpt.tool == .brush && !sculpt.brush.isTool
+        case let .tool(tool): sculpt.tool == tool
+        case let .brush(brush): sculpt.tool == .brush && sculpt.brush == brush
+      }
+    }
+
+    private func pick(_ item: Item)
+    {
+      switch item
+      {
+        case .tool(.brush): sculpt.brush = sculpt.sculptingBrush
+        case let .tool(tool): sculpt.tool = tool
+        case let .brush(brush): sculpt.brush = brush
+      }
+    }
 
     var body: some View
     {
@@ -348,17 +418,16 @@ extension Kraken
         {
           VStack(spacing: 2)
           {
-            ForEach(Array(SculptBrush.groups.indices), id: \.self)
+            ForEach(Array(Self.groups.indices), id: \.self)
             { g in
-              ForEach(SculptBrush.groups[g], id: \.self)
-              { brush in
-                SymbolIcon(brush.symbol,
-                           size: Self.cell * 0.42,
-                           white: sculpt.brush == brush ? 1 : 0.82)
+              ForEach(Self.groups[g], id: \.self)
+              { item in
+                icon(item)
                   .frame(width: Self.cell, height: Self.cell)
                   .background(RoundedRectangle(cornerRadius: Lib.FormFactor.isTouch ? 10 : 4)
-                    .fill(sculpt.brush == brush ? Properties.accent : Color(srgbWhite: 0.16, opacity: 0.92)))
-                  .onTapGesture { sculpt.brush = brush }
+                    .fill(isPicked(item) ? Properties.accent : Color(srgbWhite: 0.16, opacity: 0.92)))
+                  .tip(item.title, item.help)
+                  .onTapGesture { pick(item) }
               }
 
               Spacer().frame(height: 6)
@@ -368,6 +437,28 @@ extension Kraken
         }
         .frame(width: Self.width)
       }
+    }
+
+    @ViewBuilder
+    private func icon(_ item: Item) -> some View
+    {
+      switch item
+      {
+        // these look the same as they do in every other viewport
+        case .tool(.move): ToolIcon(tool: .move)
+        case .tool(.rotate): ToolIcon(tool: .rotate)
+        case .tool(.scale): ToolIcon(tool: .scale)
+        case let .tool(tool): symbol(tool.symbol, isPicked(item))
+        case let .brush(brush): symbol(brush.symbol, isPicked(item))
+      }
+    }
+
+    private func symbol(_ name: String,
+                        _ isPicked: Bool) -> some View
+    {
+      SymbolIcon(name,
+                 size: Self.cell * 0.46,
+                 white: isPicked ? 1 : 0.86)
     }
   }
 
@@ -388,22 +479,32 @@ extension Kraken
     {
       Text(text)
         .font(.system(size: 11))
-        .foregroundColor(Color(srgbWhite: 0.86))
+        .foregroundColor(Color(srgbWhite: 0.92))
+    }
+
+    private func count(_ title: String,
+                       _ value: String) -> some View
+    {
+      HStack(spacing: 0)
+      {
+        line(title).frame(width: 74, alignment: .leading)
+        line(value)
+      }
     }
 
     var body: some View
     {
-      VStack(alignment: .leading, spacing: 2)
+      VStack(alignment: .leading, spacing: 3)
       {
         line("User Perspective")
         if let path = sculpt.primPath
         {
           line(String(path.split(separator: "/").last ?? ""))
-          Spacer().frame(height: 6)
-          line("Vertices  \(sculpt.counts.vertices.formatted())")
-          line("Faces  \(sculpt.counts.faces.formatted())")
-          line("Sculpt Faces  \(sculpt.surfaceFaces.formatted())")
-          line("Voxel Size  \(Sculpt.format(voxel: Double(sculpt.volume.voxel)))")
+          Spacer().frame(height: 8)
+          count("Vertices", sculpt.counts.vertices.formatted())
+          count("Faces", sculpt.counts.faces.formatted())
+          count("Clay Faces", sculpt.surfaceFaces.formatted())
+          count("Voxel Size", Sculpt.format(voxel: Double(sculpt.volume.voxel)))
         }
       }
       .padding(.leading, layout.showsToolbar ? Int(SculptToolShelf.cell) + 22 : 12)
@@ -411,92 +512,7 @@ extension Kraken
     }
   }
 
-  /// Every brush in a row under the viewport, larger than the tool column and named, sorted into the groups they work
-  /// in.
-  @MainActor
-  struct SculptShelf: View
-  {
-    @State private var sculpt: Sculpt
-    @State private var group = -1
-
-    init(sculpt: Sculpt)
-    {
-      _sculpt = State(wrappedValue: sculpt)
-    }
-
-    static let groupNames = [
-      "Build",
-      "Shape",
-      "Move",
-      "Paint",
-    ]
-
-    private func tab(_ title: String,
-                     _ index: Int) -> some View
-    {
-      Text(title)
-        .font(Properties.font)
-        .foregroundColor(group == index ? Properties.text : Properties.label)
-        .padding(.horizontal, 8)
-        .frame(height: 20)
-        .background(RoundedRectangle(cornerRadius: 4).fill(group == index ? Properties.field : Color(srgbWhite: 0,
-                                                                                                     opacity: 0)))
-        .onTapGesture { group = index }
-    }
-
-    var body: some View
-    {
-      if sculpt.showsShelf
-      {
-        let brushes = group < 0 ? SculptBrush.groups.flatMap(\.self) : SculptBrush.groups[group]
-        VStack(alignment: .leading, spacing: 0)
-        {
-          Rectangle()
-            .fill(Color(srgbWhite: 0.09))
-            .frame(height: 1)
-
-          ScrollView(.horizontal)
-          {
-            HStack(spacing: 4)
-            {
-              ForEach(brushes, id: \.self)
-              { brush in
-                VStack(spacing: 3)
-                {
-                  SymbolIcon(brush.symbol,
-                             size: 22,
-                             white: sculpt.brush == brush ? 1 : 0.85)
-                    .frame(width: 58, height: 38)
-                  Text(brush.rawValue)
-                    .font(.system(size: 10))
-                    .foregroundColor(sculpt.brush == brush ? Properties.text : Properties.label)
-                }
-                .frame(width: 66, height: 62)
-                .background(RoundedRectangle(cornerRadius: 5)
-                  .fill(sculpt.brush == brush ? Properties.accent : Color(srgbWhite: 0.16)))
-                .onTapGesture { sculpt.brush = brush }
-              }
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-          }
-          .frame(height: 74)
-
-          HStack(spacing: 2)
-          {
-            tab("All", -1)
-            ForEach(Array(Self.groupNames.indices), id: \.self) { i in tab(Self.groupNames[i], i) }
-            Spacer()
-          }
-          .padding(.horizontal, 6)
-          .padding(.bottom, 4)
-        }
-        .background(Properties.region)
-      }
-    }
-  }
-
-  /// The bar under the header that shows what the brush does, the way the tool settings sit over a viewport.
+  /// The bar under the header with the settings of the tool in hand.
   @MainActor
   struct SculptHeader: View
   {
@@ -507,13 +523,62 @@ extension Kraken
       _sculpt = State(wrappedValue: sculpt)
     }
 
-    private func label(_ text: String,
-                       _ width: Double) -> some View
+    var body: some View
     {
-      Text(text)
-        .font(Properties.font)
-        .foregroundColor(Properties.label)
-        .frame(width: width, alignment: .trailing)
+      let sculpt = sculpt
+      HStack(spacing: 6)
+      {
+        switch sculpt.tool
+        {
+          case .brush:
+            HeaderMenu(sculpt.brush.rawValue,
+                       symbol: sculpt.brush.symbol,
+                       width: 132) { brushes }
+            size
+            strength
+            direction
+            menus
+          case .shape:
+            title
+            size
+            HeaderMenu(sculpt.shape.rawValue, width: 84)
+            {
+              SculptShape.allCases.map { shape in MenuEntry(title: shape.rawValue,
+                                                            checked: sculpt.shape == shape) { sculpt.shape = shape } }
+            }
+            HeaderMenu(sculpt.combine.rawValue, width: 84)
+            {
+              SculptCombine.allCases.map { combine in MenuEntry(title: combine.rawValue,
+                                                                checked: sculpt.combine == combine) { sculpt.combine = combine } }
+            }
+          default:
+            title
+        }
+
+        Spacer()
+
+        if !sculpt.tool.transforms { MirrorBar(sculpt.$mirror) }
+
+        HeaderMenu(sculpt.isRemeshing ? "Remeshing…" : "Remesh", width: 76) { sculpt.remeshEntries }
+        HeaderMenu("Options", width: 70) { options }
+      }
+      .padding(.horizontal, 8)
+      .headerRow(height: 28)
+      .background(Properties.region)
+    }
+
+    private var title: some View
+    {
+      HStack(spacing: 6)
+      {
+        SymbolIcon(sculpt.tool.symbol,
+                   size: 11,
+                   white: 0.9)
+        Text(sculpt.tool.rawValue)
+          .font(Properties.font)
+          .foregroundColor(Properties.text)
+      }
+      .padding(.horizontal, 4)
     }
 
     private var brushes: [MenuEntry]
@@ -527,52 +592,55 @@ extension Kraken
       }
     }
 
-    var body: some View
+    private var size: some View
     {
       let sculpt = sculpt
-      HStack(spacing: 6)
+      return HStack(spacing: 1)
       {
-        HeaderMenu(sculpt.brush.rawValue,
-                   symbol: sculpt.brush.symbol,
-                   width: 124) { brushes }
-
-        // Labels and sliders hold their widths, so a tight bar doesn't squeeze the text.
-        label("Size", 28)
-        SliderField(value: sculpt.$radius,
-                    range: 2 ... 400,
-                    step: 1,
-                    width: 96,
-                    fallback: Sculpt.Defaults.radius) { "\(Int($0)) px" }
-          .environment(\.propertyLabel, "Size")
-          .frame(width: 96)
+        BrushBar.size(sculpt.$radius)
         BarToggle("hand.draw", on: sculpt.pressureSize) { sculpt.pressureSize.toggle() }
           .tip("Pressure Size", "Lets the pen's pressure set the size of the brush")
-        label("Strength", 50)
-        SliderField(value: sculpt.$strength,
-                    range: 0 ... 1,
-                    step: 0.01,
-                    width: 86,
-                    fallback: sculpt.brush.defaultStrength) { String(format: "%.3f", $0) }
-          .environment(\.propertyLabel, "Strength")
-          .frame(width: 86)
+      }
+    }
+
+    private var strength: some View
+    {
+      let sculpt = sculpt
+      return HStack(spacing: 1)
+      {
+        BrushBar.strength(sculpt.$strength, fallback: sculpt.brush.defaultStrength)
         BarToggle("hand.draw", on: sculpt.pressureStrength) { sculpt.pressureStrength.toggle() }
           .tip("Pressure Strength", "Lets the pen's pressure set the strength of the brush")
+      }
+    }
 
-        HStack(spacing: 1)
+    private var direction: some View
+    {
+      let sculpt = sculpt
+      return HStack(spacing: 1)
+      {
+        BarToggle("plus", on: !sculpt.invert) { sculpt.invert = false }
+          .tip("Add")
+        BarToggle("minus", on: sculpt.invert) { sculpt.invert = true }
+          .tip("Subtract")
+      }
+    }
+
+    private var menus: some View
+    {
+      let sculpt = sculpt
+      return HStack(spacing: 6)
+      {
+        HeaderMenu("Brush", width: 62)
         {
-          BarToggle("plus", on: !sculpt.invert) { sculpt.invert = false }
-            .tip("Add")
-          BarToggle("minus", on: sculpt.invert) { sculpt.invert = true }
-            .tip("Subtract")
+          [
+            MenuEntry(title: "Paint While Sculpting",
+                      checked: sculpt.paintsWhileSculpting) { sculpt.paintsWhileSculpting.toggle() },
+            MenuEntry.separator,
+            MenuEntry(title: "Reset Brush") { sculpt.resetBrush() },
+          ]
         }
-
-        HeaderMenu("Falloff", width: 74)
-        {
-          SculptFalloff.allCases.map { falloff in MenuEntry(title: falloff.rawValue,
-                                                            checked: sculpt.falloff == falloff) { sculpt.falloff = falloff } }
-        }
-
-        HeaderMenu("Stroke", width: 70)
+        HeaderMenu("Stroke", width: 64)
         {
           [
             ("Off", 0.0),
@@ -585,35 +653,18 @@ extension Kraken
                       checked: abs(sculpt.lazy - amount) < 0.05) { sculpt.lazy = amount }
           }
         }
-
-        Spacer()
-
-        SymbolIcon("arrow.left.and.right.righttriangle.left.righttriangle.right",
-                   size: 11,
-                   white: 0.8)
-        HStack(spacing: 1)
-        {
-          BarToggle("",
-                    label: "X",
-                    on: sculpt.mirror[0]) { sculpt.mirror[0].toggle() }
-          BarToggle("",
-                    label: "Y",
-                    on: sculpt.mirror[1]) { sculpt.mirror[1].toggle() }
-          BarToggle("",
-                    label: "Z",
-                    on: sculpt.mirror[2]) { sculpt.mirror[2].toggle() }
-        }
-
-        HeaderMenu(sculpt.isRemeshing ? "Remeshing..." : "Remesh: \(sculpt.detailName)",
-                   symbol: "point.3.connected.trianglepath.dotted",
-                   width: 132)
-        {
-          sculpt.remeshEntries
-        }
+        BrushBar.shape(sculpt.$falloff)
+        BrushBar.cursor(sculpt.$showsRing)
       }
-      .padding(.horizontal, 8)
-      .headerRow(height: 28)
-      .background(Properties.region)
+    }
+
+    private var options: [MenuEntry]
+    {
+      let sculpt = sculpt
+      return [
+        MenuEntry(title: "Show Mask", checked: sculpt.showsMask) { sculpt.showsMask.toggle() },
+        MenuEntry(title: "Show Reference", checked: sculpt.showsReference) { sculpt.showsReference.toggle() },
+      ]
     }
   }
 
@@ -695,8 +746,7 @@ extension Kraken
                     step: 0.01,
                     width: width) { String(format: "%.2f", $0) }
           .frame(width: width)
-        BarToggle("arrow.left.and.right.righttriangle.left.righttriangle.right",
-                  on: sculpt.mirror[0]) { sculpt.mirror[0].toggle() }
+        MirrorBar(sculpt.$mirror)
       }
     }
 
@@ -729,6 +779,34 @@ extension Kraken
         .padding(.vertical, 6)
         .background(RoundedRectangle(cornerRadius: 14).fill(Touch.chrome))
         .padding(Int(Self.inset))
+    }
+  }
+
+  /// The brush in hand, as a picture of a stroke of it or as its symbol.
+  @MainActor
+  private struct BrushPicture: View
+  {
+    let brush: SculptBrush
+    let width: Double
+
+    private static let height = 112.0
+
+    var body: some View
+    {
+      if let picture = brush.picture
+      {
+        Image(picture)
+          .resizable()
+          .frame(width: Self.height * 1.1, height: Self.height)
+          .frame(width: width, height: Self.height)
+      }
+      else
+      {
+        SymbolIcon(brush.symbol,
+                   size: 44,
+                   white: 0.92)
+          .frame(width: width, height: Self.height)
+      }
     }
   }
 
@@ -841,39 +919,6 @@ extension Kraken
       Properties.row(label) { Properties.checkbox(title, isOn, fallback: fallback) }
     }
 
-    /// Switches side by side across the control column, each on or off by itself.
-    private func toggles(_ label: String,
-                         _ items: [(title: String, isOn: Binding<Bool>, fallback: Bool)]) -> some View
-    {
-      Properties.row(label)
-      {
-        ControlWidthReader
-        { room in
-          let width = Double(room - (items.count - 1)) / Double(max(items.count, 1))
-          HStack(spacing: 1)
-          {
-            ForEach(Array(items.indices), id: \.self)
-            { i in
-              let item = items[i]
-              let help = PropertyHelp(name: "\(label) \(item.title)")
-              Segment(title: item.title,
-                      selected: item.isOn.wrappedValue,
-                      width: width)
-                .onTapGesture { item.isOn.wrappedValue.toggle() }
-                .propertyHelp(help)
-                {
-                  PropertyDocs.toggle($0,
-                                      help: help,
-                                      isOn: item.isOn,
-                                      fallback: item.fallback)
-                }
-            }
-          }
-          .cornerRadius(4)
-        }
-      }
-    }
-
     /// The paints that reach the painting's palette: bone, rose, ink, crimson, gunmetal and umber.
     static let swatches: [SIMD3<Double>] = [
       SIMD3(0.93, 0.89, 0.86),
@@ -967,10 +1012,7 @@ extension Kraken
           { room in
             VStack(alignment: .leading, spacing: 0)
             {
-              SymbolIcon(sculpt.brush.symbol,
-                         size: 44,
-                         white: 0.92)
-                .frame(width: Double(room), height: 84)
+              BrushPicture(brush: sculpt.brush, width: Double(room))
               Text(sculpt.brush.rawValue)
                 .font(Properties.font)
                 .foregroundColor(Properties.text)
@@ -983,14 +1025,6 @@ extension Kraken
             .background(RoundedRectangle(cornerRadius: 5).fill(Color(srgbWhite: 0.2)))
             .cornerRadius(5)
           }
-        }
-
-        choice("Brush",
-               SculptBrush.allCases.map(\.rawValue),
-               fallback: Sculpt.Defaults.brush.rawValue,
-               { sculpt.brush.rawValue })
-        { name in
-          if let brush = SculptBrush(rawValue: name) { sculpt.brush = brush }
         }
       }
 
@@ -1016,16 +1050,7 @@ extension Kraken
                              set: { sculpt.invert = $0 == "Subtract" }),
           fallback: Sculpt.Defaults.invert ? "Subtract" : "Add")
         }
-        choice("Falloff",
-               SculptFalloff.allCases,
-               fallback: Sculpt.Defaults.falloff,
-               { sculpt.falloff }) { sculpt.falloff = $0 }
-        slider("Stabilizer",
-               sculpt.$lazy,
-               0 ... 1,
-               0.01,
-               fallback: Sculpt.Defaults.lazy)
-        toggles("Pressure", [
+        Properties.toggles("Pressure", [
           ("Size", sculpt.$pressureSize, Sculpt.Defaults.pressureSize),
           ("Strength", sculpt.$pressureStrength, Sculpt.Defaults.pressureStrength),
         ])
@@ -1039,53 +1064,74 @@ extension Kraken
                 sculpt.$fingersSculpt,
                 fallback: Sculpt.Defaults.fingersSculpt)
         #endif
+
+        PropertiesPanel("Stroke",
+                        expanded: false,
+                        nested: true)
+        {
+          slider("Stabilizer",
+                 sculpt.$lazy,
+                 0 ... 1,
+                 0.01,
+                 fallback: Sculpt.Defaults.lazy)
+        }
+        PropertiesPanel("Shape",
+                        expanded: false,
+                        nested: true)
+        {
+          choice("Falloff",
+                 SculptFalloff.allCases,
+                 fallback: Sculpt.Defaults.falloff,
+                 { sculpt.falloff }) { sculpt.falloff = $0 }
+        }
+        PropertiesPanel("Cursor",
+                        expanded: false,
+                        toggle: sculpt.$showsRing,
+                        fallback: true,
+                        nested: true) {}
       }
 
-      PropertiesPanel("Symmetry")
+      remesh
+
+      if sculpt.brush == .pencil
       {
-        toggles("Mirror", [
-          ("X", Binding(get: { sculpt.mirror[0] },
-                        set: { sculpt.mirror[0] = $0 }), Sculpt.Defaults.mirror[0]),
-          ("Y", Binding(get: { sculpt.mirror[1] },
-                        set: { sculpt.mirror[1] = $0 }), Sculpt.Defaults.mirror[1]),
-          ("Z", Binding(get: { sculpt.mirror[2] },
-                        set: { sculpt.mirror[2] = $0 }), Sculpt.Defaults.mirror[2]),
-        ])
+        PropertiesPanel("Pencil")
+        {
+          swatch("Color",
+                 color({ sculpt.pencilColor }) { sculpt.pencilColor = $0 },
+                 fallback: Sculpt.Defaults.pencilColor)
+          slider("Width",
+                 sculpt.$pencilWidth,
+                 1 ... 60,
+                 0.5,
+                 fallback: Sculpt.Defaults.pencilWidth) { "\(Int($0)) pt" }
+          slider("Opacity",
+                 sculpt.$pencilOpacity,
+                 0.05 ... 1,
+                 0.01,
+                 fallback: Sculpt.Defaults.pencilOpacity)
+          choice("Placement",
+                 SculptPlacement.allCases,
+                 fallback: Sculpt.Defaults.placement,
+                 { sculpt.placement }) { sculpt.placement = $0 }
+          button("Clear Strokes") { sculpt.clearPencil() }
+        }
       }
 
-      PropertiesPanel("Pencil")
+      if sculpt.tool == .shape
       {
-        swatch("Color",
-               color({ sculpt.pencilColor }) { sculpt.pencilColor = $0 },
-               fallback: Sculpt.Defaults.pencilColor)
-        slider("Width",
-               sculpt.$pencilWidth,
-               1 ... 60,
-               0.5,
-               fallback: Sculpt.Defaults.pencilWidth) { "\(Int($0)) pt" }
-        slider("Opacity",
-               sculpt.$pencilOpacity,
-               0.05 ... 1,
-               0.01,
-               fallback: Sculpt.Defaults.pencilOpacity)
-        choice("Placement",
-               SculptPlacement.allCases,
-               fallback: Sculpt.Defaults.placement,
-               { sculpt.placement }) { sculpt.placement = $0 }
-        button("Clear Strokes") { sculpt.clearPencil() }
-      }
-
-      PropertiesPanel("Shapes")
-      {
-        choice("Shape",
-               SculptShape.allCases,
-               fallback: Sculpt.Defaults.shape,
-               { sculpt.shape }) { sculpt.shape = $0 }
-        choice("Combine",
-               SculptCombine.allCases,
-               fallback: Sculpt.Defaults.combine,
-               { sculpt.combine }) { sculpt.combine = $0 }
-        button("Add at Brush", accent: true) { sculpt.insertShape() }
+        PropertiesPanel("Shapes")
+        {
+          choice("Shape",
+                 SculptShape.allCases,
+                 fallback: Sculpt.Defaults.shape,
+                 { sculpt.shape }) { sculpt.shape = $0 }
+          choice("Combine",
+                 SculptCombine.allCases,
+                 fallback: Sculpt.Defaults.combine,
+                 { sculpt.combine }) { sculpt.combine = $0 }
+          button("Add at Brush", accent: true) { sculpt.insertShape() }
+        }
       }
 
       PropertiesPanel("Mask", expanded: false)
@@ -1160,11 +1206,11 @@ extension Kraken
       }
     }
 
-    /// The sculpt itself, its detail, and where it lives in the scene.
-    @ViewBuilder
-    private func sculptTab(_ sculpt: Sculpt) -> some View
+    /// How fine the clay is.
+    private var remesh: some View
     {
-      PropertiesPanel("Remesh")
+      let sculpt = sculpt
+      return PropertiesPanel("Remesh", expanded: false)
       {
         let range = sculpt.voxelRange
         slider("Voxel Size",
@@ -1180,13 +1226,22 @@ extension Kraken
                SculptDetail.allCases,
                fallback: Sculpt.Defaults.detail,
                { sculpt.detail }) { sculpt.setDetail($0) }
-        Properties.row("Surface") { Readout("\(sculpt.surfaceFaces.formatted()) faces") }
+      }
+    }
+
+    /// The sculpt itself, and where it lives in the scene.
+    @ViewBuilder
+    private func sculptTab(_ sculpt: Sculpt) -> some View
+    {
+      PropertiesPanel("Surface")
+      {
+        Properties.row("Clay") { Readout("\(sculpt.surfaceFaces.formatted()) faces") }
         button("Smooth All") { sculpt.smoothAll() }
       }
 
       PropertiesPanel("Scene")
       {
-        Properties.row("Prim") { Readout(sculpt.primPath ?? "Select a mesh") }
+        Properties.row("Prim") { Readout(sculpt.primPath ?? "None") }
         button("Write to Scene Now", accent: true) { sculpt.writeNow() }
       }
     }

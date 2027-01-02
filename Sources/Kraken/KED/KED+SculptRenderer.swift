@@ -66,8 +66,6 @@ extension Kraken
         float4 top;
         float4 bottom;
         float4 viewport;
-        float4 cursor;
-        float4 cursorNormal;
         float4 reference;
         float4 tone;
         float4x4 projection;
@@ -659,32 +657,6 @@ extension Kraken
 
         return float4(shown, 1.0);
       }
-
-      // MARK: brush ring
-
-      vertex float4 ringVertex(uint vid [[vertex_id]], constant Uniforms &u [[buffer(0)]])
-      {
-        uint segment = vid / 6u, corner = vid % 6u;
-        float3 n = normalize(u.cursorNormal.xyz);
-        float3 t = normalize(abs(n.y) < 0.95 ? cross(n, float3(0, 1, 0)) : cross(n, float3(1, 0, 0)));
-        float3 b = cross(n, t);
-        float step = 6.2831853 / 64.0;
-        uint k = (corner == 1u || corner == 2u || corner == 4u) ? segment + 1u : segment;
-        float angle = float(k) * step;
-        float3 p = u.cursor.xyz + (t * cos(angle) + b * sin(angle)) * u.cursor.w + n * u.cursor.w * 0.01;
-        float3 q = u.cursor.xyz + (t * cos(angle + step) + b * sin(angle + step)) * u.cursor.w;
-        float4 a = u.viewProjection * float4(p, 1.0);
-        float4 c = u.viewProjection * float4(q, 1.0);
-        float2 d = normalize((c.xy / c.w - a.xy / a.w) * u.viewport.xy + 1e-6);
-        float side = (corner == 2u || corner == 4u || corner == 5u) ? 1.0 : -1.0;
-        float2 offset = float2(-d.y, d.x) * side * 1.25 * 2.0 * u.viewport.zw;
-        return float4(a.xy / a.w + offset, 0.0, 1.0);
-      }
-
-      fragment float4 ringFragment()
-      {
-        return float4(0.95, 0.95, 0.95, 0.9);
-      }
       """
   }
 
@@ -703,8 +675,6 @@ extension Kraken
     var top = SIMD4<Float>.zero
     var bottom = SIMD4<Float>.zero
     var viewport = SIMD4<Float>.zero
-    var cursor = SIMD4<Float>.zero
-    var cursorNormal = SIMD4<Float>.zero
     var reference = SIMD4<Float>.zero
     var tone = SIMD4<Float>.zero
     var projection = Akari.Math.Float4x4.identity
@@ -879,7 +849,6 @@ extension Kraken
     private var splatPipeline: MTLRenderPipelineState
     private var pencilPipeline: MTLRenderPipelineState
     private var compositePipeline: MTLRenderPipelineState
-    private var ringPipeline: MTLRenderPipelineState
     private var seenPipeline: MTLRenderPipelineState
     private var depthWrite: MTLDepthStencilState
     private var depthTest: MTLDepthStencilState
@@ -976,18 +945,6 @@ extension Kraken
         return try? device.makeRenderPipelineState(descriptor: d)
       }
 
-      func ring() -> MTLRenderPipelineState?
-      {
-        let d = MTLRenderPipelineDescriptor()
-        d.vertexFunction = library.makeFunction(name: "ringVertex")
-        d.fragmentFunction = library.makeFunction(name: "ringFragment")
-        d.colorAttachments[0].pixelFormat = pixelFormat
-        d.colorAttachments[0].isBlendingEnabled = true
-        d.colorAttachments[0].sourceRGBBlendFactor = .sourceAlpha
-        d.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
-        return try? device.makeRenderPipelineState(descriptor: d)
-      }
-
       let wide = MTLPixelFormat.rgba16Float
       guard let g = pipeline("gVertex",
                              "gFragment",
@@ -1011,7 +968,6 @@ extension Kraken
                               depth: true,
                               blend: true),
         let composite = pipeline("fullscreen", "compositeFragment", colors: [pixelFormat]),
-        let ring = ring(),
         let seen = pipeline("gVertex",
                             "",
                             colors: [],
@@ -1026,7 +982,6 @@ extension Kraken
       splatPipeline = splat
       pencilPipeline = pencil
       compositePipeline = composite
-      ringPipeline = ring
       seenPipeline = seen
 
       let write = MTLDepthStencilDescriptor()
@@ -1320,12 +1275,6 @@ extension Kraken
                      max(Float(sculpt.backdropScale), 0.05),
                      0)
 
-      if let cursor = sculpt.cursor
-      {
-        u.cursor = SIMD4(cursor.center, cursor.radius)
-        u.cursorNormal = SIMD4(cursor.normal, 1)
-      }
-
       if let reference = sculpt.reference
       {
         u.reference = SIMD4(sculpt.showsReference ? Float(sculpt.referenceOpacity) : 0,
@@ -1356,7 +1305,6 @@ extension Kraken
               camera: SculptCamera,
               drawable: CAMetalDrawable,
               scale: Float,
-              showsCursor: Bool,
               repaint: Bool = true)
     {
       let width = drawable.texture.width
@@ -1590,15 +1538,6 @@ extension Kraken
                                  length: length,
                                  index: 0)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-
-        if showsCursor, sculpt.cursor != nil
-        {
-          encoder.setRenderPipelineState(ringPipeline)
-          encoder.setVertexBytes(&u,
-                                 length: length,
-                                 index: 0)
-          encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 64 * 6)
-        }
 
         encoder.endEncoding()
       }

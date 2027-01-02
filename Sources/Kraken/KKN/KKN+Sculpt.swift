@@ -162,19 +162,15 @@ extension Kraken
 
   /// The sculpting session, with its tools and settings, the volume and its mesh, strokes and undo.
   @MainActor
-  final class Sculpt: ObservableObject
+  final class Sculpt: BrushHolder
   {
     /// What every sculpting setting starts at, and what its menu resets it to.
     enum Defaults
     {
       static let brush = SculptBrush.clay
-      static let radius = 48.0
+      static let radius = Brush.radius
       static let falloff = SculptFalloff.smooth
-      static let mirror = [
-        true,
-        false,
-        false,
-      ]
+      static let mirror = MirrorAxes([.x])
       static let invert = false
       static let lazy = 0.0
       static let pressureSize = true
@@ -224,9 +220,16 @@ extension Kraken
       static let writesSplats = true
     }
 
+    @Published var tool = SculptTool.brush
+
     @Published var brush = Defaults.brush
     {
-      didSet { strength = strengths[brush] ?? brush.defaultStrength }
+      didSet
+      {
+        strength = strengths[brush] ?? brush.defaultStrength
+        tool = .brush
+        if !brush.isTool { sculptingBrush = brush }
+      }
     }
 
     /// The brush radius in screen points.
@@ -305,6 +308,12 @@ extension Kraken
     @Published var writesSplats = Defaults.writesSplats
     /// Whether the row of brushes along the bottom of the viewport shows.
     @Published var showsShelf = true
+    /// Whether the brush's circle follows the pointer.
+    @Published var showsRing = true
+    /// The brush to go back to from a tool, which is the last one picked under the viewport.
+    private(set) var sculptingBrush = Defaults.brush
+    /// The drag of a tool that moves the clay.
+    var drag: SculptDrag?
     @Published var status = ""
     {
       didSet { layout?.status = status }
@@ -413,7 +422,9 @@ extension Kraken
 
     var isStroking: Bool
     {
-      stroke != nil || volumeStroke
+      stroke != nil
+        || volumeStroke
+        || drag != nil
     }
 
     /// Waits for the stroke worker and takes in what it made, before the main thread touches the volume.
@@ -761,6 +772,7 @@ extension Kraken
     func step()
     {
       absorb()
+      followDrag()
 
       // Pencil points are cheap, so every queued one goes in.
       if !pending.isEmpty
@@ -920,7 +932,7 @@ extension Kraken
     }
 
     /// Runs a change to the whole volume as one undo step.
-    private func wholeEdit(_ body: () -> Void)
+    func wholeEdit(_ body: () -> Void)
     {
       guard !isRemeshing else { return }
       settle()
@@ -934,6 +946,18 @@ extension Kraken
     }
 
     // MARK: operations
+
+    /// Puts the brush in hand back to what it starts at.
+    func resetBrush()
+    {
+      radius = Defaults.radius
+      strength = brush.defaultStrength
+      falloff = Defaults.falloff
+      invert = Defaults.invert
+      lazy = Defaults.lazy
+      pressureSize = Defaults.pressureSize
+      pressureStrength = Defaults.pressureStrength
+    }
 
     /// Puts the chosen shape where the brush last was, facing the surface.
     func insertShape()
@@ -963,7 +987,7 @@ extension Kraken
       }
 
       var placements = [world]
-      for axis in 0 ..< 3 where mirror[axis]
+      for axis in mirror.ordered.map(\.rawValue)
       {
         placements += placements.map
         { m in

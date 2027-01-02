@@ -59,6 +59,14 @@ public enum Brush: String, CaseIterable, Sendable
   case mask
 }
 
+/// What is done to the clay in a box of the view.
+public enum SculptBoxAction: String, CaseIterable, Sendable
+{
+  case mask
+  case clear
+  case trim
+}
+
 /// How finely a mesh's clay is made when it opens as a sculpt.
 public enum SculptDetail: String, CaseIterable, Sendable
 {
@@ -163,6 +171,38 @@ public final class Sculpt
     return self
   }
 
+  /// Masks, clears or trims the clay in a box of the view, whose corners go from 0 at its top left to 1 at its bottom
+  /// right.
+  @discardableResult
+  public func box(_ action: SculptBoxAction,
+                  from: (x: Double, y: Double),
+                  to: (x: Double, y: Double)) -> Self
+  {
+    Connection.shared.call("sculpt.box", [
+      "action": action.rawValue,
+      "from": [from.x, from.y],
+      "to": [to.x, to.y],
+    ])
+    return self
+  }
+
+  /// Moves, turns and sizes the clay that isn't masked, around its middle. The move is in meters and the turn in degrees.
+  @discardableResult
+  public func transform(move: Vec3 = Vec3(0, 0, 0),
+                        degrees: Double = 0,
+                        around axis: Vec3 = Vec3(0, 1, 0),
+                        scale: Double = 1) -> Self
+  {
+    let perUnit = max(scene.metersPerUnit, 1e-9)
+    Connection.shared.call("sculpt.transform", [
+      "move": json(move / perUnit),
+      "angle": degrees,
+      "axis": json(axis),
+      "scale": scale,
+    ])
+    return self
+  }
+
   /// Smooths the whole surface a little, as many times as asked.
   @discardableResult
   public func smooth(_ times: Int = 1) -> Self
@@ -191,7 +231,7 @@ public final class Sculpt
       "direction": json(direction),
       "radius": radius / perUnit,
       "invert": invert,
-      "mirror": [Axis.x, .y, .z].map { mirror.contains($0) },
+      "mirror": switches(mirror),
     ]
     if !pressures.isEmpty { arguments["pressures"] = pressures }
     if let strength { arguments["strength"] = strength }

@@ -262,6 +262,7 @@ extension Kraken
       "cornerSharpnesses",
       "holeIndices",
       "akari:sharpEdges",
+      "akari:seams",
     ]
 
     /// Moves a mesh's surface out of the scene's other layers into `layer`, leaving its definition and placement where
@@ -558,7 +559,10 @@ extension Kraken
         "cornerSharpnesses",
         "holeIndices",
       ]
-      for name in stale + ["akari:sharpEdges"]
+      for name in stale + [
+        "akari:sharpEdges",
+        "akari:seams",
+      ]
       {
         if let attribute = prim.attribute(named: Tf.Token(name)) { attribute.Block() }
       }
@@ -781,7 +785,9 @@ extension Kraken
 
       func sculptable(_ prim: UsdPrim) -> Bool
       {
-        prim.attribute(named: voxelName) != nil
+        guard !prim.IsPseudoRoot() else { return false }
+
+        return prim.attribute(named: voxelName) != nil
           || prim.isA(.mesh)
           || SceneEdit.implicitMesh(prim, Pixar.UsdTimeCode.Default().GetValue()) != nil
       }
@@ -1535,7 +1541,7 @@ extension Kraken.Layout
                          meshed: meshed)
             sculpt.counts = clay.counts
             sculpt.layout?.refreshSculptScene(takesCamera: false)
-            sculpt.status = "Sculpting \(name)"
+            sculpt.status = ""
           }
         }
         return
@@ -1616,7 +1622,7 @@ extension Kraken.Layout
           sculpt.counts = (found.surface.points.count / 3, found.surface.counts.count)
           sculpt.layout?.refreshSculptScene(takesCamera: false)
           if let reference = found.reference, sculpt.reference?.url != reference { sculpt.loadReference(reference) }
-          sculpt.status = "Opened \(found.path)"
+          sculpt.status = ""
         }
       }
     }

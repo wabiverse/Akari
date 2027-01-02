@@ -84,6 +84,13 @@ extension Kraken
       }
     }
 
+    /// A picture of a stroke of it in clay.
+    var picture: URL?
+    {
+      Bundle.akari.url(forResource: "SculptBrush-\(rawValue.replacingOccurrences(of: " ", with: ""))",
+                       withExtension: "png")
+    }
+
     /// The key that picks the brush on a keyboard.
     var key: Character
     {
@@ -122,6 +129,14 @@ extension Kraken
              .pencil: 0.8
         default: 0.5
       }
+    }
+
+    /// Whether the brush has a button of its own in the toolbar, so the brushes under the viewport leave it out.
+    var isTool: Bool
+    {
+      self == .paint
+        || self == .mask
+        || self == .pencil
     }
 
     /// Whether the brush follows the drag rather than laying dabs along it.
