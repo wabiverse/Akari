@@ -237,6 +237,9 @@ HDAKARI_API float HdAkariImageMean(std::string const &path, int channel, bool de
 HDAKARI_API GfVec3f HdAkariImageMeanColor(std::string const &path, GfVec3f const &fallback = GfVec3f(0.18f),
                                           bool decodeSRGB = true);
 
+/// Lets go of everything that was painted, so that pictures are read from their files again.
+HDAKARI_API void HdAkariForgetPaint();
+
 /// Bakes preview surface maps into shared RGBA8 atlases, with each material packed at its own texture size.
 class SWIFT_SHARED_REFERENCE(HdAkariTextureAtlasRetain, HdAkariTextureAtlasRelease)
 HdAkariTextureAtlas
@@ -292,6 +295,11 @@ public:
 
   /// Reads an untextured material's row. Returns false when it has none.
   bool GetConstants(std::string const &materialKey, float *out);
+
+  /// Takes RGBA8 texels painted onto a picture, and bakes them again wherever a material reads it. The picture counts
+  /// from now on in place of its file, so the first texels for it must cover all of it. `rect` and the texels count
+  /// from the picture's top row down.
+  void Paint(std::string const &path, uint8_t const *texels, int width, int height, HdAkariAtlasRegion const &rect);
 
   /// Drops a material's cell, so its next use bakes it again.
   void ForgetCell(std::string const &materialKey);
@@ -397,6 +405,11 @@ private:
 
     // The material that the region belongs to.
     std::string key;
+
+    // Which of the four atlases it bakes into, one bit each, and the part of the picture it bakes when it isn't all of
+    // it.
+    unsigned atlases = 0xf;
+    HdAkariAtlasRegion part;
   };
 
   /// A textured material's place in the atlas, kept so its rect and texels can be written again when the atlas grows.
@@ -414,6 +427,13 @@ private:
 
   /// Writes the constants row that the shaders find a material's rect in. The lock must be held.
   void WriteRect(Placed const &placed);
+
+  /// Returns which atlases a picture shows in for a bake, one bit each.
+  static unsigned AtlasesReading(BakeInputs const &in, std::string const &picture);
+
+  /// Cuts a bake down to the blocks around `rect`, which counts from the picture's bottom row up. A bake that resizes
+  /// its picture, or that looks at the texels around each one, stays whole.
+  static BakeInputs PaintedPart(BakeInputs in, int width, int height, HdAkariAtlasRegion const &rect);
 
   /// Bakes a region into its own buffers and queues them for upload.
   void BakeRegion(BakeInputs const &in);
@@ -436,12 +456,13 @@ private:
                     std::string const &texPath, float fallbackConst,
                     int tileMinU, int tileMinV, int tileMaxU, int tileMaxV, int sourceChannel = 0,
                     bool invert = false, GfVec4f remap = GfVec4f(1.0f, 0.0f, 0.0f, 1.0f), bool squareRoot = false,
-                    bool decodeSRGB = false);
+                    bool decodeSRGB = false, HdAkariAtlasRegion const &part = HdAkariAtlasRegion());
   void BakeColorChannel(uint8_t *target, int stride, bool decodeSRGB,
                          int px0, int py0, int regionW, int regionH,
                          std::string const &texPath, GfVec3f const &fallbackConst,
                          int tileMinU, int tileMinV, int tileMaxU, int tileMaxV,
-                         HdAkariScalarSources const *mask = nullptr, float heightSlope = 0.0f);
+                         HdAkariScalarSources const *mask = nullptr, float heightSlope = 0.0f,
+                         HdAkariAtlasRegion const &part = HdAkariAtlasRegion());
 
   mutable std::mutex _mutex;
   std::unordered_map<std::string, HdAkariAtlasCell> _cells;
