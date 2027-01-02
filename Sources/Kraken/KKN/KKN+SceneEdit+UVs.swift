@@ -52,7 +52,7 @@ extension Kraken.SceneEdit
   {
     guard let prim = prim(stage, path) else { return [] }
 
-    var primvar = Pixar.UsdGeomPrimvarsAPI(prim).GetPrimvar(.primaryUVSet)
+    var primvar = uvSet(prim)
     guard primvar.HasValue(), primvar.GetInterpolation() == .faceVarying else { return [] }
 
     return places(&primvar)
@@ -67,7 +67,7 @@ extension Kraken.SceneEdit
   {
     guard let prim = prim(stage, path) else { return [] }
 
-    var primvar = Pixar.UsdGeomPrimvarsAPI(prim).GetPrimvar(.primaryUVSet)
+    var primvar = uvSet(prim)
     guard primvar.HasValue() else { return [] }
 
     let found = vectors(places(&primvar), as: SIMD2<Float>.self)
@@ -80,6 +80,16 @@ extension Kraken.SceneEdit
       points[Int(corner)] = place
     }
     return points
+  }
+
+  /// The uvs of a mesh, which are the ones with the usual name, or the first of another name.
+  private nonisolated static func uvSet(_ prim: UsdPrim) -> Pixar.UsdGeomPrimvar
+  {
+    let primvars = Pixar.UsdGeomPrimvarsAPI(prim)
+    let usual = primvars.GetPrimvar(.primaryUVSet)
+    guard !usual.HasValue() else { return usual }
+
+    return primvars.GetPrimvarsWithValues().first { $0.__GetTypeNameUnsafe() == .texCoord2fArray } ?? usual
   }
 
   /// Two numbers for everything that the primvar has a value for.
@@ -109,15 +119,23 @@ extension Kraken.SceneEdit
                                  _ path: String,
                                  _ corners: [Float])
   {
-    let (places, indices) = shared(corners)
+    Kraken.Authoring.edit(stage, path) { prim, _ in writeUVs(corners, to: prim) }
+  }
 
-    Kraken.Authoring.edit(stage, path)
-    { prim, _ in
-      let array: Pixar.VtVec2fArray = places.withUnsafeBufferPointer { Overlay.vtArray($0.baseAddress, $0.count) }
-      let primvar = Pixar.UsdGeomPrimvarsAPI(prim).CreatePrimvar(.primaryUVSet, .texCoord2fArray, .faceVarying, -1)
-      return primvar.Set(array, Pixar.UsdTimeCode.Default())
-        && primvar.SetIndices(intArray(indices), Pixar.UsdTimeCode.Default())
-    }
+  @discardableResult
+  nonisolated static func writeUVs(_ corners: [Float],
+                                   to prim: UsdPrim) -> Bool
+  {
+    let (places, indices) = shared(corners)
+    let array: Pixar.VtVec2fArray = places.withUnsafeBufferPointer { Overlay.vtArray($0.baseAddress, $0.count) }
+    let old = uvSet(prim)
+    let name = old.HasValue() ? old.GetPrimvarName() : .primaryUVSet
+    let primvar = Pixar.UsdGeomPrimvarsAPI(prim).CreatePrimvar(name,
+                                                               .texCoord2fArray,
+                                                               .faceVarying,
+                                                               -1)
+    return primvar.Set(array, Pixar.UsdTimeCode.Default())
+      && primvar.SetIndices(intArray(indices), Pixar.UsdTimeCode.Default())
   }
 
   /// Returns every place once, in the order they are first met, and which one each corner is at.

@@ -148,6 +148,8 @@ extension Kraken
   {
     var points: [SIMD3<Float>] = []
     var faces: [[Int]] = []
+    /// A place on the picture for every corner of every face.
+    var places: [SIMD2<Float>] = []
 
     static func named(_ kind: AddKind,
                       _ options: AddOptions = .standard) -> PrimitiveShape
@@ -290,6 +292,7 @@ extension Kraken
         default:
           break
       }
+      s.layOut(as: kind, o)
 
       // The shapes are made two units across, then sized to the options.
       let scale: SIMD3<Float> = switch kind
