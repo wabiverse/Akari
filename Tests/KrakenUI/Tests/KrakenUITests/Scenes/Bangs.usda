@@ -57,7 +57,7 @@ def Xform "World"
 
     def DistantLight "Sun"
     {
-        float inputs:intensity = 3
+        float inputs:intensity = 50000
     }
 
     def Camera "Camera"

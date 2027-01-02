@@ -124,6 +124,35 @@ struct ShadingTests
     }
   }
 
+  /// The sky and its balls belong to the material preview, so the tabs that open in another view have neither.
+  @Test
+  func theSkyStaysInThePreview() throws
+  {
+    try work
+    { app, _ in
+      for tab in [
+        "Layout",
+        "UV Editing",
+        "Strands",
+        "Animation",
+        "Nodes",
+      ]
+      {
+        try app.press(tab)
+        app.pause(3)
+
+        let view = try app.area("viewport")
+        let radius = view.height * 0.075
+        let mirror = CGPoint(x: view.maxX - radius * 1.35, y: view.maxY - radius * 1.35)
+        let gone = try change(app,
+                              at: mirror,
+                              radius: radius * 0.6) { try app.call("shading.sky", ["spheres": false]) }
+        #expect(gone < 0.05, "\(tab) has no mirror ball")
+        try app.call("shading.sky", ["spheres": true])
+      }
+    }
+  }
+
   @Test
   func partsOfTheViewportHide() throws
   {
