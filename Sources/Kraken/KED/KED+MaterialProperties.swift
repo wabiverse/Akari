@@ -85,6 +85,12 @@ extension Kraken
                 .background(RoundedRectangle(cornerRadius: 4).fill(Properties.field))
                 .onTapGesture { inspector.newMaterial() }
             }
+            if let layout = inspector.layout
+            {
+              FaceMaterial(inspector: inspector,
+                           layout: layout,
+                           choices: choices)
+            }
           }
 
           if !inspector.material.isEmpty
@@ -132,6 +138,36 @@ extension Kraken
       var description: String
       {
         path.split(separator: "/").last.map(String.init) ?? path
+      }
+    }
+
+    /// The material of the faces that are selected in edit mode. Picking another one gives it to them.
+    private struct FaceMaterial: View
+    {
+      let inspector: Inspector
+      @State private var layout: Layout
+      let choices: [Choice]
+
+      init(inspector: Inspector,
+           layout: Layout,
+           choices: [Choice])
+      {
+        self.inspector = inspector
+        _layout = State(wrappedValue: layout)
+        self.choices = choices
+      }
+
+      var body: some View
+      {
+        if layout.mode == .edit, let face = layout.mesh?.selectedFaceList.first
+        {
+          Properties.row("Faces")
+          {
+            Dropdown(options: choices,
+                     selection: Binding(get: { Choice(path: inspector.material(ofFace: face)) },
+                                        set: { if let choice = $0 { inspector.assign(material: choice.path) } }))
+          }
+        }
       }
     }
 

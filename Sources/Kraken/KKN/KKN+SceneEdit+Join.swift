@@ -528,11 +528,9 @@ extension Kraken.SceneEdit
     let base = materialPath(prim)
     piece.materials = [String](repeating: base, count: faces)
 
-    var materialApi = UsdShade.MaterialBindingAPI(prim)
-    for subset in materialApi.GetMaterialBindSubsets()
+    for (material, set) in faceMaterials(prim, t)
     {
-      let material = materialPath(subset.GetPrim())
-      for f in ints(subset.GetIndicesAttr(), t).map(Int.init) where f >= 0 && f < faces
+      for f in set.map(Int.init) where piece.materials.indices.contains(f)
       {
         piece.materials[f] = material
       }
@@ -908,16 +906,15 @@ extension Kraken.SceneEdit
                                     from start: Int,
                                     _ t: Pixar.UsdTimeCode)
   {
-    var binding = Pixar.UsdShadeMaterialBindingAPI(prim)
-    let subsets = Array(binding.GetMaterialBindSubsets())
     let base = materialPath(prim)
+    let isPlain = faceMaterials(prim, t).isEmpty
 
     var groups: [String: [Int32]] = [:]
     var order: [String] = []
     for f in start ..< materials.count
     {
       let material = materials[f]
-      guard !material.isEmpty, !(subsets.isEmpty && material == base) else { continue }
+      guard !material.isEmpty, !(isPlain && material == base) else { continue }
 
       if groups[material] == nil { order.append(material) }
       groups[material, default: []].append(Int32(f))
@@ -927,18 +924,11 @@ extension Kraken.SceneEdit
     {
       guard let faces = groups[material] else { continue }
 
-      if let subset = subsets.first(where: { materialPath($0.GetPrim()) == material })
-      {
-        let indices = subset.GetIndicesAttr()
-        _ = indices.Set(intArray(ints(indices, t) + faces), Pixar.UsdTimeCode.Default())
-        continue
-      }
-
-      let name = uniqueChild(stage, prim.GetPath(), String(material.split(separator: "/").last ?? "Material"))
-      let subset = binding.CreateMaterialBindSubset(Tf.Token(String(name.string.split(separator: "/").last ?? "")),
-                                                    intArray(faces),
-                                                    Tf.Token("face"))
-      _ = UsdShade.MaterialBindingAPI.apply(subset.GetPrim()).bind(Pixar.UsdShadeMaterial(stage.GetPrimAtPath(Sdf.Path(material))))
+      add(faces,
+          to: material,
+          on: prim,
+          stage,
+          t)
     }
   }
 }
