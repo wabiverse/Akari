@@ -584,6 +584,58 @@ public final class Scene
   {
     didSet { Connection.shared.call("shading", ["mode": shading.rawValue]) }
   }
+
+  /// Lights the material preview with one of the skies that come with the app, turned by `rotation` degrees.
+  public func preview(sky: Sky,
+                      strength: Double = 1,
+                      rotation: Double = 0,
+                      opacity: Double = 1,
+                      blur: Double = 0.5,
+                      spheres: Bool = true)
+  {
+    Connection.shared.call("shading.sky", [
+      "sky": sky.rawValue,
+      "strength": strength,
+      "rotation": rotation,
+      "opacity": opacity,
+      "blur": blur,
+      "spheres": spheres,
+    ])
+  }
+
+  /// Shows or hides a part of what the viewport draws over the scene.
+  public func show(_ part: Part,
+                   _ shows: Bool = true)
+  {
+    Connection.shared.call("viewport.show", [part.rawValue: shows])
+  }
+
+  /// A sky for the material preview.
+  public enum Sky: String, Sendable, CaseIterable
+  {
+    case city = "City"
+    case courtyard = "Courtyard"
+    case forest = "Forest"
+    case interior = "Interior"
+    case night = "Night"
+    case studio = "Studio"
+    case sunrise = "Sunrise"
+    case sunset = "Sunset"
+  }
+
+  /// What the viewport draws over the scene.
+  public enum Part: String, Sendable, CaseIterable
+  {
+    case overlays
+    case grid
+    case cursor
+    case extras
+    case origins
+    case gizmos
+    case navigation
+    case tools
+    case lights
+  }
 }
 
 /// An attribute value.

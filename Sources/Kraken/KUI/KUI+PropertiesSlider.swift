@@ -68,6 +68,8 @@ extension Kraken
     let name: String?
     /// The value its right-click menu resets to, for a setting that has a default.
     let fallback: Double?
+    /// The name written in the slider, for a bar that has no label beside it.
+    let title: String
     let format: (Double) -> String
     @Environment(\.controlWidth) private var ownControlWidth
     @Environment(\.propertyLabel) private var rowLabel
@@ -81,9 +83,11 @@ extension Kraken
          ended: (() -> Void)? = nil,
          name: String? = nil,
          fallback: Double? = nil,
+         title: String = "",
          format: @escaping (Double) -> String)
     {
       self.fallback = fallback
+      self.title = title
       self.ended = ended
       self.name = name
       self.value = value
@@ -104,7 +108,7 @@ extension Kraken
     var body: some View
     {
       NativeView(make: { SliderView() },
-                 update: { [value, range, step, live, key, ended, name, fallback, rowLabel, format] view in
+                 update: { [value, range, step, live, key, ended, name, fallback, title, rowLabel, format] view in
                    #if os(macOS)
                      view.setAccessibilityIdentifier(name ?? rowLabel)
                    #endif
@@ -112,6 +116,7 @@ extension Kraken
                    view.read = live ? { value.wrappedValue } : nil
                    view.keyTarget = key
                    view.fallback = fallback
+                   view.title = title
                    view.help = key == nil ? PropertyHelp(row: rowLabel) : nil
                    view.value = value.wrappedValue
                    view.range = range
@@ -144,6 +149,8 @@ extension Kraken
     var value = 0.0
     var range = 0.0 ... 1.0
     var step = 0.01
+    /// The name written in the slider, or nothing to center the value.
+    var title = ""
     var format: (Double) -> String = { "\($0)" }
     var onChange: (Double) -> Void = { _ in }
     var onEnd: (() -> Void)?
@@ -366,8 +373,11 @@ extension Kraken
 
       let label = format(value) as NSString
       let size = label.size(withAttributes: Self.text)
-      label.draw(at: CGPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2),
-                 withAttributes: Self.text)
+      let inset = CGFloat(14)
+      let x = title.isEmpty ? (bounds.width - size.width) / 2 : bounds.width - size.width - inset
+      let y = (bounds.height - size.height) / 2
+      label.draw(at: CGPoint(x: x, y: y), withAttributes: Self.text)
+      if !title.isEmpty { (title as NSString).draw(at: CGPoint(x: inset, y: y), withAttributes: Self.text) }
 
       guard hovered || Lib.FormFactor.isTouch, drag == nil else { return }
       let arrow = CGFloat(SliderMetrics.arrow)

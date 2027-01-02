@@ -147,9 +147,9 @@ extension Kraken
             .font(.system(size: 11))
             .foregroundColor(Self.warningColor)
         }
-        else if !hint.isEmpty
+        else if !state.isEmpty
         {
-          Text(hint)
+          Text(state)
             .font(.system(size: 11))
             .foregroundColor(Properties.label)
         }
@@ -180,7 +180,7 @@ extension Kraken
     /// The saved games, newest first, each with when it was saved. Older ones wait in a menu of their own.
     private var continues: [MenuEntry]
     {
-      guard !game.saves.isEmpty else { return [.header("No Saved Games Yet")] }
+      guard !game.saves.isEmpty else { return [.header("No Saved Games")] }
 
       let saves = game.saves.map
       { save in
@@ -237,20 +237,10 @@ extension Kraken
 
     private static let warningColor = Color(srgbRed: 1, green: 0.68, blue: 0.26)
 
-    /// What the bar tells the player beside its buttons.
-    private var hint: String
+    /// What the game is doing, beside the buttons.
+    private var state: String
     {
-      switch game.state
-      {
-        case .stopped:
-          game.status.isEmpty ? "Play the stage as a game" : game.status
-        case .starting:
-          game.status
-        case .playing:
-          game.status
-        case .paused:
-          "Paused"
-      }
+      game.state == .paused ? "Paused" : game.status
     }
   }
 }

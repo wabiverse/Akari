@@ -586,13 +586,16 @@ extension Kraken
     static let size = Lib.FormFactor.isTouch ? 20 : 16
   }
 
-  /// The toolbar down the viewport's left side. While posing, the posing tools follow under the layout tools.
+  /// The toolbar down the viewport's left side. While posing or grooming, the tools for that follow under the layout
+  /// tools.
   @MainActor
   struct LayoutToolbar: View
   {
     @State private var posing: PoseSession
     /// Watched so that the tools follow what is being worked on and which brush is picked.
     @State private var rigging: RigSession
+    @State private var groom: Groom.Session
+    @State private var painting: TexturePainting
     let layout: Layout
     /// The height of the viewport. A toolbar taller than it scrolls.
     let room: Double
@@ -604,13 +607,15 @@ extension Kraken
       self.room = room
       _posing = State(wrappedValue: layout.posing)
       _rigging = State(wrappedValue: layout.posing.rigging)
+      _groom = State(wrappedValue: layout.groom)
+      _painting = State(wrappedValue: layout.painting)
     }
 
     var body: some View
     {
       if layout.showsToolbar
       {
-        let groups = Self.poseGroups(layout, posing)
+        let groups = Self.groups(layout, posing)
         if Self.height(groups) > room
         {
           PropertiesScroll { column(groups) }
@@ -632,9 +637,18 @@ extension Kraken
           ToolIcon(tool: tool)
             .frame(width: Self.cell, height: Self.cell)
             .background(RoundedRectangle(cornerRadius: Lib.FormFactor.isTouch ? 10 : 4)
-              .fill(layout.tool == tool ? Properties.accent : Color(srgbWhite: 0.16, opacity: 0.92)))
+              .fill(layout.tool == tool
+                && !groom.holdsBrush
+                && !painting.holdsBrush
+                ? Properties.accent
+                : Color(srgbWhite: 0.16, opacity: 0.92)))
             .tip(tool.title, tool.help)
-            .onTapGesture { layout.tool = tool }
+            .onTapGesture
+            {
+              layout.tool = tool
+              groom.isPutDown = true
+              painting.isPutDown = true
+            }
         }
         ForEach(Array(groups.indices), id: \.self)
         { g in
@@ -645,16 +659,19 @@ extension Kraken
       .padding(Int(Self.inset))
     }
 
-    /// The posing tools that show under the layout tools. A touch screen has them in a bar of their own.
-    static func poseGroups(_ layout: Layout,
-                           _ posing: PoseSession) -> [[PoseTools.Item]]
+    /// The brushes or posing tools that show under the layout tools. A touch screen has the posing tools in a bar of
+    /// their own.
+    static func groups(_ layout: Layout,
+                       _ posing: PoseSession) -> [[PoseTools.Item]]
     {
+      if layout.groom.running { return layout.groom.tools }
+      if layout.tab == .painting { return layout.painting.tools }
       guard !Lib.FormFactor.isTouch, layout.tab == .animation, posing.isActive else { return [] }
 
       return PoseTools(posing: posing).groups
     }
 
-    /// How tall the toolbar is with these posing tools, and the space around it.
+    /// How tall the toolbar is with these tools under its own, and the space around it.
     static func height(_ groups: [[PoseTools.Item]]) -> Double
     {
       let cells = Layout.Tool.allCases.count + groups.reduce(0) { $0 + $1.count }
@@ -667,7 +684,7 @@ extension Kraken
     static let cell = Lib.FormFactor.isTouch ? 38.0 : 28.0
     static let inset = 8.0
     static let spacing = 2.0
-    /// The space that sets each group of posing tools apart.
+    /// The space that sets each group of tools apart.
     static let gap = 6.0
   }
 }

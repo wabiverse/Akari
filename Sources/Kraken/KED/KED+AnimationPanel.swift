@@ -238,11 +238,6 @@ extension Kraken
     {
       PropertiesPanel("Clips", expanded: expanded)
       {
-        if clips(of: character).isEmpty
-        {
-          Properties.note("no clips yet")
-        }
-
         let words = clipFilter.trimmingCharacters(in: .whitespaces).lowercased()
         let shown = clips(of: character).filter { words.isEmpty || $0.name.lowercased().contains(words) }
         let items = shown.map
@@ -257,7 +252,6 @@ extension Kraken
         ThumbnailGrid(items: items,
                       width: width,
                       picture: { thumbnails.pictures[$0] }) { click(shown[$0], of: character) }
-        if !words.isEmpty, shown.isEmpty { Properties.note("no clip matches") }
 
         SearchField(text: $clipFilter,
                     width: max(width - 12, 80))
@@ -378,11 +372,6 @@ extension Kraken
     {
       PropertiesPanel("Clips")
       {
-        if clips(of: character).isEmpty
-        {
-          Properties.note("this character has no clips yet")
-        }
-
         ForEach(clips(of: character), id: \.path)
         { clip in
           ClipRow(clip: clip,
@@ -400,11 +389,6 @@ extension Kraken
       {
         PropertiesPanel("Moments", expanded: !clip.moments.isEmpty)
         {
-          if clip.moments.isEmpty
-          {
-            Properties.note("\(clip.name) names no moments")
-          }
-
           ForEach(clip.moments, id: \.self)
           { moment in
             Properties.row(moment.name)
@@ -421,7 +405,6 @@ extension Kraken
           }
 
           Properties.row("") { PanelButton("Keep as Default") { keep(clip, of: character) } }
-          Properties.note("plays \(clip.name) when the scene opens")
         }
       }
     }
@@ -929,10 +912,9 @@ extension Kraken
 
     var body: some View
     {
-      PropertiesPanel("Bone")
+      if let rig = posing.rig, let bone = posing.bone
       {
-        if posing.bone == nil { Properties.note("click a bone to pose it") }
-        if let rig = posing.rig, let bone = posing.bone
+        PropertiesPanel("Bone")
         {
           Group
           {

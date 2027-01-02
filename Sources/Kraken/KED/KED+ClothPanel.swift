@@ -141,7 +141,6 @@ extension Kraken
             cutGarment()
           }
         }
-        Properties.note("it is cut around what is selected")
       }
       if inspector.isMesh, let path = inspector.path
       {
@@ -174,7 +173,6 @@ extension Kraken
           {
             PanelButton("Hang on Character") { Task { try? await cloth.hang(path) } }
           }
-          Properties.note("it swings while the game runs")
         }
       }
     }
@@ -361,7 +359,6 @@ extension Kraken
         {
           PanelButton("Clear Pins") { cloth.clearPins() }
         }
-        Properties.note("drag to pull, shift click to pin")
       }
     }
   }
@@ -407,7 +404,6 @@ extension Kraken
         {
           PanelButton("Record Shot", accent: true) { Task { await cloth.recordShot() } }
         }
-        Properties.note("it swings from the first frame to the last")
       }
     }
   }
@@ -441,10 +437,6 @@ extension Kraken
             ListSignButton(minus: true,
                            lit: false) { cloth.removeCollider(path) }
           }
-        }
-        if cloth.colliders.isEmpty
-        {
-          Properties.note("nothing to rest on yet")
         }
         Properties.row("")
         {

@@ -103,7 +103,7 @@ import SwiftCrossUI
       guard !layout.playsGame else { return false }
 
       typealias Toolbar = Kraken.LayoutToolbar
-      let tall = Toolbar.height(Toolbar.poseGroups(layout, layout.posing)) - Toolbar.inset * 2
+      let tall = Toolbar.height(Toolbar.groups(layout, layout.posing)) - Toolbar.inset * 2
       let toolbar = CGRect(x: Toolbar.inset,
                            y: Toolbar.inset,
                            width: Toolbar.cell,
@@ -271,6 +271,7 @@ import SwiftCrossUI
         needsDisplay = true
         return true
       }
+      viewButtonHover(at: inside ? p : CGPoint(x: -1, y: -1))
 
       if leanFrom != nil
       {
@@ -294,11 +295,13 @@ import SwiftCrossUI
         hover = lightHover == nil ? handle(at: p) : nil
         poseHover(at: p)
         groomHover(at: p)
+        paintHover(at: p)
       }
       else
       {
         layout.posing.rigging.pointer = nil
         layout.groom.hover(nil)
+        layout.painting.leave()
       }
 
       if loopCutArmed { updateLoopCut() }
@@ -531,6 +534,7 @@ import SwiftCrossUI
       }
 
       if flags.contains(.command) { return poseClipboardKey(char) }
+      if layout.painting.holdsBrush, layout.painting.key(char, flags) { return true }
       if !ctrl,
          groomKey(code,
                   char,
@@ -605,6 +609,8 @@ import SwiftCrossUI
           boxArmed = true
         case (_, "x"):
           popUp(.delete, at: mouse)
+        case (_, "u") where edit:
+          popUp(.unwrap, at: mouse)
         case (_, "g") where alt && !edit:
           layout.clear(.location)
         case (_, "r") where alt && !edit:

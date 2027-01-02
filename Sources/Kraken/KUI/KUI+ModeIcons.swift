@@ -55,6 +55,8 @@ extension Kraken
     case object
     case edit
     case sculpt
+    case paint
+    case groom
     case pose
     case weights
 
@@ -207,6 +209,44 @@ extension Kraken
               .addCubicCurve(control1: p(0.66, 0.68),
                              control2: p(0.8, 0.94),
                              to: p(0.92, 0.82)))
+          case .paint:
+            // A brush over a picture.
+            return lines([
+              (0.92, 0.08),
+              (0.64, 0.36),
+            ])
+            .addSubpath(lines([
+              (0.68, 0.3),
+              (0.7, 0.46),
+              (0.46, 0.56),
+              (0.54, 0.3),
+            ], closed: true))
+            .addSubpath(lines([
+              (0.38, 0.24),
+              (0.1, 0.24),
+              (0.1, 0.9),
+              (0.76, 0.9),
+              (0.76, 0.62),
+            ]))
+            .addSubpath(lines([
+              (0.1, 0.78),
+              (0.3, 0.6),
+              (0.5, 0.78),
+            ]))
+          case .groom:
+            // Three strands that grow side by side and fall the same way.
+            return [
+              0.0,
+              0.24,
+              0.48,
+            ].reduce(Path())
+            { strands, x in
+              strands.addSubpath(Path()
+                .move(to: p(0.36 + x, 0.08))
+                .addCubicCurve(control1: p(0.02 + x, 0.34),
+                               control2: p(0.5 + x, 0.58),
+                               to: p(0.14 + x, 0.92)))
+            }
           case .pose:
             // A figure mid stride with an arm raised. It is as wide as it is tall, so it fills the same square the
             // others fill.

@@ -452,6 +452,12 @@ extension Kraken
       {
         PropertyDocs.exited(self)
       }
+
+      override func viewDidMoveToWindow()
+      {
+        super.viewDidMoveToWindow()
+        if window == nil { PropertyDocs.exited(self) }
+      }
     }
 
     /// The tooltip over a property, which shows a moment after the pointer rests on it. It shows the property's name, a
@@ -467,6 +473,13 @@ extension Kraken
       private let label = NSTextField(labelWithAttributedString: NSAttributedString())
       private var timer: Timer?
       private weak var owner: NSView?
+      private var monitor: Any?
+
+      /// The words of the tooltip that shows.
+      var shown: String?
+      {
+        content.superview == nil || content.isHidden ? nil : label.stringValue
+      }
 
       private init()
       {
@@ -511,6 +524,36 @@ extension Kraken
         }
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
+        watch(view, part)
+      }
+
+      /// Hides the tooltip with any press, key or scroll, and as soon as the pointer moves somewhere else. A control that
+      /// is replaced under the pointer, or a game that takes the pointer, never says that the pointer left it.
+      private func watch(_ view: NSView,
+                         _ part: CGRect?)
+      {
+        let leaves: NSEvent.EventTypeMask = [
+          .mouseMoved,
+          .leftMouseDown,
+          .rightMouseDown,
+          .otherMouseDown,
+          .keyDown,
+          .scrollWheel,
+        ]
+        monitor = NSEvent.addLocalMonitorForEvents(matching: leaves)
+        { [weak self, weak view] event in
+          MainActor.assumeIsolated
+          {
+            let isOver = view.map
+            {
+              event.type == .mouseMoved
+                && event.window == $0.window
+                && (part ?? $0.bounds).contains($0.convert(event.locationInWindow, from: nil))
+            } ?? false
+            if !isOver { self?.cancel() }
+          }
+          return event
+        }
       }
 
       /// Hides the tooltip. When a view is given, it only hides the tooltip if it is showing for that view.
@@ -521,6 +564,8 @@ extension Kraken
         timer?.invalidate()
         timer = nil
         owner = nil
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
         content.removeFromSuperview()
       }
 

@@ -117,13 +117,23 @@ extension Kraken
     enum Tab: String, CaseIterable
     {
       case layout = "Layout"
-      /// Dressing a set out of the asset libraries, with objects down the side and materials along the bottom.
-      case assets = "Assets"
       case modeling = "Modeling"
-      case shading = "Shading"
       case sculpting = "Sculpting"
+      /// Lays a mesh's uvs out beside the mesh.
+      case uvs = "UV Editing"
+      /// Paints on the pictures that materials read, in the viewport and on the picture itself.
+      case painting = "Texture Paint"
+      case shading = "Shading"
+      /// Grooms hair by hand, on the mesh that is selected or the hair the scene already has.
+      case grooming = "Strands"
       /// Plays the clips of a rigged character, picked from a list down the side.
       case animation = "Animation"
+      /// Builds meshes, materials and game logic out of nodes, with the result above them.
+      case nodes = "Nodes"
+      /// Writes and runs swift beside the scene it changes.
+      case scripting = "Scripting"
+      /// Dressing a set out of the asset libraries, with objects down the side and materials along the bottom.
+      case assets = "Assets"
       /// Plays the stage as a game. Godot runs it, and Akari draws it.
       case game = "Game"
     }
@@ -163,8 +173,14 @@ extension Kraken
           PoseThumbnails.shared.prepare(character: character,
                                         layout: self)
         }
-        // Each tab opens with all of its areas.
-        if oldValue != tab { maximized = nil }
+        // Each tab opens with all of its areas and no popup.
+        if oldValue != tab
+        {
+          maximized = nil
+          showsOverlayOptions = false
+          showsGizmoOptions = false
+          showsShadingOptions = false
+        }
       }
     }
 
@@ -176,6 +192,7 @@ extension Kraken
     static let objectSymbol = "cube"
     static let editSymbol = "point.3.filled.connected.trianglepath.dotted"
     static let sculptSymbol = "hand.draw.fill"
+    static let groomSymbol = "comb.fill"
     static let poseSymbol = "figure.stand"
     static let weightsSymbol = "paintbrush"
 
@@ -183,6 +200,8 @@ extension Kraken
     var modeIcon: ModeIcon
     {
       guard tab != .sculpting else { return .sculpt }
+      guard tab != .grooming else { return .groom }
+      guard tab != .painting else { return .paint }
 
       return switch mode
       {
@@ -198,6 +217,7 @@ extension Kraken
     var modeSymbol: String
     {
       guard tab != .sculpting else { return Self.sculptSymbol }
+      guard tab != .grooming else { return Self.groomSymbol }
 
       return switch mode
       {
@@ -214,6 +234,8 @@ extension Kraken
     var modeName: String
     {
       guard tab != .sculpting else { return "Sculpt Mode" }
+      guard tab != .grooming else { return "Groom Mode" }
+      guard tab != .painting else { return "Texture Paint" }
 
       return switch mode
       {
@@ -227,6 +249,8 @@ extension Kraken
 
     @Published var shading: ViewportShading = .rendered
     @Published var tool: Tool = .select
+    /// The axes that Edit Mode changes both sides of a mesh across.
+    @Published var mirror = MirrorAxes()
     @Published var selectMode: SelectMode = .vertex
     @Published var selection: [String] = []
     /// The light probe bake the viewport is waiting on, for the status bar and the touch top bar.
@@ -256,6 +280,30 @@ extension Kraken
     {
       didSet { applyOverlays() }
     }
+
+    /// What the overlays draw while they are on.
+    @Published var overlayParts = OverlayParts()
+    {
+      didSet { applyOverlays() }
+    }
+
+    /// The sky the material preview is lit by.
+    @Published var previewSky = PreviewSky()
+    {
+      didSet { applyPreviewSky() }
+    }
+
+    /// The gizmos that show over the scene.
+    @Published var gizmos = Gizmos()
+
+    /// Whether the options of the gizmos are open under their button in the header.
+    @Published var showsGizmoOptions = false
+
+    /// Whether the options of the shading are open under their button in the header.
+    @Published var showsShadingOptions = false
+
+    /// Whether the options of the overlays are open under their button in the header.
+    @Published var showsOverlayOptions = false
 
     /// Whether a game runs in the viewport. The viewport then shows only the game, with none of the editor's overlays
     /// and tools.
@@ -371,6 +419,10 @@ extension Kraken
     let cloth = Cloth.Session()
     /// The hair that is groomed in the viewport.
     let groom = Groom.Session()
+    /// The picture and uvs that the image and uv editors show.
+    let images = ImageSession()
+    /// Painting on the pictures of the selected mesh's material.
+    let painting = TexturePainting()
     /// The node graph being edited.
     let nodes = Nodes.Session()
 
@@ -453,6 +505,13 @@ extension Kraken
 
     /// Bumped whenever the scene's prims change, for the views that list them.
     var sceneRevision = 0
+    /// Counts each write of the mesh in Edit Mode.
+    private(set) var meshRevision = 0
+    /// Counts everything that can change what a mesh looks like.
+    var surfaceRevision: Int
+    {
+      keyframes.revision &+ meshRevision
+    }
 
     /// Whether the outliner lists every prim on the stage, including material networks, rather than only the scene.
     var outlinerShowsEverything = false
@@ -522,7 +581,12 @@ extension Kraken
       .modeling: .solid,
       .shading: .materialPreview,
       .sculpting: .solid,
+      .uvs: .solid,
+      .painting: .materialPreview,
+      .grooming: .rendered,
       .animation: .rendered,
+      .nodes: .rendered,
+      .scripting: .solid,
       .game: .rendered,
     ]
     let transformWriter = Writer()
@@ -547,12 +611,15 @@ extension Kraken
       if let launch = Kraken.parseArgs().viewport.shading { tabShading[tab] = launch }
       setShading(tabShading[tab] ?? .solid)
       if !Kraken.parseArgs().viewport.overlays { overlays = false }
+      skydome = Kraken.Skydome.first
       applyOverlays()
       inspector.layout = self
       posing.layout = self
       cloth.layout = self
       groom.layout = self
       nodes.layout = self
+      images.layout = self
+      painting.layout = self
       clipPreview.layout = self
       sequencing.layout = self
 
@@ -684,6 +751,7 @@ extension Kraken
         sculpt.undo()
         return
       }
+      if tab == .painting, painting.undo() { return }
 
       let now = step
       let history = history
@@ -698,6 +766,7 @@ extension Kraken
         sculpt.redo()
         return
       }
+      if tab == .painting, painting.redo() { return }
 
       let history = history
 
@@ -780,6 +849,7 @@ extension Kraken
 
       // A sculpt waiting to be written goes in first, so that the save carries it.
       if tab == .sculpting { sculpt.flush(now: true) }
+      images.savePictures()
 
       let time = hydra.currentTimeCode
       let timeline = timelineToSave?()
@@ -851,6 +921,15 @@ extension Kraken
       writeMesh()
     }
 
+    /// Closes the gaps between the selected verts that have up to `sides` sides, and returns how many there were.
+    @discardableResult
+    func fillHoles(sides: Int) -> Int
+    {
+      var count = 0
+      editMesh("Fill Holes") { mesh, _ in count = mesh.fillHoles(sides: sides) }
+      return count
+    }
+
     func writeMesh()
     {
       guard let mesh else { return }
@@ -869,17 +948,12 @@ extension Kraken
         ]
       }
       let creaseSharpness = creased.map { $0.value * EditMesh.creaseSharpness }
-      let sharp = mesh.sharp.sorted { ($0.a, $0.b) < ($1.a, $1.b) }.flatMap
-      {
-        [
-          Int32($0.a),
-          Int32($0.b),
-        ]
-      }
+      let sharp = Edge.pairs(mesh.sharp)
+      let seams = Edge.pairs(mesh.seams)
 
       let time = hydra.currentTimeCode
       meshWriter.submit(hydra)
-      { stage in
+      { [weak self] stage in
         // The edit goes onto the cage, so the stack's result comes off first and goes back on afterward.
         Modifiers.clearSession(stage, path)
         SceneEdit.setMesh(stage,
@@ -889,8 +963,10 @@ extension Kraken
                           indices,
                           creases: creases,
                           creaseSharpness: creaseSharpness,
-                          sharp: sharp)
+                          sharp: sharp,
+                          seams: seams)
         Modifiers.sync(stage, path, time)
+        DispatchQueue.main.async { [weak self] in self?.meshRevision += 1 }
       }
     }
   }

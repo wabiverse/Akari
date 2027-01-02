@@ -93,17 +93,7 @@ extension Kraken
              help: "Deletes the picked bones. The bones above take over their weights.",
              symbol: "trash",
              enabled: !none) { rigging.delete() },
-        symmetry,
       ]
-    }
-
-    private var symmetry: Item
-    {
-      let rigging = posing.rigging
-      return Item(title: "Symmetry",
-                  help: "Changes the left and right sides of the body together.",
-                  symbol: "arrow.left.and.right.righttriangle.left.righttriangle.right",
-                  lit: rigging.symmetric) { rigging.symmetric.toggle() }
     }
 
     private var brushes: [Item]
@@ -129,7 +119,6 @@ extension Kraken
     {
       let posing = posing
       return [
-        symmetry,
         Item(title: "Automatic Weights",
              help: "Works out the weights of every bound mesh again from where the bones stand.",
              symbol: "wand.and.stars",

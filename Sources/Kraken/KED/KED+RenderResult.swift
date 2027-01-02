@@ -71,9 +71,9 @@ extension Kraken
                                stamp: job.resultStamp,
                                size: job.resultSize)
                      })
-          if job.result == nil
+          if job.result == nil, job.isRendering
           {
-            Text(job.isRendering ? "Rendering..." : "No render yet, F12 renders the current frame.")
+            Text("Rendering...")
               .font(Properties.font)
               .foregroundColor(Properties.label)
           }

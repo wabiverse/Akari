@@ -165,6 +165,8 @@ extension Kraken.Layout
           guard let self else { return }
 
           self.sceneURL = url
+          self.images.reset()
+          self.painting.reset()
           self.game.startPoint = nil
           self.game.findStarts()
           if let url { Kraken.RecentScenes.note(url) }
@@ -179,8 +181,8 @@ extension Kraken.Layout
           self.hidden = []
           self.placements = [:]
 
-          self.select([])
           self.inspector.load(nil)
+          self.select(url == nil ? [Kraken.Lib.StageManager.startingCube] : [])
           self.world.reload()
           self.status = url.map { "Opened \($0.lastPathComponent)" } ?? "New scene"
           self.primsChanged()
@@ -285,14 +287,12 @@ extension Kraken.Layout
       creases[Kraken.Edge(Int(data.creases[2 * k]), Int(data.creases[2 * k + 1]))] = min(s / Kraken.EditMesh.creaseSharpness, 1)
     }
 
-    let sharp = stride(from: 0,
-                       to: data.sharp.count - 1,
-                       by: 2).map { Kraken.Edge(Int(data.sharp[$0]), Int(data.sharp[$0 + 1])) }
     return Kraken.EditMesh(path: path,
                            points: points,
                            faces: faces,
                            creases: creases,
-                           sharp: Set(sharp))
+                           sharp: Kraken.Edge.set(data.sharp),
+                           seams: Kraken.Edge.set(data.seams))
   }
 
   /// Reads the widgets and the selection's transforms back from the stage.

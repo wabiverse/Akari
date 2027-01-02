@@ -50,7 +50,10 @@ extension Kraken
   enum AreaKind: String, CaseIterable
   {
     case viewport
+    case image
+    case uvs
     case assets
+    case files
     case timeline
     case dopeSheet
     case graph
@@ -66,7 +69,13 @@ extension Kraken
 
     /// The menu columns and their headings.
     static let groups: [(title: String, kinds: [AreaKind])] = [
-      ("General", [.viewport, .assets]),
+      ("General", [
+        .viewport,
+        .image,
+        .uvs,
+        .assets,
+        .files,
+      ]),
       ("Animation", [
         .dopeSheet,
         .timeline,
@@ -88,7 +97,10 @@ extension Kraken
       switch self
       {
         case .viewport: "3D Viewport"
+        case .image: "Image Editor"
+        case .uvs: "UV Editor"
         case .assets: "Asset Browser"
+        case .files: "File Browser"
         case .timeline: "Timeline"
         case .dopeSheet: "Dope Sheet"
         case .graph: "Graph Editor"
@@ -109,7 +121,10 @@ extension Kraken
       switch self
       {
         case .viewport: "cube"
+        case .image: "photo"
+        case .uvs: "squareshape.split.3x3"
         case .assets: "square.grid.2x2"
+        case .files: "folder"
         case .timeline: "clock"
         case .dopeSheet: "diamond"
         case .graph: "chart.xyaxis.line"
@@ -131,6 +146,8 @@ extension Kraken
       switch self
       {
         case .viewport: 5
+        case .image: 10
+        case .uvs: 2
         case .assets: 1
         case .dopeSheet: 12
         case .graph: 6
@@ -212,9 +229,24 @@ extension Kraken
       .side,
     ]
 
+    /// The areas that the tabs split off before anybody does, named after what they show.
+    static let nodes = AreaSlot(rawValue: "nodes")
+    static let image = AreaSlot(rawValue: "image")
+    static let uvs = AreaSlot(rawValue: "uvs")
+    static let script = AreaSlot(rawValue: "script")
+    static let console = AreaSlot(rawValue: "console")
+    static let info = AreaSlot(rawValue: "info")
+
     /// The areas that splits made. They stay known for the rest of the session, so an area under the pointer can be
     /// found whichever tab made it.
-    @MainActor static var made: [AreaSlot] = []
+    @MainActor static var made: [AreaSlot] = [
+      .nodes,
+      .image,
+      .uvs,
+      .script,
+      .console,
+      .info,
+    ]
 
     /// Every area, with the ones that splits made first, since they sit inside the areas they were split from.
     @MainActor static var allCases: [AreaSlot]
@@ -277,9 +309,21 @@ extension Kraken.Layout
       case .bottom: return .timeline
       case .top: return .outliner
       case .side: return .properties
+      case .nodes: return .nodes
+      case .image: return .image
+      case .uvs: return .uvs
+      case .script: return .script
+      case .console: return .console
+      case .info: return .info
       // A new area shows what the area it was split from showed, which is set as it is made.
       default: return .viewport
     }
+  }
+
+  /// Whether any area of the open tab shows `kind`.
+  func shows(_ kind: Kraken.AreaKind) -> Bool
+  {
+    shownAreas.contains { areaKind(in: $0) == kind }
   }
 
   /// Shows `kind` in an area of the open tab. Any editor can show in several areas at once.
@@ -449,6 +493,7 @@ extension Kraken
                      view.needsDisplay = true
                    },
                    size: { _ in ViewSize(Self.width, 20) })
+          .tip("Editor", "Picks what this area shows")
       #else
         EmptyView()
       #endif
@@ -627,12 +672,19 @@ extension Kraken
                             width: 14,
                             height: 14))
 
+        drawArrow(at: CGPoint(x: r.maxX - 9, y: r.midY), color: ink)
+      }
+
+      /// Draws the small arrow of a button that opens a menu.
+      static func drawArrow(at center: CGPoint,
+                            color: NSColor)
+      {
         let arrow = NSBezierPath()
-        arrow.move(to: CGPoint(x: r.maxX - 12, y: r.midY - 1.5))
-        arrow.line(to: CGPoint(x: r.maxX - 9, y: r.midY + 1.5))
-        arrow.line(to: CGPoint(x: r.maxX - 6, y: r.midY - 1.5))
+        arrow.move(to: CGPoint(x: center.x - 3, y: center.y - 1.5))
+        arrow.line(to: CGPoint(x: center.x, y: center.y + 1.5))
+        arrow.line(to: CGPoint(x: center.x + 3, y: center.y - 1.5))
         arrow.lineWidth = 1.2
-        ink.setStroke()
+        color.setStroke()
         arrow.stroke()
       }
     }

@@ -50,17 +50,19 @@ extension Kraken
     let isMenuOpen: @MainActor () -> Bool
     let closeMenu: @MainActor () -> Void
     let toggleCamera: @MainActor () -> Void
+    let isLookingThrough: @MainActor () -> Bool
 
     var body: some View
     {
       NativeView(make: { [layout] in LayoutView(layout: layout) },
-                 update: { [layout, isPicking, isMenuOpen, closeMenu, toggleCamera] view in
+                 update: { [layout, isPicking, isMenuOpen, closeMenu, toggleCamera, isLookingThrough] view in
                    // The view outlives a `Workspace` re-init, so it follows the current layout.
                    view.layout = layout
                    view.isPicking = isPicking
                    view.isMenuOpen = isMenuOpen
                    view.closeMenu = closeMenu
                    view.toggleCamera = toggleCamera
+                   view.isLookingThrough = isLookingThrough
                    layout.viewport = view
                  },
                  size: { ViewSize($0.width ?? 800, $0.height ?? 600) })

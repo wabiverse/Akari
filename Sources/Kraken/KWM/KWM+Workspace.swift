@@ -78,7 +78,10 @@ extension Kraken
 
     @State var settings: Kraken.HUDState
     @State var renderJob: Kraken.RenderJob
-    @State var showsTimeline = true
+    /// Whether the timeline shows in every tab that starts out with it.
+    @State var showsSharedTimeline = true
+    /// The tabs that start out without the timeline but show it.
+    @State var timelineTabs: Set<Kraken.Layout.Tab> = []
     /// The swift session, which lives as long as the window, so switching editors keeps its names.
     @State var console = Kraken.SwiftConsole()
     /// The script of the open stage, which keeps its text while other editors show.
@@ -91,6 +94,18 @@ extension Kraken
     @State var showsObjects = true
     static let objectsDefault = 330.0
     static let objectsMinimum = 40.0
+
+    /// Whether the timeline, or the editor in its place, shows in the open tab.
+    private var showsTimeline: Bool
+    {
+      get { layout.tab.hidesTimeline ? timelineTabs.contains(layout.tab) : showsSharedTimeline }
+      nonmutating set
+      {
+        if !layout.tab.hidesTimeline { showsSharedTimeline = newValue }
+        else if newValue { timelineTabs.insert(layout.tab) }
+        else { timelineTabs.remove(layout.tab) }
+      }
+    }
 
     /// The window's content size. Areas are capped to it so they can't push the window past the screen.
     private static var room: (width: Double, height: Double)
@@ -276,8 +291,13 @@ extension Kraken
           Kraken.ExtraViewportView(layout: layout, slot: slot)
         case .assets:
           AssetBrowser(layout: layout,
-                       shelf: slot.isTall ? AssetShelf.objects : AssetShelf.materials,
+                       shelf: slot.isTall
+                         && layout.tab != .shading ? AssetShelf.objects : AssetShelf.materials,
                        slot: slot)
+        case .files:
+          FileArea(layout: layout,
+                   slot: slot,
+                   height: below)
         case .timeline,
              .dopeSheet,
              .graph,
@@ -288,6 +308,12 @@ extension Kraken
                        bodyHeight: rows,
                        slot: slot,
                        shown: slot == .bottom ? nil : kind.editor)
+        case .image,
+             .uvs:
+          ImageEditor(layout: layout,
+                      slot: slot,
+                      height: below,
+                      showsUVs: kind == .uvs)
         case .nodes:
           NodeEditor(layout: layout,
                      slot: slot,
@@ -462,14 +488,16 @@ extension Kraken
         {
           renderJob.startPendingJob()
           startSculptingIfAsked()
+          layout.refreshLayers()
+          if layout.sceneURL == nil { layout.select([Lib.StageManager.startingCube]) }
           layout.showPreferences = { openPreferences() }
-          timeline.reveal = { editor in reveal(editor) }
+          timeline.reveal = { editor in if !layout.shows(Kraken.AreaKind(editor)) { reveal(editor) } }
           timeline.lend = { editor in lend(editor) }
           layout.pickArea = { kind, slot in pick(kind, in: slot) }
           layout.openScript =
           { [script] file in
             script.open(file)
-            pick(.script, in: .bottom)
+            if !layout.shows(.script) { pick(.script, in: .bottom) }
           }
           #if os(macOS)
             AreaKindMenu.listen(layout)
@@ -552,13 +580,14 @@ extension Kraken
       // Joining an area into the timeline, the assets or the object list's neighbour hides it, the same as its
       // toggle does.
       let tab = layout.tab
+      let hasLeft = tab == .assets || tab == .shading
       layout.hidesArea =
-      { [timeline = $showsTimeline, assets = $showsAssets, objects = $showsObjects] slot in
+      { [assets = $showsAssets, objects = $showsObjects] slot in
         switch slot
         {
-          case .bottom: timeline.wrappedValue = false
+          case .bottom: showsTimeline = false
           case .shelf where tab == .assets: assets.wrappedValue = false
-          case .left where tab == .assets: objects.wrappedValue = false
+          case .left where hasLeft: objects.wrappedValue = false
           default: return false
         }
         return true
@@ -567,7 +596,7 @@ extension Kraken
       { [timeline = showsTimeline, assets = showsAssets, objects = showsObjects, properties = showsProperties] slot in
         switch slot
         {
-          case .left: tab == .assets && objects
+          case .left: hasLeft && objects
           case .shelf: tab == .assets && assets
           case .bottom: timeline
           case .top,
@@ -1011,6 +1040,18 @@ extension Kraken
           {
             PoseHeader(posing: layout.posing)
           }
+          else if layout.tab == .grooming
+          {
+            GroomHeader(groom: layout.groom)
+          }
+          else if layout.tab == .painting
+          {
+            PaintHeader(painting: layout.painting)
+          }
+          else if layout.mode == .edit
+          {
+            EditHeader(layout: layout)
+          }
 
           Rectangle()
             .fill(Color(srgbWhite: 0.09))
@@ -1042,11 +1083,7 @@ extension Kraken
             }
             .overlay(within: room, alignment: .topTrailing)
             {
-              if layout.tab != .sculpting, !layout.playsGame
-              {
-                OutlineButton(engine: engine,
-                              hydra: hydra).padding(16)
-              }
+              if layout.tab != .sculpting, !layout.playsGame { headerOptions.padding(8) }
             }
             .overlay(within: room, alignment: .top)
             {
@@ -1065,12 +1102,17 @@ extension Kraken
                 SculptCanvas(sculpt: sculpt)
                   .overlay(alignment: .topLeading) { SculptInfo(layout: layout) }
                   .overlay(alignment: .topLeading) { SculptToolShelf(layout: layout) }
+                  .overlay(alignment: .topTrailing) { SculptAxes(sculpt: sculpt) }
               }
             }
         }
         if layout.tab == .sculpting
         {
           SculptShelf(sculpt: layout.sculpt)
+        }
+        else if layout.tab == .grooming
+        {
+          GroomShelf(groom: layout.groom)
         }
       }
       .area(slot == .center ? "viewport" : "main." + slot.rawValue)
@@ -1121,26 +1163,48 @@ extension Kraken
         }
 
         Spacer()
-        Text("Scene")
-          .font(Properties.font)
-          .foregroundColor(Properties.label)
-        Text(scene.wrappedValue.name)
-          .font(Properties.font)
-          .foregroundColor(Properties.text)
-          .padding(.horizontal, 8)
-          .frame(height: 20)
-          .background(RoundedRectangle(cornerRadius: 4).fill(Properties.menu))
-        ReloadButton(reload:
-          {
-            let layout = layout
-            renderJob.reloadStage { _ in DispatchQueue.main.async { layout.posing.reload() } }
-          },
-          status: { renderJob.reloadStatus })
+        HStack(spacing: 1)
+        {
+          HeaderMenu(scene.wrappedValue.name,
+                     symbol: "cone",
+                     width: 150) { recentScenes }
+            .tip("Scene", "The open scene, and the ones opened lately")
+          ReloadButton(reload:
+            {
+              let layout = layout
+              renderJob.reloadStage { _ in DispatchQueue.main.async { layout.posing.reload() } }
+            },
+            status: { renderJob.reloadStatus })
+        }
+        HeaderMenu(layout.departmentName.isEmpty ? "Layer" : layout.departmentName,
+                   symbol: "square.3.layers.3d",
+                   width: 130) { layerEntries }
+          .tip("Layer", "The layer that edits go into")
       }
       .padding(.horizontal, TopMenu.barPadding)
       // In a narrow window the bar keeps its menus and tabs in place, fades out at the edges and scrolls sideways.
       .headerRow(height: 28, scroll: Self.topBarScroll)
       .background(TopMenu.bar)
+    }
+
+    private var recentScenes: [MenuEntry]
+    {
+      let layout = layout
+      let open = scene.wrappedValue.fileURL?.standardizedFileURL
+      let recent = Kraken.RecentScenes.urls.map
+      { url in
+        MenuEntry(title: url.lastPathComponent, checked: url.standardizedFileURL == open)
+        {
+          layout.replaceStage(with: url, asking: true)
+        }
+      }
+      return recent.isEmpty ? [MenuEntry.header("No Recent Scenes")] : [MenuEntry.header("Recent Scenes")] + recent
+    }
+
+    private var layerEntries: [MenuEntry]
+    {
+      layout.refreshLayers()
+      return layout.viewport?.entries(.layer) ?? []
     }
 
     /// How far the top bar is scrolled, so a menu opens under its title wherever the bar has scrolled to.
@@ -1162,13 +1226,34 @@ extension Kraken
       }
     }
 
+    /// The options that are open under a button of the viewport's header.
+    @ViewBuilder
+    private var headerOptions: some View
+    {
+      if layout.showsOverlayOptions
+      {
+        OverlayOptions(layout: layout,
+                       engine: engine,
+                       hydra: hydra) { layout.showsOverlayOptions = false }
+      }
+      else if layout.showsGizmoOptions
+      {
+        GizmoOptions(layout: layout) { layout.showsGizmoOptions = false }
+      }
+      else if layout.showsShadingOptions, layout.shading == .materialPreview
+      {
+        ShadingOptions(layout: layout) { layout.showsShadingOptions = false }
+      }
+    }
+
     private var layoutOverlay: some View
     {
       LayoutOverlay(layout: layout,
                     isPicking: { [settings, layout] in settings.pickingFocus || layout.posing.pickingChain || layout.cloth.picking },
                     isMenuOpen: { openMenu != nil },
                     closeMenu: { openMenu = nil },
-                    toggleCamera: { [renderJob] in renderJob.toggleCameraView() })
+                    toggleCamera: { [renderJob] in renderJob.toggleCameraView() },
+                    isLookingThrough: { [renderJob] in renderJob.lookingThrough })
     }
 
     @ViewBuilder

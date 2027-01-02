@@ -757,7 +757,7 @@ extension Kraken
 
         return SIMD3(v[0], v[1], v[2])
       }
-      if let both = args["symmetric"] as? Bool { rigging.symmetric = both }
+      if let mirror = args["mirror"] as? [Bool] { rigging.mirror = .init(mirror) }
 
       switch args["do"] as? String ?? "info"
       {
@@ -1690,6 +1690,12 @@ extension Kraken
           if !bound { throw Failure("couldn't bind \(material) to \(path)") }
           layout.inspector.reload()
           return true
+        case "material.assign":
+          _ = try needsMesh()
+          let material = try await needsPrim(args, "material")
+          layout.inspector.assign(material: material)
+          await settle()
+          return true
         case "material.hair":
           let shader = try await needsPrim(args, "shader")
           let on = args["on"] as? Bool ?? true
@@ -1941,6 +1947,12 @@ extension Kraken
           return try await cloth(String(op.dropFirst("cloth.".count)), args)
         case let op where op.hasPrefix("groom."):
           return try await groom(String(op.dropFirst("groom.".count)), args)
+        case let op where op.hasPrefix("uv."):
+          return try await uvs(String(op.dropFirst("uv.".count)), args)
+        case let op where op.hasPrefix("image."):
+          return try images(String(op.dropFirst("image.".count)), args)
+        case let op where op.hasPrefix("paint."):
+          return try await paint(String(op.dropFirst("paint.".count)), args)
         case let op where op.hasPrefix("sequence."):
           return try await sequence(String(op.dropFirst("sequence.".count)), args)
         case let op where op.hasPrefix("nodes."):
@@ -1951,6 +1963,12 @@ extension Kraken
           return try sculptStroke(args)
         case "sculpt.fill":
           return try sculptFill(args)
+        case "sculpt.tool":
+          return try sculptTool(args)
+        case "sculpt.box":
+          return try sculptBox(args)
+        case "sculpt.transform":
+          return try sculptTransform(args)
         case "sculpt.smooth":
           guard layout.sculpt.primPath != nil else { throw Failure("no sculpt is open, use sculpt.load first") }
 
@@ -1978,6 +1996,12 @@ extension Kraken
           ]
           guard let mode = try modes[string(args, "mode")] else { throw Failure("shading is solid, material, rendered or wireframe") }
           layout.setShading(mode)
+          return true
+        case "shading.sky":
+          try pickSky(args)
+          return true
+        case "viewport.show":
+          try showParts(args)
           return true
         case "undo":
           layout.undo()
@@ -3298,18 +3322,14 @@ extension Kraken
 
     /// Applies a world space change to the selected verts about a pivot.
     private func change(_ d: Akari.Math.Double4x4,
-                        about pivot: SIMD3<Double>?) throws
+                        about pivot: SIMD3<Double>?,
+                        mirror: MirrorAxes = MirrorAxes()) throws
     {
       guard let pivot = pivot ?? layout.pivot else { throw Failure("nothing selected") }
       let m = Self.translation(pivot) * d * Self.translation(-pivot)
       layout.editMesh
       { mesh, world in
-        let local = world.inverse * m * world
-        for v in mesh.verts
-        {
-          let p = local * SIMD4(SIMD3<Double>(mesh.points[v]), 1)
-          mesh.points[v] = SIMD3<Float>(SIMD3(p.x, p.y, p.z))
-        }
+        mesh.move(by: world.inverse * m * world, mesh.mirroring(across: mirror))
       }
     }
 
@@ -3395,20 +3415,7 @@ extension Kraken
       if let quads = args["pureQuads"] as? Bool { options.pureQuads = quads }
       if let share = args["smallestPart"] as? Double { options.smallestPart = Float(share) }
 
-      if let axis = args["symmetry"] as? String, axis != "none"
-      {
-        guard let index = [
-          "x",
-          "y",
-          "z",
-        ].firstIndex(of: axis.lowercased())
-        else
-        {
-          throw Failure("symmetry is x, y, z or none")
-        }
-
-        options.symmetry = index
-      }
+      if let mirror = args["mirror"] as? [Bool] { options.mirror = .init(mirror) }
 
       // Each guide is a list of points that the loops should run along.
       if let guides = args["guides"] as? [[Any]]
@@ -3626,6 +3633,7 @@ extension Kraken
       guard radius > 0 else { throw Failure("radius must be above 0") }
 
       // The panel's settings come back once the stroke is in, so a script never leaves the brush changed.
+      let tool = sculpt.tool
       let kept = (sculpt.brush, sculpt.radius, sculpt.strength, sculpt.invert, sculpt.mirror, sculpt.lazy, sculpt.pressureSize,
                   sculpt.pressureStrength, sculpt.falloff)
       defer
@@ -3639,6 +3647,7 @@ extension Kraken
         sculpt.pressureSize = kept.6
         sculpt.pressureStrength = kept.7
         sculpt.falloff = kept.8
+        sculpt.tool = tool
       }
 
       let back = try paint(args)
@@ -3651,16 +3660,7 @@ extension Kraken
       sculpt.brush = brush
       sculpt.strength = args["strength"] as? Double ?? brush.defaultStrength
       sculpt.invert = args["invert"] as? Bool ?? false
-      let mirror = args["mirror"] as? [Bool] ?? [
-        false,
-        false,
-        false,
-      ]
-      sculpt.mirror = mirror.count == 3 ? mirror : [
-        false,
-        false,
-        false,
-      ]
+      sculpt.mirror = .init(args["mirror"] as? [Bool] ?? [])
       sculpt.lazy = 0
       sculpt.pressureSize = !pressures.isEmpty
       sculpt.pressureStrength = false
@@ -3839,17 +3839,23 @@ extension Kraken
       let mesh = try needsMesh()
       let u = layout.unit
       let pivot = try optionalVector(args, "pivot").map { $0 * u }
+      let mirror = MirrorAxes(args["mirror"] as? [Bool] ?? [])
       switch op
       {
         case "move":
-          try change(Self.translation(vector(args, "by") * u), about: .zero)
+          try change(Self.translation(vector(args, "by") * u),
+                     about: .zero,
+                     mirror: mirror)
         case "resize":
-          try change(Akari.Math.Double4x4(diagonal: SIMD4(vector(args, "by"), 1)), about: pivot)
+          try change(Akari.Math.Double4x4(diagonal: SIMD4(vector(args, "by"), 1)),
+                     about: pivot,
+                     mirror: mirror)
         case "rotate":
           let degrees = numbers(args, "degrees")?.first ?? 0
           try change(Akari.Math.Double4x4(Akari.Math.QuaternionDouble(angle: degrees * .pi / 180,
                                                                       axis: Akari.Math.unit(vector(args, "axis")))),
-                     about: pivot)
+                     about: pivot,
+                     mirror: mirror)
         case "extrude":
           guard !mesh.verts.isEmpty else { throw Failure("nothing selected to extrude") }
           var direction: SIMD3<Float>?
@@ -3924,6 +3930,9 @@ extension Kraken
           var filled = false
           layout.editMesh { mesh, _ in filled = mesh.fill() }
           if !filled { throw Failure("couldn't fill, select three or more verts") }
+        case "fillholes":
+          let count = layout.fillHoles(sides: Int(numbers(args, "sides")?.first ?? 8))
+          if count == 0 { throw Failure("found no holes between the selected verts") }
         case "checker":
           layout.mesh?.checkerDeselect()
         case "linked":
@@ -4084,6 +4093,7 @@ extension Kraken
           p[8],
         ],
         "through": "",
+        "orthographic": layout.orthographic,
       ]
     }
 

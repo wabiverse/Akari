@@ -59,7 +59,7 @@ extension Kraken
   }
 
   #if os(macOS)
-    final class LayoutHeaderView: NSView
+    final class LayoutHeaderView: NSView, DrawsWords, DrawsIcons
     {
       static let height: CGFloat = 26
 
@@ -72,16 +72,18 @@ extension Kraken
       /// The names of the buttons that only draw an icon, for their tooltips.
       private var names: [(CGRect, PropertyHelp)] = []
       private var named: CGRect?
+      private var written: [(String, CGRect)] = []
       /// How far the header is scrolled sideways when its buttons are wider than the area.
       private var scroll: CGFloat = 0
       private var tracking: NSTrackingArea?
-      private var askedLayers = false
 
       private static let background = NSColor(white: 0.19, alpha: 1)
       private static let button = NSColor(white: 0.27, alpha: 1)
       private static let ink = NSColor(white: 0.88, alpha: 1)
       private static let accent = NSColor(red: 0.278, green: 0.447, blue: 0.702, alpha: 1)
       private static let font = NSFont.systemFont(ofSize: 11)
+      /// The width of the arrow beside a button that opens its options.
+      private static let arrow: CGFloat = 16
 
       init(layout: Layout)
       {
@@ -100,6 +102,16 @@ extension Kraken
       required init?(coder _: NSCoder)
       {
         fatalError("init(coder:) is not supported")
+      }
+
+      var words: [(text: String, frame: CGRect)]
+      {
+        written.map { ($0.0, $0.1.offsetBy(dx: -scroll, dy: 0)) }
+      }
+
+      var icons: [(name: String, frame: CGRect)]
+      {
+        names.map { ($0.1.name, $0.0.offsetBy(dx: -scroll, dy: 0)) }
       }
 
       override var isFlipped: Bool
@@ -205,6 +217,7 @@ extension Kraken
                          in r: CGRect,
                          color: NSColor = ink)
       {
+        written.append((title, r))
         let attributes: [NSAttributedString.Key: Any] = [
           .font: Self.font,
           .foregroundColor: color,
@@ -250,12 +263,10 @@ extension Kraken
             ("Add", .add),
             layout.mode == .edit ? ("Mesh", .mesh) : ("Object", .object),
           ]
-          + (layout.mode == .edit ? [("Edge", LayoutView.Menu.edge)] : [])
-      }
-
-      private var layerTitle: String
-      {
-        "Layer: \(layout.departmentName)  ▾"
+          + (layout.mode == .edit ? [
+            ("Edge", LayoutView.Menu.edge),
+            ("UV", .unwrap),
+          ] : [])
       }
 
       /// The width every button needs side by side, with the same gaps that `draw` leaves between them.
@@ -270,10 +281,9 @@ extension Kraken
         if layout.mode == .edit, !sculpting { left += 24 * 3 + 10 }
         left += menus.reduce(0) { $0 + width($1.0) + 16 + 2 }
 
-        let layer = width(layerTitle) + 20
         let right = sculpting
-          ? 26 * CGFloat(SculptShading.allCases.count) + 12 + layer
-          : 26 * 4 + 8 + 26 + 8 + 26 + 12 + layer
+          ? 26 * CGFloat(SculptShading.allCases.count)
+          : 26 * 4 + 8 + 26 + (8 + 26 + Self.arrow) * 2 + (layout.shading == .materialPreview ? Self.arrow : 0)
         return left + 12 + right + 8
       }
 
@@ -283,6 +293,7 @@ extension Kraken
         bounds.fill()
         targets = []
         names = []
+        written = []
 
         // Every button keeps its place at the area's leading edge. A narrow area shows the
         // header's start and hides the rest past its right edge, where scrolling reaches it.
@@ -343,11 +354,12 @@ extension Kraken
                                         width: 13,
                                         height: 13),
                              color: Self.ink)
-        label(mode + "  ▾",
-              in: CGRect(x: modeRect.minX + 18,
+        label(mode,
+              in: CGRect(x: modeRect.minX + 24,
                          y: modeRect.minY,
-                         width: modeRect.width - 18,
+                         width: width(mode),
                          height: modeRect.height))
+        AreaKindButtonView.drawArrow(at: CGPoint(x: modeRect.maxX - 10, y: modeRect.midY), color: Self.ink)
         targets.append((modeRect, { [weak self] in self?.pop(.mode, under: modeRect) }))
         x = modeRect.maxX + 10
 
@@ -414,12 +426,18 @@ extension Kraken
             name(r, look.rawValue)
           }
 
-          right = group.minX - 12
-          drawLayer(right: right,
-                    after: x,
-                    y: y,
-                    h: h)
           return
+        }
+
+        if layout.shading == .materialPreview
+        {
+          let sky = arrowRect(right: right,
+                              y: y,
+                              h: h)
+          draw(arrow: sky, isOpen: layout.showsShadingOptions)
+          targets.append((sky, { [weak self] in self?.layout.showsShadingOptions.toggle() }))
+          name(sky, "Shading Options", "Picks the sky that lights the material preview")
+          right = sky.minX
         }
 
         right = drawShadingButtons(right: right,
@@ -437,47 +455,56 @@ extension Kraken
         name(xray, "X-Ray", "Shows what lies behind the surface")
         right = xray.minX - 8
 
-        let overlays = CGRect(x: right - 26,
+        let options = arrowRect(right: right,
+                                y: y,
+                                h: h)
+        draw(arrow: options, isOpen: layout.showsOverlayOptions)
+        targets.append((options, { [weak self] in self?.layout.showsOverlayOptions.toggle() }))
+        name(options, "Overlay Options", "Picks what is drawn over the scene")
+
+        let overlays = CGRect(x: options.minX - 26,
                               y: y,
                               width: 26,
                               height: h)
         fill(overlays, layout.overlays ? Self.accent : Self.button)
         drawOverlayIcon(in: overlays.insetBy(dx: 6, dy: 4))
         targets.append((overlays, { [weak self] in self?.layout.overlays.toggle() }))
-        name(overlays, "Overlays", "Shows the grid, bones and gizmos over the scene")
-        right = overlays.minX - 12
-        drawLayer(right: right,
-                  after: x,
-                  y: y,
-                  h: h)
+        name(overlays, "Overlays", "Shows the grid, lights and outlines over the scene")
+        right = overlays.minX - 8
+
+        let parts = arrowRect(right: right,
+                              y: y,
+                              h: h)
+        draw(arrow: parts, isOpen: layout.showsGizmoOptions)
+        targets.append((parts, { [weak self] in self?.layout.showsGizmoOptions.toggle() }))
+        name(parts, "Gizmo Options", "Picks which gizmos show")
+
+        let gizmos = CGRect(x: parts.minX - 26,
+                            y: y,
+                            width: 26,
+                            height: h)
+        fill(gizmos, layout.gizmos.shown ? Self.accent : Self.button)
+        drawSymbol("move.3d", in: gizmos.insetBy(dx: 6, dy: 4))
+        targets.append((gizmos, { [weak self] in self?.layout.gizmos.shown.toggle() }))
+        name(gizmos, "Gizmos", "Shows the axes, the view buttons and the handles of the tools")
       }
 
-      /// The department layer that edits go into, placed as far right as it fits.
-      private func drawLayer(right: CGFloat,
-                             after x: CGFloat,
+      /// Where the arrow beside a button goes that opens its options.
+      private func arrowRect(right: CGFloat,
                              y: CGFloat,
-                             h: CGFloat)
+                             h: CGFloat) -> CGRect
       {
-        if layout.layers.isEmpty, !askedLayers
-        {
-          askedLayers = true
-          layout.refreshLayers()
-        }
+        CGRect(x: right - Self.arrow,
+               y: y,
+               width: Self.arrow,
+               height: h)
+      }
 
-        let title = layerTitle
-        let layerRect = CGRect(x: right - width(title) - 20,
-                               y: y,
-                               width: width(title) + 20,
-                               height: h)
-        if layerRect.minX > x
-        {
-          fill(layerRect, isHovered(layerRect) ? Self.button.highlight(withLevel: 0.1) ?? Self.button : Self.button)
-          label(title, in: layerRect)
-          targets.append((layerRect, { [weak self] in
-            self?.layout.refreshLayers()
-            self?.pop(.layer, under: layerRect)
-          }))
-        }
+      private func draw(arrow r: CGRect,
+                        isOpen: Bool)
+      {
+        fill(r, isOpen || isHovered(r) ? Self.button.highlight(withLevel: 0.12) ?? Self.button : Self.button)
+        AreaKindButtonView.drawArrow(at: CGPoint(x: r.midX, y: r.midY), color: Self.ink)
       }
 
       private func drawSymbol(_ name: String,

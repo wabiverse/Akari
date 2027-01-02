@@ -183,6 +183,7 @@ extension Kraken
       var numeric = ""
       var originals: [String: Layout.Placement] = [:]
       var mesh: EditMesh?
+      var mirroring = EditMesh.Mirroring()
       var confirmOnRelease = false
     }
 
@@ -193,6 +194,7 @@ extension Kraken
     var isMenuOpen: @MainActor () -> Bool = { false }
     var closeMenu: @MainActor () -> Void = {}
     var toggleCamera: @MainActor () -> Void = {}
+    var isLookingThrough: @MainActor () -> Bool = { false }
 
     #if os(macOS)
       private var monitor: Any?
@@ -206,6 +208,9 @@ extension Kraken
     var press: (point: CGPoint, extend: Bool)?
     /// A press on the navigation gizmo. Dragging it orbits the view, and clicking a ball snaps the view to that axis.
     var navigationDrag: (start: CGPoint, last: CGPoint, moved: Bool)?
+    /// The button under the axes that is pressed, and where the pointer last was.
+    var viewButtonPress: (button: ViewButton, last: CGPoint)?
+    var hoveredViewButton: ViewButton?
     var box: CGRect?
     var boxArmed = false
     var orbiting = false
@@ -215,6 +220,8 @@ extension Kraken
     /// Where the pointer stood when shift e started leaning the pose, kept while it leans.
     var leanFrom: CGFloat?
     var hover: Handle?
+    /// The circle around the pointer while it holds a brush.
+    let brushRing = Kraken.BrushRing()
     var loopCutArmed = false
     var pie: Pie?
     var loopPress: CGPoint?
@@ -238,6 +245,7 @@ extension Kraken
     static let wire = PlatformColor(white: 0, alpha: 0.85)
     static let crease = PlatformColor(red: 0.86, green: 0.2, blue: 0.86, alpha: 1)
     static let sharpEdge = PlatformColor(red: 0, green: 0.85, blue: 0.95, alpha: 1)
+    static let seam = PlatformColor(red: 0.95, green: 0.2, blue: 0.15, alpha: 1)
     static let accent = PlatformColor(red: 0.278, green: 0.447, blue: 0.702, alpha: 1)
     static let axisColors = [
       red,
@@ -383,6 +391,9 @@ extension Kraken
           return Kraken.Cursors.edit
         }
         if navigationDrag?.moved == true { return Kraken.Cursors.orbit }
+        if viewButtonPress?.button == .pan { return Kraken.Cursors.move }
+        if viewButtonPress?.button == .zoom { return Kraken.Cursors.zoom }
+        if viewButton(at: mouse) != nil { return .arrow }
         if navigationDrag != nil || overNavigation(mouse) { return .arrow }
         if lightDrag != nil { return Kraken.Cursors.move }
         switch hover
@@ -397,7 +408,10 @@ extension Kraken
           case nil: break
         }
 
-        return layout.mode == .edit ? Kraken.Cursors.edit : .arrow
+        let holdsBrush = layout.groom.holdsBrush
+          || layout.painting.holdsBrush
+          || isWeighting
+        return layout.mode == .edit || holdsBrush ? Kraken.Cursors.edit : .arrow
       }
     #endif
 
@@ -425,6 +439,12 @@ extension Kraken
       h.combine(layout.mode == .edit)
       h.combine(layout.tool)
       h.combine(layout.overlays)
+      h.combine(layout.overlayParts)
+      h.combine(layout.gizmos)
+      h.combine(layout.orthographic)
+      h.combine(isLookingThrough())
+      h.combine(hoveredViewButton)
+      h.combine(viewButtonPress?.button)
       h.combine(layout.showsEmpties)
       h.combine(layout.selectedGroups)
       h.combine(layout.playsGame)

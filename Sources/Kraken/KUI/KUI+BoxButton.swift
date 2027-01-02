@@ -127,6 +127,12 @@
       var words: [(text: String, frame: CGRect)] { get }
     }
 
+    /// A view that draws buttons with only a picture, so that scripts can find them by their names.
+    protocol DrawsIcons: NSView
+    {
+      var icons: [(name: String, frame: CGRect)] { get }
+    }
+
     /// A button with a symbol or a title. Buttons in a row can join into one, with only the ends of the row rounded.
     final class BoxButton: NSView, DrawsWords
     {

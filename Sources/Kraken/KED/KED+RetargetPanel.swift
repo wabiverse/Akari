@@ -68,7 +68,6 @@ extension Kraken
         let others = layout.characters.filter { $0 != character.root }
         if others.isEmpty
         {
-          Properties.note("import a character with clips to fit them here")
           Properties.row("") { PanelButton("Import glTF…") { layout.askImport(.gltf) } }
           Properties.row("") { PanelButton("Import Motion Capture…") { layout.askImport(.bvh) } }
         }

@@ -790,11 +790,10 @@ public final class Posing
     ])
   }
 
-  /// Adds a joint under another one, at a place in the skeleton. With symmetric on, a left or right joint gets one on
-  /// both sides.
+  /// Adds a joint under another one, at a place in the skeleton, and one on every side it mirrors to.
   public func addBone(under joint: String,
                       at place: SIMD3<Double>,
-                      symmetric: Bool = true)
+                      mirror: [Axis] = [.x])
   {
     Connection.shared.call("rig", [
       "do": "add",
@@ -804,7 +803,7 @@ public final class Posing
         place.y,
         place.z,
       ],
-      "symmetric": symmetric,
+      "mirror": switches(mirror),
     ])
   }
 
@@ -825,14 +824,14 @@ public final class Posing
           ],
         ] as [String: Any]
       },
-      "symmetric": false,
+      "mirror": switches([]),
     ])
   }
 
   /// Moves a joint to a place in the skeleton, with every other joint staying where it is.
   public func moveBone(_ joint: String,
                        to place: SIMD3<Double>,
-                       symmetric: Bool = true)
+                       mirror: [Axis] = [.x])
   {
     Connection.shared.call("rig", [
       "do": "move",
@@ -842,7 +841,7 @@ public final class Posing
         place.y,
         place.z,
       ],
-      "symmetric": symmetric,
+      "mirror": switches(mirror),
     ])
   }
 
@@ -852,7 +851,7 @@ public final class Posing
     Connection.shared.call("rig", [
       "do": "move",
       "places": places.mapValues { [$0.x, $0.y, $0.z] },
-      "symmetric": false,
+      "mirror": switches([]),
     ])
   }
 

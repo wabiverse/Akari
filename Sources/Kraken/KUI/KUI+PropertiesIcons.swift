@@ -117,14 +117,15 @@ extension Kraken
         || shown?.size != size
         || shown?.white != white else { return }
       shown = (name, size, white)
+      let drawn = DrawnSymbol(rawValue: name)?.image(size: size)
       #if os(macOS)
         let config = NSImage.SymbolConfiguration(pointSize: size, weight: .regular)
-        image.image = NSImage(systemSymbolName: name,
-                              accessibilityDescription: nil)?.withSymbolConfiguration(config)
+        image.image = drawn ?? NSImage(systemSymbolName: name,
+                                       accessibilityDescription: nil)?.withSymbolConfiguration(config)
         image.contentTintColor = NSColor(white: white, alpha: 1)
       #else
         let config = UIImage.SymbolConfiguration(pointSize: size, weight: .regular)
-        image.image = UIImage(systemName: name, withConfiguration: config)
+        image.image = drawn ?? UIImage(systemName: name, withConfiguration: config)
         image.tintColor = UIColor(white: white, alpha: 1)
       #endif
     }

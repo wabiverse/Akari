@@ -1270,17 +1270,6 @@ import SwiftCrossUI
                  withAttributes: attributes)
         }
 
-        if rows.count <= 1
-        {
-          let hint = (rig != nil ? "No pose keys yet"
-            : layout?.selection.isEmpty ?? true ? "Nothing selected"
-            : "No keyframes") as NSString
-          let size = hint.size(withAttributes: Self.label)
-          hint.draw(at: NSPoint(x: Self.channelWidth + 12,
-                                y: Self.rulerHeight + Self.rowHeight + 8 - size.height / 2),
-                    withAttributes: Self.label)
-        }
-
         // The ruler's corner. The playhead is a subview on top.
         Self.channelBackground.setFill()
         NSRect(x: 0,

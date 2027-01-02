@@ -1010,7 +1010,6 @@ import SwiftCrossUI
           }
         }
         drawNames()
-        if tracks.isEmpty { drawHint() }
         placePlayhead()
         drawStatus()
       }
@@ -1345,13 +1344,6 @@ import SwiftCrossUI
                y: 0,
                width: Self.nameWidth,
                height: Self.rulerHeight).fill()
-      }
-
-      private func drawHint()
-      {
-        let hint = "Select a character or an object, then press ⇧A to add a strip" as NSString
-        hint.draw(at: NSPoint(x: Self.nameWidth + 12, y: Self.rulerHeight + 12),
-                  withAttributes: Self.numbers)
       }
 
       private func drawStatus()

@@ -99,6 +99,7 @@ extension Kraken.LayoutView
 
       layout.lastBevel = nil
       next.mesh = mesh
+      next.mirroring = mesh.mirroring(across: layout.mirror)
     }
     else
     {
@@ -433,13 +434,7 @@ extension Kraken.LayoutView
     if var mesh = modal.mesh
     {
       let world = layout.meshWorld
-      let m = world.inverse * d * world
-      for v in mesh.verts
-      {
-        let p = m * SIMD4(SIMD3<Double>(mesh.points[v]), 1)
-        mesh.points[v] = SIMD3<Float>(SIMD3(p.x, p.y, p.z))
-      }
-
+      mesh.move(by: world.inverse * d * world, modal.mirroring)
       layout.mesh = mesh
       layout.writeMesh()
     }

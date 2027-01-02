@@ -614,6 +614,7 @@ extension Kraken
             ([.scroll], "Rotate View"),
           ]
           guard let layout else { return navigation }
+          if layout.tab == .sculpting { return sculptHints(layout.sculpt) }
           if layout.posing.pickingChain
           {
             return [([.click], "Pick Mesh To Swing")]
@@ -622,7 +623,23 @@ extension Kraken
           {
             return [([.click], "Pick Collider")]
           }
-          if layout.groom.running
+          if layout.painting.holdsBrush
+          {
+            return [
+              ([.drag], layout.painting.tool.rawValue),
+              ([
+                .key("⇧"),
+                .drag,
+              ], "Other Color"),
+              ([.key("X")], "Swap Colors"),
+              ([
+                .key("["),
+                .key("]"),
+              ], "Brush Size"),
+              ([.scroll], "Rotate View"),
+            ]
+          }
+          if layout.groom.holdsBrush
           {
             let tool = layout.groom.tool
             let opposite: [Hint] = tool.hasOpposite ? [
@@ -948,6 +965,36 @@ extension Kraken
       }
 
       /// The width the hints need side by side, with the gaps `draw` leaves between them.
+      /// What the mouse and the keys do over the clay with the tool in hand.
+      private func sculptHints(_ sculpt: Kraken.Sculpt) -> [Hint]
+      {
+        let view: [Hint] = [
+          ([.scroll], "Rotate View"),
+          ([
+            .key("⇧"),
+            .scroll,
+          ], "Pan View"),
+        ]
+        guard sculpt.tool == .brush else { return [([.drag], sculpt.tool.rawValue)] + view }
+
+        return [
+          ([.drag], sculpt.brush.rawValue),
+          ([
+            .key("⌃"),
+            .drag,
+          ], "Invert"),
+          ([
+            .key("⇧"),
+            .drag,
+          ], "Smooth"),
+          ([
+            .key("["),
+            .key("]"),
+          ], "Brush Size"),
+          ([.key("A")], "Add"),
+        ] + view
+      }
+
       private var hintsWidth: CGFloat
       {
         8 + hints.reduce(0) { $0 + width(of: $1) }

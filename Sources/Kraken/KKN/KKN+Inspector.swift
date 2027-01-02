@@ -128,6 +128,8 @@ extension Kraken
     private var liveTransform: [ReferenceWritableKeyPath<Inspector, SIMD3<Double>>: SIMD3<Double>] = [:]
     @Published var attributes: [Field] = []
     @Published var material = ""
+    /// The faces that have another material than the mesh itself.
+    @Published private(set) var faceMaterials: [String: Set<Int32>] = [:]
     /// Every material on the stage that the material tab can bind.
     @Published var materials: [String] = []
     @Published var variantSets: [SceneEdit.VariantSet] = []
@@ -299,6 +301,7 @@ extension Kraken
           }
         }
         let materials = SceneEdit.materials(stage)
+        let faceMaterials = SceneEdit.faceMaterials(stage.GetPrimAtPath(Sdf.Path(path)), Pixar.UsdTimeCode(time))
         let variantSets = SceneEdit.variantSets(stage, path)
         let modifiers = Modifiers.read(stage, path, at: time)
         let modifierGraphs = Modifiers.graphs(stage,
@@ -352,6 +355,7 @@ extension Kraken
           self.attributes = attributes
           self.material = material
           self.materials = materials
+          self.faceMaterials = faceMaterials
           self.variantSets = variantSets
           self.modifiers = modifiers
           self.modifierGraphs = modifierGraphs
@@ -1112,6 +1116,35 @@ extension Kraken
       }
     }
 
+    /// The material of a face of the mesh.
+    func material(ofFace face: Int) -> String
+    {
+      faceMaterials.first { $0.value.contains(Int32(face)) }?.key ?? material
+    }
+
+    /// Gives the faces that are selected in edit mode a material.
+    func assign(material: String)
+    {
+      guard let layout,
+            layout.mode == .edit,
+            let mesh = layout.mesh else { return }
+
+      let faces = Set(mesh.selectedFaceList.map(Int32.init))
+      guard !faces.isEmpty else { return }
+
+      layout.checkpoint("Assign Material")
+      let hydra = hydra
+      let path = mesh.path
+      hydra.performOnFrameQueue
+      {
+        _ = SceneEdit.assign(hydra.stage,
+                             path,
+                             faces: faces,
+                             material: material)
+        DispatchQueue.main.async { [weak self = self] in self?.load(path) }
+      }
+    }
+
     /// Makes the material shade as hair, or as a surface again.
     func shadeAsHair(_ on: Bool)
     {
@@ -1139,15 +1172,16 @@ extension Kraken
     }
 
     /// Returns the UI's name for a shader input, or its own name spelled out in words.
-    static func label(_ input: Tf.Token) -> String
+    nonisolated static func label(_ input: Tf.Token) -> String
     {
-      if let known = ShaderInput.allCases.first(where: { $0.attribute == input }) { return known.label }
       let namespace = Tf.Token.inputs.string
       let name = input.string.hasPrefix(namespace) ? String(input.string.dropFirst(namespace.count)) : input.string
+      if let known = ShaderInput(rawValue: name) { return known.label }
+
       var words = ""
       for c in name
       {
-        if c.isUppercase, !words.isEmpty { words.append(" ") }
+        if c.isUppercase, words.last?.isLowercase == true { words.append(" ") }
         words.append(words.isEmpty ? Character(c.uppercased()) : c)
       }
 

@@ -72,6 +72,7 @@ extension Kraken.LayoutView
     case sculpt
     case mask
     case sculptAdd
+    case unwrap
   }
 
   func entries(_ kind: Menu) -> [Entry]
@@ -101,6 +102,9 @@ extension Kraken.LayoutView
       Entry("Edge Crease", "e", .shift) { [weak self] in self?.begin(.crease) },
       Entry("Mark Sharp") { l.editMesh { mesh, _ in mesh.markSharp(true) } },
       Entry("Clear Sharp") { l.editMesh { mesh, _ in mesh.markSharp(false) } },
+      .separator,
+      Entry("Mark Seam") { l.editMesh { mesh, _ in mesh.markSeam(true) } },
+      Entry("Clear Seam") { l.editMesh { mesh, _ in mesh.markSeam(false) } },
     ]
     let subdivisions: [Entry] = [Entry("None", "0", .control) { l.setSubdivision(level: 0) }]
       + (1 ... 6).map { level in Entry("Level \(level)", "\(level)", .control) { l.setSubdivision(level: level) } }
@@ -113,16 +117,16 @@ extension Kraken.LayoutView
 
     // Edit mode writes its mesh back first, so the remesh reads the latest shape.
     let remesh =
-    { (faces: Int, symmetry: Int?) in
+    { (faces: Int, mirror: Kraken.MirrorAxes) in
       if l.mode == .edit { l.exitEdit() }
-      l.remesh(faces: faces, symmetry: symmetry)
+      l.remesh(faces: faces, mirror: mirror)
     }
     let remeshes: [Entry] = [
-      Entry("Low, 2k Faces") { remesh(2000, nil) },
-      Entry("Medium, 8k Faces") { remesh(8000, nil) },
-      Entry("High, 24k Faces") { remesh(24000, nil) },
+      Entry("Low, 2k Faces") { remesh(2000, Kraken.MirrorAxes()) },
+      Entry("Medium, 8k Faces") { remesh(8000, Kraken.MirrorAxes()) },
+      Entry("High, 24k Faces") { remesh(24000, Kraken.MirrorAxes()) },
       Entry.separator,
-      Entry("Symmetric X, 8k Faces") { remesh(8000, 0) },
+      Entry("Mirror X, 8k Faces") { remesh(8000, Kraken.MirrorAxes([.x])) },
     ]
 
     let decimate =
@@ -205,6 +209,14 @@ extension Kraken.LayoutView
       case .snap:
         items.append(Entry.header("Snap"))
         items += snap
+      case .unwrap:
+        items.append(Entry.header("UV Mapping"))
+        items += Kraken.ImageEditor.unwrapEntries(l.images)
+        items += [
+          .separator,
+          Entry("Mark Seam") { l.editMesh { mesh, _ in mesh.markSeam(true) } },
+          Entry("Clear Seam") { l.editMesh { mesh, _ in mesh.markSeam(false) } },
+        ]
       case .shading:
         items.append(Entry.header("Shading"))
         items += [
@@ -230,6 +242,7 @@ extension Kraken.LayoutView
           Entry("Bevel Edges", "b", .control) { [weak self] in self?.beginBevel(vertices: false) },
           Entry("Loop Cut", "r", .control) { [weak self] in self?.armLoopCut() },
           Entry("Fill", "f") { l.editMesh { mesh, _ in _ = mesh.fill() } },
+          Entry("Fill Holes") { l.fillHoles(sides: 8) },
           Entry("Duplicate", "d", .shift) { [weak self] in self?.duplicate() },
           Entry("Select Linked", "l", .control) { l.editMesh { mesh, _ in mesh.selectLinked() } },
           Entry("Checker Deselect") { l.editMesh { mesh, _ in mesh.checkerDeselect() } },
@@ -266,8 +279,15 @@ extension Kraken.LayoutView
         var empties = Entry("Show All Empties") { l.showsEmpties.toggle() }
         empties.checked = layout.showsEmpties
 
+        items.append(toolbar)
+        if layout.tab == .grooming
+        {
+          let groom = layout.groom
+          var shelf = Entry("Asset Shelf") { groom.showsShelf.toggle() }
+          shelf.checked = groom.showsShelf
+          items.append(shelf)
+        }
         items += [
-          toolbar,
           empties,
           Entry.separator,
           Entry("Frame Selected") { l.frameSelected() },
@@ -341,6 +361,7 @@ extension Kraken.LayoutView
           Entry("Subdivide") { l.editMesh { mesh, _ in mesh.subdivide() } },
           Entry("Loop Cut", "r", .control) { [weak self] in self?.armLoopCut() },
           Entry("Fill", "f") { l.editMesh { mesh, _ in _ = mesh.fill() } },
+          Entry("Fill Holes") { l.fillHoles(sides: 8) },
           Entry("Duplicate", "d", .shift) { [weak self] in self?.duplicate() },
           Entry.separator,
           Entry.submenu("Merge", merges),
@@ -435,6 +456,12 @@ extension Kraken.LayoutView
   {
     let l = layout
     let sculpting = l.tab == .sculpting
+    let grooming = l.tab == .grooming
+    let painting = l.tab == .painting
+    // These have a tab of their own, and no other mode is on in it.
+    let isApart = sculpting
+      || grooming
+      || painting
     let bones = l.worksOnBones
     let mesh = l.inspector.isMesh
     let character = l.inspector.character ?? l.posing.character
@@ -450,7 +477,7 @@ extension Kraken.LayoutView
                         character,
                         modifiers,
                         action: action)
-      entry.checked = on && !sculpting
+      entry.checked = on && !isApart
       entry.modeIcon = icon
       return entry
     }
@@ -458,25 +485,33 @@ extension Kraken.LayoutView
     var modes = [
       entry("Object Mode", .object, l.mode == .object)
       {
-        if sculpting { l.open(.layout) } else if l.mode.poses { l.exitPose() } else { l.exitEdit() }
+        if isApart { l.open(.layout) } else if l.mode.poses { l.exitPose() } else { l.exitEdit() }
       },
       entry("Edit Mode",
             .edit,
             l.mode == .edit || l.mode == .bones,
             "⇥")
       {
-        if sculpting { l.open(.modeling) }
+        if isApart { l.open(.modeling) }
         else if bones, !(l.mode == .weights && mesh) { l.turn(to: .bones) }
         else { l.enterEdit() }
       },
     ]
     if !bones
       || mesh
-      || sculpting
+      || isApart
     {
       var sculpt = entry("Sculpt Mode", .sculpt, false) { l.open(.sculpting) }
       sculpt.checked = sculpting
-      modes.append(sculpt)
+      var groom = entry("Groom Mode", .groom, false) { l.open(.grooming) }
+      groom.checked = grooming
+      var paint = entry("Texture Paint", .paint, false) { l.open(.painting) }
+      paint.checked = painting
+      modes += [
+        sculpt,
+        paint,
+        groom,
+      ]
     }
     if character != nil
     {
@@ -486,12 +521,12 @@ extension Kraken.LayoutView
                        bones ? "⇥" : "",
                        bones ? .control : [])
       {
-        if sculpting { l.open(.animation) }
+        if isApart { l.open(.animation) }
         l.enterPose()
       }
       let weights = entry("Weight Paint", .weights, l.mode == .weights)
       {
-        if sculpting { l.open(.animation) }
+        if isApart { l.open(.animation) }
         l.turn(to: .weights)
       }
       modes += [

@@ -127,8 +127,22 @@ extension Kraken.LayoutView
     s.draw(at: CGPoint(x: p.x - width / 2, y: p.y), withAttributes: attributes)
   }
 
+  /// Lays the circle of the brush in hand on what is under the pointer.
+  private func showBrush()
+  {
+    var spot: Kraken.BrushRing.Spot?
+    if let camera, !layout.playsGame
+    {
+      if layout.groom.holdsBrush, layout.groom.showsRing { spot = layout.groom.under.flatMap(groomSpot(_:)) }
+      if isWeighting, layout.posing.rigging.showsRing { spot = weightSpot(camera) }
+      if layout.painting.holdsBrush, layout.painting.showsRing { spot = paintSpot(camera) }
+    }
+    brushRing.show(spot, over: self) { camera?.project($0) }
+  }
+
   override func draw(_: CGRect)
   {
+    showBrush()
     guard let camera else { return }
 
     // A running game shows the game alone, with only what the game asks for drawn over it.
@@ -143,11 +157,11 @@ extension Kraken.LayoutView
     if layout.overlays
     {
       drawWidgets(camera)
-      if layout.mode == .edit { drawEditMesh(camera) } else { drawOrigins(camera) }
-      drawCursor(camera)
+      if layout.mode == .edit { drawEditMesh(camera) } else if layout.overlayParts.origins { drawOrigins(camera) }
+      if layout.overlayParts.cursor { drawCursor(camera) }
     }
 
-    if layout.overlays { drawLightHandles(camera) }
+    drawLightHandles(camera)
     drawPosing(camera)
     drawCloth(camera)
     drawGroom(camera)
@@ -226,7 +240,8 @@ extension Kraken.LayoutView
       dash: [4, 3])
     }
 
-    drawNavigation(camera)
+    if layout.gizmos.showsNavigation { drawNavigation(camera) }
+    drawViewButtons()
     drawPie()
     drawStatus()
   }
@@ -497,6 +512,8 @@ extension Kraken.LayoutView
     let lookedThrough = layout.driver?.cameraView?.lookedThrough
     for widget in layout.widgets where widget.kind != .domeLight && widget.path != lookedThrough
     {
+      if !layout.overlayParts.extras, !selected.contains(widget.path) { continue }
+
       // An empty has nothing to show, so it only draws while it is selected, unless every empty is turned on.
       if widget.kind == .other, !layout.showsEmpties, !selected.contains(widget.path) { continue }
 
@@ -599,6 +616,7 @@ extension Kraken.LayoutView
     var plain: [CGPoint] = []
     var chosen: [CGPoint] = []
     var sharp: [CGPoint] = []
+    var seams: [CGPoint] = []
     var creased: [Float: [CGPoint]] = [:]
     for e in mesh.allEdges where view.sees(e)
     {
@@ -606,6 +624,13 @@ extension Kraken.LayoutView
       if mesh.edges.contains(e)
       {
         chosen += [
+          a,
+          b,
+        ]
+      }
+      else if mesh.seams.contains(e)
+      {
+        seams += [
           a,
           b,
         ]
@@ -635,12 +660,14 @@ extension Kraken.LayoutView
 
     stroke(plain, Self.wire, 1)
 
-    // Creased edges fade in magenta according to how hard they are held, and sharp edges show in cyan.
+    // Creased edges fade in magenta according to how hard they are held, sharp edges show in cyan and seams
+    // in red.
     for (c, segments) in creased
     {
       stroke(segments, Self.crease.withAlphaComponent(CGFloat(0.35 + 0.65 * c)), 2)
     }
     stroke(sharp, Self.sharpEdge, 2)
+    stroke(seams, Self.seam, 2)
     stroke(chosen, Self.selected, 2)
     switch mesh.mode
     {
@@ -762,7 +789,7 @@ extension Kraken.LayoutView
            color: error ? PlatformColor(red: 1, green: 0.42, blue: 0.38, alpha: 1) : .white)
     }
 
-    guard !layout.playsGame else { return }
+    guard !layout.playsGame, !layout.groom.running else { return }
 
     let mode = layout.modeName
     let name = layout.active.map { " | " + ($0.split(separator: "/").last.map(String.init) ?? $0) } ?? ""

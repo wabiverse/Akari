@@ -75,10 +75,6 @@ extension Kraken
         {
           controls(rig.label(bone), rig)
         }
-        else
-        {
-          Properties.note("click a bone to say what it does in a game")
-        }
       }
     }
 

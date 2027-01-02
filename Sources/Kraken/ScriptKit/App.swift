@@ -50,6 +50,9 @@ public extension Kraken
     case modeling = "Modeling"
     case shading = "Shading"
     case sculpting = "Sculpting"
+    case uvs = "UV Editing"
+    case painting = "Texture Paint"
+    case grooming = "Strands"
     case animation = "Animation"
     case game = "Game"
   }

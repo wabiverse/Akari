@@ -134,6 +134,19 @@ extension Kraken.ScriptServer
         ]
       }
 
+      func span(_ rect: CGRect,
+                in view: NSView) -> [Double]
+      {
+        let corner = place(CGPoint(x: rect.minX, y: rect.minY), in: view)
+        let far = place(CGPoint(x: rect.maxX, y: rect.maxY), in: view)
+        return [
+          min(corner[0], far[0]),
+          min(corner[1], far[1]),
+          abs(far[0] - corner[0]),
+          abs(far[1] - corner[1]),
+        ]
+      }
+
       var out: [String: Any] = [:]
       let frame = window.frame
       out["window"] = [
@@ -286,13 +299,7 @@ extension Kraken.ScriptServer
       for (name, slider) in namedSliders(in: window) where shows(slider)
       {
         let view: NSView = slider
-        let corner = place(.zero, in: view)
-        let far = place(CGPoint(x: view.bounds.width, y: view.bounds.height), in: view)
-        sliders[name] = [
-          min(corner[0], far[0]),
-          min(corner[1], far[1]),
-          abs(far[0] - corner[0]),
-          abs(far[1] - corner[1]),
+        sliders[name] = span(view.bounds, in: view) + [
           slider.range.lowerBound,
           slider.range.upperBound,
         ]
@@ -313,16 +320,9 @@ extension Kraken.ScriptServer
       var lines: [(text: String, frame: [Double])] = []
       for label in labels(in: window) where shows(label)
       {
-        let corner: [Double] = place(.zero, in: label)
-        let far: [Double] = place(CGPoint(x: label.bounds.width, y: label.bounds.height), in: label)
-        let frame: [Double] = [
-          min(corner[0], far[0]),
-          min(corner[1], far[1]),
-          abs(far[0] - corner[0]),
-          abs(far[1] - corner[1]),
-        ]
         // an empty search box is found by its placeholder
-        lines.append((label.stringValue.isEmpty ? label.placeholderAttributedString?.string ?? "" : label.stringValue, frame))
+        let text = label.stringValue.isEmpty ? label.placeholderAttributedString?.string ?? "" : label.stringValue
+        lines.append((text, span(label.bounds, in: label)))
       }
 
       // A popup button and the menus that are open draw their own titles.
@@ -330,14 +330,7 @@ extension Kraken.ScriptServer
       let menus = Kraken.MenuPanel.lines.filter { $0.2.window === window }
       for (title, bounds, view) in popups + drawnWords(in: window) + menus
       {
-        let corner: [Double] = place(CGPoint(x: bounds.minX, y: bounds.minY), in: view)
-        let far: [Double] = place(CGPoint(x: bounds.maxX, y: bounds.maxY), in: view)
-        lines.append((title, [
-          min(corner[0], far[0]),
-          min(corner[1], far[1]),
-          abs(far[0] - corner[0]),
-          abs(far[1] - corner[1]),
-        ]))
+        lines.append((title, span(bounds, in: view)))
       }
 
       // Every entry of the open menu, the ones in its closed submenus too.
@@ -357,18 +350,22 @@ extension Kraken.ScriptServer
         guard !view.isHidden else { continue }
 
         views += view.subviews
+        if let drawing = view as? any Kraken.DrawsIcons
+        {
+          tips += drawing.icons.map
+          {
+            [
+              "name": $0.name,
+              "frame": span($0.frame, in: view),
+            ]
+          }
+        }
+
         guard let anchor = view as? Kraken.PropertyHelpAnchor, let help = anchor.help, help.isIcon, shows(anchor) else { continue }
 
-        let corner: [Double] = place(.zero, in: anchor)
-        let far: [Double] = place(CGPoint(x: anchor.bounds.width, y: anchor.bounds.height), in: anchor)
         tips.append([
           "name": help.name,
-          "frame": [
-            min(corner[0], far[0]),
-            min(corner[1], far[1]),
-            abs(far[0] - corner[0]),
-            abs(far[1] - corner[1]),
-          ],
+          "frame": span(anchor.bounds, in: anchor),
         ])
       }
       out["tips"] = tips
@@ -383,14 +380,7 @@ extension Kraken.ScriptServer
         rows += view.subviews
         guard let mark = view as? Kraken.KeyMarkView, shows(mark) else { continue }
 
-        let corner: [Double] = place(.zero, in: mark)
-        let far: [Double] = place(CGPoint(x: mark.bounds.width, y: mark.bounds.height), in: mark)
-        marks.append([
-          min(corner[0], far[0]),
-          min(corner[1], far[1]),
-          abs(far[0] - corner[0]),
-          abs(far[1] - corner[1]),
-        ])
+        marks.append(span(mark.bounds, in: mark))
       }
       out["marks"] = marks
 
@@ -406,16 +396,9 @@ extension Kraken.ScriptServer
 
         for (title, tile) in grid.titled where shows(tile)
         {
-          let corner: [Double] = place(.zero, in: tile)
-          let far: [Double] = place(CGPoint(x: tile.bounds.width, y: tile.bounds.height), in: tile)
           tiles.append([
             "title": title,
-            "frame": [
-              min(corner[0], far[0]),
-              min(corner[1], far[1]),
-              abs(far[0] - corner[0]),
-              abs(far[1] - corner[1]),
-            ],
+            "frame": span(tile.bounds, in: tile),
           ])
         }
       }
@@ -431,6 +414,7 @@ extension Kraken.ScriptServer
         ])
       }
       out["labels"] = shown
+      if let words = Kraken.PropertyTooltip.shared.shown { out["tooltip"] = words }
       out["scrolls"] = scrolls(in: window) { place($0, in: $1) }
       return out
     }

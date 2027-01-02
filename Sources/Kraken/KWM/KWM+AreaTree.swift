@@ -357,6 +357,70 @@ extension Kraken
   }
 }
 
+extension Kraken.Layout.Tab
+{
+  /// The areas that the workspace area `base` starts out with in this tab.
+  func areas(in base: Kraken.AreaSlot) -> Kraken.AreaNode
+  {
+    switch (self, base)
+    {
+      case (.shading, .center):
+        .split(sideBySide: false,
+               fraction: 0.5,
+               first: .leaf(.center),
+               second: .leaf(.nodes))
+      case (.shading, .left):
+        .split(sideBySide: false,
+               fraction: 0.5,
+               first: .leaf(.left),
+               second: .leaf(.image))
+      case (.uvs, .center):
+        .split(sideBySide: true,
+               fraction: 0.5,
+               first: .leaf(.uvs),
+               second: .leaf(.center))
+      case (.painting, .center):
+        .split(sideBySide: true,
+               fraction: 0.5,
+               first: .leaf(.image),
+               second: .leaf(.center))
+      case (.nodes, .center):
+        .split(sideBySide: false,
+               fraction: 0.4,
+               first: .leaf(.center),
+               second: .leaf(.nodes))
+      case (.scripting, .center):
+        .split(sideBySide: true,
+               fraction: 0.45,
+               first: .split(sideBySide: false,
+                             fraction: 0.45,
+                             first: .leaf(.center),
+                             second: .split(sideBySide: false,
+                                            fraction: 0.65,
+                                            first: .leaf(.console),
+                                            second: .leaf(.info))),
+               second: .leaf(.script))
+      default: .leaf(base)
+    }
+  }
+
+  /// Whether the timeline starts out hidden in this tab, where the editors need the room.
+  var hidesTimeline: Bool
+  {
+    switch self
+    {
+      case .shading,
+           .sculpting,
+           .uvs,
+           .painting,
+           .grooming,
+           .nodes,
+           .scripting: true
+      default: false
+    }
+  }
+}
+
 extension Kraken.Layout
 {
   private func treeKey(_ base: Kraken.AreaSlot) -> String
@@ -367,7 +431,7 @@ extension Kraken.Layout
   /// The areas inside the workspace area `base` in the open tab.
   func areaTree(in base: Kraken.AreaSlot) -> Kraken.AreaNode
   {
-    draggedTrees[treeKey(base)] ?? areaTrees[treeKey(base)] ?? .leaf(base)
+    draggedTrees[treeKey(base)] ?? areaTrees[treeKey(base)] ?? tab.areas(in: base)
   }
 
   /// The workspace area whose tree holds `slot` in the open tab.
@@ -514,7 +578,7 @@ extension Kraken.Layout
     switch plan
     {
       case let .within(base, tree):
-        areaTrees[treeKey(base)] = tree == .leaf(base) ? nil : tree
+        areaTrees[treeKey(base)] = tree
 
       case let .across(keepBase, removeBase, side):
         let grown = keepLength + removeLength + Kraken.AreaEdge.thickness

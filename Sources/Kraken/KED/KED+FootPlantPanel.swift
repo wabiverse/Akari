@@ -73,11 +73,7 @@ extension Kraken
     {
       PropertiesPanel("Foot Planting", expanded: false)
       {
-        if character.clips.isEmpty
-        {
-          Properties.note("this character has no clips yet")
-        }
-        else
+        if !character.clips.isEmpty
         {
           Properties.row("Clip")
           {

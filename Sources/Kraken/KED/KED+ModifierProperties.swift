@@ -82,11 +82,6 @@ extension Kraken
             })
           }
 
-          if inspector.modifiers.isEmpty
-          {
-            note("the stack is empty, add one above")
-          }
-
           ForEach(Array(inspector.modifiers.indices), id: \.self)
           { i in
             panel(inspector.modifiers[i], at: i)
@@ -130,7 +125,6 @@ extension Kraken
         buttons(entry,
                 at: i,
                 baked: baked)
-        note(baked ? "baked into the mesh, written out when the scene is saved" : entry.kind.note)
       }
     }
 
@@ -276,11 +270,6 @@ extension Kraken
           Spacer()
         }
       }
-    }
-
-    private func note(_ text: String) -> some View
-    {
-      Properties.note(text)
     }
   }
 }

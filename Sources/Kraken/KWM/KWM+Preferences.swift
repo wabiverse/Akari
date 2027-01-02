@@ -517,7 +517,6 @@ extension Kraken
           PanelButton("Clear Shadow Cache",
                       width: Double(Self.controlWidth)) { preferences.clearShadowCache() }
         }
-        Self.note("static shadow pages are drawn once, kept on disk and streamed back")
       }
     }
 
@@ -600,7 +599,6 @@ extension Kraken
                                          swift: "preferences.recoveryLongest"),
                       fallback: Self.factory.recoveryLongest) { String(format: "%.0f s", $0) }
         }
-        Self.note("unsaved work is copied aside so a crash can restore it")
       }
     }
 
@@ -614,7 +612,6 @@ extension Kraken
                                       summary: "Save a game when the player reaches a place that play can start from, and when it stops",
                                       swift: "preferences.autosavesGames"),
                    fallback: Self.factory.autosavesGames)
-        Self.note("a save goes into a Saves folder beside its scene")
       }
     }
 
@@ -668,17 +665,6 @@ extension Kraken
         Spacer().frame(width: Double(labelWidth))
         Checkbox(label: label, isOn: isOn)
           .propertyHelp(help) { PropertyDocs.toggle($0, help: help, isOn: isOn, fallback: fallback) }
-      }
-    }
-
-    static func note(_ text: String) -> some View
-    {
-      HStack(spacing: 8)
-      {
-        Spacer().frame(width: Double(labelWidth))
-        Text(text)
-          .font(.system(size: 10))
-          .foregroundColor(Color(srgbWhite: 0.55))
       }
     }
 

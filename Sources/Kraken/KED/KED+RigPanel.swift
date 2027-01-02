@@ -58,9 +58,9 @@ extension Kraken
     var body: some View
     {
       let posing = posing
-      PropertiesPanel("Bone")
+      if let rig = posing.rig, let bone = posing.bone
       {
-        if let rig = posing.rig, let bone = posing.bone
+        PropertiesPanel("Bone")
         {
           Properties.row("Name")
           {
@@ -84,10 +84,6 @@ extension Kraken
               }
             }
           }
-        }
-        else
-        {
-          Properties.note("click a joint, then drag it or press e to add a bone")
         }
       }
     }
@@ -197,20 +193,6 @@ extension Kraken
               .foregroundColor(Properties.text)
           }
         }
-        Properties.slider("Size",
-                          rigging.$radius,
-                          in: RigSession.radii,
-                          step: 1,
-                          fallback: RigSession.defaultRadius) { "\(Int($0)) px" }
-        Properties.slider("Strength",
-                          rigging.$strength,
-                          in: 0.01 ... 1,
-                          step: 0.01,
-                          fallback: RigSession.defaultStrength) { String(format: "%.2f", $0) }
-        Properties.check("Symmetry",
-                         rigging.$symmetric,
-                         fallback: RigSession.defaultSymmetric)
-        Properties.note("red follows the bone fully, blue not at all")
       }
     }
   }
@@ -285,7 +267,6 @@ extension Kraken
                         following: posing.picked.isEmpty ? nil : Set(posing.picked))
           }
         }
-        if !posing.picked.isEmpty { Properties.note("only follows the picked bones") }
       }
     }
 
@@ -309,7 +290,6 @@ extension Kraken
       PropertiesPanel("Skin", expanded: expanded)
       {
         if rigging.isBinding { Properties.note("binding") }
-        if meshes.isEmpty, rigging.loose.isEmpty { Properties.note("add a mesh to bind to these bones") }
         // A character made of a great many pieces only lists the first of them.
         ForEach(Array(meshes.prefix(24)), id: \.self)
         { mesh in

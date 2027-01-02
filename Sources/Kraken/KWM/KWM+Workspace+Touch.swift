@@ -555,10 +555,13 @@ extension Kraken.Workspace
         editing.modeIcon = .edit
         var sculpt = Kraken.MenuEntry(title: "Sculpt Mode", checked: true) {}
         sculpt.modeIcon = .sculpt
+        var groom = Kraken.MenuEntry(title: "Groom Mode") { layout.open(.grooming) }
+        groom.modeIcon = .groom
         return [
           object,
           editing,
           sculpt,
+          groom,
         ]
       }()
     }

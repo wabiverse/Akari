@@ -60,40 +60,32 @@ extension Kraken
     {
       if posing.isActive
       {
-        VStack(spacing: 0)
+        switch rigging.work
         {
-          Rectangle()
-            .fill(Color(srgbWhite: 0.09))
-            .frame(height: 1)
-          HStack(spacing: 6)
-          {
-            switch rigging.work
-            {
-              case .pose:
-                sliders
-                Spacer()
-                switches
-              case .bones:
-                Spacer()
-                symmetry
-              case .weights:
-                brush
-                Spacer()
-                symmetry
-            }
-          }
-          .padding(.horizontal, 8)
-          .headerRow(height: 28)
-          .background(Properties.region)
+          case .pose: posed
+          case .bones: ToolHeader(mirror: rigging.$mirror) { EmptyView() }
+          case .weights: ToolHeader(mirror: rigging.$mirror) { brush }
         }
       }
     }
 
-    private var symmetry: some View
+    private var posed: some View
     {
-      BarToggle("arrow.left.and.right.righttriangle.left.righttriangle.right",
-                on: rigging.symmetric) { rigging.symmetric.toggle() }
-        .tip("Symmetry", "Changes the left and right sides of the body together")
+      VStack(spacing: 0)
+      {
+        Rectangle()
+          .fill(Color(srgbWhite: 0.09))
+          .frame(height: 1)
+        HStack(spacing: 6)
+        {
+          sliders
+          Spacer()
+          switches
+        }
+        .padding(.horizontal, 8)
+        .headerRow(height: 28)
+        .background(Properties.region)
+      }
     }
 
     /// The weight brush, with the same controls a sculpting brush has.
@@ -107,39 +99,11 @@ extension Kraken
           WeightBoard.Brush.allCases.map { brush in MenuEntry(title: brush.rawValue,
                                                               checked: rigging.brush == brush) { rigging.brush = brush } }
         }
-        label("Size", 28)
-        SliderField(value: rigging.$radius,
-                    range: RigSession.radii,
-                    step: 1,
-                    width: 96,
-                    name: "weightRadius",
-                    fallback: RigSession.defaultRadius) { "\(Int($0)) px" }
-          .environment(\.propertyLabel, "Size")
-          .frame(width: 96)
-        label("Strength", 50)
-        SliderField(value: rigging.$strength,
-                    range: 0.01 ... 1,
-                    step: 0.01,
-                    width: 86,
-                    name: "weightStrength",
-                    fallback: RigSession.defaultStrength) { String(format: "%.2f", $0) }
-          .environment(\.propertyLabel, "Strength")
-          .frame(width: 86)
-        HeaderMenu("Falloff", width: 74)
-        {
-          SculptFalloff.allCases.map { falloff in MenuEntry(title: falloff.rawValue,
-                                                            checked: rigging.falloff == falloff) { rigging.falloff = falloff } }
-        }
+        BrushBar.size(rigging.$radius)
+        BrushBar.strength(rigging.$strength, fallback: RigSession.defaultStrength)
+        BrushBar.shape(rigging.$falloff)
+        BrushBar.cursor(rigging.$showsRing)
       }
-    }
-
-    private func label(_ text: String,
-                       _ width: Double) -> some View
-    {
-      Text(text)
-        .font(Properties.font)
-        .foregroundColor(Properties.label)
-        .frame(width: width, alignment: .trailing)
     }
 
     /// Leans the pose between the keys around it, sets how long a planted hand or foot stays, and how hard the rest of
@@ -149,48 +113,40 @@ extension Kraken
       let posing = posing
       return HStack(spacing: 6)
       {
-        label("Between", 46)
-        SliderField(value: Binding(get: { posing.between },
-                                   set: { posing.lean($0) }),
-                    range: 0 ... 1,
-                    step: 0.01,
-                    width: 92,
-                    live: true,
-                    ended: { posing.endLean() },
-                    name: "between",
-                    fallback: 0.5)
+        BarSlider("Between",
+                  Binding(get: { posing.between },
+                          set: { posing.lean($0) }),
+                  in: 0 ... 1,
+                  step: 0.01,
+                  width: 124,
+                  live: true,
+                  ended: { posing.endLean() },
+                  name: "between",
+                  fallback: 0.5)
         { $0 < 0.005 ? "Before" : $0 > 0.995 ? "After" : String(format: "%.0f%%", $0 * 100) }
-          .environment(\.propertyLabel, "Between")
-          .frame(width: 92)
-        label("Ease Over", 54)
-        SliderField(value: posing.$easeOver,
-                    range: 0 ... 24,
-                    step: 1,
-                    width: 76,
-                    name: "easeOver",
-                    fallback: 0) { $0 < 0.5 ? "Off" : String(format: "%.0f frames", $0) }
-          .environment(\.propertyLabel, "Ease Over")
-          .frame(width: 76)
-        label("Plant", 30)
-        SliderField(value: posing.$plantSpan,
-                    range: 2 ... 96,
-                    step: 1,
-                    width: 76,
-                    name: "plantSpan",
-                    fallback: PoseSession.defaultPlantSpan) { String(format: "%.0f frames", $0) }
-          .environment(\.propertyLabel, "Plant")
-          .frame(width: 76)
+        BarSlider("Ease Over",
+                  posing.$easeOver,
+                  in: 0 ... 24,
+                  step: 1,
+                  width: 140,
+                  name: "easeOver",
+                  fallback: 0) { $0 < 0.5 ? "Off" : String(format: "%.0f frames", $0) }
+        BarSlider("Plant",
+                  posing.$plantSpan,
+                  in: 2 ... 96,
+                  step: 1,
+                  width: 118,
+                  name: "plantSpan",
+                  fallback: PoseSession.defaultPlantSpan) { String(format: "%.0f frames", $0) }
         if posing.body != nil, posing.wholeBody
         {
-          label("Stiffness", 50)
-          SliderField(value: posing.$hold.stiffness,
-                      range: 0.1 ... 5,
-                      step: 0.1,
-                      width: 54,
-                      name: "stiffness",
-                      fallback: 1) { String(format: "%.1f", $0) }
-            .environment(\.propertyLabel, "Stiffness")
-            .frame(width: 54)
+          BarSlider("Stiffness",
+                    posing.$hold.stiffness,
+                    in: 0.1 ... 5,
+                    step: 0.1,
+                    width: 104,
+                    name: "stiffness",
+                    fallback: 1) { String(format: "%.1f", $0) }
         }
       }
     }

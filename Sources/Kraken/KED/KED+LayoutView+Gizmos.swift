@@ -59,7 +59,7 @@ extension Kraken.LayoutView
   {
     // Under a finger, it sits to the left of the floating buttons down the right edge.
     let isTouch = Kraken.Lib.FormFactor.isTouch
-    return CGPoint(x: bounds.maxX - (isTouch ? 120 : 62), y: isTouch ? 66 : 108)
+    return CGPoint(x: bounds.maxX - (isTouch ? 120 : 58), y: isTouch ? 66 : 56)
   }
 
   /// How far from a handle a press still grabs it, which is wider under a finger.
@@ -88,13 +88,14 @@ extension Kraken.LayoutView
   /// Returns whether `p` is over the disc of the navigation gizmo.
   func overNavigation(_ p: CGPoint) -> Bool
   {
-    hypot(p.x - navigationCenter.x, p.y - navigationCenter.y) < 52
+    layout.gizmos.showsNavigation && hypot(p.x - navigationCenter.x, p.y - navigationCenter.y) < 52
   }
 
   /// Returns the axis ball under `p`. Where two balls overlap, it returns the one nearest the viewer.
   func navigationBall(at p: CGPoint) -> (index: Int, sign: Double, point: CGPoint, depth: Double)?
   {
-    navigationBalls().reversed().first { hypot($0.point.x - p.x, $0.point.y - p.y) < Self.reach + 3 }
+    guard layout.gizmos.showsNavigation else { return nil }
+    return navigationBalls().reversed().first { hypot($0.point.x - p.x, $0.point.y - p.y) < Self.reach + 3 }
   }
 
   /// Handles a click on the gizmo. Clicking a ball moves the camera out along that axis, looking back at the focus.
@@ -160,7 +161,7 @@ extension Kraken.LayoutView
 
   private var activeLight: Kraken.Layout.Widget?
   {
-    guard modal == nil, layout.mode == .object, let path = layout.active else { return nil }
+    guard layout.gizmos.showsLights, modal == nil, layout.mode == .object, let path = layout.active else { return nil }
     return layout.widgets.first { $0.path == path && $0.kind.hasLightHandles }
   }
 
@@ -430,6 +431,9 @@ extension Kraken.LayoutView
   func handles() -> [(Handle, [CGPoint], PlatformColor)]
   {
     guard modal == nil,
+          layout.gizmos.showsTools,
+          !layout.groom.holdsBrush,
+          !layout.painting.holdsBrush,
           let camera,
           let pivot = layout.pivot,
           [.move, .rotate, .scale, .transform].contains(layout.tool),

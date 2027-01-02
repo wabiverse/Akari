@@ -154,8 +154,8 @@ public struct RemeshOptions
   /// How strongly the loops follow the bends of the surface.
   public var curvature = 0.0
 
-  /// The local axis the result mirrors across, or nil for none.
-  public var symmetry: Axis?
+  /// The local axes the result mirrors across.
+  public var mirror: [Axis] = []
 
   /// Splits every face once, so the result is nothing but quads.
   public var pureQuads = true
@@ -176,7 +176,7 @@ public struct RemeshOptions
               edge: Double = 0,
               sharpAngle: Double = 40,
               curvature: Double = 0,
-              symmetry: Axis? = nil,
+              mirror: [Axis] = [],
               pureQuads: Bool = true,
               smoothing: Int = 8,
               timeLimit: Double = 30,
@@ -187,7 +187,7 @@ public struct RemeshOptions
     self.edge = edge
     self.sharpAngle = sharpAngle
     self.curvature = curvature
-    self.symmetry = symmetry
+    self.mirror = mirror
     self.pureQuads = pureQuads
     self.smoothing = smoothing
     self.timeLimit = timeLimit
@@ -202,7 +202,7 @@ public struct RemeshOptions
       "edge": edge,
       "sharpAngle": sharpAngle,
       "curvature": curvature,
-      "symmetry": symmetry?.rawValue ?? "none",
+      "mirror": switches(mirror),
       "pureQuads": pureQuads,
       "smallestPart": smallestPart,
       "smoothing": smoothing,

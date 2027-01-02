@@ -65,8 +65,11 @@ extension Kraken.Layout
   func applyOverlays()
   {
     var settings = engine.settings
-    settings.overlays = overlays && !playsGame
+    settings.overlays = overlays
+      && overlayParts.grid
+      && !playsGame
     engine.settings = settings
+    applyPreviewSky()
   }
 
   func toggleShading(_ next: ViewportShading)
@@ -86,12 +89,15 @@ extension Kraken.Layout
 
     // The game only runs while its tab shows.
     if next != .game { game.stop() }
+    if tab == .grooming, next != .grooming { Task { await groom.finish() } }
 
+    let grooming = next == .grooming && tab != .grooming
     let arriving = next == .sculpting && tab != .sculpting
     let animating = next == .animation && tab != .animation
     tab = next
     setShading(tabShading[next] ?? .solid)
-    if next == .modeling { enterEdit() } else if mode == .edit { exitEdit() }
+    if next == .modeling || next == .uvs { takeMesh { $0.enterEdit() } } else if mode == .edit { exitEdit() }
+    if grooming, mode.poses { exitPose() }
     if next == .sculpting { enterSculpt() }
     if next == .animation
     {
@@ -106,6 +112,42 @@ extension Kraken.Layout
     // Onion skins show only in the animation tab, where their switch is.
     if posing.isActive { posing.refresh() }
     if arriving { refreshSculptScene(takesCamera: true) }
+    if grooming { openHair() }
+    if next == .painting { openPainting() }
+  }
+
+  private func openPainting()
+  {
+    inspector.open(.painting)
+    takeMesh
+    { layout in
+      layout.images.follow(laysOut: true)
+      layout.painting.follow()
+    }
+  }
+
+  /// Opens the hair of the selected mesh, or the first hair in the scene when what is selected can't grow any.
+  private func openHair()
+  {
+    inspector.open(.groom)
+    guard !groom.running, !groom.isStarting else { return }
+
+    if let active, inspector.path == active, inspector.growsHair
+    {
+      Task { try? await groom.start(active) }
+      return
+    }
+
+    onStage
+    { [weak self] stage in
+      let hair = stage.traverse().first { !$0.akari.groom.scalp.isEmpty }?.path.string
+      DispatchQueue.main.async
+      {
+        guard let self, let hair, self.tab == .grooming, !self.groom.running, !self.groom.isStarting else { return }
+
+        Task { try? await self.groom.start(hair) }
+      }
+    }
   }
 
   /// Shows the tracks of a scene that has a sequence, or else its keys, where the plain timeline is. A hidden timeline
@@ -170,23 +212,27 @@ extension Kraken.Layout
   private func pickSculptTarget()
   {
     guard sculpt.primPath == nil, sculpt.opening == nil else { return }
-    let time = hydra.currentTimeCode
 
+    takeMesh { _ in }
+  }
+
+  /// Selects the biggest mesh when nothing is selected, so that a tab that works on one opens with it, then goes on.
+  /// Without any mesh, or once another tab is open, it does nothing.
+  private func takeMesh(then proceed: @escaping @MainActor (Kraken.Layout) -> Void)
+  {
+    guard active == nil else { return proceed(self) }
+
+    let time = hydra.currentTimeCode
+    let tab = tab
     onStage
     { [weak self] stage in
       let target = Kraken.SculptUSD.defaultTarget(stage, time)
       DispatchQueue.main.async
       {
-        guard let self, self.tab == .sculpting, self.active == nil, self.sculpt.primPath == nil, self.sculpt.opening == nil
-        else { return }
-        guard let target
-        else
-        {
-          self.status = "Add a mesh to sculpt"
-          return
-        }
+        guard let self, let target, self.tab == tab, self.active == nil, self.sculpt.opening == nil else { return }
 
         self.select([target])
+        proceed(self)
       }
     }
   }

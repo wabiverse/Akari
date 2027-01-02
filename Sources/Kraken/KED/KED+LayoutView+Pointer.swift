@@ -49,13 +49,17 @@ extension Kraken.LayoutView
   {
     mouse = p
 
+    // The buttons over the view come first, or a brush would draw on what is under them.
+    if modal == nil, !loopCutArmed, viewButtonPressBegan(at: p) || navigationPressBegan(at: p) { return true }
+
     if modal == nil,
        !loopCutArmed,
-       groomPress(at: p,
-                  shift: extend) ?? clothPress(at: p,
-                                               shift: extend) ?? rigPress(at: p,
-                                                                          shift: extend) ?? posePress(at: p,
-                                                                                                      shift: extend)
+       paintPress(at: p,
+                  inverts: extend) ?? groomPress(at: p,
+                                                 shift: extend) ?? clothPress(at: p,
+                                                                              shift: extend) ?? rigPress(at: p,
+                                                                                                         shift: extend) ?? posePress(at: p,
+                                                                                                                                     shift: extend)
     {
       return true
     }
@@ -73,8 +77,6 @@ extension Kraken.LayoutView
       loopCut = nil
       return true
     }
-
-    if navigationPressBegan(at: p) { return true }
 
     if !boxArmed, let light = lightHandle(at: p)
     {
@@ -101,12 +103,19 @@ extension Kraken.LayoutView
   {
     mouse = p
 
+    if viewButtonPress != nil
+    {
+      viewButtonPressMoved(to: p)
+      return true
+    }
+
     if navigationDrag != nil
     {
       navigationPressMoved(to: p)
       return true
     }
 
+    if layout.painting.stroke != nil { return paintMoved(to: p) }
     if layout.groom.isPressed { return groomMoved(to: p) }
     if layout.cloth.pulling { return clothMoved(to: p) }
     if rigPressed { return rigMoved(to: p) }
@@ -140,9 +149,21 @@ extension Kraken.LayoutView
   /// Ends whatever the press started. A short press selects what is under it.
   func pressEnded() -> Bool
   {
+    if viewButtonPress != nil
+    {
+      viewButtonPress = nil
+      return true
+    }
+
     if navigationDrag != nil
     {
       navigationPressEnded()
+      return true
+    }
+
+    if layout.painting.stroke != nil
+    {
+      layout.painting.end()
       return true
     }
 

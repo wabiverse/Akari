@@ -55,19 +55,11 @@ extension Kraken
     @State private var timeLimit = Self.standard.timeLimit
     @State private var smallestPart = Double(Self.standard.smallestPart) * 100
     @State private var pureQuads = Self.standard.pureQuads
-    @State private var symmetry: String? = Self.symmetries[0]
+    @State private var mirror = Self.standard.mirror
 
     /// What each option starts at and resets to.
     private static let standard = Remesh.Options()
     private static let standardFaces = 8000.0
-
-    /// The mirror choices, which are none or the local axis the result mirrors across.
-    private static let symmetries = [
-      "None",
-      "X",
-      "Y",
-      "Z",
-    ]
 
     init(inspector: Inspector)
     {
@@ -115,12 +107,7 @@ extension Kraken
           $0 == 0 ? "Keep All" : String(format: "%.1f%%",
                                         $0)
         }
-        Properties.row("Symmetry")
-        {
-          Dropdown(options: Self.symmetries,
-                   selection: $symmetry,
-                   fallback: Self.symmetries[0])
-        }
+        Properties.mirror($mirror, fallback: Self.standard.mirror)
         Properties.check("Pure Quads",
                          $pureQuads,
                          fallback: Self.standard.pureQuads)
@@ -141,12 +128,7 @@ extension Kraken
       options.timeLimit = timeLimit
       options.pureQuads = pureQuads
       options.smallestPart = Float(smallestPart / 100)
-
-      // The first choice is none, and the rest are the x, y and z axes.
-      if let choice = symmetry, let index = Self.symmetries.firstIndex(of: choice), index > 0
-      {
-        options.symmetry = index - 1
-      }
+      options.mirror = mirror
 
       // Edit mode writes its mesh back first, so the remesh reads the latest shape.
       if layout.mode == .edit { layout.exitEdit() }

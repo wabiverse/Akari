@@ -52,7 +52,6 @@ extension Kraken.LayoutView
   private typealias Posing = Kraken.Posing
   private typealias Pose = Kraken.Posing.Pose
 
-  private static let brushEdge = PlatformColor(white: 1, alpha: 0.9)
   private static let sprout = PlatformColor(red: 0.98, green: 0.55, blue: 0.2, alpha: 0.9)
   private static let hitEdge = PlatformColor(red: 0.95, green: 0.3, blue: 0.3, alpha: 0.9)
   private static let shieldEdge = PlatformColor(red: 0.35, green: 0.7, blue: 0.95, alpha: 0.9)
@@ -107,6 +106,12 @@ extension Kraken.LayoutView
                                                   anchor: bound(joint),
                                                   extend: shift)
     return true
+  }
+
+  /// Whether the pointer paints the weights of a bone.
+  var isWeighting: Bool
+  {
+    layout.posing.isActive && rigging.work == .weights
   }
 
   func rigMoved(to p: CGPoint) -> Bool
@@ -179,18 +184,13 @@ extension Kraken.LayoutView
     {
       places[joint] = bound(joint) + to - from
     }
-    // With both sides picked, the pressed side leads and the other follows it across.
+    // With more sides picked, the pressed side leads and the others follow it across.
     for joint in drag.joints where joint != drag.pressed
     {
-      if let other = rigging.partner(joint),
-         places[other] != nil,
-         other == drag.pressed
-         || other < joint
-      {
-        places[joint] = nil
-      }
+      let leads = rigging.partners(joint).contains { places[$0] != nil && ($0 == drag.pressed || $0 < joint) }
+      if leads { places[joint] = nil }
     }
-    drag.places = rigging.both(places)
+    drag.places = rigging.mirrored(places)
     rigging.boneDrag = drag
     if drag.sprouts { layout.posing.redraw() } else { layout.posing.standBones(drag.places) }
     return true
@@ -227,7 +227,8 @@ extension Kraken.LayoutView
               alt: Bool,
               shift: Bool) -> Bool?
   {
-    let step = 1.15
+    if rigging.work == .weights, rigging.brushKey(char, shift: shift) { return true }
+
     switch (rigging.work, char)
     {
       case (.bones, "e") where !shift && !alt:
@@ -237,14 +238,6 @@ extension Kraken.LayoutView
       case (.bones, "x") where !shift && !alt,
            (.bones, _) where code == 51 || code == 117:
         rigging.delete()
-      case (.weights, "["),
-           (.weights, "{"):
-        if shift { rigging.strength = max(rigging.strength - 0.05, 0.01) }
-        else { rigging.radius = max(rigging.radius / step, Kraken.RigSession.radii.lowerBound) }
-      case (.weights, "]"),
-           (.weights, "}"):
-        if shift { rigging.strength = min(rigging.strength + 0.05, 1) }
-        else { rigging.radius = min(rigging.radius * step, Kraken.RigSession.radii.upperBound) }
       case (.weights, _) where code == 51 || code == 117 || char == "x":
         // The character isn't deleted out from under the brush.
         return true
@@ -381,7 +374,7 @@ extension Kraken.LayoutView
 
   // MARK: drawing
 
-  /// Draws the bones about to be added, and the brush under the pointer.
+  /// Draws the bones about to be added.
   func drawRigging(_ camera: Kraken.ViewCamera)
   {
     guard let rig = layout.posing.rig else { return }
@@ -405,17 +398,21 @@ extension Kraken.LayoutView
     }
 
     drawUse(rig, camera)
+  }
 
-    guard rigging.work == .weights, let p = rigging.pointer else { return }
+  /// Where the weight brush lies on the character as it is posed, and how far it reaches there.
+  func weightSpot(_ camera: Kraken.ViewCamera) -> Kraken.BrushRing.Spot?
+  {
+    guard let rig = layout.posing.rig, let p = rigging.pointer else { return nil }
 
-    ring(p,
-         CGFloat(rigging.radius) + 1,
-         PlatformColor(white: 0, alpha: 0.5),
-         1)
-    ring(p,
-         CGFloat(rigging.radius),
-         Self.brushEdge,
-         1.2)
+    let ray = ray(p, rig, camera)
+    guard let hit = rigging.hit(ray.origin, ray.direction) else { return nil }
+
+    let center = Kraken.Rigging.place(hit.place, rig.skeletonToWorld)
+    let end = Kraken.Rigging.place(hit.place + hit.facing, rig.skeletonToWorld)
+    return Kraken.BrushRing.Spot(center: center,
+                                 normal: end - center,
+                                 radius: rigging.radius * camera.pixelSize(at: center))
   }
 
   /// Draws where the picked bone can be struck, and how far it holds cloth away.

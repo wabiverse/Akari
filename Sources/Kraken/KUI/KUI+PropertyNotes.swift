@@ -194,7 +194,6 @@ extension Kraken
       // Brushes.
       "Size": "How large the brush is",
       "Strength": "How strongly the brush works",
-      "Symmetry": "Does the same on the other side of the model",
       "Brush": "What the brush does to the clay",
       "Direction": "Whether the brush builds the clay up or cuts into it",
       "Falloff": "How the brush fades from its middle to its edge",

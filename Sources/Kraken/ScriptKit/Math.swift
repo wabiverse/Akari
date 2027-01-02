@@ -91,6 +91,12 @@ public extension SIMD3 where Scalar == Double
   }
 }
 
+/// Whether x, y and z are among some axes, which is how the ops take what to mirror across.
+func switches(_ axes: [Axis]) -> [Bool]
+{
+  [Axis.x, .y, .z].map(axes.contains)
+}
+
 public enum Axis: String, Sendable
 {
   case x

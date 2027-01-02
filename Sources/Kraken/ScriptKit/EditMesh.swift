@@ -288,6 +288,13 @@ public final class EditMesh
     op("fill")
   }
 
+  /// closes the gaps between the selected verts that have up to this many sides
+  @discardableResult
+  public func fillHoles(sides: Int = 8) -> Self
+  {
+    op("fillholes", ["sides": sides])
+  }
+
   /// shift d
   @discardableResult
   public func duplicate() -> Self
@@ -317,39 +324,52 @@ public final class EditMesh
     }
   }
 
-  /// g in meters
+  /// g in meters, and the same on the other side of each axis in mirror
   @discardableResult
-  public func move(_ offset: Vec3) -> Self
+  public func move(_ offset: Vec3,
+                   mirror: [Axis] = []) -> Self
   {
-    op("move", ["by": json(offset)])
+    op("move", [
+      "by": json(offset),
+      "mirror": switches(mirror),
+    ])
   }
 
   /// s about a pivot
   @discardableResult
   public func resize(_ factors: Vec3,
-                     about pivot: Vec3? = nil) -> Self
+                     about pivot: Vec3? = nil,
+                     mirror: [Axis] = []) -> Self
   {
-    var args: [String: Any] = ["by": json(factors)]
+    var args: [String: Any] = [
+      "by": json(factors),
+      "mirror": switches(mirror),
+    ]
     if let pivot { args["pivot"] = json(pivot) }
     return op("resize", args)
   }
 
   @discardableResult
   public func resize(_ factor: Double,
-                     about pivot: Vec3? = nil) -> Self
+                     about pivot: Vec3? = nil,
+                     mirror: [Axis] = []) -> Self
   {
-    resize(Vec3(repeating: factor), about: pivot)
+    resize(Vec3(repeating: factor),
+           about: pivot,
+           mirror: mirror)
   }
 
   /// r about a pivot
   @discardableResult
   public func rotate(_ degrees: Double,
                      around axis: Axis,
-                     about pivot: Vec3? = nil) -> Self
+                     about pivot: Vec3? = nil,
+                     mirror: [Axis] = []) -> Self
   {
     var args: [String: Any] = [
       "degrees": degrees,
       "axis": json(axis.vector),
+      "mirror": switches(mirror),
     ]
     if let pivot { args["pivot"] = json(pivot) }
     return op("rotate", args)
@@ -371,5 +391,13 @@ public final class EditMesh
   public func add(_ kind: Kind) -> Self
   {
     op("add", ["kind": kind.rawValue])
+  }
+
+  /// gives the selected faces a material
+  @discardableResult
+  public func assign(_ material: Material) -> Self
+  {
+    Connection.shared.call("material.assign", ["material": material.path])
+    return self
   }
 }

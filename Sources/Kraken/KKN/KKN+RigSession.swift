@@ -52,7 +52,7 @@ extension Kraken
   /// Building the character that is being posed: binding meshes to its skeleton, changing its bones and painting its
   /// weights. It works on the pose session's character, and the viewport, the header and the panels all go through it.
   @MainActor
-  final class RigSession: ObservableObject
+  final class RigSession: BrushHolder
   {
     /// What dragging in the viewport works on.
     enum Work: String, CaseIterable
@@ -116,26 +116,29 @@ extension Kraken
       didSet { posing?.redraw() }
     }
 
-    /// Whether bones and weights change on both sides of the body at once.
-    @Published var symmetric = RigSession.defaultSymmetric
+    /// The axes of the skeleton that changes to bones and weights mirror across.
+    @Published var mirror = RigSession.defaultMirror
     @Published var brush = WeightBoard.Brush.add
-    @Published var radius = RigSession.defaultRadius
+    @Published var radius = Brush.radius
     {
       didSet { posing?.redraw() }
     }
 
     @Published var strength = RigSession.defaultStrength
+    @Published var showsRing = true
+    {
+      didSet { posing?.redraw() }
+    }
+
     @Published var falloff = SculptFalloff.smooth
     /// How close a cloth has to lie to the body under it to go along with it, in the skeleton's units.
     @Published var layReach = RigSession.defaultLayReach
     /// How many points the picked bone moves, and the most it moves any of them.
     @Published private(set) var reach: String = ""
 
-    static let defaultSymmetric = true
-    static let defaultRadius = 48.0
+    static let defaultMirror = MirrorAxes([.x])
     static let defaultStrength = 0.3
     static let defaultLayReach = 0.1
-    static let radii = 4.0 ... 400.0
 
     var boneDrag: BoneDrag?
     var stroke: Stroke?
@@ -493,30 +496,55 @@ extension Kraken
       })
     }
 
-    /// The joint across the body from another, when changes go to both sides.
-    func partner(_ joint: Int) -> Int?
+    /// What to multiply a place in the skeleton by to get it to each side that changes mirror to.
+    private var sides: [SIMD3<Double>]
     {
-      guard symmetric, let rig = posing?.rig else { return nil }
-
-      return Rigging.partner(of: joint, in: rig.names)
+      mirror.sides.dropFirst().map { SIMD3<Double>($0) }
     }
 
-    /// Returns places with the ones across the body added.
-    func both(_ places: [Int: SIMD3<Double>]) -> [Int: SIMD3<Double>]
+    /// The joint that mirrors another one on a side. Left and right go by the names of the joints, and every other side
+    /// goes by where they stand.
+    private func partner(_ joint: Int,
+                         on side: SIMD3<Double>) -> Int?
+    {
+      guard let rig = posing?.rig else { return nil }
+      guard side != SIMD3(-1, 1, 1) else { return Rigging.partner(of: joint, in: rig.names) }
+
+      let places = Rigging.binds(rig).map { Posing.Pose.row($0, 3) }
+      let wanted = places[joint] * side
+      let low = places.reduce(places[joint]) { Akari.Math.min($0, $1) }
+      let high = places.reduce(places[joint]) { Akari.Math.max($0, $1) }
+      let reach = Akari.Math.length(high - low) * 0.01
+      return places.indices
+        .filter { $0 != joint && Akari.Math.length(places[$0] - wanted) <= reach }
+        .min { Akari.Math.length(places[$0] - wanted) < Akari.Math.length(places[$1] - wanted) }
+    }
+
+    /// The joints on the other sides that change along with one.
+    func partners(_ joint: Int) -> [Int]
+    {
+      sides.compactMap { partner(joint, on: $0) }
+    }
+
+    /// Returns places with the ones on the other sides added.
+    func mirrored(_ places: [Int: SIMD3<Double>]) -> [Int: SIMD3<Double>]
     {
       var out = places
       for (joint, place) in places
       {
-        guard let other = partner(joint), places[other] == nil else { continue }
+        for side in sides
+        {
+          guard let other = partner(joint, on: side), places[other] == nil else { continue }
 
-        out[other] = place * SIMD3(-1, 1, 1)
+          out[other] = place * side
+        }
       }
       return out
     }
 
     func move(_ places: [Int: SIMD3<Double>])
     {
-      let places = both(places)
+      let places = mirrored(places)
       change(places.count == 1 ? "Move Bone" : "Move Bones")
       { bones in
         bones.move(places)
@@ -527,7 +555,7 @@ extension Kraken
     /// Adds a joint under each joint named in `places`, standing where it says, and picks the new ones.
     func sprout(_ places: [Int: SIMD3<Double>])
     {
-      let places = both(places)
+      let places = mirrored(places)
       let drawn = Set(places.keys)
       change("Add Bone")
       { bones in
@@ -536,7 +564,7 @@ extension Kraken
         for joint in places.keys.sorted()
         {
           var name = Self.sproutName(bones.label(joint))
-          if let other = partner(joint), drawn.contains(other), let twin = named[other]
+          if let other = partner(joint, on: SIMD3(-1, 1, 1)), drawn.contains(other), let twin = named[other]
           {
             name = Rigging.across(twin) ?? name
           }
@@ -591,7 +619,7 @@ extension Kraken
       }
 
       var places: [Int: SIMD3<Double>] = [:]
-      for joint in posing.picked where places[partner(joint) ?? -1] == nil
+      for joint in posing.picked where partners(joint).allSatisfy({ places[$0] == nil })
       {
         places[joint] = beyond(joint, rig)
       }
@@ -615,7 +643,7 @@ extension Kraken
     {
       guard let posing, let rig = posing.rig, !posing.picked.isEmpty else { return }
 
-      let gone = Set(posing.picked + posing.picked.compactMap { partner($0) })
+      let gone = Set(posing.picked + posing.picked.flatMap { partners($0) })
       var left = Rigging.Bones(rig)
       guard left.cut(gone)
       else
@@ -698,7 +726,7 @@ extension Kraken
 
       var to = place(bone, rig)
       to[axis] = value
-      let places = both([bone: to])
+      let places = mirrored([bone: to])
       boneDrag = BoneDrag(joints: [bone],
                           pressed: bone,
                           start: .zero,
@@ -821,25 +849,22 @@ extension Kraken
       guard let board, let posing, let bone = posing.bone, let hit = hit(origin, direction) else { return false }
 
       let radius = Float(self.radius * pixel(hit.place))
-      var dabs = [
-        WeightBoard.Dab(center: hit.bound,
-                        normal: hit.normal,
-                        radius: radius,
-                        joint: bone,
-                        strength: Float(strength),
-                        brush: brush ?? self.brush,
-                        falloff: falloff),
-      ]
-      // The other side gets the same touch for the bone across. A bone down the middle paints both sides itself.
-      if symmetric
-      {
-        var across = dabs[0]
-        across.center.x = -across.center.x
-        across.normal.x = -across.normal.x
-        across.joint = partner(bone) ?? bone
-        dabs.append(across)
-      }
-      board.paint(dabs)
+      let dab = WeightBoard.Dab(center: hit.bound,
+                                normal: hit.normal,
+                                radius: radius,
+                                joint: bone,
+                                strength: Float(strength),
+                                brush: brush ?? self.brush,
+                                falloff: falloff)
+      // Every other side gets the same touch for the bone there. A bone down the middle paints both sides itself.
+      board.paint([dab] + sides.map
+      { side in
+        var other = dab
+        other.center *= SIMD3<Float>(side)
+        other.normal *= SIMD3<Float>(side)
+        other.joint = partner(bone, on: side) ?? bone
+        return other
+      })
       showColors()
       return true
     }

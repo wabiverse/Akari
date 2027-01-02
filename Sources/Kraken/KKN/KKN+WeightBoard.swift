@@ -76,6 +76,8 @@ extension Kraken
       var place: SIMD3<Double>
       var bound: SIMD3<Float>
       var normal: SIMD3<Float>
+      /// Which way the mesh faces there as it is posed.
+      var facing: SIMD3<Double>
     }
 
     /// One mesh of the character.
@@ -253,10 +255,12 @@ extension Kraken
         let v = Float(found.v)
         let p = at.map { sheet.surface.places[$0] }
         let normal = Akari.Math.cross(p[1] - p[0], p[2] - p[0])
+        let posed = at.map { SIMD3<Double>(sheet.posed[$0]) }
         best = Hit(distance: found.t,
                    place: origin + direction * found.t,
                    bound: p[0] * (1 - u - v) + p[1] * u + p[2] * v,
-                   normal: normal == .zero ? sheet.surface.normals[at[0]] : Akari.Math.normalize(normal))
+                   normal: normal == .zero ? sheet.surface.normals[at[0]] : Akari.Math.normalize(normal),
+                   facing: Akari.Math.unit(Akari.Math.cross(posed[1] - posed[0], posed[2] - posed[0])))
       }
       return best
     }

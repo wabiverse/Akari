@@ -70,6 +70,7 @@ extension Kraken
       case nodes
       case cloth
       case groom
+      case painting
       case data
       case animation
       case material
@@ -87,6 +88,7 @@ extension Kraken
           case .nodes: "Nodes"
           case .cloth: "Cloth"
           case .groom: "Hair"
+          case .painting: "Texture Paint"
           case .data: "Object Data"
           case .animation: "Animation"
           case .material: "Material"
@@ -122,8 +124,10 @@ extension Kraken
           case .cloth: inspector.layout?.cloth.running == true
           || inspector.path != nil && !inspector.isMaterial && (inspector.isMesh
             || inspector.character != nil)
-          case .groom: inspector.layout?.groom.running == true
+          case .groom: inspector.layout?.tab == .grooming
+          || inspector.layout?.groom.running == true
           || inspector.path != nil && inspector.growsHair
+          case .painting: inspector.layout?.tab == .painting
           case .data: inspector.path != nil && (inspector.isCamera
               || inspector.isLight
               || inspector.title != nil
@@ -234,6 +238,10 @@ extension Kraken
                             groom: groom,
                             width: Double(panelWidth))
           }
+          else if shown == .painting, let layout = inspector.layout
+          {
+            PaintProperties(painting: layout.painting, images: layout.images)
+          }
           else if shown == .data
           {
             DataProperties(inspector: inspector)
@@ -296,6 +304,10 @@ extension Kraken
                              background: selected ? Properties.tabActiveWhite : Properties.tabButtonWhite)
         case .groom: TabIcon(kind: .groom,
                              background: selected ? Properties.tabActiveWhite : Properties.tabButtonWhite)
+        case .painting:
+          SymbolIcon("paintbrush.pointed.fill",
+                     size: 12,
+                     white: 0.85)
         case .data where inspector.sound != nil:
           PrimIcon.sound.shape
             .stroke(IconColor.data, style: StrokeStyle(width: 1.1, cap: .round, join: .round))
