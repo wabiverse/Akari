@@ -148,6 +148,9 @@ extension Kraken
       "caf",
       "flac",
     ])
+    /// Everything that the file browser area can open.
+    static let assets = FileFilter(title: "Scenes, Pictures and Models",
+                                   extensions: scenes.extensions.union(pictures.extensions).union(FileFormat.extensions))
     static let pictures = FileFilter(title: "Pictures", extensions: [
       "png",
       "jpg",

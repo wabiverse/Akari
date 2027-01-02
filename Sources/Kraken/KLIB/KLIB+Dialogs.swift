@@ -239,6 +239,20 @@ extension Kraken.Lib
       #endif
     }
 
+    #if os(macOS)
+      /// Picks where to save a picture.
+      static func saveImage(named name: String,
+                            then save: @escaping @MainActor (URL) -> Void)
+      {
+        let request = Kraken.FileRequest("Save Picture",
+                                         action: "Save",
+                                         goal: .save(name),
+                                         filter: .pictures,
+                                         ending: "png")
+        Kraken.FileBrowser.askOne(request, then: save)
+      }
+    #endif
+
     /// Picks models to copy into the asset library.
     static func openModels(then open: @escaping @MainActor ([URL]) -> Void)
     {

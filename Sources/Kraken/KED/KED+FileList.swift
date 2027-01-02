@@ -249,7 +249,7 @@
       /// Says why there is nothing to see.
       private func drawEmpty()
       {
-        let said = session.problem ?? (session.search.isEmpty ? "" : "Nothing here is named “\(session.search)”")
+        let said = session.problem ?? (session.search.isEmpty ? "" : "No Matches")
         Box.draw(said,
                  color: Box.dim,
                  aligned: .center,
@@ -390,6 +390,28 @@
 
         anchor = index
         if keys.contains(.command) { session.toggle(item) } else { session.pick([item.url]) }
+      }
+
+      /// Carries the picked files out, such as into the viewport.
+      override func mouseDragged(with event: NSEvent)
+      {
+        let picked = session.pickedItems.filter { !$0.isFolder }
+        guard !picked.isEmpty else { return }
+
+        let p = convert(event.locationInWindow, from: nil)
+        let carried = picked.map
+        { item in
+          let dragging = NSDraggingItem(pasteboardWriter: item.url as NSURL)
+          dragging.setDraggingFrame(CGRect(x: p.x - 24,
+                                           y: p.y - 24,
+                                           width: 48,
+                                           height: 48),
+                                    contents: NSWorkspace.shared.icon(forFile: item.url.path))
+          return dragging
+        }
+        beginDraggingSession(with: carried,
+                             event: event,
+                             source: self)
       }
 
       private func pickRange(to index: Int)
@@ -672,6 +694,15 @@
         case .sound,
              .other: NSColor(white: 0.62, alpha: 1)
       }
+    }
+  }
+
+  extension Kraken.FileListView: NSDraggingSource
+  {
+    func draggingSession(_: NSDraggingSession,
+                         sourceOperationMaskFor _: NSDraggingContext) -> NSDragOperation
+    {
+      .copy
     }
   }
 #endif

@@ -214,6 +214,9 @@ extension Kraken.Lib
     /// A new in-memory scene with just the cube that Add > Cube makes. It has no wrapper prim,
     /// default prim or material, so select all and delete leaves it empty. Saving sets a
     /// default prim once the scene has a single root.
+    /// The cube a new scene starts with, which is selected.
+    static let startingCube = "/Cube"
+
     static func newStage() -> UsdStage
     {
       let stage = UsdStage.createInMemory("untitled.usda")

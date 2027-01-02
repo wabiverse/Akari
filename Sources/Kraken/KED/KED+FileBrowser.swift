@@ -465,6 +465,14 @@
       var onOptions: (Bool) -> Void = { _ in }
 
       private static let button: CGFloat = 26
+      private static let gap: CGFloat = 6
+      /// The bar takes two rows when it is narrower than this.
+      private static let narrow: CGFloat = 520
+
+      static func height(in width: CGFloat) -> CGFloat
+      {
+        width < narrow ? Box.height * 2 + gap : Box.height
+      }
 
       init(_ session: FileSession)
       {
@@ -661,8 +669,43 @@
         newFolder.frame = CGRect(x: left + 8,
                                  y: 0,
                                  width: Self.button,
-                                 height: bounds.height)
+                                 height: Box.height)
 
+        let start = newFolder.frame.maxX + 8
+        if bounds.width < Self.narrow { return layoutNarrow(from: start) }
+
+        let right = placeFromRight()
+        let room = right - start - 8
+        let searching = min(max(room * 0.28, 90), 180)
+        path.frame = CGRect(x: start,
+                            y: 0,
+                            width: room - searching,
+                            height: Box.height)
+        search.frame = CGRect(x: right - searching,
+                              y: 0,
+                              width: searching,
+                              height: Box.height)
+      }
+
+      /// Gives the path the rest of the first row, and puts the search and the looks under it.
+      private func layoutNarrow(from start: CGFloat)
+      {
+        path.frame = CGRect(x: start,
+                            y: 0,
+                            width: max(bounds.width - start, 0),
+                            height: Box.height)
+
+        let y = Box.height + Self.gap
+        let right = placeFromRight(y: y)
+        search.frame = CGRect(x: 0,
+                              y: y,
+                              width: max(right, 0),
+                              height: Box.height)
+      }
+
+      /// Lines the looks, the filter and the options up from the right, and returns where they start.
+      private func placeFromRight(y: CGFloat = 0) -> CGFloat
+      {
         var right = bounds.width
         for group in [
           [options].compactMap(\.self),
@@ -671,34 +714,26 @@
         ] where !group.isEmpty
         {
           right -= CGFloat(group.count) * Self.button
-          place(group, from: right)
+          place(group,
+                from: right,
+                y: y)
           right -= 8
         }
-
-        let start = newFolder.frame.maxX + 8
-        let room = right - start - 8
-        let searching = min(max(room * 0.28, 90), 180)
-        path.frame = CGRect(x: start,
-                            y: 0,
-                            width: room - searching,
-                            height: bounds.height)
-        search.frame = CGRect(x: right - searching,
-                              y: 0,
-                              width: searching,
-                              height: bounds.height)
+        return right
       }
 
       /// Lines buttons up side by side, and returns where they end.
       @discardableResult
       private func place(_ buttons: [BoxButton],
-                         from left: CGFloat) -> CGFloat
+                         from left: CGFloat,
+                         y: CGFloat = 0) -> CGFloat
       {
         for (i, button) in buttons.enumerated()
         {
           button.frame = CGRect(x: left + CGFloat(i) * Self.button,
-                                y: 0,
+                                y: y,
                                 width: Self.button - (i == buttons.count - 1 ? 0 : 1),
-                                height: bounds.height)
+                                height: Box.height)
         }
         return left + CGFloat(buttons.count) * Self.button
       }

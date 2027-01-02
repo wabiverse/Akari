@@ -807,10 +807,12 @@ extension Kraken
     private func drawTiles()
     {
       let shown = shelf.shown
-      if shown.isEmpty
+      guard !shown.isEmpty
+      else
       {
-        let message = (library.scanning ? "Scanning libraries…" : library.assets.isEmpty
-          ? "No assets yet, add a folder of USD assets" : shelf.all.isEmpty ? "No \(shelf.title.lowercased()) in the libraries" : "Nothing matches") as NSString
+        guard library.scanning else { return }
+
+        let message = "Scanning libraries…" as NSString
         let attributes: [NSAttributedString.Key: Any] = [
           .font: Self.font,
           .foregroundColor: Self.dim,
